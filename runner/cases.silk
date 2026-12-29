@@ -285,7 +285,7 @@ pub fn count(program: str) -> usize {
 }
 
 /// The rounds: short work needs more of them.
-pub fn rounds(program: str) -> usize { return program == "gbbench" || program == "self" ? 3 : program == "blsd" ? 15 : 9 }
+pub fn rounds(program: str) -> usize { return program == "gbbench" || program == "self" ? 3 : program == "imagebench" ? 5 : program == "blsd" ? 15 : 9 }
 
 /// Outputs that depend on the machine are compared with those of the first program that ran.
 pub struct Agreed { pub names: Vec<str<'static>>, pub shas: Vec<str<'static>> }

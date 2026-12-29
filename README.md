@@ -13,7 +13,7 @@ silk task bench      # measure everything, then write the report
 
 The report is one HTML file in `results/`. On a Mac it opens by itself.
 
-A run with all compilers takes a while, most of it in the slower ones. Words choose what is measured:
+A run with all compilers takes about half an hour on a machine with four processors. One program with Silk alone takes less than a minute. Words choose what is measured:
 
 ~~~sh
 silk task bench silk                       # only Silk and silk cc
@@ -49,7 +49,7 @@ Compilers are taken from the `PATH`. To use another one, set `SILK`, `CLANG`, `F
 | `imagebench` | image operations, with plain and with vector code |
 | `toolbench` | 101 command line tools in one program |
 | `blsd` | an `ls` with icons, colours and trees (x86-64 Linux only) |
-| `self` | the Silk compiler building itself |
+| `self` | the Silk compiler building itself (through LLVM only with `--full`) |
 
 Each program is written in every language, under `programs/<name>/<language>`, and all of them have to give the same result.
 

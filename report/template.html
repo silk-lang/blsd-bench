@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Silk benchmarks</title>
+<meta name="claude:search" content="Benchmarks of Silk and silk cc next to Clang, FTLC, Rust, Zig, Go and Blood: clean builds, builds after an edit, run times, memory and program sizes, with the best result of each row in green and a list of where Silk is behind.">
 <style>
 :root{color-scheme:light;--text:#142f38;--muted:#526970;--rule:#dfe7e7;--teal:#026c59;--tint:#d9f4e9;--base:#fff;--faint:#f4f8f8;--hover:#edf5f4}
 *{box-sizing:border-box}
@@ -134,7 +135,8 @@ function read(list){
   for(const r of list){
     if(r.kind=='build'){put(r.cell,'clean','',{ms:r.ms,kib:r.kib});put(r.cell,'unchanged','',{ms:r.unchanged})}
     if(r.kind=='edit')put(r.cell,'edit',r.edit,{ms:r.ms,kib:r.kib})
-    if(r.kind=='run')put(r.cell,'run',r.case,{ms:r.ms,kib:r.kib,wall:r.wall})
+    // The program of Blood Direct is a script that has another process do the work, so its own memory says nothing.
+    if(r.kind=='run')put(r.cell,'run',r.case,{ms:r.ms,kib:r.cell.includes('/blood-direct/')?undefined:r.kib,wall:r.wall})
     if(r.kind=='size'){const[p,c,m]=r.cell.split('/'),e=all.get([p,'clean','',m,c].join('|'));if(e){e.bytes=r.bytes;e.stripped=r.stripped}}
   }
   return all
@@ -210,7 +212,8 @@ function detail(r,e,m){
 /// Rows where another compiler does better than every one of ours.
 function behind(){
   const out=[]
-  for(const m of['ms','kib'])for(const r of rows(['clean','edit','run'],m)){
+  const m=state.measure
+  for(const r of rows(['clean','edit','run'],m)){
     const us=best(r.cells,m,ours),them=best(r.cells,m,c=>!ours(c))
     if(us>them)out.push({r,m,us,them,who:Object.values(r.cells).find(e=>!ours(e.c)&&value(e,m)==them).c,ratio:us/them})
   }
@@ -225,14 +228,14 @@ function draw(){
   for(const k of['program','measure','kind','mode'])$(k).value=state[k]
   document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab==state.tab))
   document.querySelectorAll('[data-step]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.step==state.step))
-  $('step').hidden=state.tab!='compile';$('kindFilter').hidden=state.tab!='compile'||state.step!='edit';$('measure').parentNode.hidden=state.tab=='behind'
+  $('step').hidden=state.tab!='compile';$('kindFilter').hidden=state.tab!='compile'||state.step!='edit';$('measure').parentNode.hidden=false
   document.querySelector('.legend').hidden=state.tab=='behind'
   const box=$('results')
   if(state.tab=='behind'){
     const list=behind(),t=el('table'),h=t.createTHead().insertRow()
     for(const x of['','Best Silk','Best other','','Silk needs'])h.append(el('th',x))
     const b=t.createTBody()
-    for(const x of list){const tr=b.insertRow(),th=el('th',(programs[x.r.p]||x.r.p)+': '+label(x.r));th.append(el('span',profile(x.r.m)+(x.m=='kib'?', memory':''),'mode'));tr.append(th)
+    for(const x of list){const tr=b.insertRow(),th=el('th',(programs[x.r.p]||x.r.p)+': '+label(x.r));th.append(el('span',profile(x.r.m),'mode'));tr.append(th)
       for(const v of[show(x.us,x.m),show(x.them,x.m),compilers[x.who].filter(Boolean).join(' '),x.ratio.toFixed(2)+'×']){const td=tr.insertCell();td.textContent=v;td.style.padding='9px 14px'}}
     box.replaceChildren(t);$('summary').textContent=list.length+' rows where another compiler does better than each of ours.'
   }else{
@@ -242,7 +245,7 @@ function draw(){
     const won=both.filter(r=>best(r.cells,state.measure,ours)<=best(r.cells,state.measure,c=>!ours(c)))
     $('summary').textContent=both.length?`Silk or silk cc is best in ${won.length} of ${both.length} rows with other compilers.`:''
   }
-  history.replaceState(null,'','#'+Object.entries(state).filter(([,v])=>v).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&'))
+  try{history.replaceState(null,'','#'+Object.entries(state).filter(([,v])=>v).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&'))}catch{} // Not allowed inside some viewers.
 }
 $('kind').append(new Option('All edits',''),...Object.keys(edits).map(k=>new Option(edits[k],k)))
 for(const k of['program','measure','kind','mode'])$(k).onchange=e=>{state[k]=e.target.value;draw()}
@@ -251,6 +254,7 @@ document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{state.step=b.
 document.querySelector('.close').onclick=()=>$('detail').close()
 $('detail').onclick=e=>{if(e.target==$('detail'))$('detail').close()}
 $('stamp').textContent=[(machine.id||'').replace(/T(..)(..)(..)$/,' $1:$2 UTC'),machine.cpu,machine.cores&&machine.cores+' processors',machine.system].filter(Boolean).join(' · ')
+if(location.protocol!='file:')$('download').textContent='Copy CSV'
 $('info').onclick=()=>{
   const b=[]
   const add=t=>b.push(el('p',t))
@@ -265,6 +269,8 @@ $('info').onclick=()=>{
 $('download').onclick=()=>{
   const lines=[['program','compiler','profile','step','row','median_ms','samples_ms','peak_kib','bytes','stripped_bytes'].join()]
   for(const e of now.values())lines.push([e.p,e.c,e.m,e.step,'"'+e.row+'"',median(e.ms).toFixed(3),'"'+e.ms.join(' ')+'"',e.kib??'',e.bytes??'',e.stripped??''].join())
+  // A viewer may block downloads, so offer the text there.
+  if(location.protocol!='file:'){const said=t=>{$('download').textContent=t;setTimeout(()=>$('download').textContent='Copy CSV',2000)};navigator.clipboard.writeText(lines.join('\n')+'\n').then(()=>said('Copied'),()=>said('Copy was blocked'));return}
   const a=el('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/csv'}));a.download='silk-benchmarks-'+(machine.id||'')+'.csv';a.click()
 }
 { // What is missing, and why.

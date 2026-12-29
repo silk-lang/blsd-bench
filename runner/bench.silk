@@ -273,7 +273,7 @@ fn editOnce(a: AllocRef, lab: &Lab, t: &Tools, c: &mut Cell, snapshot: str, kind
 
 extern fn usleep(us: u32) -> i32
 /// Compilers do not trust the time of a file that has changed just now.
-fn settle() { _ = unsafe { usleep(110000) } }
+fn settle() { _ = unsafe { usleep(30000) } }
 
 fn editBuilds(a: AllocRef, lab: &Lab, t: &Tools, s: &mut Sink, st: &mut State, full: bool) {
   var c = &mut st.cell
@@ -453,6 +453,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
         // A language with one kind of build has it under `opt`.
         if (r == 0 ? !o.dev : !o.opt) continue
         var why = b.missing(a, &t, p, c, r == 1)
+        // Two minutes for one number.
+        if (why.len == 0 && !o.full && PROGRAMS[p].name == "self" && COMPILERS[c].name == "silk-llvm") why = "takes long, so only with --full"
         if (why.len > 0) {
           if (r == 1 && !u.has(why, "port")) {
             open(&mut s, "skipped")
