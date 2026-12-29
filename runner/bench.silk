@@ -173,7 +173,7 @@ owned struct State {
   exe: str<'static>,  // A copy of the program from the last clean build.
 }
 
-fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o: &Options) {
+fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o: &Options, ready: &mut Vec<bool>) {
   // The rounds go through all compilers in turns, so a slow minute of the machine hits them all.
   var rounds: usize = o.build ? (o.full ? 21 : 11) : 1
   var n = states.len()
@@ -183,6 +183,13 @@ fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o:
       if (!st.ok || (r > 0 && st.spent > (o.full ? FULL_BUDGET_MS : BUDGET_MS))) continue
       b.clean(a, &st.cell)
       var cost = compile(a, lab, &st.cell)
+      // The first build of a compiler in a run can include its own standard library.
+      const profile = st.cell.compiler * 2 + (st.cell.release ? 1usize : 0usize)
+      if (cost.code == 0 && cost.ms >= LONG_MS && !*ready.at(profile)) {
+        b.clean(a, &st.cell)
+        cost = compile(a, lab, &st.cell)
+      }
+      ready.asMutSlice()[profile] = true
       if (cost.code != 0 || !u.exists(a, st.cell.exe)) {
         st.ok = false
         failed(a, s, st.cell.name, u.cat2(a, "build: ", m.message(a, lab)))
@@ -444,6 +451,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
   u.mkdir(a, "results")
   var s: Sink = { .file = u.cat3(a, "results/", id, ".jsonl"), .text = ByteBuf.new(a) }
   describe(a, &mut s, &t, id, o.full)
+  var ready = Vec<bool>.new(a)  // By compiler and profile, whether it has built something in this run.
+  for (var i: usize = 0; i < 24; i++) add(&mut ready, false)
   for (var p: usize = 0; p < 8; p++) {
     if (!o.programs[p]) continue
     var states = Vec<State>.new(a)
@@ -470,7 +479,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     if (states.len() == 0) continue
     io.println(PROGRAMS[p].name)
-    cleanBuilds(a, &lab, &mut s, &mut states, &o)
+    cleanBuilds(a, &lab, &mut s, &mut states, &o, &mut ready)
     if (o.run) runs(a, &lab, &mut s, &mut states, p)
     for (var k: usize = 0; k < states.len(); k++) {
       var st = &mut states.asMutSlice()[k]
