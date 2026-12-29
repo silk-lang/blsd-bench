@@ -1,0 +1,10 @@
+--- a/internal/gb/mbc.go
++++ b/internal/gb/mbc.go
+@@ -211,6 +211,6 @@ func (gb *GB) resetMBC() {
+ 		gb.mbc5RomBankLow = 1
+ 		gb.mbcRomBank = 1
+ 	} else {
+-		gb.mbcRomBank = 1
++		gb.mbcRomBank = gb.cart
+ 	}
+ }

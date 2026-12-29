@@ -1,0 +1,28 @@
+// Deterministic sampling (spec m3.2 "Sampling"). All integer arithmetic is
+// mod 2^64 via wrapping ops.
+namespace rayb.sampling
+
+const GOLDEN: u64 = 0x9e3779b97f4a7c15u64
+// 2^-53, exact.
+const INV53: f64 = 1.0 / 9007199254740992.0
+
+@inline
+@overflow(wrap)
+pub fn mix64(z0: u64) -> u64 {
+    let z = (z0 ^ (z0 >> 30u64)) * 0xbf58476d1ce4e5b9u64
+    let z2 = (z ^ (z >> 27u64)) * 0x94d049bb133111ebu64
+    z2 ^ (z2 >> 31u64)
+}
+
+@inline
+@overflow(wrap)
+pub fn rand_u64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+    let h = mix64(seed + GOLDEN)
+    let h = mix64(h ^ pixel)
+    mix64(h ^ ((sample << 8u64) | dim))
+}
+
+@inline
+pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+    (rand_u64(seed, pixel, sample, dim) >> 11u64).to_f64() * INV53
+}

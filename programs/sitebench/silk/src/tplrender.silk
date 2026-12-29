@@ -1,0 +1,116 @@
+// Template rendering (spec/m2.md section 8) over already checked templates.
+// A scope frame is a scope kind plus the page facts (and tag) it
+// describes; a name resolves in the innermost frame whose kind defines it.
+import std.collections { ByteBuf, Vec }
+import template { Templates, TNode, TKind, NONE, defines,
+  F_SITE_TITLE, F_BASE_URL, F_ROOT, F_URL, F_TITLE, F_WEIGHT, F_BODY, F_TOC, F_TAGS, F_NAME, F_DEPTH, F_PAGES,
+  S_PAGE, S_NAV, S_ITEM, S_TAG }
+import text { slice }
+import escape { escapeText }
+import config { Config }
+import facts { Facts }
+
+pub struct Frame {
+  pub scope: u8,
+  pub page: usize,
+  pub tag: usize,
+}
+
+
+fn findFrame(frames: &Vec<Frame>, f: u8) -> Frame {
+  var fs = frames.asSlice()
+  var i = fs.len
+  while (i > 0) {
+    i--
+    if (defines(fs[i].scope, f)) return fs[i]
+  }
+  return fs[0]
+}
+
+fn tagCount(pages: &[Facts], fr: Frame) -> usize {
+  return pages[fr.page].tags.len()
+}
+
+fn emit(out: &mut ByteBuf, f: u8, fr: Frame, conf: &Config, pages: &[Facts], body: &[u8], toc: &[u8]) {
+  if (f == F_SITE_TITLE) {
+    escapeText(out, conf.title.asBytes())
+  } else if (f == F_BASE_URL) {
+    escapeText(out, conf.baseUrl.asBytes())
+  } else if (f == F_ROOT) {
+    if (fr.scope == S_PAGE) {
+      for (var i: usize = 0; i < pages[fr.page].dirs; i++) { _ = out.pushStr("../") }
+    }
+  } else if (f == F_URL) {
+    escapeText(out, pages[fr.page].url.asBytes())
+  } else if (f == F_TITLE) {
+    escapeText(out, pages[fr.page].titleBytes())
+  } else if (f == F_WEIGHT) {
+    _ = out.pushI64(pages[fr.page].weight)
+  } else if (f == F_DEPTH) {
+    _ = out.pushU64(@cast<u64>(pages[fr.page].dirs))
+  } else if (f == F_BODY) {
+    _ = out.pushBytes(body)
+  } else if (f == F_TOC) {
+    _ = out.pushBytes(toc)
+  } else if (f == F_NAME) {
+    escapeText(out, pages[fr.page].tag(fr.tag))
+  }
+}
+
+fn truthy(f: u8, fr: Frame, conf: &Config, pages: &[Facts], nav: &[usize], body: &[u8], toc: &[u8]) -> bool {
+  if (f == F_SITE_TITLE) return conf.title.len() > 0
+  if (f == F_BASE_URL) return conf.baseUrl.len() > 0
+  if (f == F_ROOT) return fr.scope == S_PAGE && pages[fr.page].dirs > 0
+  if (f == F_URL) return pages[fr.page].url.len() > 0
+  if (f == F_TITLE) return pages[fr.page].title.end > pages[fr.page].title.start
+  if (f == F_BODY) return body.len > 0
+  if (f == F_TOC) return toc.len > 0
+  if (f == F_TAGS) return tagCount(pages, fr) > 0
+  if (f == F_PAGES) return nav.len > 0
+  if (f == F_NAME) {
+    return pages[fr.page].tag(fr.tag).len > 0
+  }
+  // weight and depth are decimal numbers, never empty.
+  return true
+}
+
+/// Renders the node list starting at first of template t.
+pub fn render(ts: &Templates, t: usize, first: usize, frames: &mut Vec<Frame>, conf: &Config, pages: &[Facts], nav: &[usize], body: &[u8], toc: &[u8], out: &mut ByteBuf) {
+  var tp = ts.tpl(t)
+  var src = tp.src.asBytes()
+  var nodes = tp.nodes.asSlice()
+  var i = first
+  while (i != NONE) {
+    var nd = nodes[i]
+    if (nd.kind == TKind.Lit) {
+      _ = out.pushBytes(slice(src, nd.text))
+    } else if (nd.kind == TKind.Var) {
+      emit(out, nd.field, findFrame(frames, nd.field), conf, pages, body, toc)
+    } else if (nd.kind == TKind.If) {
+      if (truthy(nd.field, findFrame(frames, nd.field), conf, pages, nav, body, toc)) {
+        render(ts, t, nd.firstChild, frames, conf, pages, nav, body, toc, out)
+      } else {
+        render(ts, t, nd.firstElse, frames, conf, pages, nav, body, toc, out)
+      }
+    } else if (nd.kind == TKind.Each) {
+      var fr = findFrame(frames, nd.field)
+      if (nd.field == F_TAGS) {
+        var n = tagCount(pages, fr)
+        for (var k: usize = 0; k < n; k++) {
+          _ = frames.push({ .scope = S_TAG, .page = fr.page, .tag = k })
+          render(ts, t, nd.firstChild, frames, conf, pages, nav, body, toc, out)
+          _ = frames.pop()
+        }
+      } else {
+        for (var k: usize = 0; k < nav.len; k++) {
+          _ = frames.push({ .scope = S_ITEM, .page = nav[k], .tag = 0 })
+          render(ts, t, nd.firstChild, frames, conf, pages, nav, body, toc, out)
+          _ = frames.pop()
+        }
+      }
+    } else if (nd.kind == TKind.Partial) {
+      render(ts, nd.target, ts.tpl(nd.target).nodes.asSlice()[0].firstChild, frames, conf, pages, nav, body, toc, out)
+    }
+    i = nd.nextSibling
+  }
+}

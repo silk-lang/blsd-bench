@@ -1,0 +1,6 @@
+flags -std=c11 -Iinclude
+units
+cli/main.c
+src/kernels.c
+src/pam.c
+src/vector.c

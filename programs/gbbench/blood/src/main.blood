@@ -1,0 +1,402 @@
+// gbbench headless driver (Blood port of gbrun.c).
+namespace gbrun
+
+fn eprint_str(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+fn die(msg: str) needs { std.sys.Stdio, std.os.Libc } {
+    std.sys.Stdio.eprintln(msg)
+    std.os.exit(2u8)
+}
+
+fn usage() needs { std.sys.Stdio, std.os.Libc } {
+    die("usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM")
+}
+
+fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn hex_val(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 {
+        (b - 48u8).to_i32()
+    } else if b >= 97u8 && b <= 102u8 {
+        (b - 87u8).to_i32()
+    } else if b >= 65u8 && b <= 70u8 {
+        (b - 55u8).to_i32()
+    } else {
+        -1i32
+    }
+}
+
+@overflow(wrap)
+fn strtoul(s: str) -> u64 {
+    let bytes: [u8] = s
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n && is_space(bytes[i]) {
+        i += 1u64
+    }
+    let neg: bool = false
+    if i < n && bytes[i] == 45u8 {
+        neg = true
+        i += 1u64
+    } else if i < n && bytes[i] == 43u8 {
+        i += 1u64
+    }
+    let v: u64 = 0u64
+    let overflow: bool = false
+    while i < n && is_digit(bytes[i]) {
+        let d: u64 = (bytes[i] - 48u8).to_u64()
+        if v > (0xFFFFFFFFFFFFFFFFu64 - d) / 10u64 {
+            overflow = true
+            break
+        }
+        v = v * 10u64 + d
+        i += 1u64
+    }
+    if overflow {
+        return 0xFFFFFFFFFFFFFFFFu64
+    }
+    if neg {
+        0u64 - v
+    } else {
+        v
+    }
+}
+
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("gbrun: cannot open $path")
+            std.os.exit(2u8)
+            Vec.new<u8>()
+        }
+    }
+}
+
+@derive(Copy)
+struct InputEvent {
+    frame: u32,
+    mask: u8,
+}
+
+@overflow(wrap)
+fn parse_event_bytes(data: [u8], start: u64, end: u64) -> Option<InputEvent> {
+    let i: u64 = start
+    while i < end && is_space(data[i]) {
+        i += 1u64
+    }
+    if i >= end || !is_digit(data[i]) {
+        return .None
+    }
+    let f_start: u64 = i
+    let frame_val: u64 = 0u64
+    let overflow: bool = false
+    while i < end && is_digit(data[i]) {
+        let d: u64 = (data[i] - 48u8).to_u64()
+        if frame_val > (0xFFFFFFFFFFFFFFFFu64 - d) / 10u64 {
+            overflow = true
+        } else {
+            frame_val = frame_val * 10u64 + d
+        }
+        i += 1u64
+    }
+    if i == f_start {
+        return .None
+    }
+    if overflow {
+        frame_val = 0xFFFFFFFFFFFFFFFFu64
+    }
+    // skip non-space trailing token chars if any, then whitespace
+    while i < end && !is_space(data[i]) {
+        i += 1u64
+    }
+    while i < end && is_space(data[i]) {
+        i += 1u64
+    }
+    if i >= end {
+        return .None
+    }
+    if i + 1u64 < end && data[i] == 48u8 && (data[i + 1u64] == 120u8 || data[i + 1u64] == 88u8) {
+        i += 2u64
+    }
+    let h_start: u64 = i
+    let mask: u32 = 0u32
+    while i < end {
+        let hv: i32 = hex_val(data[i])
+        if hv < 0i32 {
+            break
+        }
+        mask = mask * 16u32 + hv.to_u32()
+        i += 1u64
+    }
+    if i == h_start {
+        return .None
+    }
+    .Some(InputEvent { frame: frame_val.to_u32(), mask: (mask & 0xFFu32).to_u8() })
+}
+
+fn load_input(path: str) -> Vec<InputEvent> needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    let data: Vec<u8> = read_file(path)
+    let events: Vec<InputEvent> = Vec.new<InputEvent>()
+    let n: u64 = data.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let line_start: u64 = pos
+        while pos < n && data[pos] != 10u8 {
+            pos += 1u64
+        }
+        let line_end: u64 = pos
+        if pos < n && data[pos] == 10u8 {
+            pos += 1u64
+        }
+        if line_end == line_start || data[line_start] == 35u8 {
+            continue
+        }
+        let ev_opt: Option<InputEvent> = parse_event_bytes(data.view_of(), line_start, line_end)
+        let ev: InputEvent = match ev_opt {
+            .Some(e) => e,
+            .None => {
+                std.sys.Stdio.eprintln("gbrun: bad input line")
+                std.os.exit(2u8)
+                InputEvent { frame: 0u32, mask: 0u8 }
+            }
+        }
+        let elen: u64 = events.len()
+        if elen > 0u64 && ev.frame < events[elen - 1u64].frame {
+            die("gbrun: input not sorted")
+        }
+        events.push(ev)
+    }
+    events
+}
+
+fn push_ms3(mut b: std.bytes.Bytes, ns: u64) {
+    let total_us: u64 = ns / 1000u64
+    let ms: u64 = total_us / 1000u64
+    let frac: u64 = total_us % 1000u64
+    b.push_u64(ms)
+    b.push_byte(46u8)
+    b.push_byte(48u8 + (frac / 100u64).to_u8())
+    b.push_byte(48u8 + ((frac / 10u64) % 10u64).to_u8())
+    b.push_byte(48u8 + (frac % 10u64).to_u8())
+}
+
+pub fn main() -> () {
+    provide { std.sys.Host, std.os.Libc } {
+        let args: Vec<str> = std.os.args()
+        let argc: u64 = args.len()
+
+        let has_model: bool = false
+        let model_name: str = ""
+        let has_boot: bool = false
+        let boot_path: str = ""
+        let has_input: bool = false
+        let input_path: str = ""
+        let has_rom: bool = false
+        let rom_path: str = ""
+        let has_dump: bool = false
+        let dump_path: str = ""
+        let has_trace: bool = false
+        let trace_path: str = ""
+        let trace_limit: u64 = 2000000u64
+        let audio_rate: u32 = 0u32
+        let frames_target: u32 = 0u32
+        let checkpoint_every: u32 = 60u32
+        let timings: bool = false
+
+        let i: u64 = 0u64
+        while i < argc {
+            let a: str = args[i].clone()
+            let has_next: bool = (i + 1u64) < argc
+            if a == "--model" && has_next {
+                i += 1u64
+                model_name = args[i].clone()
+                has_model = true
+            } else if a == "--boot" && has_next {
+                i += 1u64
+                boot_path = args[i].clone()
+                has_boot = true
+            } else if a == "--frames" && has_next {
+                i += 1u64
+                frames_target = strtoul(args[i].clone()).to_u32()
+            } else if a == "--every" && has_next {
+                i += 1u64
+                checkpoint_every = strtoul(args[i].clone()).to_u32()
+            } else if a == "--input" && has_next {
+                i += 1u64
+                input_path = args[i].clone()
+                has_input = true
+            } else if a == "--audio" && has_next {
+                i += 1u64
+                audio_rate = strtoul(args[i].clone()).to_u32()
+            } else if a == "--dump" && has_next {
+                i += 1u64
+                dump_path = args[i].clone()
+                has_dump = true
+            } else if a == "--trace" && has_next {
+                i += 1u64
+                trace_path = args[i].clone()
+                has_trace = true
+            } else if a == "--trace-limit" && has_next {
+                i += 1u64
+                trace_limit = strtoul(args[i].clone())
+            } else if a == "--timings" {
+                timings = true
+            } else if a.starts_with("-") {
+                usage()
+            } else {
+                rom_path = a
+                has_rom = true
+            }
+            i += 1u64
+        }
+
+        if !has_model || !has_boot || !has_rom || frames_target == 0u32 || checkpoint_every == 0u32 {
+            usage()
+        }
+
+        let model: u32 = if model_name == "dmg" {
+            gbrun.gb.MODEL_DMG_B
+        } else if model_name == "cgb" {
+            gbrun.gb.MODEL_CGB_E
+        } else {
+            usage()
+            0u32
+        }
+
+        let events: Vec<InputEvent> = if has_input {
+            load_input(input_path)
+        } else {
+            Vec.new<InputEvent>()
+        }
+
+        let t0: u64 = std.perf.now_ns()
+        let host: gbrun.host.Host = gbrun.host.new_host(frames_target, checkpoint_every)
+        let gb: gbrun.gb.Gb = gbrun.gb.new_gb(model, move host)
+        let boot: Vec<u8> = read_file(boot_path)
+        let rom: Vec<u8> = read_file(rom_path)
+        gbrun.gb.load_boot_rom(mut gb, boot.view_of())
+        match gbrun.gb.load_rom(mut gb, rom.view_of()) {
+            .Ok(_) => (),
+            .Err(e) => die("gbrun: $e"),
+        }
+        gbrun.gb.set_rgb_encode_callback(mut gb)
+        gbrun.gb.set_color_correction_mode_curves(mut gb)
+        if audio_rate != 0u32 {
+            gbrun.apu.set_sample_rate(mut gb, audio_rate)
+            gbrun.apu.set_highpass_filter_mode(mut gb, gbrun.apu.HIGHPASS_ACCURATE)
+        }
+        if has_trace {
+            gb.host.trace_enabled = true
+            gb.host.trace_path = trace_path.clone()
+            gb.host.trace_left = trace_limit
+        }
+
+        gb.host.out.push_str("gbrun 1\n")
+        let t1: u64 = std.perf.now_ns()
+        let cycles: u64 = 0u64
+        let event_next: u64 = 0u64
+        let events_len: u64 = events.len()
+        while gb.host.frames_done < gb.host.frames_target {
+            while event_next < events_len && events[event_next].frame <= gb.host.frames_done {
+                gbrun.joypad.set_key_mask(mut gb, events[event_next].mask)
+                event_next += 1u64
+            }
+            cycles += gbrun.gb.run(mut gb).to_u64()
+        }
+        let t2: u64 = std.perf.now_ns()
+
+        let fb: u64 = gbrun.host.framebuffer_hash(gb)
+        gb.host.out.push_str("vblanks normal=")
+        gb.host.out.push_u64(gb.host.vblank_types[0u64])
+        gb.host.out.push_str(" lcd_off=")
+        gb.host.out.push_u64(gb.host.vblank_types[1u64])
+        gb.host.out.push_str(" artificial=")
+        gb.host.out.push_u64(gb.host.vblank_types[2u64])
+        gb.host.out.push_str(" repeat=")
+        gb.host.out.push_u64(gb.host.vblank_types[3u64])
+        gb.host.out.push_str(" skipped=")
+        gb.host.out.push_u64(gb.host.vblank_types[4u64])
+        gb.host.out.push_str("\ncycles ")
+        gb.host.out.push_u64(cycles)
+        gb.host.out.push_str("\nfinal_fb ")
+        gb.host.out.push_hex(fb, 16u64, std.enc.Case.Lower)
+        gb.host.out.push_str("\nframe_chain ")
+        gb.host.out.push_hex(gb.host.frame_chain, 16u64, std.enc.Case.Lower)
+        gb.host.out.push_str("\naudio ")
+        gb.host.out.push_u64(gb.host.audio_count)
+        gb.host.out.push_byte(32u8)
+        gb.host.out.push_hex(gb.host.audio_hash, 16u64, std.enc.Case.Lower)
+        gb.host.out.push_str("\ncpu af=")
+        gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_AF].to_u64(), 4u64, std.enc.Case.Lower)
+        gb.host.out.push_str(" bc=")
+        gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_BC].to_u64(), 4u64, std.enc.Case.Lower)
+        gb.host.out.push_str(" de=")
+        gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_DE].to_u64(), 4u64, std.enc.Case.Lower)
+        gb.host.out.push_str(" hl=")
+        gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_HL].to_u64(), 4u64, std.enc.Case.Lower)
+        gb.host.out.push_str(" sp=")
+        gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_SP].to_u64(), 4u64, std.enc.Case.Lower)
+        gb.host.out.push_str(" pc=")
+        gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_PC].to_u64(), 4u64, std.enc.Case.Lower)
+        gb.host.out.push_byte(10u8)
+
+        try {
+            std.sys.Stdio.write_out(gb.host.out.view_of())?
+        } catch {
+            std.sys.IoError { .. } => ()
+        }
+
+        if has_trace {
+            let tvec: Vec<u8> = std.bytes.Bytes.into_vec(move gb.host.trace_buf)
+            try {
+                std.sys.Fs.write(trace_path, tvec)?
+            } catch {
+                std.sys.IoError { .. } => die("gbrun: cannot write $trace_path")
+            }
+            gb.host.trace_buf = std.bytes.Bytes.new()
+        }
+
+        if has_dump {
+            let data: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20u64 + 160u64 * 144u64 * 3u64)
+            data.push_str("P6\n160 144\n255\n")
+            let end: u64 = 160u64 * 144u64
+            let j: u64 = 0u64
+            while j < end {
+                let px: u32 = gb.screen[j]
+                data.push_byte(((px >> 16u32) & 0xFFu32).to_u8())
+                data.push_byte(((px >> 8u32) & 0xFFu32).to_u8())
+                data.push_byte((px & 0xFFu32).to_u8())
+                j += 1u64
+            }
+            let dvec: Vec<u8> = std.bytes.Bytes.into_vec(move data)
+            try {
+                std.sys.Fs.write(dump_path, dvec)?
+            } catch {
+                std.sys.IoError { .. } => die("gbrun: cannot write $dump_path")
+            }
+        }
+
+        if timings {
+            let tb: std.bytes.Bytes = std.bytes.Bytes.new()
+            tb.push_str("timing setup_ms=")
+            push_ms3(mut tb, t1.wrapping_sub(t0))
+            tb.push_str(" run_ms=")
+            push_ms3(mut tb, t2.wrapping_sub(t1))
+            try {
+                eprint_str(tb.to_str()?)
+            } catch {
+                std.Malformed { .. } => ()
+            }
+        }
+    }
+}

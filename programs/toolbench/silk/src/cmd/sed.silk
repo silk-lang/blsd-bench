@@ -1,0 +1,408 @@
+// sed [-n] SCRIPT [FILE] (spec/full.md section 7).
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.regex
+import lib.stream
+
+const A_NONE: u8 = 0
+const A_NUM: u8 = 1
+const A_LAST: u8 = 2
+const A_RE: u8 = 3
+
+struct Addr {
+  kind: u8,
+  num: i64,
+  re: usize,
+}
+
+struct Part {
+  group: i32,
+  off: usize,
+  len: usize,
+}
+
+struct Cmd {
+  a1: Addr,
+  a2: Addr,
+  neg: bool,
+  op: u8,
+  re: usize,
+  partStart: usize,
+  partEnd: usize,
+  g: bool,
+  p: bool,
+  nth: i64,
+}
+
+struct Script {
+  cmds: Vec<Cmd>,
+  res: Vec<regex.Regex>,
+  parts: Vec<Part>,
+  lits: ByteBuf,
+}
+
+struct Parser {
+  i: usize,
+  ok: bool,
+}
+
+fn blanks(s: &[u8], i: usize) -> usize {
+  var j = i
+  while (j < s.len && (s[j] == ' ' || s[j] == '\t')) j++
+  return j
+}
+
+/// The body of a delimited part starting at p.i; p.i moves past the
+/// closing delimiter. Sets p.ok false on failure.
+fn delimited(s: &[u8], p: &mut Parser, d: u8, start: &mut usize, end: &mut usize) {
+  var j = p.i
+  while (true) {
+    if (j >= s.len || s[j] == '\n') {
+      p.ok = false
+      return
+    }
+    if (s[j] == '\\') {
+      if (j + 1 >= s.len || s[j + 1] == '\n') {
+        p.ok = false
+        return
+      }
+      j = j + 2
+      continue
+    }
+    if (s[j] == d) {
+      *start = p.i
+      *end = j
+      p.i = j + 1
+      return
+    }
+    j++
+  }
+}
+
+fn addRegex(a: AllocRef, sc: &mut Script, body: &[u8], d: u8) -> i64 {
+  var re = regex.new(a)
+  if (!regex.compile(&mut re, body, d)) return -1
+  _ = sc.res.push(re)
+  return @cast<i64>(sc.res.len() - 1)
+}
+
+fn addr(a: AllocRef, s: &[u8], p: &mut Parser, sc: &mut Script) -> Addr {
+  var none: Addr = { .kind = A_NONE, .num = 0, .re = 0 }
+  var i = p.i
+  if (i < s.len && s[i] >= '0' && s[i] <= '9') {
+    var j = i
+    var v: i64 = 0
+    while (j < s.len && s[j] >= '0' && s[j] <= '9') {
+      if (j - i < 18) v = v * 10 + @cast<i64>(s[j] - '0')
+      j++
+    }
+    if (j - i > 18) {
+      p.ok = false
+      return none
+    }
+    p.i = j
+    return { .kind = A_NUM, .num = v, .re = 0 }
+  }
+  if (i < s.len && s[i] == '$') {
+    p.i = i + 1
+    return { .kind = A_LAST, .num = 0, .re = 0 }
+  }
+  if (i < s.len && s[i] == '/') {
+    p.i = i + 1
+    var st: usize = 0
+    var en: usize = 0
+    delimited(s, p, '/', &mut st, &mut en)
+    if (!p.ok) return none
+    var k = addRegex(a, sc, s[st..en], '/')
+    if (k < 0) {
+      p.ok = false
+      return none
+    }
+    return { .kind = A_RE, .num = 0, .re = @cast<usize>(k) }
+  }
+  return none
+}
+
+fn addLit(sc: &mut Script, lit: &mut ByteBuf) {
+  _ = sc.parts.push({ .group = -1, .off = sc.lits.len(), .len = lit.len() })
+  _ = sc.lits.pushBytes(lit.asBytes())
+  lit.clear()
+}
+
+fn parseRepl(a: AllocRef, sc: &mut Script, r: &[u8], d: u8, ngroups: usize) -> bool {
+  var lit = ByteBuf.new(a)
+  var i: usize = 0
+  while (i < r.len) {
+    var c = r[i]
+    if (c == '\\') {
+      var e = r[i + 1]
+      i = i + 2
+      if (e == d) {
+        _ = lit.push(e)
+      } else if (e == 'n') {
+        _ = lit.push('\n')
+      } else if (e == '&' || e == '\\') {
+        _ = lit.push(e)
+      } else if (e >= '1' && e <= '9') {
+        if (@cast<usize>(e - '0') > ngroups) return false
+        addLit(sc, &mut lit)
+        _ = sc.parts.push({ .group = @cast<i32>(e - '0'), .off = 0, .len = 0 })
+      } else {
+        return false
+      }
+      continue
+    }
+    if (c == '&') {
+      addLit(sc, &mut lit)
+      _ = sc.parts.push({ .group = 0, .off = 0, .len = 0 })
+    } else {
+      _ = lit.push(c)
+    }
+    i++
+  }
+  addLit(sc, &mut lit)
+  return true
+}
+
+fn parse(a: AllocRef, s: &[u8], sc: &mut Script) -> bool {
+  var p: Parser = { .i = 0, .ok = true }
+  var n = s.len
+  while (true) {
+    p.i = blanks(s, p.i)
+    if (p.i >= n) break
+    if (s[p.i] == ';' || s[p.i] == '\n') {
+      p.i++
+      continue
+    }
+    var c: Cmd = { .a1 = { .kind = A_NONE, .num = 0, .re = 0 }, .a2 = { .kind = A_NONE, .num = 0, .re = 0 }, .neg = false,
+               .op = 0, .re = 0, .partStart = 0, .partEnd = 0, .g = false, .p = false, .nth = 1 }
+    c.a1 = addr(a, s, &mut p, sc)
+    if (!p.ok) return false
+    if (c.a1.kind != A_NONE && p.i < n && s[p.i] == ',') {
+      p.i++
+      c.a2 = addr(a, s, &mut p, sc)
+      if (!p.ok || c.a2.kind == A_NONE) return false
+    }
+    p.i = blanks(s, p.i)
+    if (p.i < n && s[p.i] == '!') {
+      c.neg = true
+      p.i = blanks(s, p.i + 1)
+    }
+    if (p.i >= n) return false
+    var k = s[p.i]
+    p.i++
+    if (k == 'p' || k == 'd' || k == 'q' || k == '=') {
+      c.op = k
+    } else if (k == 's') {
+      if (p.i >= n || s[p.i] == '\\' || s[p.i] == '\n') return false
+      var d = s[p.i]
+      p.i++
+      var bs: usize = 0
+      var be: usize = 0
+      delimited(s, &mut p, d, &mut bs, &mut be)
+      if (!p.ok) return false
+      var rs: usize = 0
+      var rend: usize = 0
+      delimited(s, &mut p, d, &mut rs, &mut rend)
+      if (!p.ok) return false
+      var ri = addRegex(a, sc, s[bs..be], d)
+      if (ri < 0) return false
+      c.op = 's'
+      c.re = @cast<usize>(ri)
+      c.partStart = sc.parts.len()
+      var ng = sc.res.asSlice()[c.re].ngroups
+      if (!parseRepl(a, sc, s[rs..rend], d, ng)) return false
+      c.partEnd = sc.parts.len()
+      var haveNth = false
+      while (p.i < n && s[p.i] != ' ' && s[p.i] != '\t' && s[p.i] != ';' && s[p.i] != '\n') {
+        var f = s[p.i]
+        if (f == 'g' && !c.g) {
+          c.g = true
+          p.i++
+        } else if (f == 'p' && !c.p) {
+          c.p = true
+          p.i++
+        } else if (f >= '0' && f <= '9' && !haveNth) {
+          var j = p.i
+          var v: i64 = 0
+          while (j < n && s[j] >= '0' && s[j] <= '9') {
+            if (j - p.i < 18) v = v * 10 + @cast<i64>(s[j] - '0')
+            j++
+          }
+          if (j - p.i > 18 || v == 0) return false
+          c.nth = v
+          haveNth = true
+          p.i = j
+        } else {
+          return false
+        }
+      }
+    } else {
+      return false
+    }
+    p.i = blanks(s, p.i)
+    if (p.i < n && s[p.i] != ';' && s[p.i] != '\n') return false
+    _ = sc.cmds.push(c)
+  }
+  return true
+}
+
+/// Applies s command c to ps; true when a replacement was made (result in
+/// out).
+fn substitute(sc: &Script, c: &Cmd, ps: &[u8], out: &mut ByteBuf) -> bool {
+  var re = &sc.res.asSlice()[c.re]
+  var parts = sc.parts.asSlice()
+  var lits = sc.lits.asBytes()
+  var caps: [128]i64 = {}
+  out.clear()
+  var copied: usize = 0
+  var pos: usize = 0
+  var count: i64 = 0
+  var did = false
+  while (pos <= ps.len) {
+    if (!regex.search(re, ps, pos, &mut caps)) break
+    var s0 = @cast<usize>(caps[0])
+    var e0 = @cast<usize>(caps[1])
+    count++
+    if (count == c.nth || (c.g && count > c.nth)) {
+      _ = out.pushBytes(ps[copied..s0])
+      var k = c.partStart
+      while (k < c.partEnd) {
+        var pt = parts[k]
+        if (pt.group < 0) {
+          _ = out.pushBytes(lits[pt.off..pt.off + pt.len])
+        } else {
+          var g = @cast<usize>(pt.group)
+          _ = out.pushBytes(ps[@cast<usize>(caps[2 * g])..@cast<usize>(caps[2 * g + 1])])
+        }
+        k++
+      }
+      copied = e0
+      did = true
+      if (!c.g) break
+    }
+    pos = e0 == s0 ? e0 + 1 : e0
+  }
+  if (!did) return false
+  _ = out.pushBytes(ps[copied..ps.len])
+  return true
+}
+
+struct Out {
+  owed: bool,
+}
+
+fn emit(o: &mut Out, b: &[u8]) {
+  if (o.owed) {
+    stream.byte('\n')
+    o.owed = false
+  }
+  stream.write(b)
+}
+
+fn emitPs(o: &mut Out, ps: &[u8], hasNl: bool) {
+  emit(o, ps)
+  if (hasNl) {
+    stream.byte('\n')
+  } else {
+    o.owed = true
+  }
+}
+
+fn matches(sc: &Script, ad: &Addr, ending: bool, lineno: i64, last: bool, ps: &[u8]) -> bool {
+  if (ad.kind == A_NUM) return ending ? lineno >= ad.num : lineno == ad.num
+  if (ad.kind == A_LAST) return last
+  var caps: [128]i64 = {}
+  return regex.search(&sc.res.asSlice()[ad.re], ps, 0, &mut caps)
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var quiet = false
+  while (true) {
+    var c = opts.next(&mut o, args, "n")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'n') quiet = true
+  }
+  var nops = args.len - o.index
+  if (nops < 1) return diag.usageMsg("missing operand")
+  if (nops > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var sc: Script = { .cmds = Vec<Cmd>.new(a), .res = Vec<regex.Regex>.new(a), .parts = Vec<Part>.new(a), .lits = ByteBuf.new(a) }
+  if (!parse(a, args[o.index], &mut sc)) return diag.usageMsg("invalid script")
+  var op: &[u8] = nops > 1 ? args[o.index + 1] : "-"
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  var ps = ByteBuf.new(a)
+  var tmp = ByteBuf.new(a)
+  var num = ByteBuf.new(a)
+  var out: Out = { .owed = false }
+  var active = Vec<bool>.new(a)
+  _ = active.pushRepeated(false, sc.cmds.len())
+  var pos: usize = 0
+  var lineno: i64 = 0
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var line = d[pos..e]
+    pos = e
+    lineno++
+    var last = e == d.len
+    var hasNl = line[line.len - 1] == '\n'
+    ps.clear()
+    _ = ps.pushBytes(lines.chomp(line))
+    var stop = false
+    var deleted = false
+    var cmds = sc.cmds.asSlice()
+    var act = active.asMutSlice()
+    var k: usize = 0
+    while (k < cmds.len) {
+      var c = &cmds[k]
+      k++
+      var sel = false
+      if (c.a1.kind == A_NONE) {
+        sel = true
+      } else if (c.a2.kind == A_NONE) {
+        sel = matches(&sc, &c.a1, false, lineno, last, ps.asBytes())
+      } else if (act[k - 1]) {
+        sel = true
+        if (matches(&sc, &c.a2, true, lineno, last, ps.asBytes())) act[k - 1] = false
+      } else if (matches(&sc, &c.a1, false, lineno, last, ps.asBytes())) {
+        sel = true
+        act[k - 1] = !(c.a2.kind == A_NUM && c.a2.num <= lineno)
+      }
+      if (c.neg) sel = !sel
+      if (!sel) continue
+      if (c.op == 'p') {
+        emitPs(&mut out, ps.asBytes(), hasNl)
+      } else if (c.op == '=') {
+        num.clear()
+        numconv.pushInt(&mut num, lineno)
+        _ = num.push('\n')
+        emit(&mut out, num.asBytes())
+      } else if (c.op == 'd') {
+        deleted = true
+        break
+      } else if (c.op == 'q') {
+        stop = true
+        break
+      } else {
+        if (substitute(&sc, c, ps.asBytes(), &mut tmp)) {
+          ps.clear()
+          _ = ps.pushBytes(tmp.asBytes())
+          if (c.p) emitPs(&mut out, ps.asBytes(), hasNl)
+        }
+      }
+    }
+    if (!deleted && !quiet) emitPs(&mut out, ps.asBytes(), hasNl)
+    if (stop) break
+  }
+  return 0
+}

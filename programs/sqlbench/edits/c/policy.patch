@@ -1,0 +1,16 @@
+--- a/src/btree.c
++++ b/src/btree.c
+@@ -202,11 +202,11 @@ int sqlb_insert(sqlb_pager *p, uint32_t table, const int64_t *row, sqlb_err *e)
+     t->rows++;
+     return 0;
+   }
+-  /* Leaf split (step 4): form LC + 1 rows, left keeps the first half. */
++  /* Leaf split (step 4): form LC + 1 rows, left keeps floor(3 LC / 4). */
+   memcpy(tmp, d + LEAF_ROWS, (size_t)rowb * i);
+   sqlb_encode_row(tmp + rowb * i, row, table);
+   memcpy(tmp + rowb * (i + 1u), d + LEAF_ROWS + rowb * i, (size_t)rowb * (n - i));
+-  half = (lc + 1u) / 2u;
++  half = 3u * lc / 4u;
+   memcpy(d + LEAF_ROWS, tmp, (size_t)rowb * half);
+   memset(d + LEAF_ROWS + rowb * half, 0, SQLB_PAGE_SIZE - LEAF_ROWS - rowb * half);
+   sqlb_put_u32(d + 8, half);

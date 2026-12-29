@@ -1,0 +1,45 @@
+// mv SRC... DEST (spec/full.md 2)
+namespace toolb.cmd.mv
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let .Some(pairs) = toolb.shared.fsx.dest_pairs(p, mut d) else { return 2 }
+    let status = 0
+    for pair in pairs {
+        let src = pair.src.view_of()
+        let dst = pair.dst.view_of()
+        match toolb.shared.fsx.rename(src, dst) {
+            .Ok(()) => continue,
+            .Err(e) => {
+                if e != std.os.EXDEV {
+                    d.file_error(src, toolb.shared.diag.reason(e))
+                    status = 2
+                    continue
+                }
+            },
+        }
+        if !toolb.shared.fsx.copy_entry(src, dst, true, true, mut d) {
+            status = 2
+            continue
+        }
+        let is_d = match toolb.shared.fsx.lstat(src) {
+            .Ok(m) => toolb.shared.fsx.is_dir_meta(m),
+            .Err(_) => false,
+        }
+        if is_d {
+            if !toolb.shared.fsx.remove_tree(src, false, mut d) {
+                status = 2
+            }
+        } else {
+            match toolb.shared.fsx.unlink(src) {
+                .Ok(()) => (),
+                .Err(e) => {
+                    d.file_error(src, toolb.shared.diag.reason(e))
+                    status = 2
+                },
+            }
+        }
+    }
+    status
+}

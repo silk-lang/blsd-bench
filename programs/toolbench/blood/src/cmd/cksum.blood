@@ -1,0 +1,47 @@
+// cksum [FILE]... (spec/small.md)
+namespace toolb.cmd.cksum
+
+fn sum_one(operand: [u8], show_name: bool, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> bool needs { std.os.Libc } {
+    let .Some(inp) = toolb.shared.stream.open_input(operand, mut d) else { return false }
+    let sum = toolb.shared.digest.Cksum.new()
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let ok = loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break true,
+            .Ok(n) => sum.update(buf.view_range(0u64, n)),
+            .Err(err) => {
+                let _ = toolb.shared.stream.fail_err(mut d, operand, err)
+                break false
+            },
+        }
+    }
+    inp.close()
+    if !ok {
+        return false
+    }
+    o.out_u64(sum.value().to_u64())
+    o.out_byte(32u8)
+    o.out_u64(sum.size())
+    if show_name {
+        o.out_byte(32u8)
+        o.out(operand)
+    }
+    o.out_byte(10u8)
+    true
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let n = p.operand_count()
+    if n == 0u64 {
+        return if sum_one("-", false, mut d, mut o) { 0 } else { 2 }
+    }
+    let failed = false
+    for i in 0..n {
+        if !sum_one(p.operand(i), true, mut d, mut o) {
+            failed = true
+        }
+    }
+    if failed { 2 } else { 0 }
+}

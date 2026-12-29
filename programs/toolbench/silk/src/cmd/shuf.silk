@@ -1,0 +1,119 @@
+// shuf [-n COUNT] [-s SEED] [-i LO-HI | FILE] (spec/full.md section 6).
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import std.os.fs as os_fs
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveN = false
+  var haveS = false
+  var haveI = false
+  var nArg: &'static [u8] = ""
+  var sArg: &'static [u8] = ""
+  var iArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "n:s:i:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'n') {
+      haveN = true
+      nArg = o.arg
+    }
+    if (c == 's') {
+      haveS = true
+      sArg = o.arg
+    }
+    if (c == 'i') {
+      haveI = true
+      iArg = o.arg
+    }
+  }
+  var count: i64 = -1
+  if (haveN) {
+    count = numconv.parseCount(nArg)
+    if (count < 0) return diag.usage("invalid number: ", nArg)
+  }
+  var seed: u64 = 0
+  if (haveS) {
+    var v = numconv.parseCount(sArg)
+    if (v < 0) return diag.usage("invalid number: ", sArg)
+    seed = @cast<u64>(v)
+  } else {
+    seed = os_fs.realtimeNowNs()
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  var starts = Vec<usize>.new(a)
+  var ends = Vec<usize>.new(a)
+  var lo: i64 = 0
+  var nops = args.len - o.index
+  var nitems: usize = 0
+  if (haveI) {
+    var dash: usize = 0
+    while (dash < iArg.len && iArg[dash] != '-') dash++
+    var ok = dash < iArg.len
+    var hi: i64 = -1
+    if (ok) {
+      lo = numconv.parseCount(iArg[0..dash])
+      hi = numconv.parseCount(iArg[dash + 1..iArg.len])
+      ok = lo >= 0 && hi >= 0 && lo <= hi
+    }
+    if (!ok) return diag.usage("invalid argument: ", iArg)
+    if (nops > 0) return diag.usage("extra operand: ", args[o.index])
+    nitems = @cast<usize>(hi - lo + 1)
+  } else {
+    if (nops > 1) return diag.usage("extra operand: ", args[o.index + 1])
+    var op: &[u8] = nops > 0 ? args[o.index] : "-"
+    if (!stream.readOrReport(op, &mut data)) return 2
+    var d = data.asBytes()
+    var pos: usize = 0
+    while (pos < d.len) {
+      var e = lines.endOf(d, pos)
+      _ = starts.push(pos)
+      _ = ends.push(d[e - 1] == '\n' ? e - 1 : e)
+      pos = e
+    }
+    nitems = starts.len()
+  }
+  var perm = Vec<usize>.new(a)
+  var k: usize = 0
+  while (k < nitems) {
+    _ = perm.push(k)
+    k++
+  }
+  var pv = perm.asMutSlice()
+  var s = seed
+  var i = nitems
+  while (i > 1) {
+    i--
+    s = s + 0x9E3779B97F4A7C15
+    var z = (s ^ (s >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z = z ^ (z >> 31)
+    var j = @cast<usize>(z % @cast<u64>(i + 1))
+    var t = pv[i]
+    pv[i] = pv[j]
+    pv[j] = t
+  }
+  var limit = nitems
+  if (count >= 0 && @cast<usize>(count) < limit) limit = @cast<usize>(count)
+  var d = data.asBytes()
+  k = 0
+  while (k < limit) {
+    var x = pv[k]
+    if (haveI) {
+      stream.decimal(@cast<u64>(lo) + @cast<u64>(x))
+    } else {
+      stream.write(d[starts.asSlice()[x]..ends.asSlice()[x]])
+    }
+    stream.byte('\n')
+    k++
+  }
+  return 0
+}

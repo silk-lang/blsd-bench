@@ -1,0 +1,145 @@
+// The driver side of the core's callbacks (vblank, sample, execution
+// trace), as in gbrun.c.
+namespace gbrun.host
+
+pub const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+pub const FNV_PRIME: u64 = 0x100000001b3u64
+
+@inline
+@overflow(wrap)
+pub fn fnv_byte(h: u64, b: u8) -> u64 {
+    (h ^ b.to_u64()) * FNV_PRIME
+}
+
+@inline
+@overflow(wrap)
+pub fn fnv_u64(h: u64, v: u64) -> u64 {
+    let x = h
+    let val = v
+    x = (x ^ (val & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 8u64) & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 16u64) & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 24u64) & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 32u64) & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 40u64) & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 48u64) & 0xFFu64)) * FNV_PRIME
+    x = (x ^ ((val >> 56u64) & 0xFFu64)) * FNV_PRIME
+    x
+}
+
+pub struct Host {
+    pub frames_done: u32,
+    pub frames_target: u32,
+    pub checkpoint_every: u32,
+    pub frame_chain: u64,
+    pub audio_hash: u64,
+    pub audio_count: u64,
+    pub vblank_types: [u64; 5],
+    pub out: std.bytes.Bytes,
+    pub trace_enabled: bool,
+    pub trace_path: str,
+    pub trace_buf: std.bytes.Bytes,
+    pub trace_left: u64,
+}
+
+pub fn new_host(frames_target: u32, checkpoint_every: u32) -> Host {
+    Host {
+        frames_done: 0u32,
+        frames_target: frames_target,
+        checkpoint_every: checkpoint_every,
+        frame_chain: FNV_OFFSET,
+        audio_hash: FNV_OFFSET,
+        audio_count: 0u64,
+        vblank_types: [0u64; 5],
+        out: std.bytes.Bytes.new(),
+        trace_enabled: false,
+        trace_path: "",
+        trace_buf: std.bytes.Bytes.new(),
+        trace_left: 0u64,
+    }
+}
+
+@overflow(wrap)
+pub fn framebuffer_hash(gb: gbrun.gb.Gb) -> u64 {
+    let h: u64 = FNV_OFFSET
+    let i: u64 = 0u64
+    let end: u64 = 160u64 * 144u64
+    while i < end {
+        let px: u32 = gb.screen[i]
+        h = (h ^ ((px >> 16u32) & 0xFFu32).to_u64()) * FNV_PRIME
+        h = (h ^ ((px >> 8u32) & 0xFFu32).to_u64()) * FNV_PRIME
+        h = (h ^ (px & 0xFFu32).to_u64()) * FNV_PRIME
+        i += 1u64
+    }
+    h
+}
+
+pub fn on_vblank(mut gb: gbrun.gb.Gb, typ: u8) {
+    if gb.host.frames_done >= gb.host.frames_target {
+        return
+    }
+    if typ.to_u64() < 5u64 {
+        gb.host.vblank_types[typ.to_u64()] = gb.host.vblank_types[typ.to_u64()] + 1u64
+    }
+    gb.host.frames_done = gb.host.frames_done + 1u32
+    let frames_done: u32 = gb.host.frames_done
+    if (frames_done % gb.host.checkpoint_every) == 0u32 || frames_done == gb.host.frames_target {
+        let fb: u64 = framebuffer_hash(gb)
+        gb.host.frame_chain = fnv_u64(fnv_u64(fnv_u64(gb.host.frame_chain, frames_done.to_u64()), typ.to_u64()), fb)
+        gb.host.out.push_str("frame ")
+        gb.host.out.push_u64(frames_done.to_u64())
+        gb.host.out.push_byte(32u8)
+        gb.host.out.push_u64(typ.to_u64())
+        gb.host.out.push_byte(32u8)
+        gb.host.out.push_hex(fb, 16u64, std.enc.Case.Lower)
+        gb.host.out.push_byte(10u8)
+    }
+}
+
+@inline
+@overflow(wrap)
+pub fn on_sample(mut gb: gbrun.gb.Gb, left: i16, right: i16) {
+    if gb.host.frames_done >= gb.host.frames_target {
+        return
+    }
+    let l: u16 = left.to_u16()
+    let r: u16 = right.to_u16()
+    let h: u64 = gb.host.audio_hash
+    h = (h ^ (l & 0xFFu16).to_u64()) * FNV_PRIME
+    h = (h ^ ((l >> 8u16) & 0xFFu16).to_u64()) * FNV_PRIME
+    h = (h ^ (r & 0xFFu16).to_u64()) * FNV_PRIME
+    h = (h ^ ((r >> 8u16) & 0xFFu16).to_u64()) * FNV_PRIME
+    gb.host.audio_hash = h
+    gb.host.audio_count = gb.host.audio_count + 1u64
+}
+
+pub fn trace_instruction(mut gb: gbrun.gb.Gb, address: u16, opcode: u8) {
+    if gb.host.trace_left == 0u64 {
+        return
+    }
+    gb.host.trace_left = gb.host.trace_left - 1u64
+    let tb = gb.host.trace_buf
+    tb.push_u64(gb.host.frames_done.to_u64())
+    tb.push_byte(32u8)
+    tb.push_hex(address.to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_byte(32u8)
+    tb.push_hex(opcode.to_u64(), 2u64, std.enc.Case.Lower)
+    tb.push_str(" af=")
+    tb.push_hex(gb.s.regs[gbrun.gb.REG_AF].to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_str(" bc=")
+    tb.push_hex(gb.s.regs[gbrun.gb.REG_BC].to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_str(" de=")
+    tb.push_hex(gb.s.regs[gbrun.gb.REG_DE].to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_str(" hl=")
+    tb.push_hex(gb.s.regs[gbrun.gb.REG_HL].to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_str(" sp=")
+    tb.push_hex(gb.s.regs[gbrun.gb.REG_SP].to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_str(" ly=")
+    tb.push_hex(gb.s.io[gbrun.gb.IO_LY].to_u64(), 2u64, std.enc.Case.Lower)
+    tb.push_str(" div=")
+    tb.push_hex(gb.s.div_counter.to_u64(), 4u64, std.enc.Case.Lower)
+    tb.push_str(" ime=")
+    tb.push_byte(if gb.s.ime { 49u8 } else { 48u8 })
+    tb.push_byte(10u8)
+    gb.host.trace_buf = move tb
+}

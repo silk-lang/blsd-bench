@@ -1,0 +1,22 @@
+flags -std=c11 -Iinclude
+units
+cli/main.c
+src/blocks.c
+src/buf.c
+src/build.c
+src/cache.c
+src/config.c
+src/diag.c
+src/escape.c
+src/facts.c
+src/frontmatter.c
+src/fs.c
+src/inline.c
+src/links.c
+src/map.c
+src/render.c
+src/site.c
+src/slug.c
+src/stats.c
+src/template.c
+src/text.c

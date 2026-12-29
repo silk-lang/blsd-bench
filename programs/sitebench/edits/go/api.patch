@@ -1,0 +1,79 @@
+--- a/internal/page/page_test.go
++++ b/internal/page/page_test.go
+@@ -56,7 +56,7 @@ func render(t *testing.T, body string) string {
+ 		res[i] = Resolved{Href: l.Dest, Target: "TT"}
+ 	}
+ 	var slots []Slot
+-	out := AppendBody(nil, p.Blocks, res, &slots)
++	out := AppendBody(nil, p.Blocks, res, &slots, false)
+ 	return string(FillBody(nil, out, slots, func(s string) []byte { return []byte(s) }))
+ }
+ 
+--- a/internal/page/render.go
++++ b/internal/page/render.go
+@@ -24,12 +24,13 @@ type Slot struct {
+ // AppendBody appends the rendered blocks joined with LF. res holds the
+ // resolved links of the page, indexed like Page.Links. Cross-reference
+ // labels are not written; a Slot is appended to slots for each instead.
+-func AppendBody(dst []byte, blocks []Block, res []Resolved, slots *[]Slot) []byte {
++// With selfLink, each heading starts with a link to its own anchor.
++func AppendBody(dst []byte, blocks []Block, res []Resolved, slots *[]Slot, selfLink bool) []byte {
+ 	for i := range blocks {
+ 		if i > 0 {
+ 			dst = append(dst, '\n')
+ 		}
+-		dst = appendBlock(dst, &blocks[i], res, slots)
++		dst = appendBlock(dst, &blocks[i], res, slots, selfLink)
+ 	}
+ 	return dst
+ }
+@@ -46,7 +47,7 @@ func FillBody(dst, body []byte, slots []Slot, titleOf func(string) []byte) []byt
+ 	return append(dst, body[prev:]...)
+ }
+ 
+-func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
++func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot, selfLink bool) []byte {
+ 	switch b.Kind {
+ 	case Heading:
+ 		lvl := byte('0' + b.Level)
+@@ -54,6 +55,11 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 		dst = append(dst, ` id="`...)
+ 		dst = append(dst, b.Inl.Slug...)
+ 		dst = append(dst, '"', '>')
++		if selfLink {
++			dst = append(dst, `<a class="anchor" href="#`...)
++			dst = append(dst, b.Inl.Slug...)
++			dst = append(dst, `">#</a>`...)
++		}
+ 		dst = AppendInline(dst, b.Inl.Nodes, res, slots)
+ 		dst = append(dst, '<', '/', 'h', lvl, '>')
+ 	case Paragraph:
+@@ -78,7 +84,7 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 			return append(dst, "<blockquote></blockquote>"...)
+ 		}
+ 		dst = append(dst, "<blockquote>\n"...)
+-		dst = AppendBody(dst, b.Kids, res, slots)
++		dst = AppendBody(dst, b.Kids, res, slots, selfLink)
+ 		dst = append(dst, "\n</blockquote>"...)
+ 	case List:
+ 		switch {
+@@ -103,7 +109,7 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 				if c := &item[idx]; idx == 0 && c.Kind == Paragraph {
+ 					dst = AppendInline(dst, c.Inl.Nodes, res, slots)
+ 				} else {
+-					dst = appendBlock(dst, c, res, slots)
++					dst = appendBlock(dst, c, res, slots, selfLink)
+ 				}
+ 			}
+ 			dst = append(dst, "</li>"...)
+--- a/internal/site/build.go
++++ b/internal/site/build.go
+@@ -321,7 +321,7 @@ func Build(o *Options) (*Stats, *diag.Error) {
+ 	var body, html []byte
+ 	for i, f := range published {
+ 		if f.reparsed {
+-			f.Body = page.AppendBody(nil, f.pg.Blocks, resolved[i], &f.Slots)
++			f.Body = page.AppendBody(nil, f.pg.Blocks, resolved[i], &f.Slots, true)
+ 			f.HasBody = true
+ 			f.pg = nil
+ 		}

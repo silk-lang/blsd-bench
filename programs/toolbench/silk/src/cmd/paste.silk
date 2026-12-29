@@ -1,0 +1,164 @@
+// paste [-s] [-d LIST] [FILE]... (spec/small.md)
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.opts
+import lib.stream
+
+/// Parses LIST into out (-1 is the empty delimiter `\0`); false if malformed.
+fn parseDelims(s: &[u8], out: &mut Vec<i32>) -> bool {
+  var i: usize = 0
+  while (i < s.len) {
+    var c = s[i]
+    if (c == '\\') {
+      if (i + 1 >= s.len) return false
+      var e = s[i + 1]
+      if (e == '\\') {
+        _ = out.push('\\')
+      } else if (e == 'n') {
+        _ = out.push('\n')
+      } else if (e == 't') {
+        _ = out.push('\t')
+      } else if (e == '0') {
+        _ = out.push(-1)
+      } else {
+        return false
+      }
+      i = i + 2
+    } else {
+      _ = out.push(@cast<i32>(c))
+      i = i + 1
+    }
+  }
+  return true
+}
+
+/// The delimiter before the gap-th joined part (gap >= 1).
+fn delim(ds: &[i32], gap: usize) {
+  var d = ds[(gap - 1) % ds.len]
+  if (d >= 0) stream.byte(@cast<u8>(d))
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var serial = false
+  var haveD = false
+  var dArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "sd:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 's') serial = true
+    if (c == 'd') {
+      haveD = true
+      dArg = o.arg
+    }
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var delims = Vec<i32>.new(a)
+  if (haveD) {
+    if (dArg.len == 0) return diag.usage("invalid argument: ", "")
+    if (!parseDelims(dArg, &mut delims)) return diag.usage("invalid argument: ", dArg)
+  } else {
+    _ = delims.push('\t')
+  }
+  var ops = Vec<&[u8]>.new(a)
+  if (o.index >= args.len) {
+    _ = ops.push("-")
+  } else {
+    var k = o.index
+    while (k < args.len) {
+      _ = ops.push(args[k])
+      k = k + 1
+    }
+  }
+  var os = ops.asSlice()
+  var dashes: usize = 0
+  var i: usize = 0
+  while (i < os.len) {
+    if (os[i].len == 1 && os[i][0] == '-') dashes = dashes + 1
+    i = i + 1
+  }
+  if (dashes > 1) return diag.usage("invalid argument: ", "-")
+  // Open every operand first; any failure means no output.
+  var fds = Vec<i32>.new(a)
+  var failed = false
+  i = 0
+  while (i < os.len) {
+    var fd = stream.openInput(os[i])
+    if (fd < 0) {
+      diag.fileError(os[i], diag.reason(stream.errno()))
+      failed = true
+    }
+    _ = fds.push(fd)
+    i = i + 1
+  }
+  var fs = fds.asSlice()
+  if (failed) {
+    i = 0
+    while (i < fs.len) {
+      if (fs[i] >= 0) stream.closeInput(fs[i])
+      i = i + 1
+    }
+    return 2
+  }
+  var bufs = Vec<ByteBuf>.new(a)
+  i = 0
+  while (i < os.len) {
+    var b = ByteBuf.new(a)
+    if (stream.readAll(fs[i], &mut b) < 0) {
+      diag.fileError(os[i], diag.reason(stream.errno()))
+      return 2
+    }
+    stream.closeInput(fs[i])
+    _ = bufs.push(b)
+    i = i + 1
+  }
+  var bs = bufs.asSlice()
+  var ds = delims.asSlice()
+  if (serial) {
+    i = 0
+    while (i < bs.len) {
+      var d = bs[i].asBytes()
+      var pos: usize = 0
+      var j: usize = 0
+      while (pos < d.len) {
+        var e = lines.endOf(d, pos)
+        if (j > 0) delim(ds, j)
+        stream.write(lines.chomp(d[pos..e]))
+        pos = e
+        j = j + 1
+      }
+      stream.byte('\n')
+      i = i + 1
+    }
+    return 0
+  }
+  var pos = Vec<usize>.new(a)
+  _ = pos.pushRepeated(0, bs.len)
+  var ps = pos.asMutSlice()
+  while (true) {
+    var left = false
+    i = 0
+    while (i < bs.len) {
+      if (ps[i] < bs[i].len()) left = true
+      i = i + 1
+    }
+    if (!left) break
+    i = 0
+    while (i < bs.len) {
+      if (i > 0) delim(ds, i)
+      var d = bs[i].asBytes()
+      if (ps[i] < d.len) {
+        var e = lines.endOf(d, ps[i])
+        stream.write(lines.chomp(d[ps[i]..e]))
+        ps[i] = e
+      }
+      i = i + 1
+    }
+    stream.byte('\n')
+  }
+  return 0
+}

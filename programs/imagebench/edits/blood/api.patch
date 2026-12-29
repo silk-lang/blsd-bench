@@ -1,0 +1,111 @@
+--- a/src/kernels.blood
++++ b/src/kernels.blood
+@@ -26,7 +26,7 @@ pub fn gray_scalar(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
+     let h = sm.height
+     let w = sm.width
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         let o = y * dm.stride
+         gray_row(s, mut dst[o..o + dm.width * 4u64], w)
+     }
+@@ -48,8 +48,8 @@ pub fn composite_scalar(bg: [u8], bm: ImgMeta, fg: [u8], fm: ImgMeta, mut dst: [
+     let h = bm.height
+     let w = bm.width
+     for y in 0u64..h {
+-        let b = row(bg, bm, y)
+-        let f = row(fg, fm, y)
++        let b = scanline(bg, bm, y)
++        let f = scanline(fg, fm, y)
+         let o = y * dm.stride
+         composite_row(b, f, mut dst[o..o + dm.width * 4u64], w)
+     }
+@@ -76,7 +76,7 @@ pub fn blur_scalar(src: [u8], sm: ImgMeta, mut tmp: [u16], mut dst: [u8], dm: Im
+     let h = sm.height
+     let n = w * 4u64
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         let base = y * n
+         for x in 0u64..w {
+             let xi = x.to_i64()
+@@ -111,7 +111,7 @@ pub fn histogram_scalar(src: [u8], sm: ImgMeta, mut counts: [u32]) {
+     let h = sm.height
+     let w = sm.width
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         for x in 0u64..w {
+             let p = 4u64 * x
+             let bin = luma(s[p], s[p + 1u64], s[p + 2u64]).to_u64()
+@@ -130,7 +130,7 @@ pub fn copy_scalar(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
+     let h = sm.height
+     let n = sm.width * 4u64
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         let o = y * dm.stride
+         copy_row(s, mut dst[o..o + dm.width * 4u64], n)
+     }
+@@ -183,8 +183,8 @@ pub fn resize_scalar(src: [u8], sm: ImgMeta, xt: [AxisTap], yt: [AxisTap], mut d
+     let dw = dm.width
+     for y in 0u64..dh {
+         let ty = yt[y]
+-        let s0 = row(src, sm, ty.p0.to_u64())
+-        let s1 = row(src, sm, ty.p1.to_u64())
++        let s0 = scanline(src, sm, ty.p0.to_u64())
++        let s1 = scanline(src, sm, ty.p1.to_u64())
+         let o = y * dm.stride
+         resize_row(s0, s1, xt, ty, mut dst[o..o + dm.width * 4u64], dw)
+     }
+@@ -201,7 +201,7 @@ pub fn transpose_scalar(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
+     let h = sm.height
+     let w = sm.width
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         let q = 4u64 * y
+         for x in 0u64..w {
+             let o = x * dm.stride
+--- a/src/vector.blood
++++ b/src/vector.blood
+@@ -54,7 +54,7 @@ pub fn gray_vector(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
+     let w = sm.width
+     let h = sm.height
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         let o = y * dm.stride
+         gray_vector_row(s, mut dst[o..o + dm.width * 4u64], w)
+     }
+@@ -101,8 +101,8 @@ pub fn composite_vector(bg: [u8], bm: ImgMeta, fg: [u8], fm: ImgMeta, mut dst: [
+     let w = bm.width
+     let h = bm.height
+     for y in 0u64..h {
+-        let bs = row(bg, bm, y)
+-        let fs = row(fg, fm, y)
++        let bs = scanline(bg, bm, y)
++        let fs = scanline(fg, fm, y)
+         let o = y * dm.stride
+         composite_vector_row(bs, fs, mut dst[o..o + dm.width * 4u64], w)
+     }
+@@ -185,7 +185,7 @@ pub fn blur_vector(src: [u8], sm: ImgMeta, mut tmp: [u8], mut dst: [u8], dm: Img
+     let row_u16_bytes = w * 8u64
+     let m8_32: simd<u32, 4> = std.simd.u32x4.splat(255u32)
+     for y in 0u64..h {
+-        let s = row(src, sm, y)
++        let s = scanline(src, sm, y)
+         let base_bytes = y * row_u16_bytes
+         let x: u64 = 0u64
+         while x < w && x < 2u64 {
+--- a/src/view.blood
++++ b/src/view.blood
+@@ -24,7 +24,7 @@ pub fn span(width: u64, height: u64, stride: u64) -> u64 {
+ }
+ 
+ // The width*4 pixel bytes of row y.
+-pub fn row(data: [u8], m: ImgMeta, y: u64) -> [u8] from { data } {
++pub fn scanline(data: [u8], m: ImgMeta, y: u64) -> [u8] from { data } {
+     let o = y * m.stride
+     data[o..o + m.width * 4u64]
+ }

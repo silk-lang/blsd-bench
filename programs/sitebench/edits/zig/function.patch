@@ -1,0 +1,27 @@
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -12,6 +12,15 @@ const Block = blocks.Block;
+ 
+ const Buf = std.ArrayList(u8);
+ 
++/// The language of a code block under the name that syntax highlighters use for it.
++fn renderLang(gpa: std.mem.Allocator, out: *Buf, lang: []const u8) error{OutOfMemory}!void {
++    if (std.mem.eql(u8, lang, "console")) {
++        try out.appendSlice(gpa, "shell-session");
++    } else if (std.mem.eql(u8, lang, "sh")) {
++        try out.appendSlice(gpa, "bash");
++    } else try escape.html(gpa, out, lang);
++}
++
+ pub const Renderer = struct {
+     gpa: std.mem.Allocator,
+     out: *Buf,
+@@ -44,7 +53,7 @@ pub const Renderer = struct {
+             .code => |c| {
+                 if (c.lang.len > 0) {
+                     try out.appendSlice(gpa, "<pre><code class=\"language-");
+-                    try escape.html(gpa, out, c.lang);
++                    try renderLang(gpa, out, c.lang);
+                     try out.appendSlice(gpa, "\">");
+                 } else try out.appendSlice(gpa, "<pre><code>");
+                 for (c.lines) |l| {

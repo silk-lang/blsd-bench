@@ -1,0 +1,11 @@
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -10,7 +10,7 @@ fn fail(io: Io, line: []const u8, code: u8) noreturn {
+ }
+ 
+ fn usage(io: Io) noreturn {
+-    fail(io, "error usage - 0\n", 2);
++    fail(io, "error_usage - 0\n", 2);
+ }
+ 
+ /// Parses `build SRC` followed by options in any order, each exactly once.

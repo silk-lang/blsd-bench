@@ -1,0 +1,68 @@
+// POSIX-style option scanning (spec/m1.md 1.5). args[0] is the command name.
+import lib.diag
+
+pub struct Opts {
+  pub index: usize,
+  pos: usize,
+  pub arg: &'static [u8],
+}
+
+pub fn init() -> Opts {
+  return { .index = 1, .pos = 0, .arg = "" }
+}
+
+fn find(spec: str, c: u8) -> i32 {
+  var i: usize = 0
+  while (i < spec.len) {
+    if (spec[i] == c && c != ':') {
+      if (i + 1 < spec.len && spec[i + 1] == ':') return 2
+      return 1
+    }
+    i = i + 1
+  }
+  return 0
+}
+
+/// Next option letter; -1 when options end (o.index is then the first
+/// operand); '?' after printing a usage diagnostic.
+pub fn next(o: &mut Opts, args: &[str<'static>], spec: str) -> i32 {
+  o.arg = ""
+  if (o.pos == 0) {
+    if (o.index >= args.len) return -1
+    var a = args[o.index]
+    if (a.len < 2 || a[0] != '-') return -1
+    if (a.len == 2 && a[1] == '-') {
+      o.index = o.index + 1
+      return -1
+    }
+    o.pos = 1
+  }
+  var a = args[o.index]
+  var c = a[o.pos]
+  var letter: [2]u8 = { '-', c }
+  var kind = find(spec, c)
+  if (kind == 0) {
+    _ = diag.usage("invalid option: ", letter[0..2])
+    return '?'
+  }
+  if (kind == 2) {
+    if (o.pos + 1 < a.len) {
+      o.arg = a[o.pos + 1..a.len]
+    } else if (o.index + 1 < args.len) {
+      o.index = o.index + 1
+      o.arg = args[o.index]
+    } else {
+      _ = diag.usage("missing argument: ", letter[0..2])
+      return '?'
+    }
+    o.index = o.index + 1
+    o.pos = 0
+    return @cast<i32>(c)
+  }
+  o.pos = o.pos + 1
+  if (o.pos >= a.len) {
+    o.index = o.index + 1
+    o.pos = 0
+  }
+  return @cast<i32>(c)
+}

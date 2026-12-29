@@ -1,0 +1,11 @@
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -11,7 +11,7 @@ fn die(msg: str) needs { std.sys.Stdio, std.os.Libc } {
+ }
+ 
+ fn usage() needs { std.sys.Stdio, std.os.Libc } {
+-    die("usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM")
++    die("usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM")
+ }
+ 
+ fn is_space(b: u8) -> bool {

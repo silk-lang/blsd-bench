@@ -1,0 +1,93 @@
+// Key mask, JOYP register and joypad interrupt (joypad.c), with bouncing
+// emulation disabled and no faux analog input.
+namespace gbrun.joypad
+
+@inline
+fn get_input(gb: gbrun.gb.Gb, key: u64) -> bool {
+    gb.keys[key]
+}
+
+// GB_update_joyp
+pub fn update_joyp(mut gb: gbrun.gb.Gb) {
+    let previous_state: u8 = gb.s.io[gbrun.gb.IO_JOYP] & 0xFu8
+    let key_selection: u8 = (gb.s.io[gbrun.gb.IO_JOYP] >> 4u8) & 3u8
+    let joyp: u8 = gb.s.io[gbrun.gb.IO_JOYP] & 0xF0u8
+    match key_selection {
+        3u8 => {
+            // Nothing is wired, all up
+            joyp |= 0x0Fu8
+        }
+        2u8 => {
+            // Direction keys
+            for i in 0u64..4u64 {
+                let bit: u8 = if !get_input(gb, i) { 1u8 } else { 0u8 }
+                joyp |= bit << i.to_u8()
+            }
+            // Forbid pressing two opposing keys
+            if (joyp & 1u8) == 0u8 {
+                joyp |= 2u8
+            }
+            if (joyp & 4u8) == 0u8 {
+                joyp |= 8u8
+            }
+        }
+        1u8 => {
+            // Other keys
+            for i in 0u64..4u64 {
+                let bit: u8 = if !get_input(gb, i + 4u64) { 1u8 } else { 0u8 }
+                joyp |= bit << i.to_u8()
+            }
+        }
+        _ => {
+            for i in 0u64..4u64 {
+                let bit: u8 = if !(get_input(gb, i) || get_input(gb, i + 4u64)) { 1u8 } else { 0u8 }
+                joyp |= bit << i.to_u8()
+            }
+        }
+    }
+
+    if (previous_state & (~(joyp & 0xFu8))) != 0u8 {
+        if (gb.s.io[gbrun.gb.IO_IF] & 0x10u8) == 0u8 {
+            gb.joyp_accessed = true
+            gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 0x10u8
+        }
+    }
+
+    gb.s.io[gbrun.gb.IO_JOYP] = joyp | 0xC0u8
+}
+
+// GB_set_key_mask (bouncing disabled)
+pub fn set_key_mask(mut gb: gbrun.gb.Gb, mask: u8) {
+    for i in 0u64..8u64 {
+        gb.keys[i] = (mask & (1u8 << i.to_u8())) != 0u8
+    }
+    gb.inputs_changed = true
+}
+
+// GB_joypad_run
+pub fn joypad_run(mut gb: gbrun.gb.Gb, cycles: u32) {
+    if gb.joypad_is_stable {
+        if gb.inputs_changed {
+            update_joyp(mut gb)
+            gb.inputs_changed = false
+        }
+        return
+    }
+    let should_update_joyp: bool = false
+    gb.joypad_is_stable = true
+    if gb.s.joyp_switching_delay != 0u8 {
+        gb.joypad_is_stable = false
+        if gb.s.joyp_switching_delay.to_u32() > cycles {
+            gb.s.joyp_switching_delay = gb.s.joyp_switching_delay - cycles.to_u8()
+        } else {
+            gb.s.joyp_switching_delay = 0u8
+            gb.s.io[gbrun.gb.IO_JOYP] = (gb.s.joyp_switch_value & 0xF0u8) | (gb.s.io[gbrun.gb.IO_JOYP] & 0x0Fu8)
+            should_update_joyp = true
+        }
+    }
+
+    if gb.inputs_changed || should_update_joyp {
+        update_joyp(mut gb)
+        gb.inputs_changed = false
+    }
+}

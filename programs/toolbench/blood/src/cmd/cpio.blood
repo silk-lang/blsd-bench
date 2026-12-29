@@ -1,0 +1,201 @@
+// cpio -o|-i|-t [-d] [-v] (spec/full.md 8)
+namespace toolb.cmd.cpio
+
+fn err_raw(name: [u8]) needs { std.os.Libc } {
+    let b = std.bytes.Bytes.with_capacity(name.len() + 1u64)
+    b.push_bytes(name)
+    b.push_byte(10u8)
+    let _ = toolb.shared.diag.write_all_fd(2, b.view_of())
+}
+
+@derive(Copy)
+struct CpioStep {
+    tag: i32
+    ns: u64
+    ne: u64
+    mode: u32
+    mtime: u32
+    bs: u64
+    be: u64
+    next_pos: u64
+}
+
+fn is_hex(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8)
+}
+
+fn next_cpio(data: [u8], pos: u64) -> CpioStep {
+    if pos + 110u64 > data.len() {
+        return CpioStep { tag: 2, ns: 0u64, ne: 0u64, mode: 0u32, mtime: 0u32, bs: 0u64, be: 0u64, next_pos: pos }
+    }
+    for i in 6..110u64 {
+        if !is_hex(data[pos + i]) {
+            return CpioStep { tag: 2, ns: 0u64, ne: 0u64, mode: 0u32, mtime: 0u32, bs: 0u64, be: 0u64, next_pos: pos }
+        }
+    }
+    let r = toolb.shared.archive.cpio_read_next(data, pos)
+    match r {
+        .Err(_) => CpioStep { tag: 2, ns: 0u64, ne: 0u64, mode: 0u32, mtime: 0u32, bs: 0u64, be: 0u64, next_pos: pos },
+        .Ok(pair) => {
+            let (oe, np) = pair
+            match oe {
+                .None => CpioStep { tag: 1, ns: 0u64, ne: 0u64, mode: 0u32, mtime: 0u32, bs: 0u64, be: 0u64, next_pos: np },
+                .Some(e) => CpioStep { tag: 0, ns: e.name_start, ne: e.name_end, mode: e.mode, mtime: e.mtime, bs: e.body_start, be: e.body_end, next_pos: np },
+            }
+        },
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "oitdv", mut d) else { return 2 }
+    let has_o = p.has(111u8)
+    let has_i = p.has(105u8)
+    let has_t = p.has(116u8)
+    let mode_cnt: u64 = (if has_o { 1u64 } else { 0u64 }) + (if has_i { 1u64 } else { 0u64 }) + (if has_t { 1u64 } else { 0u64 })
+    if mode_cnt > 1u64 {
+        return d.usage("conflicting options", "")
+    }
+    if mode_cnt == 0u64 {
+        return d.usage("missing option", "")
+    }
+    if !p.check_operands(0u64, 0u64, mut d) {
+        return 2
+    }
+    let verbose = p.has(118u8)
+    let make_parents = p.has(100u8)
+    let failed = false
+    let .Some(data_b) = toolb.shared.stream.read_input("-", mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+
+    if has_o {
+        let out = std.bytes.Bytes.new()
+        let ino: i64 = 0i64
+        let spans = toolb.shared.lines.split_spans(data)
+        for si in 0..spans.len() {
+            let (s, e) = spans[si]
+            let name = toolb.shared.lines.content(data[s..e])
+            let m = match toolb.shared.fsx.lstat(name) {
+                .Ok(meta) => meta,
+                .Err(err) => {
+                    d.file_error(name, toolb.shared.diag.reason(err))
+                    failed = true
+                    continue
+                },
+            }
+            let fk = toolb.shared.fsx.kind(m)
+            let body = std.bytes.Bytes.new()
+            let read_ok = true
+            match fk {
+                .Regular => {
+                    match toolb.shared.fsx.read_file(name) {
+                        .Ok(b) => { body = move b },
+                        .Err(err) => {
+                            d.file_error(name, toolb.shared.diag.reason(err))
+                            failed = true
+                            read_ok = false
+                        },
+                    }
+                },
+                .Symlink => {
+                    match toolb.shared.fsx.read_link(name) {
+                        .Ok(b) => { body = move b },
+                        .Err(err) => {
+                            d.file_error(name, toolb.shared.diag.reason(err))
+                            failed = true
+                            read_ok = false
+                        },
+                    }
+                },
+                _ => (),
+            }
+            if !read_ok {
+                continue
+            }
+            ino = ino + 1i64
+            let nlink: i64 = if fk is .Directory { 2i64 } else { 1i64 }
+            let fields: Vec<i64> = [
+                ino,
+                m.mode().to_i64(),
+                0i64,
+                0i64,
+                nlink,
+                m.mtime_secs_trunc(),
+                body.len().to_i64(),
+                0i64,
+                0i64,
+                0i64,
+                0i64,
+            ]
+            let ent = toolb.shared.archive.cpio_entry(fields.view_of(), name, body.view_of())
+            out.push_bytes(ent.view_of())
+            if verbose {
+                err_raw(name)
+            }
+        }
+        let tf: Vec<i64> = [0i64, 0i64, 0i64, 0i64, 1i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64]
+        let trailer = toolb.shared.archive.cpio_entry(tf.view_of(), "TRAILER!!!", "")
+        out.push_bytes(trailer.view_of())
+        toolb.shared.archive.pad_to(mut out, 512u64)
+        o.out(out.view_of())
+        return if failed { 2 } else { 0 }
+    }
+
+    let dirs: Vec<toolb.shared.archive.SavedDir> = []
+    let pos: u64 = 0u64
+    let bad = false
+    loop {
+        let st = next_cpio(data_b.view_of(), pos)
+        if st.tag == 2 {
+            bad = true
+            break
+        }
+        if st.tag == 1 {
+            break
+        }
+        pos = st.next_pos
+        let dv: [u8] = data_b.view_of()
+        let name = dv[st.ns..st.ne]
+        if has_t {
+            o.out(name)
+            o.out_byte(10u8)
+            if verbose {
+                err_raw(name)
+            }
+            continue
+        }
+        let ftype = st.mode & 61440u32
+        let kind: toolb.shared.archive.Kind = if ftype == 32768u32 {
+            .File
+        } else if ftype == 16384u32 {
+            .Dir
+        } else if ftype == 40960u32 {
+            .Link
+        } else {
+            continue
+        }
+        if toolb.shared.archive.unsafe_name(name) {
+            let msg = std.bytes.Bytes.new()
+            msg.push_bytes(name)
+            msg.push_str(": unsafe path")
+            d.error(msg.view_of())
+            failed = true
+            continue
+        }
+        match toolb.shared.archive.extract_member(name, kind, st.mode.to_u64(), st.mtime.to_i64(), dv[st.bs..st.be], dv[st.bs..st.be], make_parents, mut dirs) {
+            .Ok(()) => {
+                if verbose {
+                    err_raw(name)
+                }
+            },
+            .Err(err) => {
+                d.file_error(name, toolb.shared.diag.reason(err))
+                failed = true
+            },
+        }
+    }
+    toolb.shared.archive.finish_dirs(dirs.view_of())
+    if bad {
+        return d.data_error("-")
+    }
+    if failed { 2 } else { 0 }
+}

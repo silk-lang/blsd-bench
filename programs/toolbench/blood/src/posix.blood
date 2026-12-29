@@ -1,0 +1,18 @@
+// Minimal explicit POSIX libc FFI declarations genuinely absent from std.os.Libc / std.sys.FsSys.
+// Every symbol here matches package.blood ffi.symbols and is documented in docs/PATHS.md.
+namespace toolb.posix
+
+pub shareable extern service Posix {
+    fn stat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat"
+    fn lstat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "lstat"
+    fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+    fn symlink(target: std.ffi.CStr, linkpath: std.ffi.CStr) -> i32 fails { std.os.Errno } = "symlink"
+    fn mkfifo(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "mkfifo"
+    fn utimensat(dirfd: i32, path: std.ffi.CStr, times: std.os.FileTimes, flags: i32) -> i32 fails { std.os.Errno } = "utimensat"
+    fn realpath(path: std.ffi.CStr, mut resolved: [u8]) -> u64 = "realpath"
+    fn lseek(fd: i32, offset: i64, whence: i32) -> i64 fails { std.os.Errno } = "lseek"
+    fn umask(mask: u32) -> u32 = "umask"
+    fn truncate(path: std.ffi.CStr, len: i64) -> i32 fails { std.os.Errno } = "truncate"
+    fn isatty(fd: i32) -> i32 = "isatty"
+    fn ttyname(fd: i32) -> u64 = "ttyname"
+}

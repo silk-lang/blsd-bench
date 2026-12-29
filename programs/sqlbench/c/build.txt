@@ -1,0 +1,12 @@
+flags -std=c11 -Iinclude
+units
+cli/main.c
+src/btree.c
+src/check.c
+src/csv.c
+src/exec.c
+src/lexer.c
+src/pager.c
+src/parser.c
+src/plan.c
+src/util.c

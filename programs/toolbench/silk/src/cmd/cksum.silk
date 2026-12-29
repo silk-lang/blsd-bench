@@ -1,0 +1,50 @@
+// cksum [FILE]... (spec/small.md): POSIX CRC and byte count.
+import lib.diag
+import lib.digest
+import lib.opts
+import lib.stream
+
+/// Prints the line for one operand; false after reporting a file error.
+fn sumOne(op: &[u8], named: bool) -> bool {
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return false
+  }
+  var ck = digest.cksumNew()
+  var buf: [65536]u8 = {}
+  while (true) {
+    var r = stream.read(fd, buf[0..65536])
+    if (r < 0) {
+      diag.fileError(op, diag.reason(stream.errno()))
+      stream.closeInput(fd)
+      return false
+    }
+    if (r == 0) break
+    digest.cksumUpdate(&mut ck, buf[0..@cast<usize>(r)])
+  }
+  stream.closeInput(fd)
+  var size = ck.size
+  stream.decimal(@cast<u64>(digest.cksumFinish(&mut ck)))
+  stream.byte(' ')
+  stream.decimal(size)
+  if (named) {
+    stream.byte(' ')
+    stream.write(op)
+  }
+  stream.byte('\n')
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  if (o.index >= args.len) return sumOne("-", false) ? 0 : 2
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len) {
+    if (!sumOne(args[k], true)) status = 2
+    k = k + 1
+  }
+  return status
+}

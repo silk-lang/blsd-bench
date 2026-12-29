@@ -1,0 +1,23 @@
+--- a/src/mbc.rs
++++ b/src/mbc.rs
+@@ -66,6 +66,11 @@ pub const CART_DEFS: [CartType; 256] = {
+     t
+ };
+ 
++/// Cartridge RAM comes up with every other page cleared, so that games which rely on all ones are found.
++fn power_on_ram(at: usize) -> u8 {
++    if at & 0x100 != 0 { 0x00 } else { 0xFF }
++}
++
+ impl Gb {
+     /// GB_update_mbc_mappings
+     pub fn update_mbc_mappings(&mut self) {
+@@ -182,7 +187,7 @@ impl Gb {
+             }
+ 
+             if self.mbc.mbc_ram_size != 0 && self.mbc_ram.is_empty() {
+-                self.mbc_ram = vec![0xFF; self.mbc.mbc_ram_size as usize];
++                self.mbc_ram = (0..self.mbc.mbc_ram_size as usize).map(power_on_ram).collect();
+             }
+         }
+ 

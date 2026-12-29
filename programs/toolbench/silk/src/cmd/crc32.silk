@@ -1,0 +1,40 @@
+// crc32 [FILE]... (spec/full.md section 4): zlib CRC-32.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.digest
+import lib.opts
+import lib.stream
+
+const HEX: str<'static> = "0123456789abcdef"
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(al)
+  var nops = args.len - o.index
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len || (nops == 0 && k == o.index)) {
+    var op: &[u8] = nops == 0 ? "-" : args[k]
+    k = k + 1
+    data.clear()
+    if (!stream.readOrReport(op, &mut data)) {
+      status = 2
+      continue
+    }
+    var v = digest.crc32Of(data.asBytes())
+    var s: u32 = 28
+    while (true) {
+      stream.byte(HEX[@cast<usize>((v >> s) & 15)])
+      if (s == 0) break
+      s = s - 4
+    }
+    stream.write("  ")
+    stream.write(op)
+    stream.byte('\n')
+  }
+  return status
+}

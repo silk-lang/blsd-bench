@@ -1,0 +1,11 @@
+--- a/internal/gb/memory.go
++++ b/internal/gb/memory.go
+@@ -451,7 +451,7 @@ func (gb *GB) readHighMemory(addr uint16) uint8 {
+ 			return gb.io[uint8(addr)]
+ 		case ioTIMA:
+ 			if gb.timaReloadState == timaReloading {
+-				return 0
++				return gb.io[ioTMA]
+ 			}
+ 			return gb.io[ioTIMA]
+ 		case ioDIV:

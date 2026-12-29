@@ -1,0 +1,126 @@
+// joypad.c: key mask, JOYP register, joypad interrupt (player 0, no faux
+// analog; bouncing emulation exists but gbrun disables it).
+import state { GB, GB_IO_JOYP, GB_IO_IF, GB_KEY_MAX }
+
+const GB_KEY_SELECT: u32 = 6
+const GB_KEY_START: u32 = 7
+
+fn shouldBounce(gb: &GB) -> bool {
+  return !gb.u.noBouncingEmulation
+}
+
+fn bounceForKey(key: u32) -> u16 {
+  if (key == GB_KEY_START || key == GB_KEY_SELECT) {
+    return 0x1FFF
+  }
+  return 0xFFF
+}
+
+fn getInput(gb: &GB, key: u32) -> bool {
+  var ret: bool = gb.u.keys[key]
+  if (gb.keyBounceTiming[key] == 0) return ret
+  if ((gb.keyBounceTiming[key] & 0x3FF) > 0x300) return ret
+  var semiRandom: u16 = ((((key << 5) + gb.divCounter) * 17) ^ ((gb.displayCycles) * 13))
+  semiRandom >>= 3
+  if (semiRandom < gb.keyBounceTiming[key]) {
+    ret ^= true
+  }
+  return ret
+}
+
+pub fn updateJoyp(gb: &mut GB) {
+  var previousState: u8 = gb.ioRegisters[GB_IO_JOYP] & 0xF
+  var keySelection: u8 = (gb.ioRegisters[GB_IO_JOYP] >> 4) & 3
+  gb.ioRegisters[GB_IO_JOYP] &= 0xF0
+  switch (keySelection) {
+    case 3:
+      gb.ioRegisters[GB_IO_JOYP] |= 0x0F
+      break
+    case 2:
+      for (var i: u8 = 0; i < 4; i++) {
+        gb.ioRegisters[GB_IO_JOYP] |= (!getInput(gb, i)) << i
+      }
+      if (!gb.u.illegalInputsAllowed) {
+        if (!(gb.ioRegisters[GB_IO_JOYP] & 1)) {
+          gb.ioRegisters[GB_IO_JOYP] |= 2
+        }
+        if (!(gb.ioRegisters[GB_IO_JOYP] & 4)) {
+          gb.ioRegisters[GB_IO_JOYP] |= 8
+        }
+      }
+      break
+    case 1:
+      for (var i: u8 = 0; i < 4; i++) {
+        gb.ioRegisters[GB_IO_JOYP] |= (!getInput(gb, i + 4)) << i
+      }
+      break
+    default:
+      for (var i: u8 = 0; i < 4; i++) {
+        gb.ioRegisters[GB_IO_JOYP] |= (!(getInput(gb, i) || getInput(gb, i + 4))) << i
+      }
+      break
+  }
+
+  if (previousState & ~(gb.ioRegisters[GB_IO_JOYP] & 0xF)) {
+    if (!(gb.ioRegisters[GB_IO_IF] & 0x10)) {
+      gb.u.joypAccessed = true
+      gb.ioRegisters[GB_IO_IF] |= 0x10
+    }
+  }
+  gb.ioRegisters[GB_IO_JOYP] |= 0xC0
+}
+
+pub fn setKeyMask(gb: &mut GB, mask: u32) {
+  for (var i: u32 = 0; i < GB_KEY_MAX; i++) {
+    var pressed: bool = mask & (1 << i)
+    if (shouldBounce(gb) && pressed != gb.u.keys[i]) {
+      gb.u.joypadIsStable = false
+      gb.keyBounceTiming[i] = bounceForKey(i)
+    }
+    gb.u.keys[i] = pressed
+  }
+  gb.u.inputsChanged = true
+}
+
+pub fn joypadRun(gb: &mut GB, cycles: u32) {
+  if (gb.u.joypadIsStable) {
+    if (gb.u.inputsChanged) {
+      updateJoyp(gb)
+      gb.u.inputsChanged = false
+    }
+    return
+  }
+  var shouldUpdateJoyp: bool = false
+  gb.u.joypadIsStable = true
+  if (gb.joypSwitchingDelay) {
+    gb.u.joypadIsStable = false
+    if (gb.joypSwitchingDelay > cycles) {
+      gb.joypSwitchingDelay -= cycles
+    } else {
+      gb.joypSwitchingDelay = 0
+      gb.ioRegisters[GB_IO_JOYP] = (gb.joypSwitchValue & 0xF0) | (gb.ioRegisters[GB_IO_JOYP] & 0x0F)
+      shouldUpdateJoyp = true
+    }
+  }
+
+  for (var i: u32 = 0; i < GB_KEY_MAX; i++) {
+    if (gb.keyBounceTiming[i]) {
+      gb.u.joypadIsStable = false
+      shouldUpdateJoyp = true
+      if (gb.keyBounceTiming[i] > cycles) {
+        gb.keyBounceTiming[i] -= cycles
+      } else {
+        gb.keyBounceTiming[i] = 0
+      }
+    }
+  }
+
+  if (gb.u.inputsChanged || shouldUpdateJoyp) {
+    updateJoyp(gb)
+    gb.u.inputsChanged = false
+  }
+}
+
+pub fn updateFauxAnalog(gb: &mut GB) {
+  gb.u.fauxAnalogTicks++
+}

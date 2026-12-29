@@ -1,0 +1,22 @@
+Package {
+    name: "toolb"
+    version: "0.1.0"
+    entry: "toolb.main"
+    src: "src"
+    ffi: Ffi {
+        symbols: [
+            "stat",
+            "lstat",
+            "chmod",
+            "symlink",
+            "mkfifo",
+            "utimensat",
+            "realpath",
+            "lseek",
+            "umask",
+            "isatty",
+            "ttyname",
+            "truncate"
+        ]
+    }
+}

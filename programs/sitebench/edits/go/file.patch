@@ -1,0 +1,21 @@
+--- /dev/null
++++ b/internal/site/percent.go
+@@ -0,0 +1,9 @@
++package site
++
++// percent is part of whole in percent, rounded down; 0 when there is nothing.
++func percent(part, whole int) int {
++	if whole == 0 {
++		return 0
++	}
++	return part * 100 / whole
++}
+--- a/internal/site/stats.go
++++ b/internal/site/stats.go
+@@ -37,5 +37,6 @@ func (s *Stats) Format() []byte {
+ 	add("terms_changed", s.TermsChanged)
+ 	add("cache_used", s.CacheUsed)
+ 	add("cache_bytes", int(s.CacheBytes))
++	add("rendered_percent", percent(s.PagesRendered, s.FilesDiscovered))
+ 	return b
+ }

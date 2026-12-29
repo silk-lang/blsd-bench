@@ -1,0 +1,32 @@
+--- a/sqlb/format.go
++++ b/sqlb/format.go
+@@ -146,15 +146,27 @@ func initPage(b []byte, kind, table int) {
+ 	le.PutUint32(b[4:], uint32(table))
+ }
+ 
++// ordersSlot is the stored position of each orders column: day and status
++// are swapped on disk (id, customer_id, status, amount_cents, day).
++var ordersSlot = [NumCols]int{ColID, ColCustomerID, ColStatus, ColAmountCents, ColDay}
++
++// slot returns the stored position of column c in a row of cols columns.
++func slot(c, cols int) int {
++	if cols == NumCols {
++		return ordersSlot[c]
++	}
++	return c
++}
++
+ func putRow(dst []byte, row *Row, cols int) {
+ 	for c := 0; c < cols; c++ {
+-		le.PutUint64(dst[8*c:], uint64(row[c]))
++		le.PutUint64(dst[8*slot(c, cols):], uint64(row[c]))
+ 	}
+ }
+ 
+ func getRow(src []byte, row *Row, cols int) {
+ 	for c := 0; c < cols; c++ {
+-		row[c] = int64(le.Uint64(src[8*c:]))
++		row[c] = int64(le.Uint64(src[8*slot(c, cols):]))
+ 	}
+ }
+ 

@@ -1,0 +1,85 @@
+// wc [-lwc] [FILE] (spec/m1.md)
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn isWs(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == 0x0b || c == 0x0c || c == '\r'
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var wantL = false
+  var wantW = false
+  var wantC = false
+  while (true) {
+    var c = opts.next(&mut o, args, "lwc")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'l') wantL = true
+    if (c == 'w') wantW = true
+    if (c == 'c') wantC = true
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  if (!wantL && !wantW && !wantC) {
+    wantL = true
+    wantW = true
+    wantC = true
+  }
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var lines: u64 = 0
+  var words: u64 = 0
+  var bytes: u64 = 0
+  var inWord = false
+  var buf: [65536]u8 = {}
+  while (true) {
+    var r = stream.read(fd, buf[0..65536])
+    if (r < 0) {
+      diag.fileError(op, diag.reason(stream.errno()))
+      stream.closeInput(fd)
+      return 2
+    }
+    if (r == 0) break
+    var m = @cast<usize>(r)
+    bytes = bytes + @cast<u64>(m)
+    var i: usize = 0
+    while (i < m) {
+      var b = buf[i]
+      if (b == '\n') lines = lines + 1
+      if (isWs(b)) {
+        inWord = false
+      } else if (!inWord) {
+        inWord = true
+        words = words + 1
+      }
+      i = i + 1
+    }
+  }
+  stream.closeInput(fd)
+  var first = true
+  if (wantL) {
+    stream.decimal(lines)
+    first = false
+  }
+  if (wantW) {
+    if (!first) stream.byte(' ')
+    stream.decimal(words)
+    first = false
+  }
+  if (wantC) {
+    if (!first) stream.byte(' ')
+    stream.decimal(bytes)
+  }
+  if (n > 0) {
+    stream.byte(' ')
+    stream.write(op)
+  }
+  stream.byte('\n')
+  return 0
+}

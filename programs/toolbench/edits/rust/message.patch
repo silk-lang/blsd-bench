@@ -1,0 +1,17 @@
+--- a/src/shared/diag.rs
++++ b/src/shared/diag.rs
+@@ -1,4 +1,4 @@
+-//! Diagnostics (spec/m1.md 1.4). Every line is "toolb: " + text + LF,
++//! Diagnostics (spec/m1.md 1.4). Every line is "toolb: error: " + text + LF,
+ //! written to stderr with a single write.
+ 
+ use std::io::{self, ErrorKind, Write};
+@@ -13,7 +13,7 @@ pub fn set_command(name: &[u8]) {
+ }
+ 
+ fn emit(parts: &[&[u8]]) {
+-    let mut line = b"toolb: ".to_vec();
++    let mut line = b"toolb: error: ".to_vec();
+     for p in parts {
+         line.extend_from_slice(p);
+     }

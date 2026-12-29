@@ -1,0 +1,233 @@
+// iconv -f FROM -t TO [FILE] (spec/full.md section 5).
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.opts
+import lib.stream
+
+const UTF8: i32 = 1
+const ASCII: i32 = 2
+const LATIN1: i32 = 3
+const UTF16LE: i32 = 4
+const UTF16BE: i32 = 5
+const UTF32LE: i32 = 6
+const UTF32BE: i32 = 7
+
+fn upperEq(name: &[u8], want: str) -> bool {
+  if (name.len != want.len) return false
+  var i: usize = 0
+  while (i < name.len) {
+    var c = name[i]
+    if (c >= 'a' && c <= 'z') c = c - 32
+    if (c != want[i]) return false
+    i++
+  }
+  return true
+}
+
+fn encoding(name: &[u8]) -> i32 {
+  if (upperEq(name, "UTF-8") || upperEq(name, "UTF8")) return UTF8
+  if (upperEq(name, "ASCII") || upperEq(name, "US-ASCII")) return ASCII
+  if (upperEq(name, "LATIN1") || upperEq(name, "ISO-8859-1") || upperEq(name, "ISO8859-1")) return LATIN1
+  if (upperEq(name, "UTF-16LE")) return UTF16LE
+  if (upperEq(name, "UTF-16BE")) return UTF16BE
+  if (upperEq(name, "UTF-32LE")) return UTF32LE
+  if (upperEq(name, "UTF-32BE")) return UTF32BE
+  return 0
+}
+
+fn decodeUtf8(d: &[u8], out: &mut Vec<u32>) -> bool {
+  var i: usize = 0
+  while (i < d.len) {
+    var b = d[i]
+    if (b < 0x80) {
+      _ = out.push(@cast<u32>(b))
+      i++
+      continue
+    }
+    var need: usize = 0
+    var cp: u32 = 0
+    var lo: u8 = 0x80
+    var hi: u8 = 0xBF
+    if (b >= 0xC2 && b <= 0xDF) {
+      need = 1
+      cp = @cast<u32>(b & 0x1F)
+    } else if (b >= 0xE0 && b <= 0xEF) {
+      need = 2
+      cp = @cast<u32>(b & 0x0F)
+      if (b == 0xE0) lo = 0xA0
+      if (b == 0xED) hi = 0x9F
+    } else if (b >= 0xF0 && b <= 0xF4) {
+      need = 3
+      cp = @cast<u32>(b & 0x07)
+      if (b == 0xF0) lo = 0x90
+      if (b == 0xF4) hi = 0x8F
+    } else {
+      return false
+    }
+    if (i + need >= d.len) return false
+    var k: usize = 1
+    while (k <= need) {
+      var c = d[i + k]
+      if (k == 1) {
+        if (c < lo || c > hi) return false
+      } else if (c < 0x80 || c > 0xBF) {
+        return false
+      }
+      cp = (cp << 6) | @cast<u32>(c & 0x3F)
+      k++
+    }
+    _ = out.push(cp)
+    i = i + need + 1
+  }
+  return true
+}
+
+fn unit16(d: &[u8], i: usize, be: bool) -> u32 {
+  return be ? (@cast<u32>(d[i]) << 8) | @cast<u32>(d[i + 1]) : (@cast<u32>(d[i + 1]) << 8) | @cast<u32>(d[i])
+}
+
+fn decode(enc: i32, d: &[u8], out: &mut Vec<u32>) -> bool {
+  if (enc == UTF8) return decodeUtf8(d, out)
+  var i: usize = 0
+  if (enc == ASCII || enc == LATIN1) {
+    while (i < d.len) {
+      if (enc == ASCII && d[i] > 0x7F) return false
+      _ = out.push(@cast<u32>(d[i]))
+      i++
+    }
+    return true
+  }
+  if (enc == UTF16LE || enc == UTF16BE) {
+    var be = enc == UTF16BE
+    if (d.len % 2 != 0) return false
+    while (i < d.len) {
+      var u = unit16(d, i, be)
+      i = i + 2
+      if (u >= 0xDC00 && u <= 0xDFFF) return false
+      if (u >= 0xD800 && u <= 0xDBFF) {
+        if (i >= d.len) return false
+        var v = unit16(d, i, be)
+        if (v < 0xDC00 || v > 0xDFFF) return false
+        i = i + 2
+        u = 0x10000 + ((u - 0xD800) << 10) + (v - 0xDC00)
+      }
+      _ = out.push(u)
+    }
+    return true
+  }
+  var be = enc == UTF32BE
+  if (d.len % 4 != 0) return false
+  while (i < d.len) {
+    var u: u32 = 0
+    if (be) {
+      u = (@cast<u32>(d[i]) << 24) | (@cast<u32>(d[i + 1]) << 16) | (@cast<u32>(d[i + 2]) << 8) | @cast<u32>(d[i + 3])
+    } else {
+      u = (@cast<u32>(d[i + 3]) << 24) | (@cast<u32>(d[i + 2]) << 16) | (@cast<u32>(d[i + 1]) << 8) | @cast<u32>(d[i])
+    }
+    if (u > 0x10FFFF || (u >= 0xD800 && u <= 0xDFFF)) return false
+    _ = out.push(u)
+    i = i + 4
+  }
+  return true
+}
+
+fn put16(out: &mut ByteBuf, u: u32, be: bool) {
+  if (be) {
+    _ = out.push(@cast<u8>(u >> 8))
+    _ = out.push(@cast<u8>(u & 0xFF))
+  } else {
+    _ = out.push(@cast<u8>(u & 0xFF))
+    _ = out.push(@cast<u8>(u >> 8))
+  }
+}
+
+fn encode(enc: i32, cps: &[u32], out: &mut ByteBuf) -> bool {
+  var i: usize = 0
+  while (i < cps.len) {
+    var u = cps[i]
+    i++
+    if (enc == ASCII || enc == LATIN1) {
+      if (u > (enc == ASCII ? 0x7F : 0xFF)) return false
+      _ = out.push(@cast<u8>(u))
+    } else if (enc == UTF8) {
+      if (u < 0x80) {
+        _ = out.push(@cast<u8>(u))
+      } else if (u < 0x800) {
+        _ = out.push(@cast<u8>(0xC0 | (u >> 6)))
+        _ = out.push(@cast<u8>(0x80 | (u & 0x3F)))
+      } else if (u < 0x10000) {
+        _ = out.push(@cast<u8>(0xE0 | (u >> 12)))
+        _ = out.push(@cast<u8>(0x80 | ((u >> 6) & 0x3F)))
+        _ = out.push(@cast<u8>(0x80 | (u & 0x3F)))
+      } else {
+        _ = out.push(@cast<u8>(0xF0 | (u >> 18)))
+        _ = out.push(@cast<u8>(0x80 | ((u >> 12) & 0x3F)))
+        _ = out.push(@cast<u8>(0x80 | ((u >> 6) & 0x3F)))
+        _ = out.push(@cast<u8>(0x80 | (u & 0x3F)))
+      }
+    } else if (enc == UTF16LE || enc == UTF16BE) {
+      var be = enc == UTF16BE
+      if (u >= 0x10000) {
+        var v = u - 0x10000
+        put16(out, 0xD800 + (v >> 10), be)
+        put16(out, 0xDC00 + (v & 0x3FF), be)
+      } else {
+        put16(out, u, be)
+      }
+    } else {
+      var k: u32 = 0
+      while (k < 4) {
+        var sh: u32 = enc == UTF32BE ? (3 - k) * 8 : k * 8
+        _ = out.push(@cast<u8>((u >> sh) & 0xFF))
+        k++
+      }
+    }
+  }
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveF = false
+  var haveT = false
+  var fArg: &'static [u8] = ""
+  var tArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "f:t:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'f') {
+      haveF = true
+      fArg = o.arg
+    }
+    if (c == 't') {
+      haveT = true
+      tArg = o.arg
+    }
+  }
+  if (!haveF || !haveT) return diag.usageMsg("missing option")
+  var from = encoding(fArg)
+  if (from == 0) return diag.usage("invalid argument: ", fArg)
+  var to = encoding(tArg)
+  if (to == 0) return diag.usage("invalid argument: ", tArg)
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var cps = Vec<u32>.new(a)
+  if (!decode(from, data.asBytes(), &mut cps)) {
+    diag.dataError(op)
+    return 2
+  }
+  var out = ByteBuf.new(a)
+  if (!encode(to, cps.asSlice(), &mut out)) {
+    diag.fileError(op, "cannot convert")
+    return 2
+  }
+  stream.write(out.asBytes())
+  return 0
+}

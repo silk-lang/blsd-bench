@@ -1,0 +1,176 @@
+// primes START STOP (spec/full.md section 6): segmented sieve, Miller-Rabin
+// for ranges beyond the sieve's reach.
+import std.collections { Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+/// a * b mod m for a, b < m < 2^60.
+fn mulMod(a: u64, b: u64, m: u64) -> u64 {
+  var r: u64 = 0
+  var sh: i32 = 60
+  while (sh >= 0) {
+    var nib = (b >> @cast<u64>(sh)) & 15
+    r = (r << 4) % m
+    r = (r + (a * nib) % m) % m
+    sh = sh - 4
+  }
+  return r
+}
+
+fn powMod(b: u64, e: u64, m: u64) -> u64 {
+  var r: u64 = 1 % m
+  var x = b % m
+  var k = e
+  while (k > 0) {
+    if ((k & 1) != 0) r = mulMod(r, x, m)
+    x = mulMod(x, x, m)
+    k = k >> 1
+  }
+  return r
+}
+
+const BASES: [12]u64 = { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 }
+
+fn isPrime(n: u64) -> bool {
+  if (n < 2) return false
+  var i: usize = 0
+  while (i < 12) {
+    if (n % BASES[i] == 0) return n == BASES[i]
+    i++
+  }
+  var d = n - 1
+  var r: u32 = 0
+  while (d % 2 == 0) {
+    d = d / 2
+    r++
+  }
+  i = 0
+  while (i < 12) {
+    var x = powMod(BASES[i], d, n)
+    i++
+    if (x == 1 || x == n - 1) continue
+    var comp = true
+    var k: u32 = 1
+    while (k < r) {
+      x = mulMod(x, x, n)
+      if (x == n - 1) {
+        comp = false
+        break
+      }
+      k++
+    }
+    if (comp) return false
+  }
+  return true
+}
+
+fn isqrt(n: u64) -> u64 {
+  var lo: u64 = 0
+  var hi: u64 = 0xFFFFFFFF
+  while (lo < hi) {
+    var mid = lo + (hi - lo + 1) / 2
+    if (mid <= n / mid) {
+      lo = mid
+    } else {
+      hi = mid - 1
+    }
+  }
+  return lo
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var n = args.len - o.index
+  if (n < 2) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var lo0 = numconv.parseCount(args[o.index])
+  if (lo0 < 0) return diag.usage("invalid number: ", args[o.index])
+  var hi0 = numconv.parseCount(args[o.index + 1])
+  if (hi0 < 0) return diag.usage("invalid number: ", args[o.index + 1])
+  var lo = @cast<u64>(lo0 < 2 ? 2 : lo0)
+  var hi = @cast<u64>(hi0)
+  if (hi < lo) return 0
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var root = isqrt(hi)
+  if (root > 20000000 || (hi - lo) / (root + 1) > 1000000) {
+    var x = lo
+    while (true) {
+      if (isPrime(x)) {
+        stream.decimal(x)
+        stream.byte('\n')
+      }
+      if (x == hi) break
+      x++
+    }
+    return 0
+  }
+  var base = Vec<bool>.new(a)
+  _ = base.pushRepeated(true, @cast<usize>(root) + 1)
+  var bv = base.asMutSlice()
+  bv[0] = false
+  if (root >= 1) bv[1] = false
+  var i: u64 = 2
+  while (i * i <= root) {
+    if (bv[@cast<usize>(i)]) {
+      var j = i * i
+      while (j <= root) {
+        bv[@cast<usize>(j)] = false
+        j = j + i
+      }
+    }
+    i++
+  }
+  var plist = Vec<u64>.new(a)
+  i = 2
+  while (i <= root) {
+    if (bv[@cast<usize>(i)]) _ = plist.push(i)
+    i++
+  }
+  var ps = plist.asSlice()
+  var segLen: u64 = 1 << 20
+  var seg = Vec<bool>.new(a)
+  _ = seg.pushRepeated(true, @cast<usize>(segLen))
+  var s = lo
+  while (true) {
+    var e = hi - s >= segLen - 1 ? s + segLen - 1 : hi
+    var sv = seg.asMutSlice()
+    var cnt = @cast<usize>(e - s) + 1
+    var k: usize = 0
+    while (k < cnt) {
+      sv[k] = true
+      k++
+    }
+    k = 0
+    while (k < ps.len) {
+      var p = ps[k]
+      k++
+      if (p * p > e) break
+      var st = (s + p - 1) / p * p
+      if (st < p * p) st = p * p
+      while (st <= e) {
+        sv[@cast<usize>(st - s)] = false
+        st = st + p
+      }
+    }
+    k = 0
+    while (k < cnt) {
+      if (sv[k]) {
+        stream.decimal(s + @cast<u64>(k))
+        stream.byte('\n')
+      }
+      k++
+    }
+    if (e == hi) break
+    s = e + 1
+  }
+  return 0
+}

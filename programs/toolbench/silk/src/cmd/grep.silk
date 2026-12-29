@@ -1,0 +1,80 @@
+// grep [-Fvcn] PATTERN [FILE] (spec/m1.md): literal substring search.
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.opts
+import lib.stream
+
+fn contains(h: &[u8], needle: &[u8]) -> bool {
+  if (needle.len == 0) return true
+  if (needle.len > h.len) return false
+  var last = h.len - needle.len
+  var first = needle[0]
+  var i: usize = 0
+  while (i <= last) {
+    if (h[i] == first) {
+      var j: usize = 1
+      while (j < needle.len && h[i + j] == needle[j]) j++
+      if (j == needle.len) return true
+    }
+    i = i + 1
+  }
+  return false
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var invert = false
+  var count = false
+  var number = false
+  while (true) {
+    var c = opts.next(&mut o, args, "Fvcn")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'v') invert = true
+    if (c == 'c') count = true
+    if (c == 'n') number = true
+  }
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var pat = args[o.index]
+  var op: &[u8] = n > 1 ? args[o.index + 1] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var r = lines.open(a, fd)
+  var lineno: u64 = 0
+  var selected: u64 = 0
+  while (true) {
+    var got = lines.next(&mut r)
+    if (got < 0) {
+      stream.closeInput(fd)
+      diag.fileError(op, diag.reason(r.err))
+      return 2
+    }
+    if (got == 0) break
+    lineno = lineno + 1
+    var l = lines.line(&r)
+    var body = (l.len > 0 && l[l.len - 1] == '\n') ? l[0..l.len - 1] : l
+    if (contains(body, pat) == invert) continue
+    selected = selected + 1
+    if (count) continue
+    if (number) {
+      stream.decimal(lineno)
+      stream.byte(':')
+    }
+    stream.write(body)
+    stream.byte('\n')
+  }
+  stream.closeInput(fd)
+  if (count) {
+    stream.decimal(selected)
+    stream.byte('\n')
+  }
+  return selected > 0 ? 0 : 1
+}

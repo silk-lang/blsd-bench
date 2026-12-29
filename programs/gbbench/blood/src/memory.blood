@@ -1,0 +1,1076 @@
+// Memory map, I/O registers, OAM bug, DMA and HDMA (memory.c).
+namespace gbrun.memory
+
+@derive(Copy, Eq)
+enum Bus {
+    Main,
+    Ram,
+    Vram,
+}
+
+@inline
+fn bitwise_glitch(a: u16, b: u16, c: u16) -> u16 {
+    ((a ^ c) & (b ^ c)) ^ c
+}
+
+@inline
+fn bitwise_glitch_read(a: u16, b: u16, c: u16) -> u16 {
+    b | (a & c)
+}
+
+@inline
+fn bitwise_glitch_read_secondary(a: u16, b: u16, c: u16, d: u16) -> u16 {
+    (b & (a | c | d)) | (a & c & d)
+}
+
+@inline
+fn bitwise_glitch_tertiary_read_1(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16 {
+    c | (a & b & d & e)
+}
+
+@inline
+fn bitwise_glitch_tertiary_read_2(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16 {
+    (c & (a | b | d | e)) | (a & b & d & e)
+}
+
+@inline
+fn bitwise_glitch_tertiary_read_3(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16 {
+    (c & (a | b | d | e)) | (b & d & e)
+}
+
+@inline
+fn bitwise_glitch_quaternary_read_dmg(a: u16, b: u16, c: u16, d: u16, e: u16, f: u16, g: u16, h: u16) -> u16 {
+    (e & (h | g | ((~d) & f) | c | b)) | (c & g & h)
+}
+
+@inline
+fn bus_for_addr(gb: gbrun.gb.Gb, addr: u16) -> Bus {
+    if addr < 0x8000u16 {
+        return .Main
+    }
+    if addr < 0xA000u16 {
+        return .Vram
+    }
+    if addr < 0xC000u16 {
+        return .Main
+    }
+    if gb.is_cgb { .Ram } else { .Main }
+}
+
+@inline
+fn oam16(gb: gbrun.gb.Gb, byte_offset: u64) -> u16 {
+    gb.s.oam[byte_offset].to_u16() | (gb.s.oam[byte_offset + 1u64].to_u16() << 8u16)
+}
+
+@inline
+fn set_oam16(mut gb: gbrun.gb.Gb, byte_offset: u64, value: u16) {
+    gb.s.oam[byte_offset] = value.to_u8()
+    gb.s.oam[byte_offset + 1u64] = (value >> 8u16).to_u8()
+}
+
+// GB_trigger_oam_bug
+pub fn trigger_oam_bug(mut gb: gbrun.gb.Gb, address: u16) {
+    if gb.is_cgb {
+        return
+    }
+    if address >= 0xFE00u16 && address < 0xFF00u16 {
+        gbrun.display.display_sync(mut gb)
+        let row: u64 = gb.s.accessed_oam_row.to_u64()
+        if gb.s.accessed_oam_row != 0xFFu8 && gb.s.accessed_oam_row >= 8u8 {
+            let v: u16 = bitwise_glitch(oam16(gb, row), oam16(gb, row - 8u64), oam16(gb, row - 4u64))
+            set_oam16(mut gb, row, v)
+            for i in 2u64..8u64 {
+                gb.s.oam[row + i] = gb.s.oam[row - 8u64 + i]
+            }
+        }
+    }
+}
+
+fn oam_bug_secondary_read_corruption(mut gb: gbrun.gb.Gb) {
+    if gb.s.accessed_oam_row < 0x98u8 {
+        let row: u64 = gb.s.accessed_oam_row.to_u64()
+        let v: u16 = bitwise_glitch_read_secondary(
+            oam16(gb, row - 16u64),
+            oam16(gb, row - 8u64),
+            oam16(gb, row),
+            oam16(gb, row - 4u64),
+        )
+        set_oam16(mut gb, row - 8u64, v)
+        for i in 0u64..8u64 {
+            gb.s.oam[row - 0x10u64 + i] = gb.s.oam[row - 0x08u64 + i]
+        }
+    }
+}
+
+fn oam_bug_quaternary_read_corruption(mut gb: gbrun.gb.Gb) {
+    if gb.s.accessed_oam_row < 0x98u8 {
+        let row: u64 = gb.s.accessed_oam_row.to_u64()
+        let v: u16 = bitwise_glitch_quaternary_read_dmg(
+            oam16(gb, 0u64),
+            oam16(gb, row),
+            oam16(gb, row - 4u64),
+            oam16(gb, row - 6u64),
+            oam16(gb, row - 8u64),
+            oam16(gb, row - 14u64),
+            oam16(gb, row - 16u64),
+            oam16(gb, row - 32u64),
+        )
+        set_oam16(mut gb, row - 8u64, v)
+        for i in 0u64..8u64 {
+            let x: u8 = gb.s.oam[row - 0x08u64 + i]
+            gb.s.oam[row - 0x20u64 + i] = x
+            gb.s.oam[row - 0x10u64 + i] = x
+        }
+    }
+}
+
+fn oam_bug_tertiary_read_corruption(mut gb: gbrun.gb.Gb, kind: u8) {
+    if gb.s.accessed_oam_row < 0x98u8 {
+        let row: u64 = gb.s.accessed_oam_row.to_u64()
+        let a: u16 = oam16(gb, row)
+        let b: u16 = oam16(gb, row - 4u64)
+        let c: u16 = oam16(gb, row - 8u64)
+        let d: u16 = oam16(gb, row - 16u64)
+        let e: u16 = oam16(gb, row - 32u64)
+        let v: u16 = if kind == 2u8 {
+            bitwise_glitch_tertiary_read_2(a, b, c, d, e)
+        } else if kind == 3u8 {
+            bitwise_glitch_tertiary_read_3(a, b, c, d, e)
+        } else {
+            bitwise_glitch_tertiary_read_1(a, b, c, d, e)
+        }
+        set_oam16(mut gb, row - 8u64, v)
+        for i in 0u64..8u64 {
+            let x: u8 = gb.s.oam[row - 0x08u64 + i]
+            gb.s.oam[row - 0x20u64 + i] = x
+            gb.s.oam[row - 0x10u64 + i] = x
+        }
+    }
+}
+
+fn trigger_oam_bug_read(mut gb: gbrun.gb.Gb, address: u16) {
+    if gb.is_cgb {
+        return
+    }
+    if address >= 0xFE00u16 && address < 0xFF00u16 {
+        if gb.s.accessed_oam_row != 0xFFu8 && gb.s.accessed_oam_row >= 8u8 {
+            let row: u64 = gb.s.accessed_oam_row.to_u64()
+            if (row & 0x18u64) == 0x10u64 {
+                oam_bug_secondary_read_corruption(mut gb)
+            } else if (row & 0x18u64) == 0x00u64 {
+                if row == 0x40u64 {
+                    oam_bug_quaternary_read_corruption(mut gb)
+                } else if row == 0x20u64 {
+                    oam_bug_tertiary_read_corruption(mut gb, 2u8)
+                } else if row == 0x60u64 {
+                    oam_bug_tertiary_read_corruption(mut gb, 3u8)
+                } else {
+                    oam_bug_tertiary_read_corruption(mut gb, 1u8)
+                }
+            } else {
+                let v: u16 = bitwise_glitch_read(oam16(gb, row), oam16(gb, row - 8u64), oam16(gb, row - 4u64))
+                set_oam16(mut gb, row, v)
+                set_oam16(mut gb, row - 8u64, v)
+            }
+            for i in 0u64..8u64 {
+                gb.s.oam[row + i] = gb.s.oam[row - 8u64 + i]
+            }
+            if row == 0x80u64 {
+                for i in 0u64..8u64 {
+                    gb.s.oam[i] = gb.s.oam[row + i]
+                }
+            }
+        }
+    }
+}
+
+@inline
+pub fn is_dma_active(gb: gbrun.gb.Gb) -> bool {
+    gb.s.dma_current_dest != 0xA1u8
+}
+
+fn is_addr_in_dma_use(gb: gbrun.gb.Gb, addr: u16) -> bool {
+    if !is_dma_active(gb) || addr >= 0xFE00u16 || gb.hdma_in_progress {
+        return false
+    }
+    if gb.s.dma_current_dest == 0xFFu8 || gb.s.dma_current_dest == 0x0u8 {
+        return false
+    }
+    if gb.s.dma_current_src == addr {
+        return false
+    }
+    if gb.s.dma_current_src >= 0xE000u16 && (gb.s.dma_current_src & (~0x2000u16)) == addr {
+        return false
+    }
+    if gb.is_cgb {
+        if addr >= 0xC000u16 {
+            return bus_for_addr(gb, gb.s.dma_current_src) != Bus.Vram
+        }
+        if gb.s.dma_current_src >= 0xE000u16 {
+            return bus_for_addr(gb, addr) != Bus.Vram
+        }
+    }
+    bus_for_addr(gb, addr) == bus_for_addr(gb, gb.s.dma_current_src)
+}
+
+@inline
+@overflow(wrap)
+fn read_rom(gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    if addr < 0x100u16 && !gb.s.boot_rom_finished {
+        return gb.boot_rom[addr.to_u64()]
+    }
+    if addr >= 0x200u16 && addr < 0x900u16 && gb.is_cgb && !gb.s.boot_rom_finished {
+        return gb.boot_rom[addr.to_u64()]
+    }
+    if gb.rom_size == 0u32 {
+        return 0xFFu8
+    }
+    let effective_address: u32 = (addr & 0x3FFFu16).to_u32() + (gb.mbc.mbc_rom0_bank.to_u32() * 0x4000u32)
+    gb.rom[(effective_address & (gb.rom_size - 1u32)).to_u64()]
+}
+
+@inline
+@overflow(wrap)
+fn read_mbc_rom(gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    let effective_address: u32 = (addr & 0x3FFFu16).to_u32() + (gb.mbc.mbc_rom_bank.to_u32() * 0x4000u32)
+    gb.rom[(effective_address & (gb.rom_size - 1u32)).to_u64()]
+}
+
+@inline
+fn vram_bank_offset(gb: gbrun.gb.Gb) -> u64 {
+    if gb.s.cgb_vram_bank { 0x2000u64 } else { 0u64 }
+}
+
+fn read_vram(mut gb: gbrun.gb.Gb, addr_in: u16) -> u8 {
+    let addr: u16 = addr_in
+    if !is_dma_active(gb) {
+        gbrun.display.display_sync(mut gb)
+    } else {
+        if (gb.s.dma_current_dest.to_u16() & 0xE000u16) == 0x8000u16 {
+            let v: u8 = gb.vram[(addr & 0x1FFFu16).to_u64() + vram_bank_offset(gb)]
+            gb.s.cpu_vram_bus = v
+            return v
+        }
+    }
+
+    if gb.s.vram_read_blocked && !gb.in_dma_read {
+        return 0xFFu8
+    }
+    if gb.s.display_state == 22i32 {
+        if !gb.is_cgb {
+            if (addr & 0x1000u16) != 0u16 && (gb.s.last_tile_data_address & 0x1000u16) == 0u16 {
+                addr = addr & (~0x1000u16)
+            }
+        } else if !gb.s.cgb_double_speed {
+            if (addr & 0x1000u16) != 0u16 {
+                addr = gb.s.last_tile_index_address
+            } else if (gb.s.last_tile_data_address & 0x1000u16) != 0u16 {
+                let ret: u8 = gb.s.cpu_vram_bus
+                gb.s.cpu_vram_bus = gb.vram[(addr & 0x1FFFu16).to_u64() + vram_bank_offset(gb)]
+                return ret
+            } else {
+                addr = gb.s.last_tile_data_address
+            }
+        }
+    }
+    let v: u8 = gb.vram[(addr & 0x1FFFu16).to_u64() + vram_bank_offset(gb)]
+    gb.s.cpu_vram_bus = v
+    v
+}
+
+@overflow(wrap)
+fn read_mbc_ram(mut gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    if !gb.mbc.mbc_ram_enable {
+        gb.returned_open_bus = true
+        return gb.s.data_bus
+    }
+    if gb.mbc_ram.is_empty() || gb.mbc.mbc_ram_size == 0u32 {
+        gb.returned_open_bus = true
+        return gb.s.data_bus
+    }
+    let effective_bank: u8 = gb.mbc.mbc_ram_bank
+    if gb.cart.mbc_type == gbrun.mbc.MbcType.Mbc3 && !gb.is_mbc30 {
+        effective_bank = effective_bank & 0x3u8
+    }
+    let index: u32 = ((addr & 0x1FFFu16).to_u32() + effective_bank.to_u32() * 0x2000u32) & (gb.mbc.mbc_ram_size - 1u32)
+    let ret: u8 = gb.mbc_ram[index.to_u64()]
+    if gb.cart.mbc_type == gbrun.mbc.MbcType.Mbc2 {
+        ret = ret | 0xF0u8
+    }
+    ret
+}
+
+@inline
+fn read_ram(gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    gb.ram[(addr & 0x0FFFu16).to_u64()]
+}
+
+@inline
+fn read_banked_ram(gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    gb.ram[(addr & 0x0FFFu16).to_u64() + gb.s.cgb_ram_bank.to_u64() * 0x1000u64]
+}
+
+@inline
+fn sync_ppu_if_needed(mut gb: gbrun.gb.Gb, reg: u64) {
+    match reg {
+        0x0Fu64 | 0x40u64 | 0x41u64 | 0x42u64 | 0x43u64 | 0x44u64 | 0x45u64 | 0x46u64
+        | 0x47u64 | 0x48u64 | 0x49u64 | 0x4Au64 | 0x4Bu64 | 0x51u64 | 0x52u64 | 0x53u64
+        | 0x54u64 | 0x55u64 | 0x68u64 | 0x69u64 | 0x6Au64 | 0x6Bu64 | 0x6Cu64 => {
+            gbrun.display.display_sync(mut gb)
+        }
+        _ => (),
+    }
+}
+
+// GB_read_oam
+pub fn read_oam(gb: gbrun.gb.Gb, addr: u8) -> u8 {
+    if addr < 0xA0u8 {
+        return gb.s.oam[addr.to_u64()]
+    }
+    if gb.s.model == gbrun.gb.MODEL_CGB_E {
+        return (addr & 0xF0u8) | (addr >> 4u8)
+    }
+    0u8
+}
+
+@overflow(wrap)
+fn read_high_memory(mut gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    if addr < 0xFE00u16 {
+        return read_banked_ram(gb, addr)
+    }
+
+    if addr < 0xFF00u16 {
+        gbrun.display.display_sync(mut gb)
+        if gb.s.oam_write_blocked && !gb.is_cgb {
+            if !gb.disable_oam_corruption {
+                trigger_oam_bug_read(mut gb, addr)
+            }
+            return 0xFFu8
+        }
+        if is_dma_active(gb) && (gb.s.dma_current_dest != 0u8 || gb.s.dma_restarting) {
+            return 0xFFu8
+        }
+        if gb.s.oam_read_blocked {
+            if !gb.is_cgb && !gb.disable_oam_corruption {
+                if addr < 0xFEA0u16 {
+                    let a8: u64 = (addr & 0xF8u16).to_u64()
+                    if gb.s.accessed_oam_row == 0u8 {
+                        let v: u16 = bitwise_glitch_read(oam16(gb, 0u64), oam16(gb, a8), oam16(gb, (addr & 0xFEu16).to_u64()))
+                        set_oam16(mut gb, 0u64, v)
+                        set_oam16(mut gb, a8, v)
+                        for i in 2u64..8u64 {
+                            gb.s.oam[i] = gb.s.oam[a8 + i]
+                        }
+                    } else if gb.s.accessed_oam_row == 0xA0u8 {
+                        let target: u64 = ((addr & 7u16) | 0x98u16).to_u64()
+                        let a: u16 = oam16(gb, 0x9Cu64)
+                        let b: u16 = oam16(gb, target & (~1u64))
+                        let c: u16 = oam16(gb, a8)
+                        match addr & 7u16 {
+                            0u16 | 1u16 => {
+                                set_oam16(mut gb, target & (~1u64), (a & b) | (a & c) | (b & c))
+                            }
+                            2u16 | 3u16 => {
+                                c = oam16(gb, (addr & 0xFEu16).to_u64())
+                                set_oam16(mut gb, target & (~1u64), (a & b) | (a & c) | (b & c))
+                            }
+                            4u16 | 5u16 => (),
+                            _ => {
+                                set_oam16(mut gb, target & (~1u64), bitwise_glitch_read(a, b, c))
+                            }
+                        }
+                        for i in 0u64..8u64 {
+                            gb.s.oam[a8 + i] = gb.s.oam[0x98u64 + i]
+                        }
+                    }
+                }
+            }
+            return 0xFFu8
+        }
+        return read_oam(gb, addr.to_u8())
+    }
+
+    if addr < 0xFF80u16 {
+        let reg: u64 = (addr & 0xFFu16).to_u64()
+        sync_ppu_if_needed(mut gb, reg)
+        return match reg {
+            0x0Fu64 => gb.s.io[gbrun.gb.IO_IF] | 0xE0u8,
+            0x07u64 => gb.s.io[gbrun.gb.IO_TAC] | 0xF8u8,
+            0x41u64 => gb.s.io[gbrun.gb.IO_STAT] | 0x80u8,
+            0x6Cu64 => {
+                if !gb.is_cgb { return 0xFFu8 }
+                gb.s.io[gbrun.gb.IO_OPRI] | 0xFEu8
+            }
+            0x76u64 => {
+                if !gb.is_cgb { return 0xFFu8 }
+                gbrun.apu.apu_run(mut gb, true)
+                let hi: u8 = if gb.s.apu.is_active[1u64] { gb.s.apu.samples[1u64] << 4u8 } else { 0u8 }
+                let lo: u8 = if gb.s.apu.is_active[0u64] { gb.s.apu.samples[0u64] } else { 0u8 }
+                hi | lo
+            }
+            0x77u64 => {
+                if !gb.is_cgb { return 0xFFu8 }
+                gbrun.apu.apu_run(mut gb, true)
+                let hi: u8 = if gb.s.apu.is_active[3u64] { gb.s.apu.samples[3u64] << 4u8 } else { 0u8 }
+                let lo: u8 = if gb.s.apu.is_active[2u64] { gb.s.apu.samples[2u64] } else { 0u8 }
+                hi | lo
+            }
+            0x00u64 => {
+                gb.joyp_accessed = true
+                gbrun.timing.timing_sync(mut gb)
+                if gb.s.joyp_switching_delay != 0u8 {
+                    return (gb.s.io[reg] & (~0x30u8)) | (gb.s.joyp_switch_value & 0x30u8)
+                }
+                gb.s.io[reg]
+            }
+            0x06u64 | 0x40u64 | 0x42u64 | 0x43u64 | 0x44u64 | 0x45u64 | 0x47u64 | 0x48u64
+            | 0x49u64 | 0x4Au64 | 0x4Bu64 | 0x02u64 | 0x01u64 | 0x46u64 => gb.s.io[reg],
+            0x05u64 => {
+                if gb.s.tima_reload_state == gbrun.gb.TIMA_RELOADING { return 0u8 }
+                gb.s.io[gbrun.gb.IO_TIMA]
+            }
+            0x04u64 => (gb.s.div_counter >> 8u16).to_u8(),
+            0x55u64 => {
+                if !gb.s.cgb_mode { return 0xFFu8 }
+                let running: u8 = if gb.s.hdma_on || gb.s.hdma_on_hblank { 0u8 } else { 0x80u8 }
+                running | ((gb.s.hdma_steps_left - 1u8) & 0x7Fu8)
+            }
+            0x70u64 => {
+                if !gb.s.cgb_mode { return 0xFFu8 }
+                gb.s.io[gbrun.gb.IO_SVBK]
+            }
+            0x4Fu64 => {
+                if !gb.is_cgb { return 0xFFu8 }
+                let vb: u8 = if gb.s.cgb_vram_bank { 1u8 } else { 0u8 }
+                vb | 0xFEu8
+            }
+            0x68u64 | 0x6Au64 => {
+                if !gb.is_cgb { return 0xFFu8 }
+                gb.s.io[reg] | 0x40u8
+            }
+            0x69u64 | 0x6Bu64 => {
+                if !gb.s.cgb_mode && gb.s.boot_rom_finished { return 0xFFu8 }
+                if gb.s.cgb_palettes_blocked { return 0xFFu8 }
+                let index_reg: u64 = reg - 1u64
+                let base: u64 = if reg == gbrun.gb.IO_BGPD { gbrun.gb.BG_PALETTES } else { gbrun.gb.OBJ_PALETTES }
+                gb.s.oam[base + (gb.s.io[index_reg] & 0x3Fu8).to_u64()]
+            }
+            0x4Du64 => {
+                if !gb.s.cgb_mode { return 0xFFu8 }
+                let ds: u8 = if gb.s.cgb_double_speed { 0xFEu8 } else { 0x7Eu8 }
+                (gb.s.io[gbrun.gb.IO_KEY1] & 0x7Fu8) | ds
+            }
+            0x50u64 => {
+                let bf: u8 = if gb.s.boot_rom_finished { 1u8 } else { 0u8 }
+                0xFEu8 | bf
+            }
+            0x56u64 => {
+                if !gb.s.cgb_mode { return 0xFFu8 }
+                let ret: u8 = (gb.s.io[gbrun.gb.IO_RP] & 0xC1u8) | 0x2Eu8
+                if gb.s.model != gbrun.gb.MODEL_CGB_E {
+                    ret = ret | 0x10u8
+                }
+                if (gb.s.io[gbrun.gb.IO_RP] & 0xC0u8) == 0xC0u8 && gb.s.effective_ir_input && gb.s.model <= gbrun.gb.MODEL_CGB_E {
+                    ret = ret & (~2u8)
+                }
+                ret
+            }
+            0x72u64 | 0x73u64 => {
+                if gb.is_cgb { gb.s.io[reg] } else { 0xFFu8 }
+            }
+            0x74u64 => {
+                if gb.s.cgb_mode { gb.s.io[reg] } else { 0xFFu8 }
+            }
+            0x75u64 => {
+                if gb.is_cgb { gb.s.io[reg] | 0x8Fu8 } else { 0xFFu8 }
+            }
+            _ => {
+                if reg >= gbrun.gb.IO_NR10 && reg <= gbrun.gb.IO_WAV_END {
+                    return gbrun.apu.apu_read(mut gb, reg.to_u8())
+                }
+                0xFFu8
+            }
+        }
+    }
+
+    if addr == 0xFFFFu16 {
+        return gb.s.interrupt_enable
+    }
+
+    gb.s.hram[(addr - 0xFF80u16).to_u64()]
+}
+
+@inline
+fn read_map(mut gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    match addr >> 12u16 {
+        0x0u16 | 0x1u16 | 0x2u16 | 0x3u16 => read_rom(gb, addr),
+        0x4u16 | 0x5u16 | 0x6u16 | 0x7u16 => read_mbc_rom(gb, addr),
+        0x8u16 | 0x9u16 => read_vram(mut gb, addr),
+        0xAu16 | 0xBu16 => read_mbc_ram(mut gb, addr),
+        0xCu16 | 0xEu16 => read_ram(gb, addr),
+        0xDu16 => read_banked_ram(gb, addr),
+        _ => read_high_memory(mut gb, addr),
+    }
+}
+
+// GB_read_memory
+@overflow(wrap)
+pub fn read_memory(mut gb: gbrun.gb.Gb, addr_in: u16) -> u8 {
+    let addr: u16 = addr_in
+    if is_addr_in_dma_use(gb, addr) {
+        if gb.is_cgb && bus_for_addr(gb, addr) == Bus.Main && gb.s.dma_current_src >= 0xE000u16 {
+            return 0xFFu8
+        }
+        if gb.is_cgb && bus_for_addr(gb, gb.s.dma_current_src) != Bus.Ram && addr >= 0xC000u16 {
+            addr = ((gb.s.dma_current_src - 1u16) & 0x1000u16) | (addr & 0xFFFu16) | 0xC000u16
+        } else if gb.is_cgb && gb.s.dma_current_src >= 0xE000u16 && addr >= 0xC000u16 {
+            addr = ((gb.s.dma_current_src - 1u16) & 0x1000u16) | (addr & 0xFFFu16) | 0xC000u16
+        } else {
+            addr = gb.s.dma_current_src - 1u16
+        }
+    }
+    let data: u8 = read_map(mut gb, addr)
+    if bus_for_addr(gb, addr) == Bus.Main && addr < 0xFF00u16 {
+        if gb.returned_open_bus {
+            gb.returned_open_bus = false
+        } else {
+            gb.s.data_bus = data
+            gb.s.data_bus_decay_countdown = gb.data_bus_decay
+        }
+    }
+    data
+}
+
+fn write_vram(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    gbrun.display.display_sync(mut gb)
+    if gb.s.vram_write_blocked {
+        return
+    }
+    let i: u64 = (addr & 0x1FFFu16).to_u64() + vram_bank_offset(gb)
+    gb.vram[i] = value
+}
+
+@overflow(wrap)
+fn write_mbc_ram(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    if !gb.mbc.mbc_ram_enable {
+        return
+    }
+    if gb.mbc_ram.is_empty() || gb.mbc.mbc_ram_size == 0u32 {
+        return
+    }
+    let effective_bank: u8 = gb.mbc.mbc_ram_bank
+    if gb.cart.mbc_type == gbrun.mbc.MbcType.Mbc3 && !gb.is_mbc30 {
+        effective_bank = effective_bank & 0x3u8
+    }
+    let index: u32 = ((addr & 0x1FFFu16).to_u32() + effective_bank.to_u32() * 0x2000u32) & (gb.mbc.mbc_ram_size - 1u32)
+    gb.mbc_ram[index.to_u64()] = value
+}
+
+@inline
+fn write_ram(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    gb.ram[(addr & 0x0FFFu16).to_u64()] = value
+}
+
+@inline
+fn write_banked_ram(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    gb.ram[(addr & 0x0FFFu16).to_u64() + gb.s.cgb_ram_bank.to_u64() * 0x1000u64] = value
+}
+
+@inline
+fn write_oam(mut gb: gbrun.gb.Gb, addr: u8, value: u8) {
+    if addr < 0xA0u8 {
+        gb.s.oam[addr.to_u64()] = value
+    }
+}
+
+@overflow(wrap)
+fn write_high_memory(mut gb: gbrun.gb.Gb, addr: u16, value_in: u8) {
+    let value: u8 = value_in
+    if addr < 0xFE00u16 {
+        write_banked_ram(mut gb, addr, value)
+        return
+    }
+
+    if addr < 0xFF00u16 {
+        gbrun.display.display_sync(mut gb)
+        if gb.s.oam_write_blocked {
+            trigger_oam_bug(mut gb, addr)
+            return
+        }
+        if is_dma_active(gb) {
+            return
+        }
+        if gb.is_cgb {
+            write_oam(mut gb, addr.to_u8(), value)
+            return
+        }
+        if addr < 0xFEA0u16 {
+            let a8: u64 = (addr & 0xF8u16).to_u64()
+            if gb.s.accessed_oam_row == 0xA0u8 {
+                let a6: u64 = addr.to_u64() & 6u64
+                for i in 0u64..8u64 {
+                    if (i & 6u64) != a6 {
+                        gb.s.oam[a8 + i] = gb.s.oam[0x98u64 + i]
+                    } else {
+                        gb.s.oam[a8 + i] = bitwise_glitch(
+                            gb.s.oam[a8 + i].to_u16(),
+                            gb.s.oam[0x9Cu64].to_u16(),
+                            gb.s.oam[0x98u64 + i].to_u16(),
+                        ).to_u8()
+                    }
+                }
+            }
+
+            gb.s.oam[(addr & 0xFFu16).to_u64()] = value
+
+            if gb.s.accessed_oam_row == 0u8 {
+                gb.s.oam[0u64] = bitwise_glitch(
+                    gb.s.oam[0u64].to_u16(),
+                    gb.s.oam[a8].to_u16(),
+                    gb.s.oam[(addr & 0xFEu16).to_u64()].to_u16(),
+                ).to_u8()
+                gb.s.oam[1u64] = bitwise_glitch(
+                    gb.s.oam[1u64].to_u16(),
+                    gb.s.oam[a8 + 1u64].to_u16(),
+                    gb.s.oam[((addr & 0xFEu16) | 1u16).to_u64()].to_u16(),
+                ).to_u8()
+                for i in 2u64..8u64 {
+                    gb.s.oam[i] = gb.s.oam[a8 + i]
+                }
+            }
+        } else if gb.s.accessed_oam_row == 0u8 {
+            gb.s.oam[(addr & 0x7u16).to_u64()] = value
+        }
+        return
+    }
+
+    if addr < 0xFF80u16 {
+        let reg8: u8 = (addr & 0xFFu16).to_u8()
+        let reg: u64 = reg8.to_u64()
+        sync_ppu_if_needed(mut gb, reg)
+
+        match reg {
+            0x4Bu64 => {
+                gb.s.io[reg] = value
+                gbrun.display.update_wx_glitch(mut gb)
+            }
+            0x0Fu64 | 0x43u64 | 0x42u64 | 0x47u64 | 0x48u64 | 0x49u64 | 0x01u64
+            | 0x72u64 | 0x73u64 | 0x74u64 | 0x75u64 => {
+                gb.s.io[reg] = value
+            }
+            0x6Cu64 => {
+                if (!gb.s.boot_rom_finished || (gb.s.io[gbrun.gb.IO_KEY0] & 8u8) != 0u8) && gb.is_cgb {
+                    gb.s.io[reg] = value
+                    gb.s.object_priority = if (value & 1u8) != 0u8 { gbrun.gb.OBJECT_PRIORITY_X } else { gbrun.gb.OBJECT_PRIORITY_INDEX }
+                } else if gb.s.cgb_mode {
+                    gb.s.io[reg] = value
+                }
+            }
+            0x4Au64 => {
+                gb.s.io[reg] = value
+                gb.s.wy_check_scheduled = true
+            }
+            0x45u64 => {
+                if gb.s.display_state == 29i32 && gb.is_cgb {
+                    gb.s.ly_for_comparison = 153u16
+                    gbrun.display.stat_update(mut gb)
+                    gb.s.ly_for_comparison = 0u16
+                }
+                gb.s.io[reg] = value
+                if !gb.is_cgb
+                    || (gb.s.display_state != 35i32
+                        && gb.s.display_state != 26i32
+                        && gb.s.display_state != 15i32
+                        && gb.s.display_state != 16i32)
+                {
+                    if gb.s.display_state == 14i32 && gb.is_cgb {
+                        gb.s.ly_for_comparison = 153u16
+                        gbrun.display.stat_update(mut gb)
+                        gb.s.ly_for_comparison = 0xFFFFu16
+                    } else {
+                        gbrun.display.stat_update(mut gb)
+                    }
+                }
+            }
+            0x05u64 => {
+                if gb.s.tima_reload_state != gbrun.gb.TIMA_RELOADED {
+                    gb.s.io[gbrun.gb.IO_TIMA] = value
+                }
+            }
+            0x06u64 => {
+                gb.s.io[gbrun.gb.IO_TMA] = value
+                if gb.s.tima_reload_state != gbrun.gb.TIMA_RUNNING {
+                    gb.s.io[gbrun.gb.IO_TIMA] = value
+                }
+            }
+            0x07u64 => {
+                let old: u8 = gb.s.io[gbrun.gb.IO_TAC]
+                gbrun.timing.emulate_timer_glitch(mut gb, old, value)
+                gb.s.io[gbrun.gb.IO_TAC] = value
+            }
+            0x40u64 => {
+                if (value & gbrun.gb.LCDC_ENABLE) != 0u8 && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) == 0u8 {
+                    if !gb.s.lcd_disabled_outside_of_vblank && gb.s.cycles_since_vblank_callback > 10u32 * 456u32 {
+                        gbrun.display.display_vblank(mut gb, gbrun.gb.VBLANK_ARTIFICIAL)
+                    }
+                    gb.s.display_cycles = 0i32
+                    gb.s.display_state = 0i32
+                    gb.s.double_speed_alignment = 0u8
+                    gb.s.cycles_for_line = 0u16
+                    gb.s.frame_skip_state = gbrun.gb.FRAMESKIP_LCD_TURNED_ON
+                    gbrun.timing.timing_sync(mut gb)
+                } else if (value & gbrun.gb.LCDC_ENABLE) == 0u8 && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) != 0u8 {
+                    gb.s.double_speed_alignment = 0u8
+                    if gb.s.model <= gbrun.gb.MODEL_CGB_E {
+                        gb.s.is_odd_frame = !gb.s.is_odd_frame
+                    }
+                    gbrun.timing.timing_sync(mut gb)
+                    gbrun.display.lcd_off(mut gb)
+                }
+                if !gb.is_cgb && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 && (value & gbrun.gb.LCDC_OBJ_EN) == 0u8 {
+                    if gb.s.during_object_fetch {
+                        gb.s.cycles_for_line = gb.s.cycles_for_line + (gb.s.display_cycles / 2i32).to_u16()
+                        gb.s.display_cycles = 0i32
+                        gb.s.object_fetch_aborted = true
+                    }
+                }
+                gb.s.io[gbrun.gb.IO_LCDC] = value
+                gb.s.wy_check_scheduled = true
+            }
+            0x41u64 => {
+                gb.s.io[gbrun.gb.IO_STAT] = (gb.s.io[gbrun.gb.IO_STAT] & 7u8) | (value & (~7u8)) | 0x80u8
+                if gb.s.cgb_double_speed
+                    && gb.s.display_state == 8i32
+                    && gb.s.oam_search_index == 0u8
+                    && gb.s.display_cycles == 0i32
+                    && (value & 0x20u8) != 0u8
+                {
+                    gb.s.mode_for_interrupt = 2u8
+                    gbrun.display.stat_update(mut gb)
+                    gb.s.mode_for_interrupt = 0xFFu8
+                } else {
+                    gbrun.display.stat_update(mut gb)
+                }
+            }
+            0x04u64 => {
+                gb.during_div_write = true
+                gbrun.timing.set_internal_div_counter(mut gb, 0u16)
+                gb.during_div_write = false
+                gb.s.div_state = 0i32
+                gb.s.div_cycles = 0i32
+            }
+            0x00u64 => {
+                if (gb.s.io[gbrun.gb.IO_JOYP] & 0x30u8) != (value & 0x30u8) {
+                    if !gb.is_cgb {
+                        if gb.s.joyp_switching_delay != 0u8 {
+                            gb.s.io[gbrun.gb.IO_JOYP] = (gb.s.joyp_switch_value & 0xF0u8) | (gb.s.io[gbrun.gb.IO_JOYP] & 0x0Fu8)
+                        }
+                        gb.s.joyp_switch_value = value
+                        let delay: u8 = match ((gb.s.io[gbrun.gb.IO_JOYP] & 0x30u8) >> 4u8) | ((value & 0x30u8) >> 2u8) {
+                            0x4u8 | 0x6u8 | 0xCu8 | 0xEu8 => 48u8,
+                            0x8u8 | 0x9u8 | 0xDu8 => 24u8,
+                            _ => 0u8,
+                        }
+                        if delay > gb.s.joyp_switching_delay {
+                            gb.s.joyp_switching_delay = delay
+                        }
+                        if gb.s.joyp_switching_delay != 0u8 {
+                            value = value & gb.s.io[gbrun.gb.IO_JOYP]
+                            gb.joypad_is_stable = false
+                        }
+                    }
+                    gb.s.io[gbrun.gb.IO_JOYP] = (value & 0xF0u8) | (gb.s.io[gbrun.gb.IO_JOYP] & 0x0Fu8)
+                    gbrun.joypad.update_joyp(mut gb)
+                }
+            }
+            0x50u64 => {
+                gb.s.boot_rom_finished = gb.s.boot_rom_finished || ((value & 1u8) != 0u8)
+            }
+            0x4Cu64 => {
+                if gb.is_cgb && !gb.s.boot_rom_finished {
+                    gb.s.cgb_mode = (value & 0xCu8) == 0u8
+                    gb.s.io[gbrun.gb.IO_KEY0] = value
+                }
+            }
+            0x46u64 => {
+                gb.s.dma_restarting = gb.s.dma_current_dest != 0xA1u8 && gb.s.dma_current_dest != 0xA0u8
+                gb.s.dma_cycles = 0u16
+                gb.s.dma_cycles_modulo = 2i8
+                gb.s.dma_current_dest = 0xFFu8
+                gb.s.dma_current_src = value.to_u16() << 8u16
+                gb.s.io[gbrun.gb.IO_DMA] = value
+                gbrun.display.stat_update(mut gb)
+            }
+            0x70u64 => {
+                if gb.s.cgb_mode || (gb.is_cgb && !gb.s.boot_rom_finished) {
+                    gb.s.cgb_ram_bank = value & 0x7u8
+                    if gb.s.cgb_ram_bank == 0u8 {
+                        gb.s.cgb_ram_bank = gb.s.cgb_ram_bank + 1u8
+                    }
+                    gb.s.io[gbrun.gb.IO_SVBK] = value | (~0x7u8)
+                }
+            }
+            0x4Fu64 => {
+                if !gb.s.cgb_mode {
+                    return
+                }
+                gb.s.cgb_vram_bank = (value & 0x1u8) != 0u8
+            }
+            0x68u64 | 0x6Au64 => {
+                if !gb.is_cgb {
+                    return
+                }
+                gb.s.io[reg] = value
+            }
+            0x69u64 | 0x6Bu64 => {
+                if !gb.s.cgb_mode && gb.s.boot_rom_finished {
+                    return
+                }
+                let index_reg: u64 = reg - 1u64
+                if gb.s.cgb_palettes_blocked {
+                    if (gb.s.io[index_reg] & 0x80u8) != 0u8 {
+                        gb.s.io[index_reg] = (gb.s.io[index_reg] + 1u8) | 0x80u8
+                    }
+                    return
+                }
+                let base: u64 = if reg == gbrun.gb.IO_BGPD { gbrun.gb.BG_PALETTES } else { gbrun.gb.OBJ_PALETTES }
+                let idx: u8 = gb.s.io[index_reg] & 0x3Fu8
+                gb.s.oam[base + idx.to_u64()] = value
+                gbrun.display.palette_changed(mut gb, reg == gbrun.gb.IO_BGPD, idx)
+                if (gb.s.io[index_reg] & 0x80u8) != 0u8 {
+                    gb.s.io[index_reg] = (gb.s.io[index_reg] + 1u8) | 0x80u8
+                }
+            }
+            0x4Du64 => {
+                if !gb.s.cgb_mode {
+                    return
+                }
+                gb.s.io[gbrun.gb.IO_KEY1] = value
+            }
+            0x51u64 => {
+                if gb.s.cgb_mode {
+                    gb.s.hdma_current_src = (gb.s.hdma_current_src & 0xF0u16) | (value.to_u16() << 8u16)
+                }
+                if gb.s.hdma_current_src >= 0xE000u16 {
+                    gb.s.hdma_current_src = gb.s.hdma_current_src | 0xF000u16
+                }
+            }
+            0x52u64 => {
+                if gb.s.cgb_mode {
+                    gb.s.hdma_current_src = (gb.s.hdma_current_src & 0xFF00u16) | (value & 0xF0u8).to_u16()
+                }
+            }
+            0x53u64 => {
+                if gb.s.cgb_mode {
+                    gb.s.hdma_current_dest = (gb.s.hdma_current_dest & 0xF0u16) | (value.to_u16() << 8u16)
+                }
+            }
+            0x54u64 => {
+                if gb.s.cgb_mode {
+                    gb.s.hdma_current_dest = (gb.s.hdma_current_dest & 0xFF00u16) | (value & 0xF0u8).to_u16()
+                }
+            }
+            0x55u64 => {
+                if !gb.s.cgb_mode {
+                    return
+                }
+                gb.s.hdma_steps_left = (value & 0x7Fu8) + 1u8
+                if (value & 0x80u8) == 0u8 && gb.s.hdma_on_hblank {
+                    gb.s.hdma_on_hblank = false
+                    return
+                }
+                gb.s.hdma_on = (value & 0x80u8) == 0u8
+                gb.s.hdma_on_hblank = (value & 0x80u8) != 0u8
+                if gb.s.hdma_on_hblank && (gb.s.io[gbrun.gb.IO_STAT] & 3u8) == 0u8 && gb.s.display_state != 7i32 {
+                    gb.s.hdma_on = true
+                }
+            }
+            0x02u64 => {
+                gb.s.serial_count = 0u8
+                if !gb.s.cgb_mode {
+                    value = value | 2u8
+                }
+                if gb.s.serial_master_clock {
+                    gbrun.timing.serial_master_edge(mut gb)
+                }
+                gb.s.io[gbrun.gb.IO_SC] = value | (~0x83u8)
+                gb.s.serial_mask = if gb.s.cgb_mode && (value & 2u8) != 0u8 { 4u8 } else { 0x80u8 }
+            }
+            0x56u64 => {
+                if !gb.is_cgb {
+                    return
+                }
+                gb.s.io[gbrun.gb.IO_RP] = value
+            }
+            _ => {
+                if reg >= gbrun.gb.IO_NR10 && reg <= gbrun.gb.IO_WAV_END {
+                    gbrun.apu.apu_write(mut gb, reg8, value)
+                }
+            }
+        }
+        return
+    }
+
+    if addr == 0xFFFFu16 {
+        gbrun.display.display_sync(mut gb)
+        gb.s.interrupt_enable = value
+        return
+    }
+
+    gb.s.hram[(addr - 0xFF80u16).to_u64()] = value
+}
+
+@inline
+fn write_map(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    match addr >> 12u16 {
+        0x0u16 | 0x1u16 | 0x2u16 | 0x3u16 | 0x4u16 | 0x5u16 | 0x6u16 | 0x7u16 => gbrun.mbc.write_mbc(mut gb, addr, value),
+        0x8u16 | 0x9u16 => write_vram(mut gb, addr, value),
+        0xAu16 | 0xBu16 => write_mbc_ram(mut gb, addr, value),
+        0xCu16 | 0xEu16 => write_ram(mut gb, addr, value),
+        0xDu16 => write_banked_ram(mut gb, addr, value),
+        _ => write_high_memory(mut gb, addr, value),
+    }
+}
+
+// GB_write_memory
+@overflow(wrap)
+pub fn write_memory(mut gb: gbrun.gb.Gb, addr_in: u16, value: u8) {
+    let addr: u16 = addr_in
+    if bus_for_addr(gb, addr) == Bus.Main && addr < 0xFF00u16 {
+        gb.s.data_bus = value
+        gb.s.data_bus_decay_countdown = gb.data_bus_decay
+    }
+
+    if is_addr_in_dma_use(gb, addr) {
+        let oam_write: bool = addr >= 0xFE00u16
+        if gb.is_cgb && bus_for_addr(gb, addr) == Bus.Main && gb.s.dma_current_src >= 0xE000u16 {
+            return
+        }
+        if gb.is_cgb && (gb.s.dma_current_src < 0xC000u16 || gb.s.dma_current_src >= 0xE000u16) && addr >= 0xC000u16 {
+            addr = ((gb.s.dma_current_src - 1u16) & 0x1000u16) | (addr & 0xFFFu16) | 0xC000u16
+            write_map(mut gb, addr, value)
+            return
+        } else if gb.is_cgb && gb.s.dma_current_src >= 0xE000u16 && addr >= 0xC000u16 {
+            addr = ((gb.s.dma_current_src - 1u16) & 0x1000u16) | (addr & 0xFFFu16) | 0xC000u16
+        } else {
+            addr = gb.s.dma_current_src - 1u16
+        }
+        if gb.is_cgb || addr >= 0xA000u16 {
+            let dest: u64 = gb.s.dma_current_dest.to_u64() - 1u64
+            if addr < 0xA000u16 {
+                gb.s.oam[dest] = 0u8
+            } else if gb.s.model < 0x200u32 {
+                gb.s.oam[dest] = gb.s.oam[dest] & value
+            } else if gb.s.model > gbrun.gb.MODEL_CGB_E && !oam_write {
+                gb.s.oam[dest] = value
+            }
+            if gb.s.model < gbrun.gb.MODEL_CGB_E || addr >= 0xA000u16 {
+                return
+            }
+        }
+    }
+    write_map(mut gb, addr, value)
+}
+
+// GB_dma_run
+@overflow(wrap)
+pub fn dma_run(mut gb: gbrun.gb.Gb) {
+    if gb.s.dma_current_dest == 0xA1u8 {
+        return
+    }
+    if gb.s.halted || gb.s.stopped {
+        return
+    }
+    let cycles: i32 = gb.s.dma_cycles.to_i32() + gb.s.dma_cycles_modulo.to_i32()
+    gb.in_dma_read = true
+    while cycles >= 4i32 {
+        cycles = cycles - 4i32
+        if gb.s.dma_current_dest >= 0xA0u8 {
+            gb.s.dma_current_dest = gb.s.dma_current_dest + 1u8
+            if gb.s.display_state == 8i32 {
+                gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] | 2u8
+                gbrun.display.stat_update(mut gb)
+            }
+            break
+        }
+        if gb.hdma_in_progress && (gb.s.hdma_steps_left > 1u8 || (gb.s.hdma_current_dest & 0xFu16) != 0xFu16) {
+            gb.s.dma_current_dest = gb.s.dma_current_dest + 1u8
+        } else if gb.s.dma_current_src < 0xE000u16 {
+            let v: u8 = read_memory(mut gb, gb.s.dma_current_src)
+            let d: u8 = gb.s.dma_current_dest
+            gb.s.oam[d.to_u64()] = v
+            gb.s.dma_current_dest = d + 1u8
+        } else if gb.is_cgb {
+            let d: u8 = gb.s.dma_current_dest
+            gb.s.oam[d.to_u64()] = 0xFFu8
+            gb.s.dma_current_dest = d + 1u8
+        } else {
+            let v: u8 = read_memory(mut gb, gb.s.dma_current_src & (~0x2000u16))
+            let d: u8 = gb.s.dma_current_dest
+            gb.s.oam[d.to_u64()] = v
+            gb.s.dma_current_dest = d + 1u8
+        }
+        gb.s.dma_current_src = gb.s.dma_current_src + 1u16
+        gb.s.dma_ppu_vram_conflict = false
+    }
+    gb.in_dma_read = false
+    gb.s.dma_cycles_modulo = cycles.to_i8()
+    gb.s.dma_cycles = 0u16
+}
+
+// GB_hdma_run
+@overflow(wrap)
+pub fn hdma_run(mut gb: gbrun.gb.Gb) {
+    let cycles: u8 = if gb.s.cgb_double_speed { 4u8 } else { 2u8 }
+    gb.addr_for_hdma_conflict = 0xFFFFu16
+    let vram_base: u64 = if gb.s.cgb_vram_bank { 0x2000u64 } else { 0u64 }
+    gb.hdma_in_progress = true
+    gbrun.timing.advance_cycles(mut gb, cycles)
+    while gb.s.hdma_on {
+        let byte: u8 = gb.s.data_bus
+        gb.addr_for_hdma_conflict = 0xFFFFu16
+        if gb.s.hdma_current_src < 0x8000u16
+            || (gb.s.hdma_current_src & 0xE000u16) == 0xC000u16
+            || (gb.s.hdma_current_src & 0xE000u16) == 0xA000u16
+        {
+            byte = read_memory(mut gb, gb.s.hdma_current_src)
+        }
+        if is_dma_active(gb) && (gb.s.dma_cycles_modulo == 2i8 || gb.s.cgb_double_speed) {
+            write_oam(mut gb, gb.s.hdma_current_src.to_u8(), byte)
+        }
+        gb.s.hdma_current_src = gb.s.hdma_current_src + 1u16
+        gbrun.timing.advance_cycles(mut gb, cycles)
+        if gb.addr_for_hdma_conflict == 0xFFFFu16 {
+            let addr: u64 = (gb.s.hdma_current_dest & 0x1FFFu16).to_u64()
+            gb.s.hdma_current_dest = gb.s.hdma_current_dest + 1u16
+            gb.vram[vram_base + addr] = byte
+            if gb.s.vram_write_blocked {
+                gb.vram[(vram_base ^ 0x2000u64) + addr] = byte
+            }
+        } else {
+            if gb.s.model == gbrun.gb.MODEL_CGB_E || gb.s.cgb_double_speed {
+                gb.addr_for_hdma_conflict = gb.addr_for_hdma_conflict & 0x1FFFu16
+                let addr: u64 = (gb.s.hdma_current_dest & gb.addr_for_hdma_conflict & 0x1FFFu16).to_u64()
+                gb.vram[vram_base + addr] = byte
+                if gb.s.vram_write_blocked {
+                    gb.vram[(vram_base ^ 0x2000u64) + addr] = byte
+                }
+            }
+            gb.s.hdma_current_dest = gb.s.hdma_current_dest + 1u16
+        }
+
+        if (gb.s.hdma_current_dest & 0xFu16) == 0u16 {
+            gb.s.hdma_steps_left = gb.s.hdma_steps_left - 1u8
+            if gb.s.hdma_steps_left == 0u8 || gb.s.hdma_current_dest == 0u16 {
+                gb.s.hdma_on = false
+                gb.s.hdma_on_hblank = false
+            } else if gb.s.hdma_on_hblank {
+                gb.s.hdma_on = false
+            }
+        }
+    }
+    gb.hdma_in_progress = false
+    if !gb.s.cgb_double_speed {
+        gbrun.timing.advance_cycles(mut gb, 2u8)
+    }
+}

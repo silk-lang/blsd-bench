@@ -1,0 +1,33 @@
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -245,8 +245,8 @@ fn render_pixel(
+         let sx = 0.5
+         let sy = 0.5
+         if spp != 1u32 {
+-            sx = rayb.sampling.rand01(opts.seed, pix, s.to_u64(), 0u64)
+-            sy = rayb.sampling.rand01(opts.seed, pix, s.to_u64(), 1u64)
++            sx = rayb.sampling.rand01(opts.seed, 1u64, pix, s.to_u64(), 0u64)
++            sy = rayb.sampling.rand01(opts.seed, 1u64, pix, s.to_u64(), 1u64)
+         }
+         let (o, d) = cam.ray(i, j, sx, sy)
+         cx.st.primary = cx.st.primary + 1u64
+--- a/src/sampling.blood
++++ b/src/sampling.blood
+@@ -16,13 +16,14 @@ pub fn mix64(z0: u64) -> u64 {
+ 
+ @inline
+ @overflow(wrap)
+-pub fn rand_u64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
++pub fn rand_u64(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+     let h = mix64(seed + GOLDEN)
++    let h = mix64(h ^ stream)
+     let h = mix64(h ^ pixel)
+     mix64(h ^ ((sample << 8u64) | dim))
+ }
+ 
+ @inline
+-pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+-    (rand_u64(seed, pixel, sample, dim) >> 11u64).to_f64() * INV53
++pub fn rand01(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
++    (rand_u64(seed, stream, pixel, sample, dim) >> 11u64).to_f64() * INV53
+ }

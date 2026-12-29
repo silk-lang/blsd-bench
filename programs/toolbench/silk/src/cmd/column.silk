@@ -1,0 +1,149 @@
+// column [-t] [-s SEPS] [-o OSEP] [-c WIDTH] [FILE] (spec/full.md section 7).
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+struct Field {
+  row: usize,
+  col: usize,
+  s: usize,
+  e: usize,
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var table = false
+  var haveS = false
+  var haveO = false
+  var haveC = false
+  var seps: &'static [u8] = " \t"
+  var osep: &'static [u8] = "  "
+  var cArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "ts:o:c:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 't') table = true
+    if (c == 's') {
+      haveS = true
+      seps = o.arg
+    }
+    if (c == 'o') {
+      haveO = true
+      osep = o.arg
+    }
+    if (c == 'c') {
+      haveC = true
+      cArg = o.arg
+    }
+  }
+  if (!table && (haveS || haveO)) return diag.usageMsg("missing option")
+  var width: usize = 80
+  if (haveC) {
+    var v = numconv.parsePositive(cArg)
+    if (v < 0) return diag.usage("invalid number: ", cArg)
+    width = @cast<usize>(v)
+  }
+  if (seps.len == 0) return diag.usage("invalid argument: ", "")
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  var isSep: [256]bool = {}
+  var i: usize = 0
+  while (i < seps.len) {
+    isSep[@cast<usize>(seps[i])] = true
+    i++
+  }
+  // non-empty line contents as [start, end) pairs
+  var ls = Vec<usize>.new(a)
+  var pos: usize = 0
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var ce = d[e - 1] == '\n' ? e - 1 : e
+    if (ce > pos) {
+      _ = ls.push(pos)
+      _ = ls.push(ce)
+    }
+    pos = e
+  }
+  var lv = ls.asSlice()
+  var nl = lv.len / 2
+  if (table) {
+    var fields = Vec<Field>.new(a)
+    var widths = Vec<usize>.new(a)
+    var rowEnd = Vec<usize>.new(a)
+    var row: usize = 0
+    var k: usize = 0
+    while (k < nl) {
+      var s = lv[2 * k]
+      var e = lv[2 * k + 1]
+      k++
+      var col: usize = 0
+      var j = s
+      while (j < e) {
+        while (j < e && isSep[@cast<usize>(d[j])]) j++
+        if (j >= e) break
+        var fs = j
+        while (j < e && !isSep[@cast<usize>(d[j])]) j++
+        _ = fields.push({ .row = row, .col = col, .s = fs, .e = j })
+        if (widths.len() <= col) _ = widths.push(0)
+        var w = widths.asMutSlice()
+        if (j - fs > w[col]) w[col] = j - fs
+        col++
+      }
+      if (col > 0) row++
+    }
+    var fv = fields.asSlice()
+    var wv = widths.asSlice()
+    var f: usize = 0
+    while (f < fv.len) {
+      var last = f + 1 == fv.len || fv[f + 1].row != fv[f].row
+      stream.write(d[fv[f].s..fv[f].e])
+      if (last) {
+        stream.byte('\n')
+      } else {
+        stream.repeat(' ', wv[fv[f].col] - (fv[f].e - fv[f].s))
+        stream.write(osep)
+      }
+      f++
+    }
+    return 0
+  }
+  if (nl == 0) return 0
+  var maxLen: usize = 0
+  var k: usize = 0
+  while (k < nl) {
+    var l = lv[2 * k + 1] - lv[2 * k]
+    if (l > maxLen) maxLen = l
+    k++
+  }
+  var w = (maxLen + 7) / 8 * 8
+  var cols = width / w
+  if (cols < 1) cols = 1
+  var nrows = (nl + cols - 1) / cols
+  var r: usize = 0
+  while (r < nrows) {
+    var c: usize = 0
+    while (c < cols && c * nrows + r < nl) {
+      var idx = c * nrows + r
+      var s = lv[2 * idx]
+      var e = lv[2 * idx + 1]
+      stream.write(d[s..e])
+      var lastInRow = !((c + 1) < cols && (c + 1) * nrows + r < nl)
+      if (!lastInRow) stream.repeat(' ', w - (e - s))
+      c++
+    }
+    stream.byte('\n')
+    r++
+  }
+  return 0
+}

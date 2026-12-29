@@ -1,0 +1,60 @@
+// look [-f] STRING FILE (spec/full.md)
+namespace toolb.cmd.look
+
+fn to_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn has_prefix(line: [u8], prefix: [u8], fold: bool) -> bool {
+    if line.len() < prefix.len() {
+        return false
+    }
+    for i in 0..prefix.len() {
+        let a = line[i]
+        let b = prefix[i]
+        if fold {
+            if to_lower(a) != to_lower(b) {
+                return false
+            }
+        } else if a != b {
+            return false
+        }
+    }
+    true
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "f", mut d) else { return 2 }
+    let fold = p.has(102u8)
+    if !p.check_operands(2u64, 2u64, mut d) {
+        return 2
+    }
+    let prefix = p.operand(0u64)
+    let file = p.operand(1u64)
+    let .Some(lr) = toolb.shared.lines.open(file, mut d) else { return 2 }
+    let line = std.bytes.Bytes.new()
+    let found = false
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                let body = toolb.shared.lines.content(line.view_of())
+                if has_prefix(body, prefix, fold) {
+                    found = true
+                    o.out(body)
+                    o.out_byte(10u8)
+                }
+            },
+        }
+    }
+    lr.close()
+    if status != 0 {
+        return status
+    }
+    if found { 0 } else { 1 }
+}

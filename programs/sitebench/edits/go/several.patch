@@ -1,0 +1,147 @@
+--- a/cmd/siteb/main.go
++++ b/cmd/siteb/main.go
+@@ -51,7 +51,7 @@ func parseArgs(args []string) (*site.Options, bool) {
+ func main() {
+ 	o, ok := parseArgs(os.Args[1:])
+ 	if !ok {
+-		os.Stderr.WriteString("error usage - 0\n")
++		os.Stderr.WriteString("error_usage - 0\n")
+ 		os.Exit(2)
+ 	}
+ 	if _, d := site.Build(o); d != nil {
+--- a/internal/page/facts.go
++++ b/internal/page/facts.go
+@@ -120,7 +120,7 @@ func (p *Page) deriveFacts() {
+ 				if _, used := p.Anchors[string(s)]; !used {
+ 					break
+ 				}
+-				s = strconv.AppendInt(append(append(s[:0:0], base...), '-'), int64(k), 10)
++				s = strconv.AppendInt(append(append(s[:0:0], base...), '_'), int64(k), 10)
+ 			}
+ 			p.Anchors[string(s)] = struct{}{}
+ 			in.Slug = s
+--- a/internal/page/page_test.go
++++ b/internal/page/page_test.go
+@@ -56,13 +56,13 @@ func render(t *testing.T, body string) string {
+ 		res[i] = Resolved{Href: l.Dest, Target: "TT"}
+ 	}
+ 	var slots []Slot
+-	out := AppendBody(nil, p.Blocks, res, &slots)
++	out := AppendBody(nil, p.Blocks, res, &slots, false)
+ 	return string(FillBody(nil, out, slots, func(s string) []byte { return []byte(s) }))
+ }
+ 
+ func TestBodyRender(t *testing.T) {
+ 	cases := map[string]string{
+-		"# Hi\n## Hi":                     "<h1 id=\"hi\">Hi</h1>\n<h2 id=\"hi-2\">Hi</h2>",
++		"# Hi\n## Hi":                     "<h1 id=\"hi\">Hi</h1>\n<h2 id=\"hi_2\">Hi</h2>",
+ 		"a *b* **c** ***d*** \\* `x*` *":  "<p>a <em>b</em> <strong>c</strong> <strong>*d</strong>* * <code>x*</code> *</p>",
+ 		"[l *e*](u.md) [[t.md]] [x](a b)": "<p><a href=\"u.md\">l <em>e</em></a> <a href=\"t.md\">TT</a> [x](a b)</p>",
+ 		"- a\n- b\n\n  c\n\n3. x":         "<ul>\n<li>a</li>\n<li>b\n<p>c</p></li>\n</ul>\n<ol start=\"3\">\n<li>x</li>\n</ol>",
+@@ -109,7 +109,7 @@ func TestFacts(t *testing.T) {
+ 	if d != nil {
+ 		t.Fatal(d)
+ 	}
+-	if p.URL != "d/x.html" || len(p.Dirs) != 1 || len(p.TOC) != 2 || string(p.TOC[1].Slug) != "a-b-2" {
++	if p.URL != "d/x.html" || len(p.Dirs) != 1 || len(p.TOC) != 2 || string(p.TOC[1].Slug) != "a-b_2" {
+ 		t.Errorf("url %q dirs %v toc %+v", p.URL, p.Dirs, p.TOC)
+ 	}
+ 	if len(p.Links) != 2 || p.Links[0].Off != 42 || !p.Links[1].Xref || p.Links[1].Off != 64 {
+--- a/internal/page/render.go
++++ b/internal/page/render.go
+@@ -24,12 +24,13 @@ type Slot struct {
+ // AppendBody appends the rendered blocks joined with LF. res holds the
+ // resolved links of the page, indexed like Page.Links. Cross-reference
+ // labels are not written; a Slot is appended to slots for each instead.
+-func AppendBody(dst []byte, blocks []Block, res []Resolved, slots *[]Slot) []byte {
++// With selfLink, each heading starts with a link to its own anchor.
++func AppendBody(dst []byte, blocks []Block, res []Resolved, slots *[]Slot, selfLink bool) []byte {
+ 	for i := range blocks {
+ 		if i > 0 {
+ 			dst = append(dst, '\n')
+ 		}
+-		dst = appendBlock(dst, &blocks[i], res, slots)
++		dst = appendBlock(dst, &blocks[i], res, slots, selfLink)
+ 	}
+ 	return dst
+ }
+@@ -46,7 +47,7 @@ func FillBody(dst, body []byte, slots []Slot, titleOf func(string) []byte) []byt
+ 	return append(dst, body[prev:]...)
+ }
+ 
+-func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
++func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot, selfLink bool) []byte {
+ 	switch b.Kind {
+ 	case Heading:
+ 		lvl := byte('0' + b.Level)
+@@ -54,6 +55,11 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 		dst = append(dst, ` id="`...)
+ 		dst = append(dst, b.Inl.Slug...)
+ 		dst = append(dst, '"', '>')
++		if selfLink {
++			dst = append(dst, `<a class="anchor" href="#`...)
++			dst = append(dst, b.Inl.Slug...)
++			dst = append(dst, `">#</a>`...)
++		}
+ 		dst = AppendInline(dst, b.Inl.Nodes, res, slots)
+ 		dst = append(dst, '<', '/', 'h', lvl, '>')
+ 	case Paragraph:
+@@ -78,7 +84,7 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 			return append(dst, "<blockquote></blockquote>"...)
+ 		}
+ 		dst = append(dst, "<blockquote>\n"...)
+-		dst = AppendBody(dst, b.Kids, res, slots)
++		dst = AppendBody(dst, b.Kids, res, slots, selfLink)
+ 		dst = append(dst, "\n</blockquote>"...)
+ 	case List:
+ 		switch {
+@@ -103,7 +109,7 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 				if c := &item[idx]; idx == 0 && c.Kind == Paragraph {
+ 					dst = AppendInline(dst, c.Inl.Nodes, res, slots)
+ 				} else {
+-					dst = appendBlock(dst, c, res, slots)
++					dst = appendBlock(dst, c, res, slots, selfLink)
+ 				}
+ 			}
+ 			dst = append(dst, "</li>"...)
+--- a/internal/site/build.go
++++ b/internal/site/build.go
+@@ -321,7 +321,7 @@ func Build(o *Options) (*Stats, *diag.Error) {
+ 	var body, html []byte
+ 	for i, f := range published {
+ 		if f.reparsed {
+-			f.Body = page.AppendBody(nil, f.pg.Blocks, resolved[i], &f.Slots)
++			f.Body = page.AppendBody(nil, f.pg.Blocks, resolved[i], &f.Slots, true)
+ 			f.HasBody = true
+ 			f.pg = nil
+ 		}
+--- a/internal/text/escape.go
++++ b/internal/text/escape.go
+@@ -1,6 +1,6 @@
+ package text
+ 
+-// AppendEscaped appends s to dst with &, <, > and " replaced by entities.
++// AppendEscaped appends s to dst with &, <, >, " and ' replaced by entities.
+ func AppendEscaped(dst, s []byte) []byte {
+ 	start := 0
+ 	for i, c := range s {
+@@ -14,6 +14,8 @@ func AppendEscaped(dst, s []byte) []byte {
+ 			rep = "&gt;"
+ 		case '"':
+ 			rep = "&quot;"
++		case '\'':
++			rep = "&#39;"
+ 		default:
+ 			continue
+ 		}
+--- a/internal/text/text_test.go
++++ b/internal/text/text_test.go
+@@ -43,7 +43,7 @@ func TestSplitLines(t *testing.T) {
+ }
+ 
+ func TestEscape(t *testing.T) {
+-	if got := string(Escape([]byte(`a&b<c>"d'`))); got != `a&amp;b&lt;c&gt;&quot;d'` {
++	if got := string(Escape([]byte(`a&b<c>"d'`))); got != `a&amp;b&lt;c&gt;&quot;d&#39;` {
+ 		t.Errorf("Escape = %q", got)
+ 	}
+ }

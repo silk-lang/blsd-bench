@@ -1,0 +1,177 @@
+// Link resolution (spec/m2.md section 6, spec/m3.md section 4), from page
+// facts only: each published page's links in offset order against the map
+// of published pages (`content/P.md` -> facts index) and the targets'
+// anchors. Unchanged pages are validated the same way.
+import std.collections { ByteBuf, Vec, HashMap }
+import std.mem.allocator { AllocRef }
+import std.mem.ops { swap }
+import text { Span, span, slice, startsWith, endsWith }
+import diag { SiteError, siteError, BROKEN_LINK, BROKEN_ANCHOR }
+import blocks { NONE }
+import page { Page }
+import facts { Facts }
+
+/// The resolution of one link: its href (and, for a cross-reference, the
+/// target's `content/P.md`) in Resolved.buf, or the raw destination (in
+/// the page's itext) when own is false.
+struct One {
+  href: Span,
+  own: bool,
+  label: Span,
+}
+
+pub struct Resolved {
+  buf: ByteBuf,
+  items: Vec<One>,
+  pub count: u64,
+}
+
+fn contains3(d: &[u8], a: u8, b: u8, c: u8) -> bool {
+  var i: usize = 0
+  while (i + 2 < d.len) {
+    if (d[i] == a && d[i + 1] == b && d[i + 2] == c) return true
+    i++
+  }
+  return false
+}
+
+/// Appends the relative URL from page URL `from` to page URL `to`.
+pub fn relativeUrl(out: &mut ByteBuf, from: &[u8], to: &[u8]) {
+  var fa: usize = 0
+  var ta: usize = 0
+  while (true) {
+    var fe = fa
+    while (fe < from.len && from[fe] != '/') fe++
+    var te = ta
+    while (te < to.len && to[te] != '/') te++
+    if (fe >= from.len || te >= to.len || from[fa..fe] != to[ta..te]) break
+    fa = fe + 1
+    ta = te + 1
+  }
+  for (var i: usize = fa; i < from.len; i++) {
+    if (from[i] == '/') { _ = out.pushStr("../") }
+  }
+  _ = out.pushBytes(to[ta..to.len])
+}
+
+/// Resolves every link of all[idx] against the published pages; returns
+/// the results without changing anything (see apply).
+pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<str, usize>) -> Result<Resolved, SiteError> {
+  var pg = &all[idx]
+  var rel = pg.rel.asBytes()
+  var res: Resolved = { .buf = ByteBuf.new(a), .items = Vec<One>.new(a), .count = 0 }
+  var key = ByteBuf.new(a)
+  var ls = pg.links.asSlice()
+  // Directory part of rel: `content/a/b` for `content/a/b/x.md`.
+  var baseEnd = rel.len
+  while (baseEnd > 0 && rel[baseEnd - 1] != '/') baseEnd--
+  baseEnd--
+  var none = span(0, 0)
+  for (var li: usize = 0; li < ls.len; li++) {
+    var lk = ls[li]
+    var off = @cast<usize>(lk.off)
+    var dest = pg.str(lk.dest)
+    var isXref = lk.xref
+    if (!isXref) {
+      if (contains3(dest, ':', '/', '/') || startsWith(dest, "mailto:")) {
+        _ = res.items.push({ .href = none, .own = false, .label = none })
+        continue
+      }
+      if (dest[0] == '#') {
+        if (!pg.hasAnchor(dest[1..dest.len])) return .Err(siteError(a, BROKEN_ANCHOR, rel, off))
+        _ = res.items.push({ .href = none, .own = false, .label = none })
+        res.count++
+        continue
+      }
+    }
+    var hash = dest.len
+    for (var q: usize = 0; q < dest.len; q++) {
+      if (dest[q] == '#') {
+        hash = q
+        break
+      }
+    }
+    var p = dest[0..hash]
+    if (!endsWith(p, ".md")) {
+      if (isXref) return .Err(siteError(a, BROKEN_LINK, rel, off))
+      _ = res.items.push({ .href = none, .own = false, .label = none })
+      continue
+    }
+    key.clear()
+    var segs: usize = 0
+    if (p.len > 0 && p[0] == '/') {
+      _ = key.pushStr("content")
+    } else {
+      _ = key.pushBytes(rel[0..baseEnd])
+      segs = pg.dirs
+    }
+    var bad = false
+    var s: usize = 0
+    while (s <= p.len) {
+      var e = s
+      while (e < p.len && p[e] != '/') e++
+      var sg = p[s..e]
+      if (sg.len == 0 || (sg.len == 1 && sg[0] == '.')) {
+        // skipped
+      } else if (sg.len == 2 && sg[0] == '.' && sg[1] == '.') {
+        if (segs == 0) {
+          bad = true
+          break
+        }
+        var kb = key.asBytes()
+        var cut = kb.len
+        while (kb[cut - 1] != '/') cut--
+        key.truncate(cut - 1)
+        segs--
+      } else {
+        _ = key.push('/')
+        _ = key.pushBytes(sg)
+        segs++
+      }
+      s = e + 1
+    }
+    var tgt = NONE
+    if (!bad && segs > 0) {
+      var k: str = key.asBytes()
+      match published.get(&k) {
+        .Some(v) => { tgt = *v },
+        .None => {},
+      }
+    }
+    if (tgt == NONE) return .Err(siteError(a, BROKEN_LINK, rel, off))
+    var tp = &all[tgt]
+    if (hash < dest.len && !tp.hasAnchor(dest[hash + 1..dest.len])) {
+      return .Err(siteError(a, BROKEN_ANCHOR, rel, off))
+    }
+    var hs = res.buf.len()
+    relativeUrl(&mut res.buf, pg.url.asBytes(), tp.url.asBytes())
+    if (hash < dest.len) { _ = res.buf.pushBytes(dest[hash..dest.len]) }
+    var he = res.buf.len()
+    if (isXref) { _ = res.buf.pushBytes(tp.rel.asBytes()) }
+    _ = res.items.push({ .href = span(hs, he), .own = true, .label = span(he, res.buf.len()) })
+    res.count++
+  }
+  return .Ok(res)
+}
+
+/// Stores the resolved hrefs (and cross-reference targets) in the parsed
+/// page's inline nodes; the page's links are in the same order as its
+/// facts' links.
+pub fn apply(p: &mut Page, res: &mut Resolved) {
+  var ls = p.doc.links.asSlice()
+  var ns = p.doc.inodes.asMutSlice()
+  var its = res.items.asSlice()
+  for (var i: usize = 0; i < its.len; i++) {
+    var x = its[i]
+    var n = ls[i]
+    if (x.own) {
+      ns[n].href = x.href
+      ns[n].hrefOwn = true
+      ns[n].label = x.label
+    } else {
+      ns[n].href = ns[n].text
+      ns[n].hrefOwn = false
+    }
+  }
+  swap<ByteBuf>(&mut p.doc.hrefs, &mut res.buf)
+}

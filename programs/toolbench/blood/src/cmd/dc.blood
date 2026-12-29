@@ -1,0 +1,397 @@
+// dc [FILE]... (spec/full.md 6)
+namespace toolb.cmd.dc
+
+fn i64_min() -> i64 {
+    -9223372036854775807i64 - 1i64
+}
+
+fn i64_max() -> i64 {
+    9223372036854775807i64
+}
+
+fn abs_u64(a: i64) -> u64 {
+    if a < 0i64 {
+        (-(a + 1i64)).to_u64() + 1u64
+    } else {
+        a.to_u64()
+    }
+}
+
+fn from_signed_mag(neg: bool, mag: u64) -> Option<i64> {
+    if neg {
+        if mag > 9223372036854775808u64 {
+            return .None
+        }
+        if mag == 9223372036854775808u64 {
+            return .Some(i64_min())
+        }
+        .Some(-(mag.to_i64()))
+    } else {
+        if mag > 9223372036854775807u64 {
+            return .None
+        }
+        .Some(mag.to_i64())
+    }
+}
+
+fn checked_add(a: i64, b: i64) -> Option<i64> {
+    if b > 0i64 && a > i64_max() - b {
+        return .None
+    }
+    if b < 0i64 && a < i64_min() - b {
+        return .None
+    }
+    .Some(a + b)
+}
+
+fn checked_sub(a: i64, b: i64) -> Option<i64> {
+    if b < 0i64 && a > i64_max() + b {
+        return .None
+    }
+    if b > 0i64 && a < i64_min() + b {
+        return .None
+    }
+    .Some(a - b)
+}
+
+fn checked_mul(a: i64, b: i64) -> Option<i64> {
+    if a == 0i64 || b == 0i64 {
+        return .Some(0i64)
+    }
+    let neg = (a < 0i64) != (b < 0i64)
+    let ua = abs_u64(a)
+    let ub = abs_u64(b)
+    let limit: u64 = if neg { 9223372036854775808u64 } else { 9223372036854775807u64 }
+    if ua > limit / ub {
+        return .None
+    }
+    from_signed_mag(neg, ua * ub)
+}
+
+fn binary(op: u8, a: i64, b: i64) -> Result<i64, str> {
+    if (op == 47u8 || op == 37u8) && b == 0i64 {
+        return .Err("division by zero")
+    }
+    if op == 94u8 && b < 0i64 {
+        return .Err("negative exponent")
+    }
+    if op == 43u8 {
+        match checked_add(a, b) {
+            .Some(v) => .Ok(v),
+            .None => .Err("integer overflow"),
+        }
+    } else if op == 45u8 {
+        match checked_sub(a, b) {
+            .Some(v) => .Ok(v),
+            .None => .Err("integer overflow"),
+        }
+    } else if op == 42u8 {
+        match checked_mul(a, b) {
+            .Some(v) => .Ok(v),
+            .None => .Err("integer overflow"),
+        }
+    } else if op == 47u8 {
+        if a == i64_min() && b == -1i64 {
+            return .Err("integer overflow")
+        }
+        let neg = (a < 0i64) != (b < 0i64)
+        let q = abs_u64(a) / abs_u64(b)
+        match from_signed_mag(neg, q) {
+            .Some(v) => .Ok(v),
+            .None => .Err("integer overflow"),
+        }
+    } else if op == 37u8 {
+        let neg = a < 0i64
+        let r = abs_u64(a) % abs_u64(b)
+        match from_signed_mag(neg, r) {
+            .Some(v) => .Ok(v),
+            .None => .Err("integer overflow"),
+        }
+    } else {
+        if a == 0i64 || a == 1i64 {
+            return .Ok(if b == 0i64 { 1i64 } else { a })
+        }
+        if a == -1i64 {
+            return .Ok(if (b % 2i64) == 0i64 { 1i64 } else { -1i64 })
+        }
+        if b > 64i64 {
+            return .Err("integer overflow")
+        }
+        let res: i64 = 1i64
+        let base = a
+        let e = b.to_u64()
+        while e > 0u64 {
+            if (e & 1u64) == 1u64 {
+                match checked_mul(res, base) {
+                    .Some(v) => { res = v },
+                    .None => { return .Err("integer overflow") },
+                }
+            }
+            e = e >> 1u64
+            if e > 0u64 {
+                match checked_mul(base, base) {
+                    .Some(v) => { base = v },
+                    .None => { return .Err("integer overflow") },
+                }
+            }
+        }
+        .Ok(res)
+    }
+}
+
+struct Source {
+    ops: Vec<std.bytes.Bytes>
+    op_idx: u64
+    buf: std.bytes.Bytes
+    pos: u64
+    failed: bool
+}
+
+fn src_peek(mut s: Source, mut d: toolb.shared.diag.Diag) -> Option<u8> needs { std.os.Libc } {
+    while s.pos >= s.buf.len() {
+        if s.op_idx >= s.ops.len() {
+            return .None
+        }
+        let op: [u8] = s.ops[s.op_idx].view_of()
+        s.op_idx = s.op_idx + 1u64
+        s.pos = 0u64
+        s.buf.clear()
+        match toolb.shared.stream.read_input(op, mut d) {
+            .Some(data) => {
+                s.buf = move data
+            },
+            .None => {
+                s.failed = true
+            },
+        }
+    }
+    .Some(s.buf.byte(s.pos))
+}
+
+fn src_next(mut s: Source, mut d: toolb.shared.diag.Diag) -> Option<u8> needs { std.os.Libc } {
+    let .Some(c) = src_peek(mut s, mut d) else { return .None }
+    s.pos = s.pos + 1u64
+    .Some(c)
+}
+
+fn report_unknown(mut d: toolb.shared.diag.Diag, c: u8) needs { std.os.Libc } {
+    let msg = std.bytes.Bytes.new()
+    msg.push_str("unknown command: ")
+    msg.push_byte(c)
+    d.error(msg.view_of())
+}
+
+fn emit_num(mut o: toolb.shared.stream.Out, v: i64, lf: bool) needs { std.os.Libc } {
+    o.out_i64(v)
+    if lf {
+        o.out_byte(10u8)
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let ops: Vec<std.bytes.Bytes> = []
+    if p.operand_count() == 0u64 {
+        let dash = std.bytes.Bytes.new()
+        dash.push_byte(45u8)
+        ops.push(move dash)
+    } else {
+        for i in 0..p.operand_count() {
+            ops.push(toolb.shared.stream.dup_bytes(p.operand(i)))
+        }
+    }
+    let src = Source {
+        ops: move ops,
+        op_idx: 0u64,
+        buf: std.bytes.Bytes.new(),
+        pos: 0u64,
+        failed: false,
+    }
+    let stack: Vec<i64> = []
+    let regs: Vec<i64> = []
+    for _ in 0..256u64 {
+        regs.push(0i64)
+    }
+    let errors = false
+
+    loop {
+        let .Some(c) = src_next(mut src, mut d) else { break }
+        if c == 32u8 || c == 9u8 || c == 10u8 {
+            continue
+        }
+        if (c >= 48u8 && c <= 57u8) || c == 95u8 {
+            let digits = std.bytes.Bytes.new()
+            if c != 95u8 {
+                digits.push_byte(c)
+            }
+            loop {
+                let .Some(nx) = src_peek(mut src, mut d) else { break }
+                if nx < 48u8 || nx > 57u8 {
+                    break
+                }
+                digits.push_byte(nx)
+                src.pos = src.pos + 1u64
+            }
+            if digits.len() == 0u64 {
+                report_unknown(mut d, 95u8)
+                errors = true
+                continue
+            }
+            let start: u64 = 0u64
+            while start < digits.len() && digits.byte(start) == 48u8 {
+                start = start + 1u64
+            }
+            let sig_len = digits.len() - start
+            if sig_len > 19u64 {
+                d.error("integer overflow")
+                errors = true
+                continue
+            }
+            let mag: u64 = 0u64
+            let overflow = false
+            for i in start..digits.len() {
+                let dg = (digits.byte(i) - 48u8).to_u64()
+                let max_u64: u64 = 18446744073709551615u64
+                if mag > (max_u64 - dg) / 10u64 {
+                    overflow = true
+                    break
+                }
+                mag = mag * 10u64 + dg
+            }
+            if overflow {
+                d.error("integer overflow")
+                errors = true
+                continue
+            }
+            match from_signed_mag(c == 95u8, mag) {
+                .Some(v) => stack.push(v),
+                .None => {
+                    d.error("integer overflow")
+                    errors = true
+                },
+            }
+            continue
+        }
+        if c == 43u8 || c == 45u8 || c == 42u8 || c == 47u8 || c == 37u8 || c == 94u8 {
+            if stack.len() < 2u64 {
+                d.error("stack empty")
+                errors = true
+                continue
+            }
+            let n = stack.len()
+            let a = stack[n - 2u64]
+            let b = stack[n - 1u64]
+            match binary(c, a, b) {
+                .Ok(r) => {
+                    let _ = stack.pop() ?? 0i64
+                    let _ = stack.pop() ?? 0i64
+                    stack.push(r)
+                },
+                .Err(msg) => {
+                    d.error(msg)
+                    errors = true
+                },
+            }
+            continue
+        }
+        if c == 118u8 {
+            if stack.len() == 0u64 {
+                d.error("stack empty")
+                errors = true
+            } else {
+                let idx = stack.len() - 1u64
+                let top = stack[idx]
+                if top < 0i64 {
+                    d.error("square root of negative number")
+                    errors = true
+                } else {
+                    stack[idx] = std.u64.isqrt(top.to_u64()).to_i64()
+                }
+            }
+            continue
+        }
+        if c == 112u8 {
+            if stack.len() == 0u64 {
+                d.error("stack empty")
+                errors = true
+            } else {
+                emit_num(mut o, stack[stack.len() - 1u64], true)
+            }
+            continue
+        }
+        if c == 110u8 {
+            if stack.len() == 0u64 {
+                d.error("stack empty")
+                errors = true
+            } else {
+                let top = stack[stack.len() - 1u64]
+                let _ = stack.pop() ?? 0i64
+                emit_num(mut o, top, false)
+            }
+            continue
+        }
+        if c == 100u8 {
+            if stack.len() == 0u64 {
+                d.error("stack empty")
+                errors = true
+            } else {
+                let top = stack[stack.len() - 1u64]
+                stack.push(top)
+            }
+            continue
+        }
+        if c == 102u8 {
+            let i = stack.len()
+            while i > 0u64 {
+                i = i - 1u64
+                emit_num(mut o, stack[i], true)
+            }
+            continue
+        }
+        if c == 99u8 {
+            stack.clear()
+            continue
+        }
+        if c == 114u8 {
+            let n = stack.len()
+            if n < 2u64 {
+                d.error("stack empty")
+                errors = true
+            } else {
+                let a = stack[n - 2u64]
+                let b = stack[n - 1u64]
+                stack[n - 2u64] = b
+                stack[n - 1u64] = a
+            }
+            continue
+        }
+        if c == 122u8 {
+            stack.push(stack.len().to_i64())
+            continue
+        }
+        if c == 115u8 || c == 108u8 {
+            let .Some(r) = src_next(mut src, mut d) else {
+                report_unknown(mut d, c)
+                errors = true
+                break
+            }
+            if c == 108u8 {
+                stack.push(regs[r.to_u64()])
+            } else if stack.len() > 0u64 {
+                let v = stack[stack.len() - 1u64]
+                let _ = stack.pop() ?? 0i64
+                regs[r.to_u64()] = v
+            } else {
+                d.error("stack empty")
+                errors = true
+            }
+            continue
+        }
+        if c == 113u8 {
+            break
+        }
+        report_unknown(mut d, c)
+        errors = true
+    }
+    if errors || src.failed { 2 } else { 0 }
+}

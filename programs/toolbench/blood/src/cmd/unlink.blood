@@ -1,0 +1,18 @@
+// unlink FILE (spec/full.md 2)
+namespace toolb.cmd.unlink
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(1u64, 1u64, mut d) {
+        return 2
+    }
+    let file = p.operand(0u64)
+    match toolb.shared.fsx.unlink(file) {
+        .Ok(()) => 0,
+        .Err(e) => {
+            d.file_error(file, toolb.shared.diag.reason(e))
+            2
+        },
+    }
+}

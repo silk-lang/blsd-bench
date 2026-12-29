@@ -1,0 +1,66 @@
+// rmdir [-p] DIR... (spec/full.md 2)
+namespace toolb.cmd.rmdir
+
+fn strip_slashes(p: [u8]) -> [u8] from { p } {
+    let end = p.len()
+    while end > 0u64 && p[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    p[0u64..end]
+}
+
+fn find_last_slash(p: [u8]) -> Option<u64> {
+    let i = p.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if p[i] == 47u8 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn remove_one(p: [u8], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, std.sys.FsSys } {
+    match toolb.shared.fsx.rmdir(p) {
+        .Ok(()) => true,
+        .Err(e) => {
+            d.file_error(p, toolb.shared.diag.reason(e))
+            false
+        },
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "p", mut d) else { return 2 }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let parents = p.has(112u8)
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let dir = p.operand(idx)
+        if !parents {
+            if !remove_one(dir, mut d) {
+                status = 2
+            }
+            continue
+        }
+        let path = strip_slashes(dir)
+        if path.len() == 0u64 {
+            path = dir
+        }
+        loop {
+            if !remove_one(path, mut d) {
+                status = 2
+                break
+            }
+            let .Some(slash) = find_last_slash(path) else { break }
+            path = strip_slashes(path[0u64..slash])
+            if path.len() == 0u64 {
+                break
+            }
+        }
+    }
+    status
+}

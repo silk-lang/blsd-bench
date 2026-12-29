@@ -1,0 +1,128 @@
+// Diagnostics (spec/m1.md 1.4). Every line is "toolb: " + text + LF,
+// written to stderr (fd 2).
+namespace toolb.shared.diag
+
+pub struct Diag {
+    cmd: std.bytes.Bytes
+}
+
+pub fn Diag.new() -> Diag {
+    Diag { cmd: std.bytes.Bytes.new() }
+}
+
+pub fn Diag.set_command(mut d: Diag, name: [u8]) {
+    d.cmd.clear()
+    d.cmd.push_bytes(name)
+}
+
+pub fn Diag.cmd_bytes(d: Diag) -> [u8] from { d } {
+    d.cmd.view_of()
+}
+
+pub fn write_all_fd(fd: i32, data: [u8]) -> bool needs { std.os.Libc } {
+    let off: u64 = 0u64
+    while off < data.len() {
+        let slice = data[off..data.len()]
+        let got = try { std.os.Libc.write(fd, slice)? } catch {
+            e => {
+                if e.code == std.os.EINTR {
+                    continue
+                }
+                return false
+            }
+        }
+        if got <= 0i64 {
+            return false
+        }
+        off = off + got.to_u64()
+    }
+    true
+}
+
+pub fn emit_line(line: [u8]) needs { std.os.Libc } {
+    let _ = write_all_fd(2, line)
+}
+
+pub fn start_line() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("toolb: ")
+    b
+}
+
+/// "toolb: " + text
+pub fn Diag.plain(d: Diag, text: [u8]) needs { std.os.Libc } {
+    let _ = d
+    let line = start_line()
+    line.push_bytes(text)
+    line.push_byte(10u8)
+    emit_line(line.view_of())
+}
+
+/// "toolb: CMD: " + text
+pub fn Diag.error(d: Diag, text: [u8]) needs { std.os.Libc } {
+    let line = start_line()
+    line.push_bytes(d.cmd.view_of())
+    line.push_str(": ")
+    line.push_bytes(text)
+    line.push_byte(10u8)
+    emit_line(line.view_of())
+}
+
+/// "toolb: CMD: " + what + arg; returns exit status 2.
+pub fn Diag.usage(d: Diag, what: [u8], arg: [u8]) -> i32 needs { std.os.Libc } {
+    let line = start_line()
+    line.push_bytes(d.cmd.view_of())
+    line.push_str(": ")
+    line.push_bytes(what)
+    line.push_bytes(arg)
+    line.push_byte(10u8)
+    emit_line(line.view_of())
+    2
+}
+
+/// "toolb: CMD: OPERAND: REASON"
+pub fn Diag.file_error(d: Diag, operand: [u8], reason_text: [u8]) needs { std.os.Libc } {
+    let line = start_line()
+    line.push_bytes(d.cmd.view_of())
+    line.push_str(": ")
+    line.push_bytes(operand)
+    line.push_str(": ")
+    line.push_bytes(reason_text)
+    line.push_byte(10u8)
+    emit_line(line.view_of())
+}
+
+/// "toolb: CMD: OPERAND: invalid input"; returns 2.
+pub fn Diag.data_error(d: Diag, operand: [u8]) -> i32 needs { std.os.Libc } {
+    let line = start_line()
+    line.push_bytes(d.cmd.view_of())
+    line.push_str(": ")
+    line.push_bytes(operand)
+    line.push_str(": invalid input\n")
+    emit_line(line.view_of())
+    2
+}
+
+/// Fixed REASON text for a POSIX errno value (spec/m1.md 1.4).
+pub fn reason(errno: i32) -> str {
+    if errno == std.os.ENOENT { return "No such file or directory" }
+    if errno == std.os.ENOTDIR { return "Not a directory" }
+    if errno == std.os.EISDIR { return "Is a directory" }
+    if errno == std.os.EACCES || errno == std.os.EPERM { return "Permission denied" }
+    if errno == std.os.EEXIST { return "File exists" }
+    if errno == std.os.ENOTEMPTY { return "Directory not empty" }
+    "Input/output error"
+}
+
+/// Fixed REASON text for a std.sys.IoKind.
+pub fn io_reason(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "No such file or directory",
+        .NotDir => "Not a directory",
+        .IsDir => "Is a directory",
+        .Denied => "Permission denied",
+        .Exists => "File exists",
+        .NotEmpty => "Directory not empty",
+        _ => "Input/output error",
+    }
+}

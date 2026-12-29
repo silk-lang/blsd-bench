@@ -1,0 +1,85 @@
+// du [-a] [-s] [PATH]... (spec/standard.md)
+namespace toolb.cmd.du
+
+fn put_line(size: u64, path: [u8], mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    o.out_u64(size)
+    o.out_byte(9u8)
+    o.out(path)
+    o.out_byte(10u8)
+}
+
+fn walk(path: [u8], m: toolb.shared.fsx.Meta, top: bool, all: bool, summary: bool, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> (u64, bool) needs { std.os.Libc, toolb.posix.Posix } {
+    let failed = false
+    if !toolb.shared.fsx.is_dir_meta(m) {
+        let size: u64 = if toolb.shared.fsx.is_reg_meta(m) || toolb.shared.fsx.is_link_meta(m) {
+            let s = m.size()
+            if s > 0i64 { s.to_u64() } else { 0u64 }
+        } else {
+            0u64
+        }
+        if top || all {
+            put_line(size, path, mut o)
+        }
+        return (size, false)
+    }
+    let total: u64 = 0u64
+    match toolb.shared.fsx.list_dir_or_report(path, mut d) {
+        .None => { failed = true },
+        .Some(names) => {
+            for i in 0..names.len() {
+                let cp = toolb.shared.fsx.child(path, names[i].view_of())
+                match toolb.shared.fsx.lstat_or_report(cp.view_of(), mut d) {
+                    .Some(cm) => {
+                        let (csz, cfail) = walk(cp.view_of(), cm, false, all, summary, mut d, mut o)
+                        total = total + csz
+                        if cfail { failed = true }
+                    },
+                    .None => { failed = true },
+                }
+            }
+        },
+    }
+    if top || !summary {
+        put_line(total, path, mut o)
+    }
+    (total, failed)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "as", mut d) else { return 2 }
+    let all = p.has(97u8)
+    let summary = p.has(115u8)
+    if all && summary {
+        return d.usage("conflicting options", "")
+    }
+    let status: i32 = 0
+    let n = p.operand_count()
+    if n == 0u64 {
+        let dot: [u8] = "."
+        match toolb.shared.fsx.lstat_or_report(dot, mut d) {
+            .Some(m) => {
+                let res: (u64, bool) = walk(dot, m, true, all, summary, mut d, mut o)
+                match res {
+                    (_sz, true) => { status = 2 },
+                    (_sz, false) => (),
+                }
+            },
+            .None => { status = 2 },
+        }
+    } else {
+        for i in 0..n {
+            let op = p.operand(i)
+            match toolb.shared.fsx.lstat_or_report(op, mut d) {
+                .Some(m) => {
+                    let res: (u64, bool) = walk(op, m, true, all, summary, mut d, mut o)
+                    match res {
+                        (_sz, true) => { status = 2 },
+                        (_sz, false) => (),
+                    }
+                },
+                .None => { status = 2 },
+            }
+        }
+    }
+    status
+}

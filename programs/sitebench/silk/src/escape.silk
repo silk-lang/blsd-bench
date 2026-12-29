@@ -1,0 +1,61 @@
+// Output escaping: HTML text (spec/m1.md), XML with `'` (sitemap) and JSON
+// strings (search index), spec/m2.md sections 7 and 9.
+import std.collections { ByteBuf }
+
+fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+  var run: usize = 0
+  for (var i: usize = 0; i < text.len; i++) {
+    var c = text[i]
+    if (c != '&' && c != '<' && c != '>' && c != '"' && !(apos && c == '\'')) continue
+    if (i > run) { _ = out.pushBytes(text[run..i]) }
+    if (c == '&') {
+      _ = out.pushStr("&amp;")
+    } else if (c == '<') {
+      _ = out.pushStr("&lt;")
+    } else if (c == '>') {
+      _ = out.pushStr("&gt;")
+    } else if (c == '"') {
+      _ = out.pushStr("&quot;")
+    } else {
+      _ = out.pushStr("&apos;")
+    }
+    run = i + 1
+  }
+  if (text.len > run) { _ = out.pushBytes(text[run..text.len]) }
+}
+
+/// Appends text with & < > " replaced by entities; other bytes are copied.
+pub fn escapeText(out: &mut ByteBuf, text: &[u8]) {
+  escapeImpl(out, text, false)
+}
+
+/// escapeText plus `'` as `&apos;`.
+pub fn escapeXml(out: &mut ByteBuf, text: &[u8]) {
+  escapeImpl(out, text, true)
+}
+
+const HEX: str = "0123456789abcdef"
+
+/// Appends a JSON string literal: `"` and `\` backslash-escaped, bytes below
+/// 0x20 as \u00XX, everything else copied.
+pub fn jsonString(out: &mut ByteBuf, text: &[u8]) {
+  _ = out.push('"')
+  var run: usize = 0
+  for (var i: usize = 0; i < text.len; i++) {
+    var c = text[i]
+    if (c != '"' && c != '\\' && c >= 0x20) continue
+    if (i > run) { _ = out.pushBytes(text[run..i]) }
+    if (c == '"') {
+      _ = out.pushStr("\\\"")
+    } else if (c == '\\') {
+      _ = out.pushStr("\\\\")
+    } else {
+      _ = out.pushStr("\\u00")
+      _ = out.push(HEX[@cast<usize>(c >> 4)])
+      _ = out.push(HEX[@cast<usize>(c & 15)])
+    }
+    run = i + 1
+  }
+  if (text.len > run) { _ = out.pushBytes(text[run..text.len]) }
+  _ = out.push('"')
+}

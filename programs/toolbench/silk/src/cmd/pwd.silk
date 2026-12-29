@@ -1,0 +1,27 @@
+// pwd (spec/full.md section 2): the physical current directory.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  if (args.len > o.index) return diag.usage("extra operand: ", args[o.index])
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var r = fsx.getCwd(&mut b)
+  if (r != 0) {
+    diag.say(diag.reason(r))
+    return 2
+  }
+  _ = b.push('\n')
+  stream.write(b.asBytes())
+  return 0
+}

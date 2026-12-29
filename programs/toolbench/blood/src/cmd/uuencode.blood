@@ -1,0 +1,91 @@
+// uuencode [FILE] NAME (spec/full.md 5)
+namespace toolb.cmd.uuencode
+
+fn uu_char(v: u8) -> u8 {
+    if v == 0u8 { 96u8 } else { 32u8 + v }
+}
+
+fn push_octal(mut b: std.bytes.Bytes, v: u32) {
+    if v == 0u32 {
+        b.push_byte(48u8)
+        return
+    }
+    let tmp = std.bytes.Bytes.new()
+    let x = v
+    while x > 0u32 {
+        tmp.push_byte(48u8 + (x & 7u32).to_u8())
+        x = x >> 3u32
+    }
+    let i = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        b.push_byte(tmp.byte(i))
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(1u64, 2u64, mut d) {
+        return 2
+    }
+    let nops = p.operand_count()
+    let name: [u8] = p.operand(nops - 1u64)
+    let mode: u32 = 420u32
+    let data = std.bytes.Bytes.new()
+    if nops == 2u64 && !toolb.shared.stream.is_dash(p.operand(0u64)) {
+        let src = p.operand(0u64)
+        let inp = match toolb.shared.stream.open_raw(src) {
+            .Ok(i) => i,
+            .Err(err) => return toolb.shared.stream.fail_err(mut d, src, err),
+        }
+        let m = match toolb.shared.fsx.fstat(inp.raw_fd()) {
+            .Ok(mm) => mm,
+            .Err(err) => {
+                inp.close()
+                return toolb.shared.stream.fail_err(mut d, src, err)
+            },
+        }
+        mode = m.mode_bits() & 511u32
+        let res = toolb.shared.stream.read_all(inp)
+        inp.close()
+        match res {
+            .Ok(dt) => { data = move dt },
+            .Err(err) => return toolb.shared.stream.fail_err(mut d, src, err),
+        }
+    } else {
+        let .Some(dt) = toolb.shared.stream.read_input("-", mut d) else { return 2 }
+        data = move dt
+    }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("begin ")
+    push_octal(mut out, mode)
+    out.push_byte(32u8)
+    out.push_bytes(name)
+    out.push_byte(10u8)
+
+    let dv = data.view_of()
+    let n = dv.len()
+    let off: u64 = 0u64
+    while off < n {
+        let rem = n - off
+        let clen: u64 = if rem < 45u64 { rem } else { 45u64 }
+        out.push_byte(32u8 + clen.to_u8())
+        let j: u64 = 0u64
+        while j < clen {
+            let a = dv[off + j]
+            let b: u8 = if j + 1u64 < clen { dv[off + j + 1u64] } else { 0u8 }
+            let c: u8 = if j + 2u64 < clen { dv[off + j + 2u64] } else { 0u8 }
+            out.push_byte(uu_char(a >> 2u8))
+            out.push_byte(uu_char(((a & 3u8) << 4u8) | (b >> 4u8)))
+            out.push_byte(uu_char(((b & 15u8) << 2u8) | (c >> 6u8)))
+            out.push_byte(uu_char(c & 63u8))
+            j = j + 3u64
+        }
+        out.push_byte(10u8)
+        off = off + clen
+    }
+    out.push_str("`\nend\n")
+    o.out(out.view_of())
+    0
+}

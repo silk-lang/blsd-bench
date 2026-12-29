@@ -1,0 +1,11 @@
+--- a/src/btree.zig
++++ b/src/btree.zig
+@@ -91,7 +91,7 @@ pub fn insert(p: *Pager, t: Table, row: []const i64, d: *Diag) InsertError!void
+     format.putRow(tmp[rel..], t, row);
+     @memcpy(tmp[rel + rb .. body.len + rb], body[rel..]);
+     const total = (lc + 1) * rb;
+-    const half = (lc + 1) / 2;
++    const half = (3 * lc) / 4;
+     const right = try p.allocate(d);
+     format.initLeaf(right.data, t);
+     format.setCount(right.data, lc + 1 - half);

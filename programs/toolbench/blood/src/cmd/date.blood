@@ -1,0 +1,122 @@
+// date [-u] [-d @EPOCH] [+FORMAT] (spec/standard.md): UTC only.
+namespace toolb.cmd.date
+
+struct Time {
+    t: i64
+    year: i64
+    month: u32
+    day: u32
+    yday: i64
+    weekday: u32
+    secs: i64
+}
+
+fn make_time(t: i64) -> Time {
+    let days = toolb.shared.civil.floor_div(t, 86400i64)
+    let (year, month, day) = toolb.shared.civil.civil_from_days(days)
+    let yday = days - toolb.shared.civil.days_from_civil(year, 1u32, 1u32) + 1i64
+    let wd = toolb.shared.civil.weekday(days)
+    let secs = toolb.shared.civil.floor_rem(t, 86400i64)
+    Time { t: t, year: year, month: month, day: day, yday: yday, weekday: wd, secs: secs }
+}
+
+fn push_pad(mut out: std.bytes.Bytes, v: i64, width: u64, fill: u8) {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    tmp.push_i64(v)
+    if width > tmp.len() {
+        for _i in 0..(width - tmp.len()) {
+            out.push_byte(fill)
+        }
+    }
+    out.push_bytes(tmp.view_of())
+}
+
+fn format_into(tm: Time, f: [u8], mut out: std.bytes.Bytes) {
+    let hh = tm.secs / 3600i64
+    let mm = (tm.secs / 60i64) % 60i64
+    let ss = tm.secs % 60i64
+    let dname = toolb.shared.civil.day_name(tm.weekday)
+    let mname = toolb.shared.civil.month_name(tm.month)
+    let i: u64 = 0u64
+    while i < f.len() {
+        if f[i] == 37u8 && i + 1u64 < f.len() {
+            let d = f[i + 1u64]
+            if d == 70u8 { format_into(tm, "%Y-%m-%d", mut out) }
+            else if d == 84u8 { format_into(tm, "%H:%M:%S", mut out) }
+            else if d == 68u8 { format_into(tm, "%m/%d/%y", mut out) }
+            else if d == 89u8 { push_pad(mut out, tm.year, 4u64, 48u8) }
+            else if d == 121u8 { push_pad(mut out, tm.year % 100i64, 2u64, 48u8) }
+            else if d == 109u8 { push_pad(mut out, tm.month.to_i64(), 2u64, 48u8) }
+            else if d == 100u8 { push_pad(mut out, tm.day.to_i64(), 2u64, 48u8) }
+            else if d == 72u8 { push_pad(mut out, hh, 2u64, 48u8) }
+            else if d == 77u8 { push_pad(mut out, mm, 2u64, 48u8) }
+            else if d == 83u8 { push_pad(mut out, ss, 2u64, 48u8) }
+            else if d == 101u8 { push_pad(mut out, tm.day.to_i64(), 2u64, 32u8) }
+            else if d == 106u8 { push_pad(mut out, tm.yday, 3u64, 48u8) }
+            else if d == 97u8 {
+                let db = std.bytes.Bytes.new()
+                db.push_str(dname)
+                out.push_bytes(db.view_range(0u64, 3u64))
+            } else if d == 65u8 { out.push_str(dname) }
+            else if d == 98u8 {
+                let mb = std.bytes.Bytes.new()
+                mb.push_str(mname)
+                out.push_bytes(mb.view_range(0u64, 3u64))
+            } else if d == 66u8 { out.push_str(mname) }
+            else if d == 117u8 {
+                let iso: i64 = if tm.weekday == 0u32 { 7i64 } else { tm.weekday.to_i64() }
+                out.push_i64(iso)
+            } else if d == 119u8 { out.push_i64(tm.weekday.to_i64()) }
+            else if d == 115u8 { out.push_i64(tm.t) }
+            else if d == 90u8 { out.push_str("UTC") }
+            else if d == 110u8 { out.push_byte(10u8) }
+            else if d == 116u8 { out.push_byte(9u8) }
+            else if d == 37u8 { out.push_byte(37u8) }
+            else {
+                out.push_byte(37u8)
+                out.push_byte(d)
+            }
+            i = i + 2u64
+        } else {
+            out.push_byte(f[i])
+            i = i + 1u64
+        }
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "ud:", mut d) else { return 2 }
+    if !p.check_operands(0u64, 1u64, mut d) { return 2 }
+    let fmt: [u8] = if p.operand_count() == 1u64 {
+        let op = p.operand(0u64)
+        if op.len() == 0u64 || op[0u64] != 43u8 {
+            return toolb.shared.opts.invalid_argument(mut d, op)
+        }
+        op[1u64..op.len()]
+    } else {
+        "%a %b %e %H:%M:%S UTC %Y"
+    }
+    let t: i64 = match p.value(100u8) {
+        .Some(v) => {
+            if v.len() == 0u64 || v[0u64] != 64u8 {
+                return toolb.shared.opts.invalid_argument(mut d, v)
+            }
+            let .Some(ep) = toolb.shared.numconv.parse_int(v[1u64..v.len()]) else {
+                return toolb.shared.opts.invalid_argument(mut d, v)
+            }
+            if ep < toolb.shared.civil.MIN_EPOCH || ep > toolb.shared.civil.MAX_EPOCH {
+                return toolb.shared.opts.invalid_argument(mut d, v)
+            }
+            ep
+        },
+        .None => {
+            let ns = std.sys.Clock.wall().ns
+            toolb.shared.civil.floor_div(ns, 1000000000i64)
+        },
+    }
+    let out = std.bytes.Bytes.new()
+    format_into(make_time(t), fmt, mut out)
+    out.push_byte(10u8)
+    o.out(out.view_of())
+    0
+}

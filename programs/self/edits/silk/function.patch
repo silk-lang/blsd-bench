@@ -1,0 +1,22 @@
+--- a/src/lang/build_events.silk
++++ b/src/lang/build_events.silk
+@@ -169,11 +169,18 @@
+ 
+ static _Thread_local laps: Laps = {}
+ 
++/// Whether a name is worth a place in the line. Parts without one belong to the next.
++fn isNamed(name: str) -> bool {
++  return name.len != 0
++}
++
+ /// Starts the clock of [`lap`]. Called first of all in the process.
+ pub fn startLaps() { unsafe { laps = Laps.begin() } }
+ 
+ /// Ends a part of the build that began with the end of the part before it.
+-pub fn lap(name: str<'static>) { unsafe { laps.lap(name) } }
++pub fn lap(name: str<'static>) {
++  if (isNamed(name)) { unsafe { laps.lap(name) } }
++}
+ 
+ /// Writes one line with every part and the time since [`startLaps`].
+ pub fn writeLaps(out: &mut ByteBuf) -> Result<bool, AllocError> {

@@ -1,0 +1,95 @@
+// Proleptic Gregorian calendar arithmetic (UTC) and English names.
+namespace toolb.shared.civil
+
+pub const MIN_EPOCH: i64 = -62135596800i64
+pub const MAX_EPOCH: i64 = 253402300799i64
+
+pub fn day_name(dow: u32) -> str {
+    if dow == 0u32 { return "Sunday" }
+    if dow == 1u32 { return "Monday" }
+    if dow == 2u32 { return "Tuesday" }
+    if dow == 3u32 { return "Wednesday" }
+    if dow == 4u32 { return "Thursday" }
+    if dow == 5u32 { return "Friday" }
+    "Saturday"
+}
+
+pub fn month_name(m: u32) -> str {
+    if m == 1u32 { return "January" }
+    if m == 2u32 { return "February" }
+    if m == 3u32 { return "March" }
+    if m == 4u32 { return "April" }
+    if m == 5u32 { return "May" }
+    if m == 6u32 { return "June" }
+    if m == 7u32 { return "July" }
+    if m == 8u32 { return "August" }
+    if m == 9u32 { return "September" }
+    if m == 10u32 { return "October" }
+    if m == 11u32 { return "November" }
+    "December"
+}
+
+fn div_euclid(a: i64, b: i64) -> i64 {
+    let q = a / b
+    let r = a % b
+    if r < 0i64 { q - 1i64 } else { q }
+}
+
+fn rem_euclid(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0i64 { r + b } else { r }
+}
+
+/// (year, month 1-12, day 1-31) of a day number (days since 1970-01-01).
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468i64
+    let era = div_euclid(z, 146097i64)
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = (doy - (153i64 * mp + 2i64) / 5i64 + 1i64).to_u32()
+    let m = (if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }).to_u32()
+    let y = yoe + era * 400i64 + (if m <= 2u32 { 1i64 } else { 0i64 })
+    (y, m, d)
+}
+
+/// Day number (days since 1970-01-01) of a date.
+pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - (if month <= 2u32 { 1i64 } else { 0i64 })
+    let era = div_euclid(y, 400i64)
+    let yoe = y - era * 400i64
+    let mp = (if month > 2u32 { month - 3u32 } else { month + 9u32 }).to_i64()
+    let doy = (153i64 * mp + 2i64) / 5i64 + day.to_i64() - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+/// Floor division by positive b.
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    div_euclid(a, b)
+}
+
+/// Non-negative remainder for positive b.
+pub fn floor_rem(a: i64, b: i64) -> i64 {
+    rem_euclid(a, b)
+}
+
+/// Day of week of a day number, 0 = Sunday.
+pub fn weekday(days: i64) -> u32 {
+    rem_euclid(days + 4i64, 7i64).to_u32()
+}
+
+pub fn is_leap(year: i64) -> bool {
+    (year % 4i64 == 0i64) && (year % 100i64 != 0i64 || year % 400i64 == 0i64)
+}
+
+pub fn days_in_month(year: i64, month: u32) -> u32 {
+    if month == 2u32 {
+        return if is_leap(year) { 29u32 } else { 28u32 }
+    }
+    if month == 4u32 || month == 6u32 || month == 9u32 || month == 11u32 {
+        return 30u32
+    }
+    31u32
+}

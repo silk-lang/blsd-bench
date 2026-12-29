@@ -1,0 +1,31 @@
+// echo [-n]... [ARG]... (spec/standard.md): no escapes, no other options.
+namespace toolb.cmd.echo
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = d
+    let i: u64 = 1u64
+    let n = args.len()
+    let no_nl = false
+    while i < n {
+        let a = args[i].view_of()
+        if a.len() == 2u64 && a[0u64] == 45u8 && a[1u64] == 110u8 {
+            no_nl = true
+            i = i + 1u64
+        } else {
+            break
+        }
+    }
+    let first = true
+    while i < n {
+        if !first {
+            o.out_byte(32u8)
+        }
+        first = false
+        o.out(args[i].view_of())
+        i = i + 1u64
+    }
+    if !no_nl {
+        o.out_byte(10u8)
+    }
+    0
+}

@@ -1,0 +1,25 @@
+--- a/src/csv.zig
++++ b/src/csv.zig
+@@ -37,6 +37,11 @@ fn parseField(data: []const u8, pos: *usize, end: u8) ?i64 {
+     return if (neg) @bitCast(0 -% mag) else @intCast(mag);
+ }
+ 
++/// Whether an empty line starts at pos. Exports often end with one.
++fn atBlankLine(data: []const u8, pos: usize) bool {
++    return pos < data.len and data[pos] == '\n';
++}
++
+ /// Reads the CSV at `path` and inserts its rows into table `t`.
+ pub fn insertCsv(gpa: std.mem.Allocator, io: Io, p: *Pager, t: Table, path: []const u8, d: *Diag) Error!void {
+     const data = Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited) catch |e| switch (e) {
+@@ -53,6 +58,10 @@ pub fn insertCsv(gpa: std.mem.Allocator, io: Io, p: *Pager, t: Table, path: []co
+     var row: format.AnyRow = undefined;
+     while (pos < data.len) {
+         line += 1;
++        if (atBlankLine(data, pos)) {
++            pos += 1;
++            continue;
++        }
+         for (0..ncols) |c| {
+             const end: u8 = if (c == ncols - 1) '\n' else ',';
+             row[c] = parseField(data, &pos, end) orelse

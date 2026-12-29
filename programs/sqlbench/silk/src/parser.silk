@@ -1,0 +1,346 @@
+// SQL script parser (spec/m3.md section 3). Produces statements with source
+// offsets; resolution happens per statement just before it runs (plan.silk).
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import lexer { Tok, Token, lex }
+import fail { Fail, fail, failAt }
+
+pub enum ItemKind { Col, Sum, Count }
+pub enum Op { Eq, Ne, Lt, Le, Gt, Ge }
+pub enum StmtKind { Select, Insert, Update, Begin, Commit, Rollback }
+
+/// `name` or `qual.name`; `off` is the first byte of the reference.
+pub struct ColRef {
+  pub qual: bool,
+  pub qoff: usize,
+  pub qlen: usize,
+  pub noff: usize,
+  pub nlen: usize,
+  pub off: usize,
+}
+
+/// A select item or an ORDER BY key (`desc` only for keys).
+pub struct Item {
+  pub kind: ItemKind,
+  pub col: ColRef,
+  pub off: usize,
+  pub desc: bool,
+}
+
+pub struct Pred {
+  pub col: ColRef,
+  pub op: Op,
+  pub val: i64,
+}
+
+/// One INSERT tuple: its `(` offset and its values in `Stmt.vals[start..start + n]`.
+pub struct Tuple {
+  pub off: usize,
+  pub start: usize,
+  pub n: usize,
+}
+
+pub struct SetCl {
+  pub off: usize,
+  pub len: usize,
+  pub val: i64,
+}
+
+/// One statement. `tabOff`/`tabLen` name the FROM, INSERT or UPDATE table.
+pub struct Stmt {
+  pub kind: StmtKind,
+  pub off: usize,
+  pub explain: bool,
+  pub items: Vec<Item>,
+  pub tabOff: usize,
+  pub tabLen: usize,
+  pub hasJoin: bool,
+  pub joinOff: usize,
+  pub joinLen: usize,
+  pub ja: ColRef,
+  pub jb: ColRef,
+  pub preds: Vec<Pred>,
+  pub group: Vec<ColRef>,
+  pub order: Vec<Item>,
+  pub hasLimit: bool,
+  pub limit: i64,
+  pub limitOff: usize,
+  pub tuples: Vec<Tuple>,
+  pub vals: Vec<i64>,
+  pub sets: Vec<SetCl>,
+}
+
+const I64_MAX_U: u64 = 9223372036854775807u64
+
+struct Parser {
+  a: AllocRef,
+  toks: Vec<Token>,
+  pos: usize,
+}
+
+fn failed(r: Result<bool, AllocError>) -> bool {
+  return match r {
+    .Ok(_) => false,
+    .Err(_) => true,
+  }
+}
+
+fn oom(a: AllocRef) -> Fail {
+  return fail(a, 2, "io: out of memory")
+}
+
+fn noCol() -> ColRef {
+  return { .qual = false, .qoff = 0, .qlen = 0, .noff = 0, .nlen = 0, .off = 0 }
+}
+
+fn newStmt(a: AllocRef, kind: StmtKind, off: usize) -> Stmt {
+  return {
+    .kind = kind, .off = off, .explain = false, .items = Vec<Item>.new(a), .tabOff = 0, .tabLen = 0,
+    .hasJoin = false, .joinOff = 0, .joinLen = 0, .ja = noCol(), .jb = noCol(), .preds = Vec<Pred>.new(a),
+    .group = Vec<ColRef>.new(a), .order = Vec<Item>.new(a), .hasLimit = false, .limit = 0, .limitOff = 0,
+    .tuples = Vec<Tuple>.new(a), .vals = Vec<i64>.new(a), .sets = Vec<SetCl>.new(a),
+  }
+}
+
+impl Parser {
+  fn peek(self: &Self) -> Token {
+    return self.toks.asSlice()[self.pos]
+  }
+
+  fn unexpected(self: &Self) -> Fail {
+    return failAt(self.a, 1, "syntax at", @cast<u64>(self.peek().off), "unexpected token")
+  }
+
+  fn expect(self: &mut Self, k: Tok) -> Result<Token, Fail> {
+    var t = self.peek()
+    if (t.kind != k) return .Err(self.unexpected())
+    self.pos++
+    return .Ok(t)
+  }
+
+  fn eat(self: &mut Self, k: Tok) -> bool {
+    if (self.peek().kind != k) return false
+    self.pos++
+    return true
+  }
+
+  fn colref(self: &mut Self) -> Result<ColRef, Fail> {
+    var t = try self.expect(.Ident)
+    if (self.eat(.Dot)) {
+      var n = try self.expect(.Ident)
+      return .Ok({ .qual = true, .qoff = t.off, .qlen = t.len, .noff = n.off, .nlen = n.len, .off = t.off })
+    }
+    return .Ok({ .qual = false, .qoff = 0, .qlen = 0, .noff = t.off, .nlen = t.len, .off = t.off })
+  }
+
+  /// `['-'] int` as an i64.
+  fn lit(self: &mut Self) -> Result<i64, Fail> {
+    var neg = self.eat(.Minus)
+    var t = try self.expect(.Int)
+    if (!neg && t.mag > I64_MAX_U) {
+      return .Err(failAt(self.a, 1, "range at", @cast<u64>(t.off), "integer literal too large"))
+    }
+    if (!neg) return .Ok(@cast<i64>(t.mag))
+    return .Ok((t.mag == 0) ? 0i64 : @cast<i64>(~t.mag + 1))
+  }
+
+  fn aggOrCol(self: &mut Self) -> Result<Item, Fail> {
+    var t = self.peek()
+    var it: Item = { .kind = .Col, .col = noCol(), .off = t.off, .desc = false }
+    if (t.kind == .KwSum) {
+      self.pos++
+      it.kind = .Sum
+      _ = try self.expect(.LParen)
+      it.col = try self.colref()
+      _ = try self.expect(.RParen)
+    } else if (t.kind == .KwCount) {
+      self.pos++
+      it.kind = .Count
+      _ = try self.expect(.LParen)
+      _ = try self.expect(.Star)
+      _ = try self.expect(.RParen)
+    } else if (t.kind == .Ident) {
+      it.col = try self.colref()
+    } else {
+      return .Err(self.unexpected())
+    }
+    return .Ok(it)
+  }
+
+  fn preds(self: &mut Self, out: &mut Vec<Pred>) -> Result<bool, Fail> {
+    while (true) {
+      var c = try self.colref()
+      var k = self.peek().kind
+      var op: Op = .Eq
+      if (k == .Eq) {
+        op = .Eq
+      } else if (k == .Ne) {
+        op = .Ne
+      } else if (k == .Lt) {
+        op = .Lt
+      } else if (k == .Le) {
+        op = .Le
+      } else if (k == .Gt) {
+        op = .Gt
+      } else if (k == .Ge) {
+        op = .Ge
+      } else {
+        return .Err(self.unexpected())
+      }
+      self.pos++
+      var v = try self.lit()
+      if (failed(out.push({ .col = c, .op = op, .val = v }))) return .Err(oom(self.a))
+      if (!self.eat(.KwAnd)) break
+    }
+    return .Ok(true)
+  }
+
+  fn select(self: &mut Self, s: &mut Stmt) -> Result<bool, Fail> {
+    while (true) {
+      var it = try self.aggOrCol()
+      if (failed(s.items.push(it))) return .Err(oom(self.a))
+      if (!self.eat(.Comma)) break
+    }
+    _ = try self.expect(.KwFrom)
+    var ft = try self.expect(.Ident)
+    s.tabOff = ft.off
+    s.tabLen = ft.len
+    if (self.eat(.KwJoin)) {
+      var jt = try self.expect(.Ident)
+      s.hasJoin = true
+      s.joinOff = jt.off
+      s.joinLen = jt.len
+      _ = try self.expect(.KwOn)
+      s.ja = try self.colref()
+      _ = try self.expect(.Eq)
+      s.jb = try self.colref()
+    }
+    if (self.eat(.KwWhere)) {
+      _ = try self.preds(&mut s.preds)
+    }
+    if (self.eat(.KwGroup)) {
+      _ = try self.expect(.KwBy)
+      while (true) {
+        var c = try self.colref()
+        if (failed(s.group.push(c))) return .Err(oom(self.a))
+        if (!self.eat(.Comma)) break
+      }
+    }
+    if (self.eat(.KwOrder)) {
+      _ = try self.expect(.KwBy)
+      while (true) {
+        var k = try self.aggOrCol()
+        if (self.eat(.KwDesc)) {
+          k.desc = true
+        } else {
+          _ = self.eat(.KwAsc)
+        }
+        if (failed(s.order.push(k))) return .Err(oom(self.a))
+        if (!self.eat(.Comma)) break
+      }
+    }
+    if (self.peek().kind == .KwLimit) {
+      s.limitOff = self.peek().off
+      self.pos++
+      var t = try self.expect(.Int)
+      if (t.mag > I64_MAX_U) {
+        return .Err(failAt(self.a, 1, "range at", @cast<u64>(t.off), "integer literal too large"))
+      }
+      s.hasLimit = true
+      s.limit = @cast<i64>(t.mag)
+    }
+    return .Ok(true)
+  }
+
+  fn stmt(self: &mut Self) -> Result<Stmt, Fail> {
+    var a = self.a
+    var t = self.peek()
+    if (t.kind == .KwSelect) {
+      self.pos++
+      var s = newStmt(a, .Select, t.off)
+      _ = try self.select(&mut s)
+      return .Ok(s)
+    }
+    if (t.kind == .KwExplain) {
+      self.pos++
+      var s0 = try self.expect(.KwSelect)
+      var s = newStmt(a, .Select, s0.off)
+      _ = try self.select(&mut s)
+      s.explain = true
+      return .Ok(s)
+    }
+    if (t.kind == .KwInsert) {
+      self.pos++
+      var s = newStmt(a, .Insert, t.off)
+      _ = try self.expect(.KwInto)
+      var tab = try self.expect(.Ident)
+      s.tabOff = tab.off
+      s.tabLen = tab.len
+      _ = try self.expect(.KwValues)
+      while (true) {
+        var lp = try self.expect(.LParen)
+        var tp: Tuple = { .off = lp.off, .start = s.vals.len(), .n = 0 }
+        while (true) {
+          var v = try self.lit()
+          if (failed(s.vals.push(v))) return .Err(oom(a))
+          tp.n++
+          if (!self.eat(.Comma)) break
+        }
+        _ = try self.expect(.RParen)
+        if (failed(s.tuples.push(tp))) return .Err(oom(a))
+        if (!self.eat(.Comma)) break
+      }
+      return .Ok(s)
+    }
+    if (t.kind == .KwUpdate) {
+      self.pos++
+      var s = newStmt(a, .Update, t.off)
+      var tab = try self.expect(.Ident)
+      s.tabOff = tab.off
+      s.tabLen = tab.len
+      _ = try self.expect(.KwSet)
+      while (true) {
+        var c = try self.expect(.Ident)
+        _ = try self.expect(.Eq)
+        var v = try self.lit()
+        if (failed(s.sets.push({ .off = c.off, .len = c.len, .val = v }))) return .Err(oom(a))
+        if (!self.eat(.Comma)) break
+      }
+      if (self.eat(.KwWhere)) {
+        _ = try self.preds(&mut s.preds)
+      }
+      return .Ok(s)
+    }
+    if (t.kind == .KwBegin) {
+      self.pos++
+      return .Ok(newStmt(a, .Begin, t.off))
+    }
+    if (t.kind == .KwCommit) {
+      self.pos++
+      return .Ok(newStmt(a, .Commit, t.off))
+    }
+    if (t.kind == .KwRollback) {
+      self.pos++
+      return .Ok(newStmt(a, .Rollback, t.off))
+    }
+    return .Err(self.unexpected())
+  }
+}
+
+/// Lexes and parses a whole script (spec/m3.md section 3). Any lexical or
+/// syntax error is returned before anything runs.
+pub fn parseScript(a: AllocRef, sql: str) -> Result<Vec<Stmt>, Fail> {
+  var toks = try lex(a, sql)
+  var p: Parser = { .a = a, .toks = toks, .pos = 0 }
+  var out = Vec<Stmt>.new(a)
+  var first = try p.stmt()
+  if (failed(out.push(first))) return .Err(oom(a))
+  while (p.eat(.Semi)) {
+    if (p.peek().kind == .Eof) break
+    var s = try p.stmt()
+    if (failed(out.push(s))) return .Err(oom(a))
+  }
+  _ = try p.expect(.Eof)
+  return .Ok(out)
+}

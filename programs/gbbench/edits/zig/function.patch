@@ -1,0 +1,23 @@
+--- a/src/mbc.zig
++++ b/src/mbc.zig
+@@ -97,6 +97,11 @@ pub fn updateMbcMappings(gb: *GB) void {
+     }
+ }
+ 
++/// Cartridge RAM comes up with every other page cleared, so that games which rely on all ones are found.
++fn powerOnRam(at: usize) u8 {
++    return if (at & 0x100 != 0) 0x00 else 0xFF;
++}
++
+ pub fn configureCart(gb: *GB, allocator: std.mem.Allocator) !void {
+     // memset(GB_GET_SECTION(gb, mbc), 0, GB_SECTION_SIZE(mbc))
+     gb.mbc_rom_bank = 0;
+@@ -160,7 +165,7 @@ pub fn configureCart(gb: *GB, allocator: std.mem.Allocator) !void {
+         }
+         if (gb.mbc_ram_size != 0) {
+             const ram = try allocator.alloc(u8, gb.mbc_ram_size);
+-            @memset(ram, 0xFF);
++            for (ram, 0..) |*b, at| b.* = powerOnRam(at);
+             gb.mbc_ram = ram;
+         }
+     }

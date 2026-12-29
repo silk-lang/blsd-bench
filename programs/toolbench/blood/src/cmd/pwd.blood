@@ -1,0 +1,17 @@
+// pwd (spec/full.md): the physical current directory.
+namespace toolb.cmd.pwd
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(0u64, 0u64, mut d) {
+        return 2
+    }
+    match toolb.shared.fsx.getcwd() {
+        .Ok(dir) => {
+            o.out(dir.view_of())
+            o.out_byte(10u8)
+            0
+        },
+        .Err(e) => toolb.shared.stream.fail_err(mut d, ".", e),
+    }
+}

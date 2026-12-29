@@ -1,0 +1,29 @@
+// head [-n COUNT] [FILE] (spec/m1.md)
+namespace toolb.cmd.head
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "n:", mut d) else { return 2 }
+    let count: u64 = 10u64
+    if p.value(110u8) is .Some(v) {
+        let .Some(n) = toolb.shared.numconv.parse_count(v) else {
+            return toolb.shared.opts.invalid_number(mut d, v)
+        }
+        count = n
+    }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
+    let line = std.bytes.Bytes.new()
+    let status = 0
+    for _ in 0..count {
+        match lr.next_into(mut line, mut d) {
+            .Ok(true) => o.out(line.view_of()),
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+        }
+    }
+    lr.close()
+    status
+}

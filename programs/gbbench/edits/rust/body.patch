@@ -1,0 +1,11 @@
+--- a/src/memory.rs
++++ b/src/memory.rs
+@@ -449,7 +449,7 @@ impl Gb {
+                 | IO_SC | IO_SB | IO_DMA => self.s.io[reg],
+                 IO_TIMA => {
+                     if self.s.tima_reload_state == TIMA_RELOADING {
+-                        return 0;
++                        return self.s.io[IO_TMA];
+                     }
+                     self.s.io[IO_TIMA]
+                 }

@@ -1,0 +1,62 @@
+// basename NAME [SUFFIX] (spec/standard.md)
+namespace toolb.cmd.basename
+
+fn trim_slashes(s: [u8]) -> [u8] from { s } {
+    let end = s.len()
+    while end > 0u64 && s[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    s[0u64..end]
+}
+
+fn eq_slice(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn ends_with(s: [u8], sfx: [u8]) -> bool {
+    if sfx.len() > s.len() { return false }
+    let off = s.len() - sfx.len()
+    for i in 0..sfx.len() {
+        if s[off + i] != sfx[i] { return false }
+    }
+    true
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(1u64, 2u64, mut d) { return 2 }
+    let name = p.operand(0u64)
+    let trimmed = trim_slashes(name)
+    if name.len() == 0u64 {
+        o.out_byte(10u8)
+        return 0
+    }
+    if trimmed.len() == 0u64 {
+        o.out("/\n")
+        return 0
+    }
+    let start: u64 = 0u64
+    let i = trimmed.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if trimmed[i] == 47u8 {
+            start = i + 1u64
+            break
+        }
+    }
+    let base = trimmed[start..trimmed.len()]
+    let out_slice = base
+    if p.operand_count() == 2u64 {
+        let sfx = p.operand(1u64)
+        if sfx.len() > 0u64 && !eq_slice(base, sfx) && ends_with(base, sfx) {
+            out_slice = base[0u64..base.len() - sfx.len()]
+        }
+    }
+    o.out(out_slice)
+    o.out_byte(10u8)
+    0
+}

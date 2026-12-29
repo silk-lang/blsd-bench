@@ -1,0 +1,11 @@
+--- a/src/cmd/head.rs
++++ b/src/cmd/head.rs
+@@ -11,7 +11,7 @@ pub fn main(args: &[Vec<u8>]) -> i32 {
+ 
+ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let p = opts::parse(args, b"n:")?;
+-    let count = p.number(b'n', 10, numconv::parse_count)?;
++    let count = p.number(b'n', 12, numconv::parse_count)?;
+     let mut lines = Lines::open(p.single_input()?)?;
+     for _ in 0..count {
+         match lines.next_line()? {

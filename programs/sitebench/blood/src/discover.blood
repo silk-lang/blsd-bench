@@ -1,0 +1,299 @@
+namespace siteb.discover
+
+// Discovery and raw-byte POSIX file IO using std.os (no symlink following).
+
+const DT_UNKNOWN: u8 = 0u8
+const DT_DIR: u8 = 4u8
+const DT_REG: u8 = 8u8
+const DT_LNK: u8 = 10u8
+const DIR_CHUNK_CAP: u64 = 32768u64
+const MODE_FILE: u32 = 420u32   // 0644
+const MODE_DIR: u32 = 493u32    // 0755
+
+pub fn join_path(base: [u8], rel: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(base.len() + 1u64 + rel.len())
+    out.push_bytes(base)
+    if base.len() > 0u64 && base[base.len() - 1u64] != 47u8 {
+        out.push_byte(47u8)
+    }
+    out.push_bytes(rel)
+    out
+}
+
+pub fn parent_bytes(path: [u8]) -> [u8] from { path } {
+    let n = path.len()
+    let i = n
+    while i > 0u64 {
+        i = i - 1u64
+        if path[i] == 47u8 {
+            if i == 0u64 {
+                return path[0u64..1u64]
+            }
+            return path[0u64..i]
+        }
+    }
+    path[0u64..0u64]
+}
+
+fn lstat_kind(path: [u8]) -> Option<std.sys.FileKind> needs { std.os.Libc } {
+    let st = std.sys.CStat { words: [0i64; 18] }
+    let rc = std.os.lstat_bytes_code(path, mut st)
+    if rc != 0i32 {
+        return .None
+    }
+    .Some(std.sys.stat_meta(st).kind)
+}
+
+pub fn is_dir_nofollow(path: [u8]) -> bool needs { std.os.Libc } {
+    match lstat_kind(path) {
+        .Some(.Dir) => true,
+        _ => false,
+    }
+}
+
+pub fn is_file_nofollow(path: [u8]) -> bool needs { std.os.Libc } {
+    match lstat_kind(path) {
+        .Some(.File) => true,
+        _ => false,
+    }
+}
+
+pub fn file_size_nofollow(path: [u8]) -> u64 needs { std.os.Libc } {
+    let st = std.sys.CStat { words: [0i64; 18] }
+    let rc = std.os.lstat_bytes_code(path, mut st)
+    if rc != 0i32 {
+        return 0u64
+    }
+    std.sys.stat_meta(st).len
+}
+
+pub fn read_whole(path: [u8]) -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_RDONLY | std.os.O_CLOEXEC
+    let fd = std.os.open_bytes(path, flags, 0u32)?
+    let res = try {
+        let b = std.bytes.Bytes.new()
+        let st = fd.fstat()?
+        let sz = std.sys.stat_meta(st).len
+        if sz > 0u64 {
+            b.reserve(sz + 1u64)
+        }
+        loop {
+            let n = b.read_from_fd(fd, 65536u64)?
+            if n == 0u64 {
+                break
+            }
+        }
+        b
+    }
+    let _ = try std.os.close(move fd)
+    match res {
+        .Ok(b) => std.bytes.Bytes.into_vec(move b),
+        .Err(e) => { fail e },
+    }
+}
+
+pub fn write_whole_raw(path: [u8], data: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC
+    let fd = std.os.open_bytes(path, flags, MODE_FILE)?
+    let res = try std.os.write_all(fd, data)
+    let cres = try std.os.close(move fd)
+    match res {
+        .Ok(_) => {}
+        .Err(e) => { fail e }
+    }
+    match cres {
+        .Ok(_) => {}
+        .Err(e) => { fail e }
+    }
+}
+
+pub fn ensure_dir(path: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    let n = path.len()
+    if n == 0u64 {
+        return
+    }
+    if is_dir_nofollow(path) {
+        return
+    }
+    let cur = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    if path[0u64] == 47u8 {
+        cur.push_byte(47u8)
+        i = 1u64
+    }
+    while i < n {
+        while i < n && path[i] == 47u8 {
+            i = i + 1u64
+        }
+        if i >= n {
+            break
+        }
+        let start = i
+        while i < n && path[i] != 47u8 {
+            i = i + 1u64
+        }
+        if cur.len() > 0u64 && cur[cur.len() - 1u64] != 47u8 {
+            cur.push_byte(47u8)
+        }
+        cur.push_bytes(path[start..i])
+        let r = try std.os.mkdir_bytes(cur.view_of(), MODE_DIR)
+        match r {
+            .Ok(_) => {}
+            .Err(e) => {
+                if !is_dir_nofollow(cur.view_of()) {
+                    // Follow symlinked existing directory (e.g., /var -> /private/var)
+                    let st = std.sys.CStat { words: [0i64; 18] }
+                    let sr = try std.os.stat_bytes(cur.view_of())
+                    match sr {
+                        .Ok(cst) => {
+                            if !(std.sys.stat_meta(cst).kind is .Dir) {
+                                fail e
+                            }
+                        }
+                        .Err(_) => { fail e }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn rename_file(from: [u8], to: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.rename_bytes(from, to)?
+}
+
+pub fn remove_file(path: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.unlink_bytes(path)?
+}
+
+pub fn write_stderr_all(bytes: [u8]) needs { std.os.Libc } {
+    let _ = try std.os.write_raw_all(2i32, bytes)
+}
+
+fn walk_dir(dir_path: [u8], rel: [u8], mut found: Vec<Vec<u8>>) needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = std.os.DirFd.open_dir_nofollow_bytes(dir_path)?
+    let buf = std.bytes.Bytes.with_capacity(DIR_CHUNK_CAP)
+    let cur = std.os.DirCursor.new()
+    let sub_dirs = Vec.new<(Vec<u8>, Vec<u8>)>()
+    let res = try {
+        loop {
+            let opt = cur.next(dir, mut buf, DIR_CHUNK_CAP)?
+            let .Some(ent) = opt else { break }
+            if ent.dtype == DT_LNK {
+                continue
+            }
+            let bv: [u8] = buf.view_of()
+            let name: [u8] = bv[ent.name_off..ent.name_off + ent.name_len]
+            let is_dir = ent.dtype == DT_DIR
+            let is_reg = ent.dtype == DT_REG
+            if ent.dtype == DT_UNKNOWN {
+                let full = join_path(dir_path, name)
+                match lstat_kind(full.view_of()) {
+                    .Some(.Dir) => { is_dir = true }
+                    .Some(.File) => { is_reg = true }
+                    _ => { continue }
+                }
+            }
+            if is_dir {
+                let full = join_path(dir_path, name)
+                let child_rel = join_path(rel, name)
+                sub_dirs.push((move full, move child_rel))
+            } else if is_reg && siteb.text.bytes_ends_with(name, ".md") {
+                found.push(join_path(rel, name))
+            }
+        }
+    }
+    let _ = try std.os.DirFd.close(move dir)
+    match res {
+        .Ok(_) => {}
+        .Err(e) => { fail e }
+    }
+    for sd in sub_dirs {
+        walk_dir(sd.0.view_of(), sd.1.view_of(), mut found)?
+    }
+}
+
+pub fn discover_pages(src: [u8]) -> Vec<Vec<u8>> needs { std.os.Libc } fails { std.os.Errno } {
+    let found = Vec.new<Vec<u8>>()
+    let content_path = join_path(src, "content")
+    walk_dir(content_path.view_of(), "content", mut found)?
+    found.sort_by { (a: Vec<u8>, b: Vec<u8>) -> std.Ordering =>
+        siteb.text.cmp_bytes(a.view_of(), b.view_of())
+    }
+    found
+}
+
+pub fn list_templates(dir_path: [u8]) -> Vec<Vec<u8>> needs { std.os.Libc } fails { std.os.Errno } {
+    let names = Vec.new<Vec<u8>>()
+    let dir = std.os.DirFd.open_dir_bytes(dir_path)?
+    let buf = std.bytes.Bytes.with_capacity(DIR_CHUNK_CAP)
+    let cur = std.os.DirCursor.new()
+    let res = try {
+        loop {
+            let opt = cur.next(dir, mut buf, DIR_CHUNK_CAP)?
+            let .Some(ent) = opt else { break }
+            if ent.dtype == DT_LNK {
+                continue
+            }
+            let bv: [u8] = buf.view_of()
+            let name: [u8] = bv[ent.name_off..ent.name_off + ent.name_len]
+            if !siteb.text.bytes_ends_with(name, ".html") {
+                continue
+            }
+            let is_reg = ent.dtype == DT_REG
+            if ent.dtype == DT_UNKNOWN {
+                let full = join_path(dir_path, name)
+                match lstat_kind(full.view_of()) {
+                    .Some(.File) => { is_reg = true }
+                    _ => {}
+                }
+            }
+            if is_reg {
+                names.push(siteb.text.clone_bytes(name))
+            }
+        }
+    }
+    let _ = try std.os.DirFd.close(move dir)
+    match res {
+        .Ok(_) => {}
+        .Err(e) => { fail e }
+    }
+    names.sort_by { (a: Vec<u8>, b: Vec<u8>) -> std.Ordering =>
+        siteb.text.cmp_bytes(a.view_of(), b.view_of())
+    }
+    names
+}
+
+pub fn dir_size(dir_path: [u8]) -> u64 needs { std.os.Libc } {
+    let total: u64 = 0u64
+    let r = try std.os.DirFd.open_dir_bytes(dir_path)
+    let .Ok(dir) = r else { return 0u64 }
+    let buf = std.bytes.Bytes.with_capacity(DIR_CHUNK_CAP)
+    let cur = std.os.DirCursor.new()
+    let sub_dirs = Vec.new<Vec<u8>>()
+    let _ = try {
+        loop {
+            let opt = cur.next(dir, mut buf, DIR_CHUNK_CAP)?
+            let .Some(ent) = opt else { break }
+            let bv: [u8] = buf.view_of()
+            let name: [u8] = bv[ent.name_off..ent.name_off + ent.name_len]
+            let full = join_path(dir_path, name)
+            if ent.dtype == DT_DIR {
+                sub_dirs.push(move full)
+            } else if ent.dtype == DT_UNKNOWN {
+                match lstat_kind(full.view_of()) {
+                    .Some(.Dir) => { sub_dirs.push(move full) }
+                    .Some(_) => { total = total + file_size_nofollow(full.view_of()) }
+                    .None => {}
+                }
+            } else {
+                total = total + file_size_nofollow(full.view_of())
+            }
+        }
+    }
+    let _ = try std.os.DirFd.close(move dir)
+    for sd in sub_dirs {
+        total = total + dir_size(sd.view_of())
+    }
+    total
+}

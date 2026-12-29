@@ -1,0 +1,268 @@
+// gb.c: init, reset (with GB_random disabled), boot ROM and ROM loading,
+// GB_run, and the setters gbrun uses.
+import std.mem.allocator { AllocRef }
+import std.mem.allocator { allocRawArray }
+import state { GB, Unsaved, isCgb }
+import state { GB_MODEL_DMG_B, GB_MODEL_CGB_E, GB_MODEL_CGB_C, GB_MODEL_CGB_D, CPU_FREQUENCY }
+import state { GB_IO_JOYP, GB_IO_SC, GB_IO_DMA, GB_IO_OBP0, GB_IO_OBP1, GB_IO_IF, GB_IO_WAV_START, GB_IO_WAV_END }
+import state { GB_OBJECT_PRIORITY_INDEX, GB_OBJECT_PRIORITY_X, BG_PAL_BASE, OBJ_PAL_BASE }
+import core { updateDmgPalette, paletteChanged, setInternalDivCounter }
+import mbc { resetMbc, configureCart }
+import apu { setSampleRate }
+import joypad { updateFauxAnalog }
+import cpu { cpuRun }
+
+// GB_random() with GB_random_set_enabled(false), as gbrun configures it.
+fn gbRandom() -> u8 {
+  return 0
+}
+
+fn updateClockRate(gb: &mut GB) {
+  // Neither DMG-B nor CGB-E is an SGB or a PAL model.
+  gb.u.unmultipliedClockRate = CPU_FREQUENCY
+  gb.u.clockRate = gb.u.unmultipliedClockRate * gb.u.clockMultiplier
+  var rate: u32 = gb.u.apuOutput.sampleRate
+  setSampleRate(gb, rate)
+}
+
+fn resetRam(gb: &mut GB) {
+  switch (gb.model) {
+    case GB_MODEL_CGB_E:
+      for (var i: u32 = 0; i < gb.ramSize; i++) {
+        gb.u.ram[i] = gbRandom()
+      }
+      break
+    case GB_MODEL_DMG_B:
+      for (var i: u32 = 0; i < gb.ramSize; i++) {
+        gb.u.ram[i] = gbRandom()
+        if (i & 0x100) {
+          gb.u.ram[i] &= gbRandom()
+        } else {
+          gb.u.ram[i] |= gbRandom()
+        }
+      }
+      break
+  }
+
+  // HRAM
+  switch (gb.model) {
+    case GB_MODEL_CGB_E:
+      for (var i: u32 = 0; i < 0x7F; i++) {
+        gb.hram[i] = gbRandom()
+      }
+      break
+    case GB_MODEL_DMG_B:
+      for (var i: u32 = 0; i < 0x7F; i++) {
+        if (i & 1) {
+          gb.hram[i] = gbRandom() | gbRandom() | gbRandom()
+        } else {
+          gb.hram[i] = gbRandom() & gbRandom() & gbRandom()
+        }
+      }
+      break
+  }
+
+  // OAM
+  switch (gb.model) {
+    case GB_MODEL_CGB_E:
+      // Zero'd out by boot ROM anyway
+      break
+    case GB_MODEL_DMG_B:
+      for (var i: u32 = 0; i < 0xA0; i++) {
+        if (i & 2) {
+          gb.oam[i] = gbRandom() & gbRandom() & gbRandom()
+        } else {
+          gb.oam[i] = gbRandom() | gbRandom() | gbRandom()
+        }
+      }
+      break
+  }
+
+  // Wave RAM
+  switch (gb.model) {
+    case GB_MODEL_CGB_E:
+      // Initialized by CGB-A and newer, 0s in CGB-0
+      break
+    case GB_MODEL_DMG_B: {
+      for (var i: u32 = 0; i < GB_IO_WAV_END - GB_IO_WAV_START; i++) {
+        if (i & 1) {
+          gb.ioRegisters[GB_IO_WAV_START + i] = gbRandom() & gbRandom() & gbRandom()
+        } else {
+          gb.ioRegisters[GB_IO_WAV_START + i] = gbRandom() | gbRandom() | gbRandom()
+        }
+      }
+      break
+    }
+  }
+
+  for (var i: u32 = 0; i < 0x60; i++) {
+    gb.extraOam[i] = gbRandom()
+  }
+
+  if (isCgb(gb)) {
+    for (var i: u32 = 0; i < 64; i++) {
+      gb.oam[BG_PAL_BASE + i] = gbRandom() // Doesn't really matter as the boot ROM overrides it anyway
+      gb.oam[OBJ_PAL_BASE + i] = gbRandom()
+    }
+    for (var i: u32 = 0; i < 32; i++) {
+      paletteChanged(gb, true, i * 2)
+      paletteChanged(gb, false, i * 2)
+    }
+  }
+
+  if (!gb.u.cart.hasBattery) {
+    for (var i: u32 = 0; i < gb.mbcRamSize; i++) {
+      unsafe { gb.u.mbcRam[i] = 0xFF }
+    }
+  }
+}
+
+// GB_reset_internal(gb, false)
+pub fn reset(gb: &mut GB) {
+  var mbcRamSize: u32 = gb.mbcRamSize
+  var model: u32 = gb.model
+  updateClockRate(gb)
+
+  // memset(gb, 0, GB_SECTION_OFFSET(unsaved)): everything but the unsaved
+  // section is cleared.
+  var saved: Unsaved = gb.u
+  // SAFETY: nothing calls a callback before the next line restores them.
+  unsafe { *gb = {} }
+  gb.u = saved
+
+  gb.model = model
+  resetMbc(gb)
+
+  gb.cgbRamBank = 1
+  gb.ioRegisters[GB_IO_JOYP] = 0xCF
+  gb.mbcRamSize = mbcRamSize
+  if (isCgb(gb)) {
+    gb.ramSize = 0x1000 * 8
+    for (var i: u32 = 0; i < 0x4000; i++) {
+      gb.u.vram[i] = 0
+    }
+    gb.cgbMode = true
+    gb.objectPriority = GB_OBJECT_PRIORITY_INDEX
+  } else {
+    gb.ramSize = 0x2000
+    for (var i: u32 = 0; i < 0x2000; i++) {
+      gb.u.vram[i] = 0
+    }
+    gb.objectPriority = GB_OBJECT_PRIORITY_X
+
+    updateDmgPalette(gb)
+  }
+
+  gb.serialMask = 0x80
+  gb.ioRegisters[GB_IO_SC] = 0x7E
+  gb.accessedOamRow = 0xFF
+  gb.dmaCurrentDest = 0xA1
+
+  setInternalDivCounter(gb, 8)
+  // TODO: AGS-101 is inverted in comparison to AGS-001 and AGB
+  gb.isOddFrame = gb.model > GB_MODEL_CGB_E
+
+  resetRam(gb)
+
+  // These are not deterministic, but 00 (CGB) and FF (DMG) are the most common initial values by far.
+  var v: u8 = isCgb(gb) ? 0x00 : 0xFF
+  gb.ioRegisters[GB_IO_DMA] = v
+  gb.ioRegisters[GB_IO_OBP0] = v
+  gb.ioRegisters[GB_IO_OBP1] = v
+
+  gb.apu.apuCyclesIn2mhz = true
+}
+
+// GB_init on a zeroed GB.
+pub fn init(gb: &mut GB, model: u32) {
+  // SAFETY: no null callback is called: three have a has* flag, and main sets the sample callback before it runs.
+  unsafe { *gb = {} }
+  gb.model = model
+  if (isCgb(gb)) {
+    gb.ramSize = 0x1000 * 8
+  } else {
+    gb.ramSize = 0x2000
+  }
+  // cartridge_type = &GB_cart_defs[0]: the zeroed Cartridge (no MBC).
+  gb.u.clockMultiplier = 1.0
+  gb.u.apuOutput.maxCyclesPerSample = 0x400
+  gb.u.dataBusDecay = 12
+  reset(gb)
+}
+
+pub fn loadBootRom(gb: &mut GB, buffer: &[u8]) {
+  var size: usize = buffer.len
+  if (size > 0x900) {
+    size = 0x900
+  }
+  for (var i: u32 = 0; i < 0x900; i++) {
+    gb.u.bootRom[i] = 0xFF
+  }
+  for (var i: usize = 0; i < size; i++) {
+    gb.u.bootRom[i] = buffer[i]
+  }
+}
+
+fn roundedRomSize(sizeIn: usize) -> usize {
+  var size: usize = (sizeIn + 0x3FFF) & ~0x3FFF // Round to bank
+  // And then round to a power of two
+  while (size & (size - 1)) {
+    // I promise this works.
+    size |= size >> 1
+    size++
+  }
+  if (size < 0x8000) {
+    size = 0x8000
+  }
+  return size
+}
+
+pub fn loadRom(gb: &mut GB, a: AllocRef, buffer: &[u8]) -> bool {
+  gb.u.romSize = roundedRomSize(buffer.len)
+  var rom: *u8 = match allocRawArray<u8>(a, gb.u.romSize) {
+    .Ok(p) => p,
+    .Err(_) => { return false },
+  }
+  gb.u.rom = rom
+  for (var i: u32 = 0; i < gb.u.romSize; i++) {
+    unsafe { gb.u.rom[i] = 0xFF }
+  }
+  for (var i: usize = 0; i < buffer.len; i++) {
+    unsafe { gb.u.rom[i] = buffer[i] }
+  }
+  return configureCart(gb, a)
+}
+
+pub fn run(gb: &mut GB) -> u32 {
+  gb.u.vblankJustOccured = false
+  gb.u.cyclesSinceRun = 0
+  cpuRun(gb)
+  if (gb.u.vblankJustOccured) {
+    updateFauxAnalog(gb)
+  }
+  if (!(gb.ioRegisters[GB_IO_IF] & 0x10) && (gb.ioRegisters[GB_IO_JOYP] & 0x30) != 0x30) {
+    gb.u.joypAccessed = true
+  }
+  return gb.u.cyclesSinceRun
+}
+
+pub fn setRgbEncodeCallback(gb: &mut GB, cb: *fn(gb: &mut GB, r: u8, g: u8, b: u8) -> u32) {
+  gb.u.rgbEncodeCallback = cb
+  gb.u.hasRgbEncodeCallback = true
+  updateDmgPalette(gb)
+
+  for (var i: u32 = 0; i < 32; i++) {
+    paletteChanged(gb, true, i * 2)
+    paletteChanged(gb, false, i * 2)
+  }
+}
+
+pub fn setVblankCallback(gb: &mut GB, cb: *fn(gb: &mut GB, typ: u32)) {
+  gb.u.vblankCallback = cb
+  gb.u.hasVblankCallback = true
+}
+
+pub fn setExecutionCallback(gb: &mut GB, cb: *fn(gb: &mut GB, addr: u16, opcode: u8)) {
+  gb.u.executionCallback = cb
+  gb.u.hasExecutionCallback = true
+}

@@ -1,0 +1,69 @@
+// Diagnostics: exit code and the stderr line after "imgb: error: " (spec/m1.md section 4).
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+
+pub const EXIT_USAGE: i32 = 2
+pub const EXIT_INPUT: i32 = 3
+pub const EXIT_IO: i32 = 4
+pub const EXIT_UNSUPPORTED: i32 = 5
+pub const EXIT_GUARD: i32 = 6
+
+pub struct Fail {
+  pub code: i32,
+  pub msg: ByteBuf,
+}
+
+fn make(a: AllocRef, code: i32, prefix: str, text: str) -> Fail {
+  var m = ByteBuf.new(a)
+  _ = m.pushStr(prefix)
+  _ = m.pushStr(text)
+  return { .code = code, .msg = m }
+}
+
+/// `usage: <text><arg>`
+pub fn usage(a: AllocRef, text: str, arg: str) -> Fail {
+  var f = make(a, EXIT_USAGE, "usage: ", text)
+  _ = f.msg.pushStr(arg)
+  return f
+}
+
+/// `input: <path>: <text>`
+pub fn input(a: AllocRef, path: str, text: str) -> Fail {
+  var f = make(a, EXIT_INPUT, "input: ", path)
+  _ = f.msg.pushStr(": ")
+  _ = f.msg.pushStr(text)
+  return f
+}
+
+/// `input: <path>: <prefix><x><sep><y><suffix>` for coordinates and sizes.
+pub fn inputPair(a: AllocRef, path: str, prefix: str, x: u64, sep: str, y: u64) -> Fail {
+  var f = input(a, path, prefix)
+  _ = f.msg.pushU64(x)
+  _ = f.msg.pushStr(sep)
+  _ = f.msg.pushU64(y)
+  return f
+}
+
+/// `io: <path>: <text>`
+pub fn io(a: AllocRef, path: str, text: str) -> Fail {
+  var f = make(a, EXIT_IO, "io: ", path)
+  _ = f.msg.pushStr(": ")
+  _ = f.msg.pushStr(text)
+  return f
+}
+
+pub fn memory(a: AllocRef) -> Fail {
+  return make(a, EXIT_IO, "memory: ", "out of memory")
+}
+
+pub fn unsupported(a: AllocRef, op: str) -> Fail {
+  return make(a, EXIT_UNSUPPORTED, "unsupported: --impl vector for ", op)
+}
+
+pub fn guard(a: AllocRef, name: str, index: u64) -> Fail {
+  var f = make(a, EXIT_GUARD, "guard: ", name)
+  _ = f.msg.pushStr(" byte ")
+  _ = f.msg.pushU64(index)
+  _ = f.msg.pushStr(" changed")
+  return f
+}

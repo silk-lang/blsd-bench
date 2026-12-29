@@ -1,0 +1,64 @@
+// sleep SECONDS (spec/standard.md)
+namespace toolb.cmd.sleep
+
+fn all_digits(s: [u8], max_len: u64) -> bool {
+    if s.len() == 0u64 || s.len() > max_len { return false }
+    for i in 0..s.len() {
+        if s[i] < 48u8 || s[i] > 57u8 { return false }
+    }
+    true
+}
+
+fn parse_num(s: [u8]) -> u64 {
+    let v: u64 = 0u64
+    for i in 0..s.len() {
+        v = v * 10u64 + (s[i] - 48u8).to_u64()
+    }
+    v
+}
+
+fn parse_dur(s: [u8]) -> Option<(u64, u64)> {
+    let has_dot = false
+    let dot: u64 = 0u64
+    for i in 0..s.len() {
+        if s[i] == 46u8 {
+            has_dot = true
+            dot = i
+            break
+        }
+    }
+    let whole: [u8] = if has_dot { s[0u64..dot] } else { s }
+    if !all_digits(whole, 18u64) { return .None }
+    let nanos: u64 = 0u64
+    if has_dot {
+        let frac = s[dot + 1u64..s.len()]
+        if !all_digits(frac, 9u64) { return .None }
+        let mult: u64 = 1u64
+        for _i in 0..(9u64 - frac.len()) {
+            mult = mult * 10u64
+        }
+        nanos = parse_num(frac) * mult
+    }
+    .Some((parse_num(whole), nanos))
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(1u64, 1u64, mut d) { return 2 }
+    let s = p.operand(0u64)
+    let .Some((secs, nanos)) = parse_dur(s) else {
+        return toolb.shared.opts.invalid_number(mut d, s)
+    }
+    let rem = secs
+    let max_chunk: u64 = 1000000000u64
+    while rem > 0u64 {
+        let step = if rem > max_chunk { max_chunk } else { rem }
+        std.sys.Clock.sleep(std.time.seconds(step.to_i64()))
+        rem = rem - step
+    }
+    if nanos > 0u64 {
+        std.sys.Clock.sleep(std.time.nanos(nanos))
+    }
+    0
+}

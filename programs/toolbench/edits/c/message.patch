@@ -1,0 +1,11 @@
+--- a/lib/diag.c
++++ b/lib/diag.c
+@@ -6,7 +6,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ 
+-static const char PREFIX[] = "toolb: ";
++static const char PREFIX[] = "toolb: error: ";
+ static const char *command_name = "toolb";
+ 
+ void tb_diag_set_command(const char *name) { command_name = name; }

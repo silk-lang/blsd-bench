@@ -1,0 +1,404 @@
+namespace sqlb
+
+// B+ tree over the pager (spec/format.md sections 5 and 6).
+
+fn internal_upper_bound(p: [u8], n: u64, x: i64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = n
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if internal_key(p, mid) <= x {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+fn leaf_lower_bound(p: [u8], rb: u64, n: u64, x: i64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = n
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if leaf_key(p, rb, mid) < x {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+pub fn read_row(p: [u8], cols: u64, i: u64, mut out: Row) {
+    let base: u64 = LEAF_ROWS + i * cols * 8u64
+    let c: u64 = 0u64
+    while c < cols {
+        out.c[c] = get_i64_le(p, base + 8u64 * c)
+        c = c + 1u64
+    }
+}
+
+fn init_page(mut b: [u8], kind: u32, t: u64, n: u64) {
+    put_u32_le(mut b, 0u64, kind)
+    put_u32_le(mut b, 4u64, t.to_u32())
+    put_u32_le(mut b, 8u64, n.to_u32())
+}
+
+fn write_row(mut b: [u8], off: u64, row: Row, cols: u64) {
+    let c: u64 = 0u64
+    while c < cols {
+        put_i64_le(mut b, off + 8u64 * c, row.c[c])
+        c = c + 1u64
+    }
+}
+
+@derive(Copy)
+struct PathEntry {
+    page: u64,
+    frame: u64,
+    child: u64,
+}
+
+pub struct Db {
+    pager: Pager,
+    path: Vec<PathEntry>,
+}
+
+pub fn db_new(move pager: Pager) -> Db {
+    Db { pager, path: Vec.with_capacity<PathEntry>(MAX_DEPTH.to_u64()) }
+}
+
+pub fn Db.close(mut db: Db) needs { std.sys.Fs } {
+    db.pager.close()
+}
+
+fn Db.descend(mut db: Db, t: u64, x: i64, record: bool) -> (u64, u64) needs { std.os.Libc } fails { SqlbError } {
+    let d: TableDesc = header_get_table(db.pager.header, t)
+    let p: u64 = d.root
+    db.path.clear()
+    let lvl: u32 = 1u32
+    while lvl < d.depth {
+        let fi: u64 = db.pager.fetch(p, t, INTERNAL)?
+        let n: u64 = page_count_field(db.pager.frames[fi])
+        let i: u64 = internal_upper_bound(db.pager.frames[fi], n, x)
+        let ch: u64 = internal_child(db.pager.frames[fi], i)
+        if record {
+            db.path.push(PathEntry { page: p, frame: fi, child: i })
+        }
+        p = ch
+        lvl = lvl + 1u32
+    }
+    let fi: u64 = db.pager.fetch(p, t, LEAF)?
+    (p, fi)
+}
+
+pub fn Db.lookup(mut db: Db, t: u64, x: i64) -> Option<(u64, u64)> needs { std.os.Libc } fails { SqlbError } {
+    let d: TableDesc = header_get_table(db.pager.header, t)
+    if d.root == 0u64 {
+        return Option.None
+    }
+    let (_, fi) = db.descend(t, x, false)?
+    let rb: u64 = table_row_bytes(t)
+    let n: u64 = page_count_field(db.pager.frames[fi])
+    let i: u64 = leaf_lower_bound(db.pager.frames[fi], rb, n, x)
+    if i < n && leaf_key(db.pager.frames[fi], rb, i) == x {
+        Option.Some((fi, i))
+    } else {
+        Option.None
+    }
+}
+
+pub fn Db.get(mut db: Db, t: u64, x: i64, mut row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
+    match db.lookup(t, x)? {
+        Option.Some(pos) => {
+            let fi: u64 = pos.0
+            let i: u64 = pos.1
+            db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
+            read_row(db.pager.frames[fi], table_cols(t), i, mut row)
+            true
+        }
+        Option.None => false,
+    }
+}
+
+pub fn Db.update_in_place(mut db: Db, t: u64, row: Row) needs { std.os.Libc } fails { SqlbError } {
+    let rb: u64 = table_row_bytes(t)
+    let cols: u64 = table_cols(t)
+    let (_, fi) = db.descend(t, row.c[0u64], false)?
+    let n: u64 = page_count_field(db.pager.frames[fi])
+    let i: u64 = leaf_lower_bound(db.pager.frames[fi], rb, n, row.c[0u64])
+    if i >= n || leaf_key(db.pager.frames[fi], rb, i) != row.c[0u64] {
+        fail format_err("updated key not found")
+    }
+    db.pager.dirty[fi] = true
+    write_row(mut db.pager.frames[fi], LEAF_ROWS + i * rb, row, cols)
+}
+
+pub fn Db.insert(mut db: Db, t: u64, row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
+    let rb: u64 = table_row_bytes(t)
+    let lc: u64 = table_lc(t)
+    let cols: u64 = table_cols(t)
+    let x: i64 = row.c[0u64]
+    let d0: TableDesc = header_get_table(db.pager.header, t)
+    if d0.root == 0u64 {
+        let (pg, fi) = db.pager.allocate()?
+        db.pager.dirty[fi] = true
+        init_page(mut db.pager.frames[fi], LEAF, t, 1u64)
+        write_row(mut db.pager.frames[fi], LEAF_ROWS, row, cols)
+        let nd: TableDesc = TableDesc { root: pg, rows: 1u64, depth: 1u32, first: pg }
+        db.pager.header = header_set_table(db.pager.header, t, nd)
+        return true
+    }
+    let (lp, lfi) = db.descend(t, x, true)?
+    let n: u64 = page_count_field(db.pager.frames[lfi])
+    let i: u64 = leaf_lower_bound(db.pager.frames[lfi], rb, n, x)
+    if i < n && leaf_key(db.pager.frames[lfi], rb, i) == x {
+        return false
+    }
+    if n < lc {
+        db.pager.dirty[lfi] = true
+        let at: u64 = LEAF_ROWS + i * rb
+        let count: u64 = (n - i) * rb
+        if count > 0u64 {
+            db.pager.frames[lfi].copy_within(at + rb, at, count)
+        }
+        write_row(mut db.pager.frames[lfi], at, row, cols)
+        put_u32_le(mut db.pager.frames[lfi], 8u64, (n + 1u64).to_u32())
+        let dt: TableDesc = header_get_table(db.pager.header, t)
+        dt.rows = dt.rows + 1u64
+        db.pager.header = header_set_table(db.pager.header, t, dt)
+        return true
+    }
+
+    // Leaf split (step 4): the LC + 1 rows in order, left keeps `half`.
+    let tmp: Vec<u8> = Vec.filled<u8>(PAGE_SIZE, 0u8)
+    copy_bytes(mut tmp, 0u64, db.pager.frames[lfi], LEAF_ROWS, i * rb)
+    write_row(mut tmp, i * rb, row, cols)
+    copy_bytes(mut tmp, (i + 1u64) * rb, db.pager.frames[lfi], LEAF_ROWS + i * rb, (n - i) * rb)
+    let old_next: u64 = leaf_next(db.pager.frames[lfi])
+    let half: u64 = (lc + 1u64) / 2u64
+    let total: u64 = n + 1u64
+    let (rp, rfi) = db.pager.allocate()?
+    db.pager.dirty[rfi] = true
+    init_page(mut db.pager.frames[rfi], LEAF, t, total - half)
+    put_u64_le(mut db.pager.frames[rfi], LEAF_NEXT, old_next)
+    copy_bytes(mut db.pager.frames[rfi], LEAF_ROWS, tmp, half * rb, (total - half) * rb)
+
+    db.pager.dirty[lfi] = true
+    copy_bytes(mut db.pager.frames[lfi], LEAF_ROWS, tmp, 0u64, half * rb)
+    fill_zero(mut db.pager.frames[lfi], LEAF_ROWS + half * rb, LEAF_ROWS + n * rb)
+    put_u32_le(mut db.pager.frames[lfi], 8u64, half.to_u32())
+    put_u64_le(mut db.pager.frames[lfi], LEAF_NEXT, rp)
+    db.pager.stats.leaf_splits = db.pager.stats.leaf_splits + 1u64
+
+    let sep: i64 = get_i64_le(tmp, half * rb)
+    let child: u64 = rp
+    let left: u64 = lp
+
+    let splitting: bool = true
+    while splitting {
+        if db.path.is_empty() {
+            let (np, nfi) = db.pager.allocate()?
+            db.pager.dirty[nfi] = true
+            init_page(mut db.pager.frames[nfi], INTERNAL, t, 1u64)
+            put_u64_le(mut db.pager.frames[nfi], INTERNAL_CHILD0, left)
+            put_i64_le(mut db.pager.frames[nfi], INTERNAL_PAIRS, sep)
+            put_u64_le(mut db.pager.frames[nfi], INTERNAL_PAIRS + 8u64, child)
+            let dt: TableDesc = header_get_table(db.pager.header, t)
+            dt.root = np
+            dt.depth = dt.depth + 1u32
+            db.pager.header = header_set_table(db.pager.header, t, dt)
+            db.pager.stats.root_splits = db.pager.stats.root_splits + 1u64
+            splitting = false
+        } else {
+            let e: PathEntry = try { db.path.pop()? } catch { std.NotFound { .. } => PathEntry { page: 0u64, frame: 0u64, child: 0u64 } }
+            let ci: u64 = e.child
+            let k: u64 = page_count_field(db.pager.frames[e.frame])
+            if k < IC {
+                db.pager.dirty[e.frame] = true
+                let at: u64 = INTERNAL_PAIRS + 16u64 * ci
+                let count: u64 = (k - ci) * 16u64
+                if count > 0u64 {
+                    db.pager.frames[e.frame].copy_within(at + 16u64, at, count)
+                }
+                put_i64_le(mut db.pager.frames[e.frame], at, sep)
+                put_u64_le(mut db.pager.frames[e.frame], at + 8u64, child)
+                put_u32_le(mut db.pager.frames[e.frame], 8u64, (k + 1u64).to_u32())
+                splitting = false
+            } else {
+                // Internal split (step 6): IC + 1 pairs after child 0.
+                let pairs: Vec<u8> = Vec.filled<u8>(16u64 * (IC + 1u64), 0u8)
+                copy_bytes(mut pairs, 0u64, db.pager.frames[e.frame], INTERNAL_PAIRS, 16u64 * ci)
+                put_i64_le(mut pairs, 16u64 * ci, sep)
+                put_u64_le(mut pairs, 16u64 * ci + 8u64, child)
+                copy_bytes(mut pairs, 16u64 * (ci + 1u64), db.pager.frames[e.frame], INTERNAL_PAIRS + 16u64 * ci, 16u64 * (k - ci))
+                let m: u64 = (IC + 1u64) / 2u64
+                let up: i64 = get_i64_le(pairs, 16u64 * m)
+                let right_child0: u64 = get_u64_le(pairs, 16u64 * m + 8u64)
+                let (irp, irfi) = db.pager.allocate()?
+                db.pager.dirty[irfi] = true
+                init_page(mut db.pager.frames[irfi], INTERNAL, t, IC - m)
+                put_u64_le(mut db.pager.frames[irfi], INTERNAL_CHILD0, right_child0)
+                copy_bytes(mut db.pager.frames[irfi], INTERNAL_PAIRS, pairs, 16u64 * (m + 1u64), 16u64 * (IC - m))
+
+                db.pager.dirty[e.frame] = true
+                copy_bytes(mut db.pager.frames[e.frame], INTERNAL_PAIRS, pairs, 0u64, 16u64 * m)
+                fill_zero(mut db.pager.frames[e.frame], INTERNAL_PAIRS + 16u64 * m, INTERNAL_PAIRS + 16u64 * IC)
+                put_u32_le(mut db.pager.frames[e.frame], 8u64, m.to_u32())
+                db.pager.stats.internal_splits = db.pager.stats.internal_splits + 1u64
+                sep = up
+                child = irp
+                left = e.page
+            }
+        }
+    }
+    let dt: TableDesc = header_get_table(db.pager.header, t)
+    dt.rows = dt.rows + 1u64
+    db.pager.header = header_set_table(db.pager.header, t, dt)
+    true
+}
+
+pub struct Cursor {
+    table: u64,
+    scan: bool,
+    lo: i64,
+    hi: i64,
+    started: bool,
+    done: bool,
+    frame: u64,
+    pos: u64,
+    n: u64,
+    next: u64,
+    hops: u64,
+    seen: Vec<bool>,
+    has_prev: bool,
+    prev: i64,
+    total: u64,
+}
+
+fn cursor_new(table: u64, scan: bool, lo: i64, hi: i64) -> Cursor {
+    Cursor {
+        table,
+        scan,
+        lo,
+        hi,
+        started: false,
+        done: false,
+        frame: 0u64,
+        pos: 0u64,
+        n: 0u64,
+        next: 0u64,
+        hops: 0u64,
+        seen: Vec.new<bool>(),
+        has_prev: false,
+        prev: 0i64,
+        total: 0u64,
+    }
+}
+
+pub fn cursor_scan(t: u64) -> Cursor {
+    cursor_new(t, true, std.i64.MIN, std.i64.MAX)
+}
+
+pub fn cursor_range(t: u64, lo: i64, hi: i64) -> Cursor {
+    cursor_new(t, false, lo, hi)
+}
+
+fn Cursor.load_page(mut c: Cursor, mut db: Db, pg: u64) needs { std.os.Libc } fails { SqlbError } {
+    c.frame = db.pager.fetch(pg, c.table, LEAF)?
+    c.n = page_count_field(db.pager.frames[c.frame])
+    c.next = leaf_next(db.pager.frames[c.frame])
+    c.pos = 0u64
+}
+
+pub fn Cursor.next(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
+    if c.done {
+        return false
+    }
+    if !c.started {
+        c.started = true
+        let d: TableDesc = header_get_table(db.pager.header, c.table)
+        if c.scan {
+            c.seen = Vec.filled<bool>(db.pager.header.page_count, false)
+            c.next = d.first
+        } else {
+            if c.lo > c.hi || d.root == 0u64 {
+                c.done = true
+                return false
+            }
+            let (_, fi) = db.descend(c.table, c.lo, false)?
+            c.frame = fi
+            c.n = page_count_field(db.pager.frames[fi])
+            c.next = leaf_next(db.pager.frames[fi])
+            c.pos = leaf_lower_bound(db.pager.frames[fi], table_row_bytes(c.table), c.n, c.lo)
+        }
+    }
+    if c.scan {
+        c.next_scan(mut db, mut row)?
+    } else {
+        c.next_range(mut db, mut row)?
+    }
+}
+
+fn Cursor.next_scan(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
+    let t: u64 = c.table
+    let cols: u64 = table_cols(t)
+    while true {
+        if c.pos < c.n {
+            read_row(db.pager.frames[c.frame], cols, c.pos, mut row)
+            if c.has_prev && row.c[COL_ID] <= c.prev {
+                fail format_err("ids not increasing")
+            }
+            c.has_prev = true
+            c.prev = row.c[COL_ID]
+            c.pos = c.pos + 1u64
+            c.total = c.total + 1u64
+            db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
+            return true
+        }
+        let pg: u64 = c.next
+        if pg == 0u64 {
+            c.done = true
+            let d: TableDesc = header_get_table(db.pager.header, t)
+            if c.total != d.rows {
+                fail format_err("row count mismatch")
+            }
+            return false
+        }
+        if c.seen[pg] {
+            fail format_err("leaf chain cycle")
+        }
+        c.seen[pg] = true
+        c.load_page(mut db, pg)?
+    }
+    false
+}
+
+fn Cursor.next_range(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
+    let t: u64 = c.table
+    let cols: u64 = table_cols(t)
+    let rb: u64 = table_row_bytes(t)
+    while true {
+        if c.pos < c.n {
+            if leaf_key(db.pager.frames[c.frame], rb, c.pos) > c.hi {
+                c.done = true
+                return false
+            }
+            read_row(db.pager.frames[c.frame], cols, c.pos, mut row)
+            c.pos = c.pos + 1u64
+            db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
+            return true
+        }
+        if c.next == 0u64 {
+            c.done = true
+            return false
+        }
+        c.hops = c.hops + 1u64
+        if c.hops >= db.pager.header.page_count {
+            fail format_err("leaf chain cycle")
+        }
+        c.load_page(mut db, c.next)?
+    }
+    false
+}

@@ -1,0 +1,45 @@
+// A rendered page body whose cross-reference labels are left as slots
+// (spec/m3.md section 3): literal HTML plus, per slot, the insertion
+// position and the target page path (`content/P.md`). The label is the
+// target's current title, filled in when the page is rendered.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import text { Span, span, slice }
+
+pub struct Slot {
+  /// Insertion position in html.
+  pub pos: usize,
+  /// Target page path in rels.
+  pub rel: Span,
+}
+
+pub struct Body {
+  pub html: ByteBuf,
+  pub slots: Vec<Slot>,
+  pub rels: ByteBuf,
+}
+
+pub fn newBody(a: AllocRef) -> Body {
+  return { .html = ByteBuf.new(a), .slots = Vec<Slot>.new(a), .rels = ByteBuf.new(a) }
+}
+
+impl Body {
+  /// Adds a label slot for target page rel at the current position.
+  pub fn slot(self: &mut Self, rel: &[u8]) {
+    var s = self.rels.len()
+    _ = self.rels.pushBytes(rel)
+    _ = self.slots.push({ .pos = self.html.len(), .rel = span(s, self.rels.len()) })
+  }
+
+  pub fn slotCount(self: &Self) -> usize {
+    return self.slots.len()
+  }
+
+  pub fn slotRel(self: &Self, i: usize) -> &[u8] {
+    return slice(self.rels.asBytes(), self.slots.asSlice()[i].rel)
+  }
+
+  pub fn slotPos(self: &Self, i: usize) -> usize {
+    return self.slots.asSlice()[i].pos
+  }
+}

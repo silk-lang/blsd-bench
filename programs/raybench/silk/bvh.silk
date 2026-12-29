@@ -1,0 +1,498 @@
+// BVH build, summary digest and closest-hit traversal (spec/m2.md "BVH",
+// "Traversal"). The build gives exactly the tree of the reference's
+// sort-per-node rule in O(n log n): the IDs are sorted once per axis by
+// (center, ID), and every split stably partitions the two other axis lists,
+// so each pending range holds its primitives sorted by every axis.
+import std.collections { Vec, ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import std.num { f64ToBits }
+import vecmath { Vec3, v3, TMIN, TMAX, ROBUST }
+import scene { Prim, PRIM_SPHERE }
+import intersect { GPrim, Hit, Counters, hitPrim }
+
+pub const LEAF_MAX: usize = 4
+
+/// Interior: cnt == 0, left child is the next node, right child at `right`.
+/// Leaf: prims order[first..first+cnt].
+pub struct Node {
+  pub lo: Vec3,
+  pub hi: Vec3,
+  pub right: u32,
+  pub first: u32,
+  pub cnt: u32,
+}
+
+pub struct Bvh {
+  pub nodes: Vec<Node>,
+  pub order: Vec<u32>,
+  pub leaves: u64,
+  pub depth: u64,
+}
+
+struct KeyId {
+  k: f64,
+  id: u32,
+}
+
+fn keyLess(x: &KeyId, y: &KeyId) -> bool {
+  return x.k < y.k || (x.k == y.k && x.id < y.id)
+}
+
+/// Stable bottom-up merge sort of buf (tmp has the same length).
+fn sortKeys(buf: &mut [KeyId], tmp: &mut [KeyId]) {
+  var n = buf.len
+  var w: usize = 1
+  var inBuf = true
+  while (w < n) {
+    var i: usize = 0
+    while (i < n) {
+      var m = i + w < n ? i + w : n
+      var e = i + 2 * w < n ? i + 2 * w : n
+      var l = i
+      var r = m
+      var o = i
+      if (inBuf) {
+        while (l < m && r < e) {
+          if (keyLess(&buf[r], &buf[l])) {
+            tmp[o] = buf[r]
+            r++
+          } else {
+            tmp[o] = buf[l]
+            l++
+          }
+          o++
+        }
+        while (l < m) {
+          tmp[o] = buf[l]
+          l++
+          o++
+        }
+        while (r < e) {
+          tmp[o] = buf[r]
+          r++
+          o++
+        }
+      } else {
+        while (l < m && r < e) {
+          if (keyLess(&tmp[r], &tmp[l])) {
+            buf[o] = tmp[r]
+            r++
+          } else {
+            buf[o] = tmp[l]
+            l++
+          }
+          o++
+        }
+        while (l < m) {
+          buf[o] = tmp[l]
+          l++
+          o++
+        }
+        while (r < e) {
+          buf[o] = tmp[r]
+          r++
+          o++
+        }
+      }
+      i = e
+    }
+    inBuf = !inBuf
+    w = w * 2
+  }
+  if (!inBuf) {
+    for (var k: usize = 0; k < n; k++) buf[k] = tmp[k]
+  }
+}
+
+struct Item {
+  s: u32,
+  e: u32,
+  /// Parent node to patch with this node's index, or NO_PARENT.
+  parent: u32,
+  /// Axis the range is currently sorted by; 3 = ID order (root).
+  paxis: u32,
+  depth: u32,
+}
+
+const NO_PARENT: u32 = 0xFFFFFFFF
+
+fn fmin(x: f64, y: f64) -> f64 {
+  return x < y ? x : y
+}
+
+fn fmax(x: f64, y: f64) -> f64 {
+  return x > y ? x : y
+}
+
+/// Builds the BVH over all primitives (leaves of at most LEAF_MAX, median split).
+pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
+  var n = prims.len
+  var bvh: Bvh = {
+    .nodes = Vec<Node>.new(a), .order = Vec<u32>.new(a), .leaves = 0, .depth = 0
+  }
+  if (n == 0) return .Ok(bvh)
+  // Per-primitive bounds (6 per ID) and centers (3 per ID).
+  var bv = try Vec<f64>.withCapacity(a, 6 * n)
+  var cv = try Vec<f64>.withCapacity(a, 3 * n)
+  for (var i: usize = 0; i < n; i++) {
+    var p = &prims[i]
+    var lo: Vec3 = v3(0.0, 0.0, 0.0)
+    var hi: Vec3 = v3(0.0, 0.0, 0.0)
+    if (p.kind == PRIM_SPHERE) {
+      var r = p.b.x
+      lo = v3(p.a.x - r, p.a.y - r, p.a.z - r)
+      hi = v3(p.a.x + r, p.a.y + r, p.a.z + r)
+    } else {
+      lo = v3(fmin(fmin(p.a.x, p.b.x), p.c.x), fmin(fmin(p.a.y, p.b.y), p.c.y), fmin(fmin(p.a.z, p.b.z), p.c.z))
+      hi = v3(fmax(fmax(p.a.x, p.b.x), p.c.x), fmax(fmax(p.a.y, p.b.y), p.c.y), fmax(fmax(p.a.z, p.b.z), p.c.z))
+    }
+    try bv.push(lo.x)
+    try bv.push(lo.y)
+    try bv.push(lo.z)
+    try bv.push(hi.x)
+    try bv.push(hi.y)
+    try bv.push(hi.z)
+    try cv.push((lo.x + hi.x) * 0.5)
+    try cv.push((lo.y + hi.y) * 0.5)
+    try cv.push((lo.z + hi.z) * 0.5)
+  }
+  var b = bv.asSlice()
+  var c = cv.asSlice()
+  // Axis lists: lv[ax * n + k].
+  var lv = try Vec<u32>.zeroed(a, 3 * n)
+  var lists = lv.asMutSlice()
+  {
+    var kv = try Vec<KeyId>.withCapacity(a, n)
+    var tv = try Vec<KeyId>.withCapacity(a, n)
+    try kv.pushRepeated({ .k = 0.0, .id = 0 }, n)
+    try tv.pushRepeated({ .k = 0.0, .id = 0 }, n)
+    var keys = kv.asMutSlice()
+    var tmp = tv.asMutSlice()
+    for (var ax: usize = 0; ax < 3; ax++) {
+      for (var i: usize = 0; i < n; i++) {
+        keys[i] = { .k = c[3 * i + ax], .id = @cast<u32>(i) }
+      }
+      sortKeys(keys, tmp)
+      for (var i: usize = 0; i < n; i++) lists[ax * n + i] = keys[i].id
+    }
+  }
+  var fv = try Vec<u8>.zeroed(a, n)
+  var flag = fv.asMutSlice()
+  var tpv = try Vec<u32>.zeroed(a, n)
+  var tpart = tpv.asMutSlice()
+  try bvh.order.pushRepeated(0, n)
+  var order = bvh.order.asMutSlice()
+  try bvh.nodes.reserve(n / 2 + 2)
+  var stack = Vec<Item>.new(a)
+  try stack.push({ .s = 0, .e = @cast<u32>(n), .parent = NO_PARENT, .paxis = 3, .depth = 0 })
+  while (true) {
+    var it = match stack.pop() {
+      .Some(x) => x,
+      .None => { break },
+    }
+    var idx = @cast<u32>(bvh.nodes.len())
+    if (it.parent != NO_PARENT) {
+      bvh.nodes.asMutSlice()[@cast<usize>(it.parent)].right = idx
+    }
+    if (@cast<u64>(it.depth) > bvh.depth) bvh.depth = @cast<u64>(it.depth)
+    var s = @cast<usize>(it.s)
+    var e = @cast<usize>(it.e)
+    var base = @cast<usize>(it.paxis) * n
+    // The range in its current order (sorted by the parent's axis).
+    var id0 = it.paxis == 3 ? s : @cast<usize>(lists[base + s])
+    var lx = b[6 * id0]
+    var ly = b[6 * id0 + 1]
+    var lz = b[6 * id0 + 2]
+    var hx = b[6 * id0 + 3]
+    var hy = b[6 * id0 + 4]
+    var hz = b[6 * id0 + 5]
+    for (var k: usize = s + 1; k < e; k++) {
+      var id = it.paxis == 3 ? k : @cast<usize>(lists[base + k])
+      var q = 6 * id
+      lx = fmin(lx, b[q])
+      ly = fmin(ly, b[q + 1])
+      lz = fmin(lz, b[q + 2])
+      hx = fmax(hx, b[q + 3])
+      hy = fmax(hy, b[q + 4])
+      hz = fmax(hz, b[q + 5])
+    }
+    var cnt = e - s
+    if (cnt <= LEAF_MAX) {
+      for (var k: usize = s; k < e; k++) {
+        order[k] = it.paxis == 3 ? @cast<u32>(k) : lists[base + k]
+      }
+      try bvh.nodes.push({
+        .lo = v3(lx, ly, lz), .hi = v3(hx, hy, hz), .right = 0, .first = it.s, .cnt = @cast<u32>(cnt)
+      })
+      bvh.leaves += 1
+      continue
+    }
+    // Centroid bounds (comparisons only, so the fold order does not matter).
+    var clx = c[3 * id0]
+    var cly = c[3 * id0 + 1]
+    var clz = c[3 * id0 + 2]
+    var chx = clx
+    var chy = cly
+    var chz = clz
+    for (var k: usize = s + 1; k < e; k++) {
+      var id = it.paxis == 3 ? k : @cast<usize>(lists[base + k])
+      var q = 3 * id
+      clx = fmin(clx, c[q])
+      cly = fmin(cly, c[q + 1])
+      clz = fmin(clz, c[q + 2])
+      chx = fmax(chx, c[q])
+      chy = fmax(chy, c[q + 1])
+      chz = fmax(chz, c[q + 2])
+    }
+    var ex = chx - clx
+    var ey = chy - cly
+    var ez = chz - clz
+    var axis: usize = 0
+    var ext = ex
+    if (ey > ext) {
+      axis = 1
+      ext = ey
+    }
+    if (ez > ext) axis = 2
+    var mid = s + cnt / 2
+    var ab = axis * n
+    for (var k: usize = s; k < mid; k++) flag[@cast<usize>(lists[ab + k])] = 1
+    for (var ob: usize = 0; ob < 3; ob++) {
+      if (ob == axis) continue
+      var bb = ob * n
+      var w = s
+      var nr: usize = 0
+      for (var k: usize = s; k < e; k++) {
+        var id = lists[bb + k]
+        if (flag[@cast<usize>(id)] != 0) {
+          lists[bb + w] = id
+          w++
+        } else {
+          tpart[nr] = id
+          nr++
+        }
+      }
+      for (var k: usize = 0; k < nr; k++) lists[bb + w + k] = tpart[k]
+    }
+    for (var k: usize = s; k < mid; k++) flag[@cast<usize>(lists[ab + k])] = 0
+    try bvh.nodes.push({ .lo = v3(lx, ly, lz), .hi = v3(hx, hy, hz), .right = 0, .first = 0, .cnt = 0 })
+    var ax32 = @cast<u32>(axis)
+    try stack.push({
+      .s = @cast<u32>(mid), .e = it.e, .parent = idx, .paxis = ax32, .depth = it.depth + 1
+    })
+    try stack.push({
+      .s = it.s, .e = @cast<u32>(mid), .parent = NO_PARENT, .paxis = ax32, .depth = it.depth + 1
+    })
+  }
+  return .Ok(bvh)
+}
+
+const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+const FNV_PRIME: u64 = 0x100000001b3u64
+
+/// FNV-1a over the nb low bytes of v, little-endian.
+fn fnvLe(h: u64, v: u64, nb: u32) -> u64 {
+  var x = h
+  for (var i: u32 = 0; i < nb; i++) {
+    x = (x ^ ((v >> (8 * i)) & 0xFFu64)) * FNV_PRIME
+  }
+  return x
+}
+
+/// 64-bit FNV-1a digest of the node array (spec/m2.md "Summary").
+pub fn digest(bvh: &Bvh) -> u64 {
+  var h = FNV_OFFSET
+  var nodes = bvh.nodes.asSlice()
+  var order = bvh.order.asSlice()
+  for (var i: usize = 0; i < nodes.len; i++) {
+    var nd = &nodes[i]
+    if (nd.cnt == 0) {
+      h = fnvLe(h, 0, 1)
+      h = fnvLe(h, @cast<u64>(nd.right), 4)
+    } else {
+      h = fnvLe(h, 1, 1)
+      h = fnvLe(h, @cast<u64>(nd.cnt), 4)
+      for (var k: u32 = nd.first; k < nd.first + nd.cnt; k++) {
+        h = fnvLe(h, @cast<u64>(order[@cast<usize>(k)]), 4)
+      }
+    }
+    h = fnvLe(h, f64ToBits(nd.lo.x), 8)
+    h = fnvLe(h, f64ToBits(nd.lo.y), 8)
+    h = fnvLe(h, f64ToBits(nd.lo.z), 8)
+    h = fnvLe(h, f64ToBits(nd.hi.x), 8)
+    h = fnvLe(h, f64ToBits(nd.hi.y), 8)
+    h = fnvLe(h, f64ToBits(nd.hi.z), 8)
+  }
+  return h
+}
+
+/// `build --out` summary text.
+pub fn summary(a: AllocRef, nprims: usize, bvh: &Bvh) -> Result<ByteBuf, AllocError> {
+  var o = ByteBuf.new(a)
+  try o.pushStr("raybench-bvh 1\nprimitives ")
+  try o.pushU64(@cast<u64>(nprims))
+  try o.pushStr("\nnodes ")
+  try o.pushU64(@cast<u64>(bvh.nodes.len()))
+  try o.pushStr("\nleaves ")
+  try o.pushU64(bvh.leaves)
+  try o.pushStr("\ndepth ")
+  try o.pushU64(bvh.depth)
+  try o.pushStr("\ndigest ")
+  try o.pushHexU64(digest(bvh))
+  try o.push('\n')
+  return .Ok(o)
+}
+
+/// Traversal state reused across rays: a fixed stack (depth + 2 entries
+/// always suffice, since each pop pushes at most two children).
+pub struct Tracer {
+  pub sn: Vec<u32>,
+  pub st: Vec<f64>,
+}
+
+pub fn newTracerDepth(a: AllocRef, depth: u64) -> Result<Tracer, AllocError> {
+  var cap = @cast<usize>(depth) + 2
+  var tr: Tracer = { .sn = try Vec<u32>.zeroed(a, cap), .st = try Vec<f64>.withCapacity(a, cap) }
+  try tr.st.pushRepeated(0.0, cap)
+  return .Ok(tr)
+}
+
+pub fn newTracer(a: AllocRef, bvh: &Bvh) -> Result<Tracer, AllocError> {
+  return newTracerDepth(a, bvh.depth)
+}
+
+/// Slab test with ROBUST slack; tnear, or -1.0 on a miss (tnear >= TMIN).
+fn hitBox(o: Vec3, d: Vec3, inv: Vec3, nd: &Node, tlim: f64) -> f64 {
+  var tnear = TMIN
+  var tfar = tlim * ROBUST
+  if (d.x == 0.0) {
+    if (o.x < nd.lo.x || o.x > nd.hi.x) return -1.0
+  } else {
+    var t1 = (nd.lo.x - o.x) * inv.x
+    var t2 = (nd.hi.x - o.x) * inv.x
+    if (t1 > t2) {
+      var sw = t1
+      t1 = t2
+      t2 = sw
+    }
+    t2 = t2 * ROBUST
+    if (t1 > tnear) tnear = t1
+    if (t2 < tfar) tfar = t2
+    if (tnear > tfar) return -1.0
+  }
+  if (d.y == 0.0) {
+    if (o.y < nd.lo.y || o.y > nd.hi.y) return -1.0
+  } else {
+    var t1 = (nd.lo.y - o.y) * inv.y
+    var t2 = (nd.hi.y - o.y) * inv.y
+    if (t1 > t2) {
+      var sw = t1
+      t1 = t2
+      t2 = sw
+    }
+    t2 = t2 * ROBUST
+    if (t1 > tnear) tnear = t1
+    if (t2 < tfar) tfar = t2
+    if (tnear > tfar) return -1.0
+  }
+  if (d.z == 0.0) {
+    if (o.z < nd.lo.z || o.z > nd.hi.z) return -1.0
+  } else {
+    var t1 = (nd.lo.z - o.z) * inv.z
+    var t2 = (nd.hi.z - o.z) * inv.z
+    if (t1 > t2) {
+      var sw = t1
+      t1 = t2
+      t2 = sw
+    }
+    t2 = t2 * ROBUST
+    if (t1 > tnear) tnear = t1
+    if (t2 < tfar) tfar = t2
+    if (tnear > tfar) return -1.0
+  }
+  return tnear
+}
+
+/// Closest hit through the BVH; geo is in BVH order (geo[k] = order[k]).
+/// TMIN < t <= tlim; Hit.k is the index in geo.
+pub fn closestBvhLim(nodes: &[Node], geo: &[GPrim], tr: &mut Tracer, o: Vec3, d: Vec3, tlim: f64, ctr: &mut Counters) -> Hit {
+  var bestT = tlim
+  var bestId: i64 = -1
+  var bestK: usize = 0
+  if (nodes.len == 0) return { .id = bestId, .t = bestT, .k = 0 }
+  var inv = v3(d.x != 0.0 ? 1.0 / d.x : 0.0, d.y != 0.0 ? 1.0 / d.y : 0.0, d.z != 0.0 ? 1.0 / d.z : 0.0)
+  ctr.boxes += 1
+  var tn0 = hitBox(o, d, inv, &nodes[0], bestT)
+  if (tn0 < 0.0) return { .id = bestId, .t = bestT, .k = 0 }
+  var sn = tr.sn.asMutSlice()
+  var st = tr.st.asMutSlice()
+  sn[0] = 0
+  st[0] = tn0
+  var sp: usize = 1
+  var nn: u64 = 0
+  var nb: u64 = 0
+  var np: u64 = 0
+  while (sp > 0) {
+    sp--
+    var i = @cast<usize>(sn[sp])
+    var tn = st[sp]
+    if (tn > bestT * ROBUST) continue
+    nn++
+    var nd = &nodes[i]
+    if (nd.cnt > 0) {
+      var f = @cast<usize>(nd.first)
+      var e = f + @cast<usize>(nd.cnt)
+      np += @cast<u64>(nd.cnt)
+      for (var k: usize = f; k < e; k++) {
+        var g = &geo[k]
+        var t = hitPrim(g, o, d, bestT)
+        if (t >= 0.0) {
+          var id = @cast<i64>(g.id)
+          if (t < bestT || id < bestId) {
+            bestT = t
+            bestId = id
+            bestK = k
+          }
+        }
+      }
+      continue
+    }
+    var li = i + 1
+    var ri = @cast<usize>(nd.right)
+    nb += 2
+    var tl = hitBox(o, d, inv, &nodes[li], bestT)
+    var trr = hitBox(o, d, inv, &nodes[ri], bestT)
+    if (tl >= 0.0 && trr >= 0.0) {
+      if (trr < tl) {
+        sn[sp] = @cast<u32>(li)
+        st[sp] = tl
+        sn[sp + 1] = @cast<u32>(ri)
+        st[sp + 1] = trr
+      } else {
+        sn[sp] = @cast<u32>(ri)
+        st[sp] = trr
+        sn[sp + 1] = @cast<u32>(li)
+        st[sp + 1] = tl
+      }
+      sp += 2
+    } else if (tl >= 0.0) {
+      sn[sp] = @cast<u32>(li)
+      st[sp] = tl
+      sp++
+    } else if (trr >= 0.0) {
+      sn[sp] = @cast<u32>(ri)
+      st[sp] = trr
+      sp++
+    }
+  }
+  ctr.nodes += nn
+  ctr.boxes += nb
+  ctr.prims += np
+  return { .id = bestId, .t = bestT, .k = @cast<u32>(bestK) }
+}
+
+/// Closest hit with tlim = TMAX.
+pub fn closestBvh(nodes: &[Node], geo: &[GPrim], tr: &mut Tracer, o: Vec3, d: Vec3, ctr: &mut Counters) -> Hit {
+  return closestBvhLim(nodes, geo, tr, o, d, TMAX, ctr)
+}

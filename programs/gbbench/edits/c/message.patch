@@ -1,0 +1,11 @@
+--- a/gbrun.c
++++ b/gbrun.c
+@@ -153,7 +153,7 @@ static double now_ms(void)
+ 
+ static void usage(void)
+ {
+-    fprintf(stderr, "usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n");
++    fprintf(stderr, "usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n");
+     exit(2);
+ }
+ 

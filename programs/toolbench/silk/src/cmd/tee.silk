@@ -1,0 +1,56 @@
+// tee [-a] [FILE]... (spec/small.md)
+import std.collections { Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var append = false
+  while (true) {
+    var c = opts.next(&mut o, args, "a")
+    if (c == -1) break
+    if (c == '?') return 2
+    append = true
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var fds = Vec<i32>.new(a)
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len) {
+    var fd = stream.openOutput(args[k], append)
+    if (fd < 0) {
+      diag.fileError(args[k], diag.reason(stream.errno()))
+      status = 2
+    } else {
+      _ = fds.push(fd)
+    }
+    k = k + 1
+  }
+  var fs = fds.asSlice()
+  var buf: [65536]u8 = {}
+  while (true) {
+    var r = stream.read(0, buf[0..65536])
+    if (r < 0) {
+      diag.fileError("-", diag.reason(stream.errno()))
+      status = 2
+      break
+    }
+    if (r == 0) break
+    var chunk = buf[0..@cast<usize>(r)]
+    stream.write(chunk)
+    var i: usize = 0
+    while (i < fs.len) {
+      _ = stream.writeFd(fs[i], chunk)
+      i = i + 1
+    }
+  }
+  var i: usize = 0
+  while (i < fs.len) {
+    stream.closeInput(fs[i])
+    i = i + 1
+  }
+  return status
+}

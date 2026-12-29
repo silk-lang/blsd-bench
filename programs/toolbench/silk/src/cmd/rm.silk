@@ -1,0 +1,66 @@
+// rm [-r] [-f] PATH... (spec/full.md section 2).
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var rec = false
+  var force = false
+  while (true) {
+    var c = opts.next(&mut o, args, "rf")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'r') rec = true
+    if (c == 'f') force = true
+  }
+  if (args.len == o.index && !force) return diag.usageMsg("missing operand")
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var failed = false
+  var k = o.index
+  while (k < args.len) {
+    var p: &[u8] = args[k]
+    k++
+    if (p.len > 0) {
+      var allSlash = true
+      var i: usize = 0
+      while (i < p.len) {
+        if (p[i] != '/') allSlash = false
+        i++
+      }
+      var lc = fsx.lastComponent(p)
+      if (allSlash || lc == "." || lc == "..") {
+        diag.fileError(p, "refusing to remove")
+        failed = true
+        continue
+      }
+    }
+    var st = fsx.emptyStat()
+    var r = fsx.lstat(p, &mut st)
+    if (r != 0) {
+      if (!(force && r == fsx.ENOENT)) {
+        diag.fileError(p, diag.reason(r))
+        failed = true
+      }
+      continue
+    }
+    if (fsx.isDir(st.mode)) {
+      if (!rec) {
+        diag.fileError(p, diag.reason(fsx.EISDIR))
+        failed = true
+        continue
+      }
+      _ = fsx.removeTree(a, p, force, &mut failed)
+      continue
+    }
+    r = fsx.unlink(p)
+    if (r != 0) {
+      diag.fileError(p, diag.reason(r))
+      failed = true
+    }
+  }
+  return failed ? 2 : 0
+}

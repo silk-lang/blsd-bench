@@ -1,0 +1,884 @@
+// Scene file and OBJ parser (spec m1.2, m2.2, m3.2). Mirrors reference/scene.py
+// check order.
+namespace rayb.scene
+
+pub const MAX_LINE: u64 = 4096u64
+pub const MAX_FILE: u64 = 67108864u64
+pub const MAX_PRIMS: u64 = 1000000u64
+pub const MAX_MATERIALS: u64 = 1000u64
+pub const MAX_COORD: f64 = 1000000.0
+pub const MAX_VERTS: u64 = 10000000u64
+pub const MAX_LIGHTS: u64 = 64u64
+
+@derive(Copy)
+pub struct Vec2 {
+    u: f64
+    v: f64
+}
+
+@derive(Copy)
+pub struct Rgb {
+    r: f64
+    g: f64
+    b: f64
+}
+
+@derive(Copy)
+pub struct CameraDef {
+    eye: rayb.vecmath.Vec3
+    look: rayb.vecmath.Vec3
+    up: rayb.vecmath.Vec3
+    fov: f64
+}
+
+/// Strict P6 texture: `data` holds w*h*3 bytes, rows top to bottom.
+pub struct Texture {
+    w: u64
+    h: u64
+    data: Vec<u8>
+}
+
+/// Material kind with byte colors already converted (`c / 255.0`).
+pub enum MatKind {
+    Flat { color: Rgb }
+    Diffuse { color: Rgb }
+    Mirror { color: Rgb }
+    Glass { ior: f64 }
+    Textured { tex: Texture }
+}
+
+/// A material, shared by the parser and the shader.
+pub struct Material {
+    kind: MatKind
+}
+
+@derive(Copy)
+pub struct Light {
+    pos: rayb.vecmath.Vec3
+    rgb: Rgb
+}
+
+pub enum Prim {
+    Sphere { material: u32, center: rayb.vecmath.Vec3, radius: f64 }
+    Triangle {
+        material: u32
+        v0: rayb.vecmath.Vec3
+        v1: rayb.vecmath.Vec3
+        v2: rayb.vecmath.Vec3
+        has_uv: bool
+        uv0: Vec2
+        uv1: Vec2
+        uv2: Vec2
+    }
+}
+
+pub fn Prim.material(p: Prim) -> u32 {
+    match p {
+        .Sphere { material, .. } => material,
+        .Triangle { material, .. } => material,
+    }
+}
+
+pub struct Scene {
+    width: u32
+    height: u32
+    camera: CameraDef
+    bg_r: u8
+    bg_g: u8
+    bg_b: u8
+    materials: Vec<Material>
+    prims: Vec<Prim>
+    lights: Vec<Light>
+    ambient: Rgb
+}
+
+pub struct ParseError {
+    has_path: bool
+    path: std.bytes.Bytes
+    line: u64
+    msg: str
+}
+
+pub enum SceneError {
+    Parse { err: ParseError }
+    Io { path: std.bytes.Bytes }
+}
+
+fn perr(line: u64, msg: str) -> ParseError {
+    ParseError { has_path: false, path: std.bytes.Bytes.new(), line, msg: msg.clone() }
+}
+
+fn perr_scene(line: u64, msg: str) -> SceneError {
+    .Parse { err: perr(line, msg) }
+}
+
+fn perr_with_path(path: [u8], line: u64, msg: str) -> SceneError {
+    let pb = std.bytes.Bytes.with_capacity(path.len)
+    pb.push_bytes(path)
+    .Parse { err: ParseError { has_path: true, path: move pb, line, msg: msg.clone() } }
+}
+
+fn c255(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r: r.to_f64() / 255.0, g: g.to_f64() / 255.0, b: b.to_f64() / 255.0 }
+}
+
+fn is_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+fn is_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+fn is_blank(c: u8) -> bool {
+    c == 32u8 || c == 9u8
+}
+
+fn starts_with_bytes(data: [u8], s: str) -> bool {
+    let sb: [u8] = s
+    if data.len < sb.len {
+        return false
+    }
+    for i in 0u64..sb.len {
+        if data[i] != sb[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn dec_tex(d: [u8]) -> Option<u64> {
+    if d.len == 0u64 || d.len > 4u64 || d[0] == 48u8 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0u64..d.len {
+        if !is_digit(d[i]) {
+            return .None
+        }
+        acc = acc * 10u64 + (d[i] - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+/// Strict P6: exactly `P6\n<w> <h>\n255\n` then w*h*3 bytes (line 0 errors).
+pub fn parse_texture(data: [u8]) -> Result<Texture, ParseError> {
+    if !starts_with_bytes(data, "P6\n") {
+        return .Err(perr(0u64, "bad texture header"))
+    }
+    let pos = 3u64
+    let sp_opt: Option<u64> = .None
+    let limit1 = if data.len < pos + 5u64 { data.len } else { pos + 5u64 }
+    for i in pos..limit1 {
+        if data[i] == 32u8 && sp_opt.is_none() {
+            sp_opt = .Some(i)
+        }
+    }
+    let .Some(sp) = sp_opt else { return .Err(perr(0u64, "bad texture header")) }
+    let .Some(w) = dec_tex(data[pos..sp]) else { return .Err(perr(0u64, "bad texture header")) }
+
+    let pos2 = sp + 1u64
+    let nl_opt: Option<u64> = .None
+    let limit2 = if data.len < pos2 + 5u64 { data.len } else { pos2 + 5u64 }
+    for i in pos2..limit2 {
+        if data[i] == 10u8 && nl_opt.is_none() {
+            nl_opt = .Some(i)
+        }
+    }
+    let .Some(nl) = nl_opt else { return .Err(perr(0u64, "bad texture header")) }
+    let .Some(h) = dec_tex(data[pos2..nl]) else { return .Err(perr(0u64, "bad texture header")) }
+
+    let pos3 = nl + 1u64
+    if !starts_with_bytes(data[pos3..data.len], "255\n") {
+        return .Err(perr(0u64, "bad texture header"))
+    }
+    let px_start = pos3 + 4u64
+    let px_len = data.len - px_start
+    if w > 4096u64 || h > 4096u64 || px_len != w * h * 3u64 {
+        return .Err(perr(0u64, "bad texture size"))
+    }
+    let buf: Vec<u8> = Vec.with_capacity<u8>(px_len)
+    buf.push_bytes(data[px_start..data.len])
+    .Ok(Texture { w, h, data: move buf })
+}
+
+/// Number: -?[0-9]+(\.[0-9]+)?, <= 15 digits total, <= 9 fractional,
+/// value double(m) / double(10^k), negated on '-', |v| <= 1e6.
+pub fn parse_number(tok: [u8]) -> Option<f64> {
+    if tok.len == 0u64 {
+        return .None
+    }
+    let neg = tok[0] == 45u8
+    let start = if neg { 1u64 } else { 0u64 }
+    let dot_opt: Option<u64> = .None
+    for i in start..tok.len {
+        if tok[i] == 46u8 && dot_opt.is_none() {
+            dot_opt = .Some(i)
+        }
+    }
+    let ip_s = start
+    let ip_e = tok.len
+    let fp_s = tok.len
+    let fp_e = tok.len
+    match dot_opt {
+        .Some(p) => {
+            if p + 1u64 >= tok.len {
+                return .None
+            }
+            ip_e = p
+            fp_s = p + 1u64
+        },
+        .None => {},
+    }
+    let ip_len = ip_e - ip_s
+    let fp_len = fp_e - fp_s
+    if ip_len == 0u64 || ip_len + fp_len > 15u64 || fp_len > 9u64 {
+        return .None
+    }
+    let m = 0u64
+    for i in ip_s..ip_e {
+        let c = tok[i]
+        if !is_digit(c) {
+            return .None
+        }
+        m = m * 10u64 + (c - 48u8).to_u64()
+    }
+    let p10 = 1u64
+    for i in fp_s..fp_e {
+        let c = tok[i]
+        if !is_digit(c) {
+            return .None
+        }
+        m = m * 10u64 + (c - 48u8).to_u64()
+        p10 = p10 * 10u64
+    }
+    let v = m.to_f64() / p10.to_f64()
+    if neg {
+        v = -v
+    }
+    if v.abs() > MAX_COORD {
+        return .None
+    }
+    .Some(v)
+}
+
+/// Integer: -?[0-9]{1,10}, then range-checked.
+pub fn parse_int(tok: [u8], lo: i64, hi: i64) -> Option<i64> {
+    if tok.len == 0u64 {
+        return .None
+    }
+    let neg = tok[0] == 45u8
+    let start = if neg { 1u64 } else { 0u64 }
+    let dlen = tok.len - start
+    if dlen == 0u64 || dlen > 10u64 {
+        return .None
+    }
+    let v = 0i64
+    for i in start..tok.len {
+        let c = tok[i]
+        if !is_digit(c) {
+            return .None
+        }
+        v = v * 10i64 + (c - 48u8).to_i64()
+    }
+    if neg {
+        v = -v
+    }
+    if v < lo || v > hi {
+        .None
+    } else {
+        .Some(v)
+    }
+}
+
+/// Name: [A-Za-z_][A-Za-z0-9_]{0,63}.
+pub fn valid_name(tok: [u8]) -> bool {
+    if tok.len == 0u64 || tok.len > 64u64 {
+        return false
+    }
+    let c0 = tok[0]
+    if !is_alpha(c0) && c0 != 95u8 {
+        return false
+    }
+    for i in 1u64..tok.len {
+        let c = tok[i]
+        if !is_alpha(c) && !is_digit(c) && c != 95u8 {
+            return false
+        }
+    }
+    true
+}
+
+@derive(Copy)
+struct Span {
+    s: u64
+    e: u64
+}
+
+struct LineCursor {
+    pos: u64
+    no: u64
+}
+
+/// Yields line number and token spans into `data`, skipping blanks and comments.
+fn next_line(data: [u8], mut cur: LineCursor, mut toks: Vec<Span>) -> Result<Option<u64>, ParseError> {
+    loop {
+        if cur.pos >= data.len {
+            return .Ok(.None)
+        }
+        let line_start = cur.pos
+        let line_end = data.len
+        let found_nl = false
+        for i in line_start..data.len {
+            if data[i] == 10u8 {
+                line_end = i
+                found_nl = true
+                break
+            }
+        }
+        cur.pos = if found_nl { line_end + 1u64 } else { data.len }
+        cur.no = cur.no + 1u64
+        let no = cur.no
+        let raw_len = line_end - line_start
+        if raw_len > MAX_LINE {
+            return .Err(perr(no, "line too long"))
+        }
+        let has_cr = false
+        for i in line_start..line_end {
+            if data[i] == 13u8 {
+                has_cr = true
+                break
+            }
+        }
+        if has_cr {
+            return .Err(perr(no, "carriage return"))
+        }
+        let first_nb: Option<u64> = .None
+        for i in line_start..line_end {
+            if !is_blank(data[i]) {
+                first_nb = .Some(i)
+                break
+            }
+        }
+        match first_nb {
+            .None => continue,
+            .Some(p) => {
+                if data[p] == 35u8 {
+                    continue
+                }
+            },
+        }
+        for i in line_start..line_end {
+            let c = data[i]
+            if c >= 0x80u8 || (c < 0x20u8 && c != 9u8) || c == 0x7fu8 {
+                return .Err(perr(no, "invalid byte"))
+            }
+        }
+        toks.clear()
+        let i = line_start
+        loop {
+            while i < line_end && is_blank(data[i]) {
+                i = i + 1u64
+            }
+            if i >= line_end {
+                break
+            }
+            let ts = i
+            while i < line_end && !is_blank(data[i]) {
+                i = i + 1u64
+            }
+            toks.push(Span { s: ts, e: i })
+        }
+        return .Ok(.Some(no))
+    }
+}
+
+/// The scene path up to and including its last '/', followed by `tok`
+/// (or `tok` itself when it starts with '/'). Plain byte concatenation.
+pub fn resolve_mesh_path(scene_path: [u8], tok: [u8]) -> std.bytes.Bytes {
+    if tok.len > 0u64 && tok[0] == 47u8 {
+        return rayb.cli.clone_bytes(tok)
+    }
+    let last_slash: Option<u64> = .None
+    for i in 0u64..scene_path.len {
+        if scene_path[i] == 47u8 {
+            last_slash = .Some(i)
+        }
+    }
+    let prefix_len = match last_slash {
+        .Some(idx) => idx + 1u64,
+        .None => 0u64,
+    }
+    let out = std.bytes.Bytes.with_capacity(prefix_len + tok.len)
+    if prefix_len > 0u64 {
+        out.push_bytes(scene_path[0u64..prefix_len])
+    }
+    out.push_bytes(tok)
+    out
+}
+
+fn parse_digits_u64(d: [u8]) -> Option<u64> {
+    if d.len == 0u64 || d.len > 10u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0u64..d.len {
+        let c = d[i]
+        if !is_digit(c) {
+            return .None
+        }
+        acc = acc * 10u64 + (c - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+@derive(Copy)
+struct FaceRef {
+    vi: u64
+    has_ti: bool
+    ti: u64
+}
+
+fn parse_ref(t: [u8]) -> Option<FaceRef> {
+    let slash_opt: Option<u64> = .None
+    for i in 0u64..t.len {
+        if t[i] == 47u8 && slash_opt.is_none() {
+            slash_opt = .Some(i)
+        }
+    }
+    match slash_opt {
+        .None => {
+            let .Some(vi) = parse_digits_u64(t) else { return .None }
+            .Some(FaceRef { vi, has_ti: false, ti: 0u64 })
+        },
+        .Some(p) => {
+            let .Some(vi) = parse_digits_u64(t[0u64..p]) else { return .None }
+            let .Some(ti) = parse_digits_u64(t[p + 1u64..t.len]) else { return .None }
+            .Some(FaceRef { vi, has_ti: true, ti })
+        },
+    }
+}
+
+fn parse_obj(data: [u8], mat: u32, mut prims: Vec<Prim>) -> Result<(), ParseError> {
+    if data.len > MAX_FILE {
+        return .Err(perr(0u64, "file too large"))
+    }
+    let cur = LineCursor { pos: 0u64, no: 0u64 }
+    let toks: Vec<Span> = Vec.with_capacity<Span>(8u64)
+    let verts: Vec<rayb.vecmath.Vec3> = Vec.new<rayb.vecmath.Vec3>()
+    let uvs: Vec<Vec2> = Vec.new<Vec2>()
+    loop {
+        let maybe_no = match next_line(data, mut cur, mut toks) {
+            .Ok(x) => x,
+            .Err(e) => return .Err(move e),
+        }
+        let .Some(no) = maybe_no else { break }
+        let kw_sp = toks[0]
+        let kw = data[kw_sp.s..kw_sp.e]
+        let n_args = toks.len() - 1u64
+        if rayb.cli.bytes_eq_str(kw, "v") {
+            if n_args != 3u64 {
+                return .Err(perr(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let s2 = toks[2]
+            let s3 = toks[3]
+            let .Some(x) = parse_number(data[s1.s..s1.e]) else { return .Err(perr(no, "bad number")) }
+            let .Some(y) = parse_number(data[s2.s..s2.e]) else { return .Err(perr(no, "bad number")) }
+            let .Some(z) = parse_number(data[s3.s..s3.e]) else { return .Err(perr(no, "bad number")) }
+            if verts.len() >= MAX_VERTS {
+                return .Err(perr(no, "too many vertices"))
+            }
+            verts.push(rayb.vecmath.v3(x, y, z))
+        } else if rayb.cli.bytes_eq_str(kw, "vt") {
+            if n_args != 2u64 {
+                return .Err(perr(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let s2 = toks[2]
+            let .Some(u) = parse_number(data[s1.s..s1.e]) else { return .Err(perr(no, "bad number")) }
+            let .Some(v) = parse_number(data[s2.s..s2.e]) else { return .Err(perr(no, "bad number")) }
+            if uvs.len() >= MAX_VERTS {
+                return .Err(perr(no, "too many texture coordinates"))
+            }
+            uvs.push(Vec2 { u, v })
+        } else if rayb.cli.bytes_eq_str(kw, "f") {
+            if n_args != 3u64 {
+                return .Err(perr(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let s2 = toks[2]
+            let s3 = toks[3]
+            let .Some(r0) = parse_ref(data[s1.s..s1.e]) else { return .Err(perr(no, "bad face reference")) }
+            let .Some(r1) = parse_ref(data[s2.s..s2.e]) else { return .Err(perr(no, "bad face reference")) }
+            let .Some(r2) = parse_ref(data[s3.s..s3.e]) else { return .Err(perr(no, "bad face reference")) }
+            let with_uv = r0.has_ti
+            if r1.has_ti != with_uv || r2.has_ti != with_uv {
+                return .Err(perr(no, "mixed face reference forms"))
+            }
+            let vlen = verts.len()
+            let ulen = uvs.len()
+            if r0.vi < 1u64 || r0.vi > vlen {
+                return .Err(perr(no, "vertex index out of range"))
+            }
+            if with_uv && (r0.ti < 1u64 || r0.ti > ulen) {
+                return .Err(perr(no, "texture index out of range"))
+            }
+            if r1.vi < 1u64 || r1.vi > vlen {
+                return .Err(perr(no, "vertex index out of range"))
+            }
+            if with_uv && (r1.ti < 1u64 || r1.ti > ulen) {
+                return .Err(perr(no, "texture index out of range"))
+            }
+            if r2.vi < 1u64 || r2.vi > vlen {
+                return .Err(perr(no, "vertex index out of range"))
+            }
+            if with_uv && (r2.ti < 1u64 || r2.ti > ulen) {
+                return .Err(perr(no, "texture index out of range"))
+            }
+            if prims.len() >= MAX_PRIMS {
+                return .Err(perr(no, "too many primitives"))
+            }
+            let v0 = verts[r0.vi - 1u64]
+            let v1 = verts[r1.vi - 1u64]
+            let v2 = verts[r2.vi - 1u64]
+            let zero_uv = Vec2 { u: 0.0, v: 0.0 }
+            let uv0 = if with_uv { uvs[r0.ti - 1u64] } else { zero_uv }
+            let uv1 = if with_uv { uvs[r1.ti - 1u64] } else { zero_uv }
+            let uv2 = if with_uv { uvs[r2.ti - 1u64] } else { zero_uv }
+            prims.push(.Triangle { material: mat, v0, v1, v2, has_uv: with_uv, uv0, uv1, uv2 })
+        } else {
+            return .Err(perr(no, "unknown statement"))
+        }
+    }
+    .Ok(())
+}
+
+fn parse_nums(data: [u8], toks: [Span], start: u64, count: u64, line: u64) -> Result<Vec<f64>, ParseError> {
+    if toks.len - start != count {
+        return .Err(perr(line, "wrong number of fields"))
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(count)
+    for k in 0u64..count {
+        let sp = toks[start + k]
+        let .Some(v) = parse_number(data[sp.s..sp.e]) else { return .Err(perr(line, "bad number")) }
+        out.push(v)
+    }
+    .Ok(move out)
+}
+
+fn parse_color_fields(data: [u8], toks: [Span], line: u64) -> Result<Rgb, ParseError> {
+    if toks.len != 6u64 {
+        return .Err(perr(line, "wrong number of fields"))
+    }
+    let s3 = toks[3]
+    let s4 = toks[4]
+    let s5 = toks[5]
+    let .Some(r) = parse_int(data[s3.s..s3.e], 0i64, 255i64) else { return .Err(perr(line, "bad color")) }
+    let .Some(g) = parse_int(data[s4.s..s4.e], 0i64, 255i64) else { return .Err(perr(line, "bad color")) }
+    let .Some(b) = parse_int(data[s5.s..s5.e], 0i64, 255i64) else { return .Err(perr(line, "bad color")) }
+    .Ok(c255(r.to_u8(), g.to_u8(), b.to_u8()))
+}
+
+fn lookup_mat(mat_index: Map<str, u32>, name: [u8]) -> Option<u32> {
+    let key = try { std.text.from_utf8_slice(name)? } catch { std.Malformed { .. } => return .None }
+    mat_index.lookup(key)
+}
+
+/// Parse a scene. `scene_path` is the path as given, used to resolve and
+/// name the OBJ files of `mesh` lines.
+pub fn parse_scene(data: [u8], scene_path: [u8]) -> Result<Scene, SceneError> needs { std.os.Libc } {
+    if data.len > MAX_FILE {
+        return .Err(perr_scene(0u64, "file too large"))
+    }
+    let cur = LineCursor { pos: 0u64, no: 0u64 }
+    let toks: Vec<Span> = Vec.with_capacity<Span>(16u64)
+
+    let seen_header = false
+    let has_size = false
+    let width = 0u32
+    let height = 0u32
+    let has_cam = false
+    let cam = CameraDef {
+        eye: rayb.vecmath.v3(0.0, 0.0, 0.0),
+        look: rayb.vecmath.v3(0.0, 0.0, -1.0),
+        up: rayb.vecmath.v3(0.0, 1.0, 0.0),
+        fov: 90.0,
+    }
+    let bg_r = 0u8
+    let bg_g = 0u8
+    let bg_b = 0u8
+    let mat_index: Map<str, u32> = Map.new<str, u32>()
+    let materials: Vec<Material> = Vec.new<Material>()
+    let prims: Vec<Prim> = Vec.new<Prim>()
+    let lights: Vec<Light> = Vec.new<Light>()
+    let ambient = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+
+    loop {
+        let maybe_no = match next_line(data, mut cur, mut toks) {
+            .Ok(x) => x,
+            .Err(e) => return .Err(.Parse { err: move e }),
+        }
+        let .Some(no) = maybe_no else { break }
+        let kw_sp = toks[0]
+        let kw = data[kw_sp.s..kw_sp.e]
+        let n_args = toks.len() - 1u64
+
+        if !seen_header {
+            if !rayb.cli.bytes_eq_str(kw, "raybench") || n_args != 1u64 {
+                return .Err(perr_scene(no, "expected 'raybench 1' header"))
+            }
+            let a0 = toks[1]
+            if !rayb.cli.bytes_eq_str(data[a0.s..a0.e], "1") {
+                return .Err(perr_scene(no, "expected 'raybench 1' header"))
+            }
+            seen_header = true
+            continue
+        }
+
+        if rayb.cli.bytes_eq_str(kw, "raybench") {
+            return .Err(perr_scene(no, "duplicate header"))
+        } else if rayb.cli.bytes_eq_str(kw, "size") {
+            if has_size {
+                return .Err(perr_scene(no, "duplicate size"))
+            }
+            if n_args != 2u64 {
+                return .Err(perr_scene(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let s2 = toks[2]
+            let .Some(w) = parse_int(data[s1.s..s1.e], 1i64, 4096i64) else { return .Err(perr_scene(no, "bad size")) }
+            let .Some(h) = parse_int(data[s2.s..s2.e], 1i64, 4096i64) else { return .Err(perr_scene(no, "bad size")) }
+            width = w.to_u32()
+            height = h.to_u32()
+            has_size = true
+        } else if rayb.cli.bytes_eq_str(kw, "camera") {
+            if has_cam {
+                return .Err(perr_scene(no, "duplicate camera"))
+            }
+            let v = match parse_nums(data, toks.view_of(), 1u64, 10u64, no) {
+                .Ok(vs) => vs,
+                .Err(e) => return .Err(.Parse { err: move e }),
+            }
+            let eye = rayb.vecmath.v3(v[0], v[1], v[2])
+            let look = rayb.vecmath.v3(v[3], v[4], v[5])
+            let up = rayb.vecmath.v3(v[6], v[7], v[8])
+            let fov = v[9]
+            if !(0.0 < fov && fov < 180.0) {
+                return .Err(perr_scene(no, "bad field of view"))
+            }
+            if rayb.vecmath.length(rayb.vecmath.sub(eye, look)) == 0.0 {
+                return .Err(perr_scene(no, "degenerate camera"))
+            }
+            let wv = rayb.vecmath.normalize(rayb.vecmath.sub(eye, look))
+            if rayb.vecmath.length(rayb.vecmath.cross(up, wv)) == 0.0 {
+                return .Err(perr_scene(no, "degenerate camera"))
+            }
+            cam = CameraDef { eye, look, up, fov }
+            has_cam = true
+        } else if rayb.cli.bytes_eq_str(kw, "background") {
+            if n_args != 3u64 {
+                return .Err(perr_scene(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let s2 = toks[2]
+            let s3 = toks[3]
+            let .Some(r) = parse_int(data[s1.s..s1.e], 0i64, 255i64) else { return .Err(perr_scene(no, "bad color")) }
+            let .Some(g) = parse_int(data[s2.s..s2.e], 0i64, 255i64) else { return .Err(perr_scene(no, "bad color")) }
+            let .Some(b) = parse_int(data[s3.s..s3.e], 0i64, 255i64) else { return .Err(perr_scene(no, "bad color")) }
+            bg_r = r.to_u8()
+            bg_g = g.to_u8()
+            bg_b = b.to_u8()
+        } else if rayb.cli.bytes_eq_str(kw, "material") {
+            if n_args < 2u64 {
+                return .Err(perr_scene(no, "wrong number of fields"))
+            }
+            let ns = toks[1]
+            let ks = toks[2]
+            let name = data[ns.s..ns.e]
+            let kind = data[ks.s..ks.e]
+            if !valid_name(name) {
+                return .Err(perr_scene(no, "bad name"))
+            }
+            let name_str = try { std.text.from_utf8_slice(name)? } catch { std.Malformed { .. } => return .Err(perr_scene(no, "bad name")) }
+            if mat_index.contains(name_str) {
+                return .Err(perr_scene(no, "duplicate material"))
+            }
+            let mkind: MatKind = if rayb.cli.bytes_eq_str(kind, "flat") {
+                let c = match parse_color_fields(data, toks.view_of(), no) {
+                    .Ok(x) => x,
+                    .Err(e) => return .Err(.Parse { err: move e }),
+                }
+                .Flat { color: c }
+            } else if rayb.cli.bytes_eq_str(kind, "diffuse") {
+                let c = match parse_color_fields(data, toks.view_of(), no) {
+                    .Ok(x) => x,
+                    .Err(e) => return .Err(.Parse { err: move e }),
+                }
+                .Diffuse { color: c }
+            } else if rayb.cli.bytes_eq_str(kind, "mirror") {
+                let c = match parse_color_fields(data, toks.view_of(), no) {
+                    .Ok(x) => x,
+                    .Err(e) => return .Err(.Parse { err: move e }),
+                }
+                .Mirror { color: c }
+            } else if rayb.cli.bytes_eq_str(kind, "glass") {
+                if n_args != 3u64 {
+                    return .Err(perr_scene(no, "wrong number of fields"))
+                }
+                let s3 = toks[3]
+                let .Some(ior) = parse_number(data[s3.s..s3.e]) else { return .Err(perr_scene(no, "bad number")) }
+                if !(1.0 <= ior && ior <= 10.0) {
+                    return .Err(perr_scene(no, "bad index of refraction"))
+                }
+                .Glass { ior }
+            } else if rayb.cli.bytes_eq_str(kind, "textured") {
+                if n_args != 3u64 {
+                    return .Err(perr_scene(no, "wrong number of fields"))
+                }
+                if materials.len() >= MAX_MATERIALS {
+                    return .Err(perr_scene(no, "too many materials"))
+                }
+                let s3 = toks[3]
+                let tpath = resolve_mesh_path(scene_path, data[s3.s..s3.e])
+                let tbuf = std.bytes.Bytes.new()
+                let read_ok = try {
+                    std.os.read_file_bytes(tpath.view_of(), mut tbuf)?
+                    true
+                } catch {
+                    std.os.Errno { .. } => false,
+                }
+                if !read_ok {
+                    return .Err(.Io { path: move tpath })
+                }
+                match parse_texture(tbuf.view_of()) {
+                    .Ok(tex) => .Textured { tex: move tex },
+                    .Err(e) => return .Err(perr_with_path(tpath.view_of(), e.line, e.msg)),
+                }
+            } else {
+                return .Err(perr_scene(no, "unknown material kind"))
+            }
+            if materials.len() >= MAX_MATERIALS {
+                return .Err(perr_scene(no, "too many materials"))
+            }
+            mat_index.insert(move name_str, materials.len().to_u32())
+            materials.push(Material { kind: move mkind })
+        } else if rayb.cli.bytes_eq_str(kw, "sphere") {
+            if n_args != 5u64 {
+                return .Err(perr_scene(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let .Some(mi) = lookup_mat(mat_index, data[s1.s..s1.e]) else { return .Err(perr_scene(no, "unknown material")) }
+            let v = match parse_nums(data, toks.view_of(), 2u64, 4u64, no) {
+                .Ok(vs) => vs,
+                .Err(e) => return .Err(.Parse { err: move e }),
+            }
+            if v[3] <= 0.0 {
+                return .Err(perr_scene(no, "bad radius"))
+            }
+            if prims.len() >= MAX_PRIMS {
+                return .Err(perr_scene(no, "too many primitives"))
+            }
+            prims.push(.Sphere {
+                material: mi,
+                center: rayb.vecmath.v3(v[0], v[1], v[2]),
+                radius: v[3],
+            })
+        } else if rayb.cli.bytes_eq_str(kw, "light") {
+            // Oracle order: the limit precedes the intensity check.
+            let v = match parse_nums(data, toks.view_of(), 1u64, 6u64, no) {
+                .Ok(vs) => vs,
+                .Err(e) => return .Err(.Parse { err: move e }),
+            }
+            if lights.len() >= MAX_LIGHTS {
+                return .Err(perr_scene(no, "too many lights"))
+            }
+            if v[3] < 0.0 || v[4] < 0.0 || v[5] < 0.0 {
+                return .Err(perr_scene(no, "bad intensity"))
+            }
+            lights.push(Light {
+                pos: rayb.vecmath.v3(v[0], v[1], v[2]),
+                rgb: Rgb { r: v[3], g: v[4], b: v[5] },
+            })
+        } else if rayb.cli.bytes_eq_str(kw, "ambient") {
+            let v = match parse_nums(data, toks.view_of(), 1u64, 3u64, no) {
+                .Ok(vs) => vs,
+                .Err(e) => return .Err(.Parse { err: move e }),
+            }
+            if v[0] < 0.0 || v[1] < 0.0 || v[2] < 0.0 {
+                return .Err(perr_scene(no, "bad intensity"))
+            }
+            ambient = Rgb { r: v[0], g: v[1], b: v[2] }
+        } else if rayb.cli.bytes_eq_str(kw, "triangle") {
+            if n_args != 10u64 {
+                return .Err(perr_scene(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let .Some(mi) = lookup_mat(mat_index, data[s1.s..s1.e]) else { return .Err(perr_scene(no, "unknown material")) }
+            let v = match parse_nums(data, toks.view_of(), 2u64, 9u64, no) {
+                .Ok(vs) => vs,
+                .Err(e) => return .Err(.Parse { err: move e }),
+            }
+            if prims.len() >= MAX_PRIMS {
+                return .Err(perr_scene(no, "too many primitives"))
+            }
+            let z = Vec2 { u: 0.0, v: 0.0 }
+            prims.push(.Triangle {
+                material: mi,
+                v0: rayb.vecmath.v3(v[0], v[1], v[2]),
+                v1: rayb.vecmath.v3(v[3], v[4], v[5]),
+                v2: rayb.vecmath.v3(v[6], v[7], v[8]),
+                has_uv: false,
+                uv0: z,
+                uv1: z,
+                uv2: z,
+            })
+        } else if rayb.cli.bytes_eq_str(kw, "mesh") {
+            if n_args != 2u64 {
+                return .Err(perr_scene(no, "wrong number of fields"))
+            }
+            let s1 = toks[1]
+            let .Some(mi) = lookup_mat(mat_index, data[s1.s..s1.e]) else { return .Err(perr_scene(no, "unknown material")) }
+            let s2 = toks[2]
+            let objpath = resolve_mesh_path(scene_path, data[s2.s..s2.e])
+            let objbuf = std.bytes.Bytes.new()
+            let read_ok = try {
+                std.os.read_file_bytes(objpath.view_of(), mut objbuf)?
+                true
+            } catch {
+                std.os.Errno { .. } => false,
+            }
+            if !read_ok {
+                return .Err(.Io { path: move objpath })
+            }
+            match parse_obj(objbuf.view_of(), mi, mut prims) {
+                .Ok(()) => {},
+                .Err(e) => return .Err(perr_with_path(objpath.view_of(), e.line, e.msg)),
+            }
+        } else {
+            return .Err(perr_scene(no, "unknown directive"))
+        }
+    }
+
+    if !seen_header {
+        return .Err(perr_scene(0u64, "missing header"))
+    }
+    if !has_size {
+        return .Err(perr_scene(0u64, "missing size"))
+    }
+    if !has_cam {
+        return .Err(perr_scene(0u64, "missing camera"))
+    }
+    .Ok(Scene {
+        width,
+        height,
+        camera: cam,
+        bg_r,
+        bg_g,
+        bg_b,
+        materials: move materials,
+        prims: move prims,
+        lights: move lights,
+        ambient,
+    })
+}

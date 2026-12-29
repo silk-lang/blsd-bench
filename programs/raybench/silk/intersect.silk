@@ -1,0 +1,121 @@
+// Ray-primitive intersection (spec/m2.md "Intersection") and the linear
+// closest-hit scan (`--mode brute`).
+import std.math { sqrt }
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import vecmath { Vec3, sub, dot, cross, TMIN, TMAX }
+import scene { Prim, PRIM_SPHERE }
+
+/// Intersection-ready primitive. Sphere: p0 = center, p1.x = radius.
+/// Triangle: p0 = v0, p1 = e1 = v1 - v0, p2 = e2 = v2 - v0. id is the
+/// primitive ID.
+pub struct GPrim {
+  pub p0: Vec3,
+  pub p1: Vec3,
+  pub p2: Vec3,
+  pub id: u32,
+  pub kind: u32,
+}
+
+pub struct Hit {
+  /// Primitive ID, or -1 for a miss.
+  pub id: i64,
+  pub t: f64,
+  /// Index of the hit primitive in the geometry slice searched.
+  pub k: u32,
+}
+
+pub struct Counters {
+  pub nodes: u64,
+  pub boxes: u64,
+  pub prims: u64,
+}
+
+pub fn newCounters() -> Counters {
+  return { .nodes = 0, .boxes = 0, .prims = 0 }
+}
+
+/// Sphere test (d normalized); t with tmin < t <= tlim, or -1.0 on a miss.
+pub fn hitSphere(o: Vec3, d: Vec3, c: Vec3, r: f64, tmin: f64, tlim: f64) -> f64 {
+  var oc = sub(o, c)
+  var b = dot(oc, d)
+  var cc = dot(oc, oc) - r * r
+  var disc = b * b - cc
+  if (disc < 0.0) return -1.0
+  var s = sqrt(disc)
+  var t = -b - s
+  if (t > tmin && t <= tlim) return t
+  t = -b + s
+  if (t > tmin && t <= tlim) return t
+  return -1.0
+}
+
+/// Two-sided Moller-Trumbore; t with tmin < t <= tlim, or -1.0 on a miss.
+pub fn hitTriangle(o: Vec3, d: Vec3, v0: Vec3, e1: Vec3, e2: Vec3, tmin: f64, tlim: f64) -> f64 {
+  var p = cross(d, e2)
+  var det = dot(e1, p)
+  if (det == 0.0) return -1.0
+  var inv = 1.0 / det
+  var s = sub(o, v0)
+  var u = dot(s, p) * inv
+  if (u < 0.0 || u > 1.0) return -1.0
+  var q = cross(s, e1)
+  var v = dot(d, q) * inv
+  if (v < 0.0 || u + v > 1.0) return -1.0
+  var t = dot(e2, q) * inv
+  if (t > tmin && t <= tlim) return t
+  return -1.0
+}
+
+pub fn hitPrim(g: &GPrim, o: Vec3, d: Vec3, tlim: f64) -> f64 {
+  if (g.kind == PRIM_SPHERE) return hitSphere(o, d, g.p0, g.p1.x, TMIN, tlim)
+  return hitTriangle(o, d, g.p0, g.p1, g.p2, TMIN, tlim)
+}
+
+/// Geometry in the order given by ids (primitive IDs).
+pub fn makeGeometry(a: AllocRef, prims: &[Prim], ids: &[u32]) -> Result<Vec<GPrim>, AllocError> {
+  var g = try Vec<GPrim>.withCapacity(a, ids.len)
+  for (var k: usize = 0; k < ids.len; k++) {
+    var id = ids[k]
+    var p = &prims[@cast<usize>(id)]
+    if (p.kind == PRIM_SPHERE) {
+      try g.push({ .p0 = p.a, .p1 = p.b, .p2 = p.c, .id = id, .kind = p.kind })
+    } else {
+      try g.push({ .p0 = p.a, .p1 = sub(p.b, p.a), .p2 = sub(p.c, p.a), .id = id, .kind = p.kind })
+    }
+  }
+  return .Ok(g)
+}
+
+/// Linear scan in ID order (geo must be in ID order).
+pub fn closestBrute(geo: &[GPrim], o: Vec3, d: Vec3, ctr: &mut Counters) -> Hit {
+  var bestT = TMAX
+  var bestId: i64 = -1
+  var bestK: usize = 0
+  for (var k: usize = 0; k < geo.len; k++) {
+    var t = hitPrim(&geo[k], o, d, bestT)
+    if (t >= 0.0) {
+      var id = @cast<i64>(geo[k].id)
+      if (t < bestT || id < bestId) {
+        bestT = t
+        bestId = id
+        bestK = k
+      }
+    }
+  }
+  ctr.prims += @cast<u64>(geo.len)
+  return { .id = bestId, .t = bestT, .k = @cast<u32>(bestK) }
+}
+
+/// Barycentrics (u, v) of the Moller-Trumbore test for a triangle known to
+/// be hit (the same expressions as hitTriangle; they do not depend on tlim).
+pub fn triangleUv(o: Vec3, d: Vec3, v0: Vec3, e1: Vec3, e2: Vec3, u: &mut f64, v: &mut f64) {
+  var p = cross(d, e2)
+  var det = dot(e1, p)
+  var inv = 1.0 / det
+  var s = sub(o, v0)
+  *u = dot(s, p) * inv
+  var q = cross(s, e1)
+  *v = dot(d, q) * inv
+}

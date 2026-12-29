@@ -1,0 +1,35 @@
+// cat [FILE]... (spec/m1.md)
+namespace toolb.cmd.cat
+
+fn copy_one(operand: [u8], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> bool needs { std.os.Libc } {
+    let .Some(inp) = toolb.shared.stream.open_input(operand, mut d) else { return false }
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let ok = loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break true,
+            .Ok(n) => o.out(buf.view_range(0u64, n)),
+            .Err(err) => {
+                let _ = toolb.shared.stream.fail_err(mut d, operand, err)
+                break false
+            },
+        }
+    }
+    inp.close()
+    ok
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let n = p.operand_count()
+    if n == 0u64 {
+        return if copy_one("-", mut d, mut o) { 0 } else { 2 }
+    }
+    let failed = false
+    for i in 0..n {
+        if !copy_one(p.operand(i), mut d, mut o) {
+            failed = true
+        }
+    }
+    if failed { 2 } else { 0 }
+}

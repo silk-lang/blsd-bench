@@ -1,0 +1,40 @@
+--- a/src/cpu.blood
++++ b/src/cpu.blood
+@@ -1520,6 +1520,7 @@ pub fn cpu_run(mut gb: gbrun.gb.Gb) {
+             gb.pending_cycles = 2u32
+             gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] & (~(1u8 << interrupt_bit))
+             gb.s.regs[gbrun.gb.REG_PC] = interrupt_bit.to_u16() * 8u16 + 0x40u16
++            gb.interrupts_taken = gb.interrupts_taken + 1u32
+         } else {
+             gb.s.regs[gbrun.gb.REG_PC] = 0u16
+         }
+--- a/src/gb.blood
++++ b/src/gb.blood
+@@ -446,6 +446,8 @@ pub struct Gb {
+     pub rgb_encode_set: bool,
+     pub boot_rom: [u8; 2304],
+     pub vblank_just_occured: bool,
++    // How many interrupts were taken since power-on.
++    pub interrupts_taken: u32,
+     pub cycles_since_run: u32,
+     pub wx_just_changed: bool,
+     pub tile_sel_glitch: bool,
+@@ -513,6 +515,7 @@ pub fn new_gb(model: u32, move host: gbrun.host.Host) -> Gb {
+         rgb_encode_set: false,
+         boot_rom: [0u8; 2304],
+         vblank_just_occured: false,
++        interrupts_taken: 0u32,
+         cycles_since_run: 0u32,
+         wx_just_changed: false,
+         tile_sel_glitch: false,
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -348,6 +348,8 @@ pub fn main() -> () {
+         gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_SP].to_u64(), 4u64, std.enc.Case.Lower)
+         gb.host.out.push_str(" pc=")
+         gb.host.out.push_hex(gb.s.regs[gbrun.gb.REG_PC].to_u64(), 4u64, std.enc.Case.Lower)
++        gb.host.out.push_str("\ninterrupts ")
++        gb.host.out.push_u64(gb.interrupts_taken.to_u64())
+         gb.host.out.push_byte(10u8)
+ 
+         try {

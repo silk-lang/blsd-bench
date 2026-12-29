@@ -1,0 +1,16 @@
+// FNV-1a 64 (spec/m3.md section 2): change detection and cache checksum.
+
+pub const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+
+/// Continues an FNV-1a 64 hash h over d (start with FNV_OFFSET).
+pub fn fnvAdd(h0: u64, d: &[u8]) -> u64 {
+  var h = h0
+  for (var i: usize = 0; i < d.len; i++) {
+    h = (h ^ @cast<u64>(d[i])) * 0x100000001b3u64
+  }
+  return h
+}
+
+pub fn fnv1a64(d: &[u8]) -> u64 {
+  return fnvAdd(FNV_OFFSET, d)
+}

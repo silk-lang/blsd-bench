@@ -1,0 +1,72 @@
+// cmp [-s] FILE1 [FILE2] (spec/small.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn countLf(d: &[u8], end: usize) -> u64 {
+  var n: u64 = 0
+  var i: usize = 0
+  while (i < end) {
+    if (d[i] == '\n') n = n + 1
+    i = i + 1
+  }
+  return n
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var silent = false
+  while (true) {
+    var c = opts.next(&mut o, args, "s")
+    if (c == -1) break
+    if (c == '?') return 2
+    silent = true
+  }
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var opA: &[u8] = args[o.index]
+  var opB: &[u8] = n > 1 ? args[o.index + 1] : "-"
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var bufA = ByteBuf.new(al)
+  var bufB = ByteBuf.new(al)
+  if (!stream.readOrReport(opA, &mut bufA)) return 2
+  if (!stream.readOrReport(opB, &mut bufB)) return 2
+  var a = bufA.asBytes()
+  var b = bufB.asBytes()
+  var m = a.len < b.len ? a.len : b.len
+  var i: usize = 0
+  while (i < m) {
+    if (a[i] != b[i]) {
+      if (!silent) {
+        stream.write(opA)
+        stream.byte(' ')
+        stream.write(opB)
+        stream.write(" differ: char ")
+        stream.decimal(@cast<u64>(i + 1))
+        stream.write(", line ")
+        stream.decimal(1 + countLf(a, i))
+        stream.byte('\n')
+      }
+      return 1
+    }
+    i = i + 1
+  }
+  if (a.len == b.len) return 0
+  if (!silent) {
+    var shortOp = a.len < b.len ? opA : opB
+    var shorter = a.len < b.len ? a : b
+    var msg = ByteBuf.new(al)
+    _ = msg.pushStr("EOF on ")
+    _ = msg.pushBytes(shortOp)
+    _ = msg.pushStr(" after byte ")
+    _ = msg.pushU64(@cast<u64>(shorter.len))
+    _ = msg.pushStr(", line ")
+    _ = msg.pushU64(1 + countLf(shorter, shorter.len))
+    diag.say(msg.asBytes())
+  }
+  return 1
+}

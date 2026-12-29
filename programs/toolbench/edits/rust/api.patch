@@ -1,0 +1,1073 @@
+--- a/src/cmd/ar.rs
++++ b/src/cmd/ar.rs
+@@ -11,7 +11,7 @@ pub fn main(args: &[Vec<u8>]) -> i32 {
+ 
+ fn write_archive(archive: &[u8], members: &archive::Members) -> Result<(), i32> {
+     let blob = archive::ar_serialize(members);
+-    fsx::open_write(archive, true, 0o666, 0).and_then(|mut f| f.write_all(&blob)).map_err(|e| stream::fail(archive, &e))
++    fsx::open_write(archive, true, 0o666, 0).and_then(|mut f| f.write_all(&blob)).map_err(|e| stream::fail(archive, 1, &e))
+ }
+ 
+ fn not_found(name: &[u8]) {
+@@ -28,10 +28,10 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let ops = p.operands(2, usize::MAX)?;
+     let (op, verbose) = (key[0], key[1..].contains(&b'v'));
+     let (archive, names) = (&ops[1], &ops[2..]);
+-    let data = match stream::open(archive).and_then(|mut i| stream::read_all(&mut i)) {
++    let data = match stream::read_named(archive) {
+         Ok(d) => d,
+-        Err(e) if e.kind() == ErrorKind::NotFound && op == b'r' => AR_MAGIC.to_vec(),
+-        Err(e) => return Err(stream::fail(archive, &e)),
++        Err((_, e)) if e.kind() == ErrorKind::NotFound && op == b'r' => AR_MAGIC.to_vec(),
++        Err((line, e)) => return Err(stream::fail(archive, line, &e)),
+     };
+     let mut members = archive::ar_parse(&data).map_err(|_| diag::data_error(archive))?;
+     let mut failed = false;
+@@ -44,10 +44,10 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+                     failed = true;
+                     continue;
+                 }
+-                let body = match stream::open(f).and_then(|mut i| stream::read_all(&mut i)) {
++                let body = match stream::read_named(f) {
+                     Ok(b) => b,
+-                    Err(e) => {
+-                        diag::file_error(f, &e);
++                    Err((line, e)) => {
++                        diag::file_error(f, line, &e);
+                         failed = true;
+                         continue;
+                     }
+@@ -104,7 +104,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+                     b'p' => stream::out(body),
+                     _ => {
+                         if let Err(e) = fsx::open_write(name, true, 0o666, 0).and_then(|mut f| f.write_all(body)) {
+-                            diag::file_error(name, &e);
++                            diag::file_error(name, 1, &e);
+                             failed = true;
+                             continue;
+                         }
+--- a/src/cmd/chmod.rs
++++ b/src/cmd/chmod.rs
+@@ -10,7 +10,7 @@ pub fn main(args: &[Vec<u8>]) -> i32 {
+ 
+ fn one(path: &[u8], m: &Metadata, mode: &fsx::Mode, status: &mut i32) {
+     if let Err(e) = fsx::chmod(path, mode.apply(fsx::mode_bits(m), m.is_dir())) {
+-        diag::file_error(path, &e);
++        diag::file_error(path, 1, &e);
+         *status = 2;
+     }
+ }
+@@ -25,7 +25,7 @@ fn below(path: &[u8], mode: &fsx::Mode, status: &mut i32) {
+         let m = match fsx::lstat(&c) {
+             Ok(m) => m,
+             Err(e) => {
+-                diag::file_error(&c, &e);
++                diag::file_error(&c, 1, &e);
+                 *status = 2;
+                 continue;
+             }
+@@ -49,7 +49,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let m = match fsx::stat(path) {
+             Ok(m) => m,
+             Err(e) => {
+-                diag::file_error(path, &e);
++                diag::file_error(path, 1, &e);
+                 status = 2;
+                 continue;
+             }
+--- a/src/cmd/cpio.rs
++++ b/src/cmd/cpio.rs
+@@ -31,18 +31,18 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let mut out = Vec::new();
+         let mut ino = 0;
+         for name in lines::split(&data).map(lines::content) {
+-            let entry = fsx::lstat(name).and_then(|m| {
++            let entry = fsx::lstat(name).map_err(|e| (1, e)).and_then(|m| {
+                 let body = match fsx::kind(&m) {
+-                    fsx::Kind::Regular => stream::open(name).and_then(|mut i| stream::read_all(&mut i))?,
+-                    fsx::Kind::Symlink => fsx::read_link(name)?,
++                    fsx::Kind::Regular => stream::read_named(name)?,
++                    fsx::Kind::Symlink => fsx::read_link(name).map_err(|e| (1, e))?,
+                     _ => Vec::new(),
+                 };
+                 Ok((m, body))
+             });
+             let (m, body) = match entry {
+                 Ok(x) => x,
+-                Err(e) => {
+-                    diag::file_error(name, &e);
++                Err((line, e)) => {
++                    diag::file_error(name, line, &e);
+                     failed = true;
+                     continue;
+                 }
+@@ -98,7 +98,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         };
+         let made = archive::extract_member(&member, p.has(b'd'), &mut dirs);
+         if let Err(err) = made {
+-            diag::file_error(e.name, &err);
++            diag::file_error(e.name, 1, &err);
+             failed = true;
+             continue;
+         }
+--- a/src/cmd/csplit.rs
++++ b/src/cmd/csplit.rs
+@@ -29,7 +29,7 @@ impl Writer<'_> {
+         name.resize(name.len() + self.digits.saturating_sub(number.len()), b'0');
+         name.extend_from_slice(number.as_bytes());
+         let data = piece.concat();
+-        fs::write(OsStr::from_bytes(&name), &data).map_err(|e| stream::fail(&name, &e))?;
++        fs::write(OsStr::from_bytes(&name), &data).map_err(|e| stream::fail(&name, 1, &e))?;
+         self.created.push(name);
+         stream::out_u64(data.len() as u64);
+         stream::out_byte(b'\n');
+--- a/src/cmd/dd.rs
++++ b/src/cmd/dd.rs
+@@ -62,11 +62,11 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let ishown = iname.unwrap_or(b"-");
+     let oshown = oname.unwrap_or(b"-");
+     let mut input = match iname {
+-        Some(n) => ManuallyDrop::new(File::open(std::ffi::OsStr::from_bytes(n)).map_err(|e| stream::fail(n, &e))?),
++        Some(n) => ManuallyDrop::new(File::open(std::ffi::OsStr::from_bytes(n)).map_err(|e| stream::fail(n, 1, &e))?),
+         None => std_fd(0),
+     };
+     let mut output = match oname {
+-        Some(n) => ManuallyDrop::new(fsx::open_write(n, false, 0o666, 0).map_err(|e| stream::fail(n, &e))?),
++        Some(n) => ManuallyDrop::new(fsx::open_write(n, false, 0o666, 0).map_err(|e| stream::fail(n, 1, &e))?),
+         None => std_fd(1),
+     };
+     let off = u128::from(seek) * u128::from(bs);
+@@ -79,24 +79,28 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         }
+         Ok(())
+     });
+-    positioned.map_err(|e| stream::fail(oshown, &e))?;
++    positioned.map_err(|e| stream::fail(oshown, 1, &e))?;
+     let cap = usize::try_from(bs).unwrap_or(usize::MAX).min(1 << 26);
+     let mut buf = vec![0u8; cap];
+     let mut left = u128::from(skip) * u128::from(bs);
++    // 1 + the LF bytes read from the input so far.
++    let mut line = 1;
+     while left > 0 {
+         let want = usize::try_from(left.min(cap as u128)).expect("bounded");
+-        let n = read_retry(&mut input, &mut buf[..want]).map_err(|e| stream::fail(ishown, &e))?;
++        let n = read_retry(&mut input, &mut buf[..want]).map_err(|e| stream::fail(ishown, line, &e))?;
+         if n == 0 {
+             break;
+         }
++        line += stream::line_after(&buf[..n]) - 1;
+         left -= n as u128;
+     }
+     let (mut full, mut part, mut total) = (0u64, 0u64, 0u64);
+     while count.is_none_or(|c| full + part < c) {
+-        let n = read_retry(&mut input, &mut buf).map_err(|e| stream::fail(ishown, &e))?;
++        let n = read_retry(&mut input, &mut buf).map_err(|e| stream::fail(ishown, line, &e))?;
+         if n == 0 {
+             break;
+         }
++        line += stream::line_after(&buf[..n]) - 1;
+         if n as u64 == bs {
+             full += 1;
+         } else {
+@@ -108,7 +112,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         } else if lcase {
+             block.make_ascii_lowercase();
+         }
+-        output.write_all(block).map_err(|e| stream::fail(oshown, &e))?;
++        output.write_all(block).map_err(|e| stream::fail(oshown, 1, &e))?;
+         total += n as u64;
+     }
+     if oname.is_some() {
+--- a/src/cmd/gunzip.rs
++++ b/src/cmd/gunzip.rs
+@@ -3,7 +3,7 @@
+ //! drivers; only `PROG` differs.
+ 
+ use std::fs::Metadata;
+-use std::io::{Read, Write};
++use std::io::Write;
+ use std::os::unix::ffi::OsStrExt;
+ 
+ use crate::shared::{deflate, diag, digest, fsx, opts, stream};
+@@ -25,17 +25,15 @@ fn decompress(data: &[u8]) -> Option<Vec<u8>> {
+     Some(out)
+ }
+ 
+-/// The operand's contents and, for a named file, its status.
+-fn read(op: &[u8]) -> std::io::Result<(Option<Metadata>, Vec<u8>)> {
++/// The operand's contents and, for a named file, its status; a failure
++/// comes with the line reached (1 + the LF bytes read before it).
++fn read(op: &[u8]) -> Result<(Option<Metadata>, Vec<u8>), (u64, std::io::Error)> {
+     if op == b"-" {
+-        let mut input = stream::open(op)?;
+-        return Ok((None, stream::read_all(&mut input)?));
++        return Ok((None, stream::read_named(op)?));
+     }
+-    let mut f = std::fs::File::open(std::ffi::OsStr::from_bytes(op))?;
+-    let m = f.metadata()?;
+-    let mut data = Vec::new();
+-    f.read_to_end(&mut data)?;
+-    Ok((Some(m), data))
++    let f = std::fs::File::open(std::ffi::OsStr::from_bytes(op)).map_err(|e| (1, e))?;
++    let m = f.metadata().map_err(|e| (1, e))?;
++    Ok((Some(m), stream::read_all(&mut stream::Input::File(f))?))
+ }
+ 
+ fn write_target(target: &[u8], data: &[u8], m: &Metadata) -> std::io::Result<()> {
+@@ -73,8 +71,8 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         }
+         let (meta, data) = match read(op) {
+             Ok(x) => x,
+-            Err(e) => {
+-                diag::file_error(op, &e);
++            Err((line, e)) => {
++                diag::file_error(op, line, &e);
+                 failed = true;
+                 continue;
+             }
+@@ -102,13 +100,13 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             continue;
+         }
+         if let Err(e) = write_target(&target, &result, &meta) {
+-            diag::file_error(&target, &e);
++            diag::file_error(&target, 1, &e);
+             failed = true;
+             continue;
+         }
+         if !p.has(b'k') {
+             if let Err(e) = std::fs::remove_file(std::ffi::OsStr::from_bytes(op)) {
+-                diag::file_error(op, &e);
++                diag::file_error(op, 1, &e);
+                 failed = true;
+             }
+         }
+--- a/src/cmd/gzip.rs
++++ b/src/cmd/gzip.rs
+@@ -3,7 +3,7 @@
+ //! drivers; only `PROG` differs.
+ 
+ use std::fs::Metadata;
+-use std::io::{Read, Write};
++use std::io::Write;
+ use std::os::unix::ffi::OsStrExt;
+ 
+ use crate::shared::{deflate, diag, digest, fsx, opts, stream};
+@@ -25,17 +25,15 @@ fn decompress(data: &[u8]) -> Option<Vec<u8>> {
+     Some(out)
+ }
+ 
+-/// The operand's contents and, for a named file, its status.
+-fn read(op: &[u8]) -> std::io::Result<(Option<Metadata>, Vec<u8>)> {
++/// The operand's contents and, for a named file, its status; a failure
++/// comes with the line reached (1 + the LF bytes read before it).
++fn read(op: &[u8]) -> Result<(Option<Metadata>, Vec<u8>), (u64, std::io::Error)> {
+     if op == b"-" {
+-        let mut input = stream::open(op)?;
+-        return Ok((None, stream::read_all(&mut input)?));
++        return Ok((None, stream::read_named(op)?));
+     }
+-    let mut f = std::fs::File::open(std::ffi::OsStr::from_bytes(op))?;
+-    let m = f.metadata()?;
+-    let mut data = Vec::new();
+-    f.read_to_end(&mut data)?;
+-    Ok((Some(m), data))
++    let f = std::fs::File::open(std::ffi::OsStr::from_bytes(op)).map_err(|e| (1, e))?;
++    let m = f.metadata().map_err(|e| (1, e))?;
++    Ok((Some(m), stream::read_all(&mut stream::Input::File(f))?))
+ }
+ 
+ fn write_target(target: &[u8], data: &[u8], m: &Metadata) -> std::io::Result<()> {
+@@ -73,8 +71,8 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         }
+         let (meta, data) = match read(op) {
+             Ok(x) => x,
+-            Err(e) => {
+-                diag::file_error(op, &e);
++            Err((line, e)) => {
++                diag::file_error(op, line, &e);
+                 failed = true;
+                 continue;
+             }
+@@ -102,13 +100,13 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             continue;
+         }
+         if let Err(e) = write_target(&target, &result, &meta) {
+-            diag::file_error(&target, &e);
++            diag::file_error(&target, 1, &e);
+             failed = true;
+             continue;
+         }
+         if !p.has(b'k') {
+             if let Err(e) = std::fs::remove_file(std::ffi::OsStr::from_bytes(op)) {
+-                diag::file_error(op, &e);
++                diag::file_error(op, 1, &e);
+                 failed = true;
+             }
+         }
+--- a/src/cmd/link.rs
++++ b/src/cmd/link.rs
+@@ -14,7 +14,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let p = opts::parse(args, b"")?;
+     let ops = p.operands(2, 2)?;
+     if let Err(e) = std::fs::hard_link(OsStr::from_bytes(&ops[0]), OsStr::from_bytes(&ops[1])) {
+-        diag::file_error(if e.kind() == ErrorKind::AlreadyExists { &ops[1] } else { &ops[0] }, &e);
++        diag::file_error(if e.kind() == ErrorKind::AlreadyExists { &ops[1] } else { &ops[0] }, 1, &e);
+         return Err(2);
+     }
+     Ok(0)
+--- a/src/cmd/ln.rs
++++ b/src/cmd/ln.rs
+@@ -24,12 +24,12 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         if p.has(b'f') {
+             if let Ok(m) = fsx::lstat(&d) {
+                 if m.is_dir() {
+-                    diag::file_error(&d, &fsx::errno(fsx::EISDIR));
++                    diag::file_error(&d, 1, &fsx::errno(fsx::EISDIR));
+                     status = 2;
+                     continue;
+                 }
+                 if let Err(e) = std::fs::remove_file(OsStr::from_bytes(&d)) {
+-                    diag::file_error(&d, &e);
++                    diag::file_error(&d, 1, &e);
+                     status = 2;
+                     continue;
+                 }
+@@ -39,7 +39,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let made = if symbolic { std::os::unix::fs::symlink(tp, dp) } else { std::fs::hard_link(tp, dp) };
+         if let Err(e) = made {
+             let who = if symbolic || e.kind() == ErrorKind::AlreadyExists { &d } else { &t };
+-            diag::file_error(who, &e);
++            diag::file_error(who, 1, &e);
+             status = 2;
+         }
+     }
+--- a/src/cmd/ls.rs
++++ b/src/cmd/ls.rs
+@@ -42,7 +42,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         match fsx::lstat(op) {
+             Ok(m) if fsx::kind(&m) == Kind::Directory && !as_files => dirs.push(op),
+             Ok(m) => files.push((op, m)),
+-            Err(e) => status = stream::fail(op, &e),
++            Err(e) => status = stream::fail(op, 1, &e),
+         }
+     }
+     files.sort_by(|a, b| a.0.cmp(b.0));
+--- a/src/cmd/mkdir.rs
++++ b/src/cmd/mkdir.rs
+@@ -17,7 +17,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+                 if d[i] == b'/' && d[i - 1] != b'/' && d[i..].iter().any(|&b| b != b'/') {
+                     match fsx::make_dir(&d[..i], 0o777) {
+                         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+-                            diag::file_error(d, &e);
++                            diag::file_error(d, 1, &e);
+                             status = 2;
+                             continue 'ops;
+                         }
+@@ -28,14 +28,14 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         }
+         if let Err(e) = fsx::make_dir(d, 0o777) {
+             if !(parents && e.kind() == std::io::ErrorKind::AlreadyExists && fsx::is_dir(d)) {
+-                diag::file_error(d, &e);
++                diag::file_error(d, 1, &e);
+                 status = 2;
+             }
+             continue;
+         }
+         if let Some(m) = &mode {
+             if let Err(e) = fsx::chmod(d, m.apply(0o777, true)) {
+-                diag::file_error(d, &e);
++                diag::file_error(d, 1, &e);
+                 status = 2;
+             }
+         }
+--- a/src/cmd/mkfifo.rs
++++ b/src/cmd/mkfifo.rs
+@@ -12,13 +12,13 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let mut status = 0;
+     for n in p.operands(1, usize::MAX)? {
+         if let Err(e) = fsx::make_fifo(n, 0o666) {
+-            diag::file_error(n, &e);
++            diag::file_error(n, 1, &e);
+             status = 2;
+             continue;
+         }
+         if let Some(m) = &mode {
+             if let Err(e) = fsx::chmod(n, m.apply(0o666, false)) {
+-                diag::file_error(n, &e);
++                diag::file_error(n, 1, &e);
+                 status = 2;
+             }
+         }
+--- a/src/cmd/mv.rs
++++ b/src/cmd/mv.rs
+@@ -15,7 +15,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     for (src, dst) in fsx::dest_pairs(p.operands(0, usize::MAX)?)? {
+         let Err(e) = std::fs::rename(OsStr::from_bytes(&src), OsStr::from_bytes(&dst)) else { continue };
+         if e.raw_os_error() != Some(fsx::EXDEV) {
+-            diag::file_error(&src, &e);
++            diag::file_error(&src, 1, &e);
+             status = 2;
+             continue;
+         }
+@@ -33,7 +33,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             }
+             _ => {
+                 if let Err(e) = std::fs::remove_file(OsStr::from_bytes(&src)) {
+-                    diag::file_error(&src, &e);
++                    diag::file_error(&src, 1, &e);
+                     status = 2;
+                 }
+             }
+--- a/src/cmd/paste.rs
++++ b/src/cmd/paste.rs
+@@ -62,7 +62,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let inputs = opened.into_iter().collect::<Result<Vec<_>, _>>()?;
+     let mut contents: Vec<Vec<u8>> = Vec::new();
+     for (op, mut input) in ops.iter().zip(inputs) {
+-        contents.push(stream::read_all(&mut input).map_err(|e| stream::fail(op, &e))?);
++        contents.push(stream::read_all(&mut input).map_err(|(line, e)| stream::fail(op, line, &e))?);
+     }
+     let mut files: Vec<_> = contents.iter().map(|data| lines::split(data).map(lines::content)).collect();
+     if p.has(b's') {
+--- a/src/cmd/patch.rs
++++ b/src/cmd/patch.rs
+@@ -197,11 +197,11 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             Some(t) => t.clone(),
+             None => strip_components(if sec.new != b"/dev/null" { &sec.new } else { &sec.old }, strip).to_vec(),
+         };
+-        let mut text = match stream::open(&target).and_then(|mut input| stream::read_all(&mut input)) {
++        let mut text = match stream::read_named(&target) {
+             Ok(d) => split_lines(&d),
+-            Err(e) if e.kind() == ErrorKind::NotFound && sec.old == b"/dev/null" => Vec::new(),
+-            Err(e) => {
+-                diag::file_error(&target, &e);
++            Err((_, e)) if e.kind() == ErrorKind::NotFound && sec.old == b"/dev/null" => Vec::new(),
++            Err((line, e)) => {
++                diag::file_error(&target, line, &e);
+                 missing = true;
+                 continue;
+             }
+@@ -253,7 +253,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let result = text.concat();
+         if sec.new == b"/dev/null" && result.is_empty() {
+             if let Err(e) = std::fs::remove_file(OsStr::from_bytes(&target)) {
+-                diag::file_error(&target, &e);
++                diag::file_error(&target, 1, &e);
+                 missing = true;
+             }
+         } else if !fsx::put_file(&target, &result) {
+--- a/src/cmd/pwd.rs
++++ b/src/cmd/pwd.rs
+@@ -12,7 +12,7 @@ pub fn main(args: &[Vec<u8>]) -> i32 {
+ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let p = opts::parse(args, b"")?;
+     p.operands(0, 0)?;
+-    let dir = std::env::current_dir().map_err(|e| stream::fail(b".", &e))?;
++    let dir = std::env::current_dir().map_err(|e| stream::fail(b".", 1, &e))?;
+     stream::out(&dir.into_os_string().into_vec());
+     stream::out_byte(b'\n');
+     Ok(0)
+--- a/src/cmd/realpath.rs
++++ b/src/cmd/realpath.rs
+@@ -17,7 +17,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+                 stream::out(&path);
+                 stream::out_byte(b'\n');
+             }
+-            Err(e) => status = stream::fail(op, &e),
++            Err(e) => status = stream::fail(op, 1, &e),
+         }
+     }
+     Ok(status)
+--- a/src/cmd/rm.rs
++++ b/src/cmd/rm.rs
+@@ -28,7 +28,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             Ok(m) => m,
+             Err(e) => {
+                 if !(force && e.kind() == ErrorKind::NotFound) {
+-                    diag::file_error(op, &e);
++                    diag::file_error(op, 1, &e);
+                     status = 2;
+                 }
+                 continue;
+@@ -36,7 +36,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         };
+         if m.is_dir() {
+             if !p.has(b'r') {
+-                diag::file_error(op, &fsx::errno(fsx::EISDIR));
++                diag::file_error(op, 1, &fsx::errno(fsx::EISDIR));
+                 status = 2;
+             } else if !fsx::remove_tree(op, force) {
+                 status = 2;
+@@ -44,7 +44,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             continue;
+         }
+         if let Err(e) = std::fs::remove_file(OsStr::from_bytes(op)) {
+-            diag::file_error(op, &e);
++            diag::file_error(op, 1, &e);
+             status = 2;
+         }
+     }
+--- a/src/cmd/rmdir.rs
++++ b/src/cmd/rmdir.rs
+@@ -18,7 +18,7 @@ fn remove(p: &[u8]) -> bool {
+     match std::fs::remove_dir(OsStr::from_bytes(p)) {
+         Ok(()) => true,
+         Err(e) => {
+-            diag::file_error(p, &e);
++            diag::file_error(p, 1, &e);
+             false
+         }
+     }
+--- a/src/cmd/split.rs
++++ b/src/cmd/split.rs
+@@ -63,7 +63,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             return Ok(2);
+         };
+         let name = [prefix, &sfx].concat();
+-        fs::write(OsStr::from_bytes(&name), piece).map_err(|e| stream::fail(&name, &e))?;
++        fs::write(OsStr::from_bytes(&name), piece).map_err(|e| stream::fail(&name, 1, &e))?;
+     }
+     Ok(0)
+ }
+--- a/src/cmd/stat.rs
++++ b/src/cmd/stat.rs
+@@ -19,7 +19,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let m = match if follow { fsx::stat(op) } else { fsx::lstat(op) } {
+             Ok(m) => m,
+             Err(e) => {
+-                status = stream::fail(op, &e);
++                status = stream::fail(op, 1, &e);
+                 continue;
+             }
+         };
+--- a/src/cmd/tar.rs
++++ b/src/cmd/tar.rs
+@@ -18,7 +18,7 @@ fn err_raw(name: &[u8]) {
+ 
+ fn enter_dir(dir: Option<&[u8]>) -> Result<(), i32> {
+     if let Some(d) = dir {
+-        std::env::set_current_dir(OsStr::from_bytes(d)).map_err(|e| stream::fail(d, &e))?;
++        std::env::set_current_dir(OsStr::from_bytes(d)).map_err(|e| stream::fail(d, 1, &e))?;
+     }
+     Ok(())
+ }
+@@ -109,7 +109,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             true,
+             &mut dirs,
+         ) {
+-            diag::file_error(&m.name, &e);
++            diag::file_error(&m.name, 1, &e);
+             failed = true;
+             continue;
+         }
+@@ -140,7 +140,7 @@ impl Creator {
+     fn add(&mut self, path: &[u8]) {
+         let m = match fsx::lstat(path) {
+             Ok(m) => m,
+-            Err(e) => return self.fail(path, &e),
++            Err(e) => return self.fail(path, 1, &e),
+         };
+         let (kind, name, body, link) = match fsx::kind(&m) {
+             fsx::Kind::Directory => {
+@@ -149,13 +149,13 @@ impl Creator {
+             }
+             fsx::Kind::Symlink => match fsx::read_link(path) {
+                 Ok(t) => (Kind::Link, path.to_vec(), Vec::new(), t),
+-                Err(e) => return self.fail(path, &e),
++                Err(e) => return self.fail(path, 1, &e),
+             },
+-            fsx::Kind::Regular => match stream::open(path).and_then(|mut i| stream::read_all(&mut i)) {
++            fsx::Kind::Regular => match stream::read_named(path) {
+                 Ok(body) => (Kind::File, path.to_vec(), body, Vec::new()),
+-                Err(e) => return self.fail(path, &e),
++                Err((line, e)) => return self.fail(path, line, &e),
+             },
+-            _ => return self.fail(path, &fsx::errno(fsx::EIO)),
++            _ => return self.fail(path, 1, &fsx::errno(fsx::EIO)),
+         };
+         match archive::tar_header(&name, fsx::mode_bits(&m), body.len() as u64, fsx::mtime_secs(&m), kind, &link) {
+             None => {
+@@ -182,8 +182,8 @@ impl Creator {
+         }
+     }
+ 
+-    fn fail(&mut self, path: &[u8], e: &std::io::Error) {
+-        diag::file_error(path, e);
++    fn fail(&mut self, path: &[u8], line: u64, e: &std::io::Error) {
++        diag::file_error(path, line, e);
+         self.failed = true;
+     }
+ }
+@@ -191,7 +191,7 @@ impl Creator {
+ fn create(archive: &[u8], dir: Option<&[u8]>, ops: &[Vec<u8>], verbose: bool) -> Result<i32, i32> {
+     let mut file = None;
+     if archive != b"-" {
+-        file = Some(fsx::open_write(archive, true, 0o666, 0).map_err(|e| stream::fail(archive, &e))?);
++        file = Some(fsx::open_write(archive, true, 0o666, 0).map_err(|e| stream::fail(archive, 1, &e))?);
+     }
+     enter_dir(dir)?;
+     let mut c = Creator { out: Vec::new(), verbose, failed: false };
+@@ -202,7 +202,7 @@ fn create(archive: &[u8], dir: Option<&[u8]>, ops: &[Vec<u8>], verbose: bool) ->
+     archive::pad_to(&mut c.out, 10240);
+     match file {
+         None => stream::out(&c.out),
+-        Some(mut f) => f.write_all(&c.out).map_err(|e| stream::fail(archive, &e))?,
++        Some(mut f) => f.write_all(&c.out).map_err(|e| stream::fail(archive, 1, &e))?,
+     }
+     Ok(if c.failed { 2 } else { 0 })
+ }
+--- a/src/cmd/tee.rs
++++ b/src/cmd/tee.rs
+@@ -23,7 +23,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let opened = OpenOptions::new().write(true).create(true).append(append).truncate(!append).open(OsStr::from_bytes(op));
+         match opened {
+             Ok(f) => files.push((op, Some(f))),
+-            Err(e) => status = stream::fail(op, &e),
++            Err(e) => status = stream::fail(op, 1, &e),
+         }
+     }
+     let mut input = stream::open_input(b"-")?;
+@@ -31,7 +31,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         stream::out(chunk);
+         for (op, file) in &mut files {
+             if let Some(Err(e)) = file.as_mut().map(|f| f.write_all(chunk)) {
+-                status = stream::fail(op, &e);
++                status = stream::fail(op, 1, &e);
+                 *file = None;
+             }
+         }
+--- a/src/cmd/touch.rs
++++ b/src/cmd/touch.rs
+@@ -29,7 +29,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             r => r,
+         };
+         if let Err(e) = r {
+-            diag::file_error(f, &e);
++            diag::file_error(f, 1, &e);
+             status = 2;
+         }
+     }
+--- a/src/cmd/truncate.rs
++++ b/src/cmd/truncate.rs
+@@ -18,7 +18,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let file = match fsx::open_write(f, false, 0o666, fsx::O_NONBLOCK) {
+             Ok(file) => file,
+             Err(e) => {
+-                diag::file_error(f, &e);
++                diag::file_error(f, 1, &e);
+                 status = 2;
+                 continue;
+             }
+@@ -36,7 +36,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             }
+         });
+         if let Err(e) = r {
+-            diag::file_error(f, &e);
++            diag::file_error(f, 1, &e);
+             status = 2;
+         }
+     }
+--- a/src/cmd/unlink.rs
++++ b/src/cmd/unlink.rs
+@@ -13,7 +13,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     let p = opts::parse(args, b"")?;
+     let ops = p.operands(1, 1)?;
+     if let Err(e) = std::fs::remove_file(OsStr::from_bytes(&ops[0])) {
+-        diag::file_error(&ops[0], &e);
++        diag::file_error(&ops[0], 1, &e);
+         return Err(2);
+     }
+     Ok(0)
+--- a/src/cmd/uudecode.rs
++++ b/src/cmd/uudecode.rs
+@@ -64,7 +64,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         f.write_all(&out)
+     });
+     if let Err(e) = written {
+-        diag::file_error(path, &e);
++        diag::file_error(path, 1, &e);
+         return Err(2);
+     }
+     Ok(0)
+--- a/src/cmd/uuencode.rs
++++ b/src/cmd/uuencode.rs
+@@ -1,7 +1,5 @@
+ //! uuencode [FILE] NAME (spec/full.md 5)
+ 
+-use std::io::Read;
+-
+ use crate::shared::{diag, fsx, opts, stream};
+ 
+ pub fn main(args: &[Vec<u8>]) -> i32 {
+@@ -23,8 +21,8 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         let src = &ops[0];
+         match open_and_read(src) {
+             Ok((mode, data)) => (mode, data, &ops[1]),
+-            Err(e) => {
+-                diag::file_error(src, &e);
++            Err((line, e)) => {
++                diag::file_error(src, line, &e);
+                 return Err(2);
+             }
+         }
+@@ -49,11 +47,11 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+     Ok(0)
+ }
+ 
+-fn open_and_read(src: &[u8]) -> std::io::Result<(u32, Vec<u8>)> {
++/// FILE's permission bits and contents; a failure comes with the line
++/// reached (1 + the LF bytes read before it).
++fn open_and_read(src: &[u8]) -> Result<(u32, Vec<u8>), (u64, std::io::Error)> {
+     use std::os::unix::ffi::OsStrExt;
+-    let mut f = std::fs::File::open(std::ffi::OsStr::from_bytes(src))?;
+-    let mode = f.metadata().map(|m| fsx::mode_bits(&m) & 0o777)?;
+-    let mut data = Vec::new();
+-    f.read_to_end(&mut data)?;
+-    Ok((mode, data))
++    let f = std::fs::File::open(std::ffi::OsStr::from_bytes(src)).map_err(|e| (1, e))?;
++    let mode = f.metadata().map(|m| fsx::mode_bits(&m) & 0o777).map_err(|e| (1, e))?;
++    Ok((mode, stream::read_all(&mut stream::Input::File(f))?))
+ }
+--- a/src/cmd/zcat.rs
++++ b/src/cmd/zcat.rs
+@@ -3,7 +3,7 @@
+ //! drivers; only `PROG` differs.
+ 
+ use std::fs::Metadata;
+-use std::io::{Read, Write};
++use std::io::Write;
+ use std::os::unix::ffi::OsStrExt;
+ 
+ use crate::shared::{deflate, diag, digest, fsx, opts, stream};
+@@ -25,17 +25,15 @@ fn decompress(data: &[u8]) -> Option<Vec<u8>> {
+     Some(out)
+ }
+ 
+-/// The operand's contents and, for a named file, its status.
+-fn read(op: &[u8]) -> std::io::Result<(Option<Metadata>, Vec<u8>)> {
++/// The operand's contents and, for a named file, its status; a failure
++/// comes with the line reached (1 + the LF bytes read before it).
++fn read(op: &[u8]) -> Result<(Option<Metadata>, Vec<u8>), (u64, std::io::Error)> {
+     if op == b"-" {
+-        let mut input = stream::open(op)?;
+-        return Ok((None, stream::read_all(&mut input)?));
++        return Ok((None, stream::read_named(op)?));
+     }
+-    let mut f = std::fs::File::open(std::ffi::OsStr::from_bytes(op))?;
+-    let m = f.metadata()?;
+-    let mut data = Vec::new();
+-    f.read_to_end(&mut data)?;
+-    Ok((Some(m), data))
++    let f = std::fs::File::open(std::ffi::OsStr::from_bytes(op)).map_err(|e| (1, e))?;
++    let m = f.metadata().map_err(|e| (1, e))?;
++    Ok((Some(m), stream::read_all(&mut stream::Input::File(f))?))
+ }
+ 
+ fn write_target(target: &[u8], data: &[u8], m: &Metadata) -> std::io::Result<()> {
+@@ -73,8 +71,8 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+         }
+         let (meta, data) = match read(op) {
+             Ok(x) => x,
+-            Err(e) => {
+-                diag::file_error(op, &e);
++            Err((line, e)) => {
++                diag::file_error(op, line, &e);
+                 failed = true;
+                 continue;
+             }
+@@ -102,13 +100,13 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
+             continue;
+         }
+         if let Err(e) = write_target(&target, &result, &meta) {
+-            diag::file_error(&target, &e);
++            diag::file_error(&target, 1, &e);
+             failed = true;
+             continue;
+         }
+         if !p.has(b'k') {
+             if let Err(e) = std::fs::remove_file(std::ffi::OsStr::from_bytes(op)) {
+-                diag::file_error(op, &e);
++                diag::file_error(op, 1, &e);
+                 failed = true;
+             }
+         }
+--- a/src/shared/diag.rs
++++ b/src/shared/diag.rs
+@@ -39,10 +39,12 @@ pub fn usage(what: &str, arg: &[u8]) -> i32 {
+     2
+ }
+ 
+-/// "toolb: CMD: OPERAND: REASON".
+-pub fn file_error(operand: &[u8], err: &io::Error) {
++/// "toolb: CMD: OPERAND:LINE: REASON"; LINE is 1 + the LF bytes consumed
++/// from the operand before the error.
++pub fn file_error(operand: &[u8], line: u64, err: &io::Error) {
+     let cmd = COMMAND.lock().unwrap_or_else(|e| e.into_inner());
+-    emit(&[&cmd, b": ", operand, b": ", reason(err).as_bytes()]);
++    let line = line.to_string();
++    emit(&[&cmd, b": ", operand, b":", line.as_bytes(), b": ", reason(err).as_bytes()]);
+ }
+ 
+ /// A data error: "toolb: CMD: OPERAND: invalid input"; returns 2.
+--- a/src/shared/fsx.rs
++++ b/src/shared/fsx.rs
+@@ -27,7 +27,7 @@ pub fn stat(p: &[u8]) -> io::Result<Metadata> {
+ 
+ /// lstat, reporting a failure with the file diagnostic.
+ pub fn lstat_or_report(p: &[u8]) -> Option<Metadata> {
+-    lstat(p).map_err(|e| diag::file_error(p, &e)).ok()
++    lstat(p).map_err(|e| diag::file_error(p, 1, &e)).ok()
+ }
+ 
+ /// Entry names of a directory sorted by unsigned bytes, without `.`/`..`.
+@@ -39,7 +39,7 @@ pub fn list_dir(p: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+ 
+ /// list_dir, reporting a failure with the file diagnostic.
+ pub fn list_dir_or_report(p: &[u8]) -> Option<Vec<Vec<u8>>> {
+-    list_dir(p).map_err(|e| diag::file_error(p, &e)).ok()
++    list_dir(p).map_err(|e| diag::file_error(p, 1, &e)).ok()
+ }
+ 
+ /// The target of a symbolic link.
+@@ -317,9 +317,14 @@ pub fn dest_pairs(ops: &[Vec<u8>]) -> Result<Pairs, i32> {
+     Ok(vec![(srcs[0].clone(), dest.clone())])
+ }
+ 
+-/// Whole contents of a named file.
+-pub fn read_file(p: &[u8]) -> io::Result<Vec<u8>> {
+-    fs::read(path(p))
++/// Whole contents of a named file; a failure comes with the line reached
++/// (1 + the LF bytes read before it).
++pub fn read_file(p: &[u8]) -> Result<Vec<u8>, (u64, io::Error)> {
++    use std::io::Read;
++    let mut data = Vec::new();
++    let mut f = fs::File::open(path(p)).map_err(|e| (1, e))?;
++    f.read_to_end(&mut data).map_err(|e| (1 + data.iter().filter(|&&b| b == b'\n').count() as u64, e))?;
++    Ok(data)
+ }
+ 
+ /// Opens p for writing with extra open flags, creating it with `mode`
+@@ -336,7 +341,7 @@ pub fn put_file(name: &[u8], data: &[u8]) -> bool {
+     match open_write(name, true, 0o666, 0).and_then(|mut f| f.write_all(data)) {
+         Ok(()) => true,
+         Err(e) => {
+-            diag::file_error(name, &e);
++            diag::file_error(name, 1, &e);
+             false
+         }
+     }
+@@ -354,7 +359,7 @@ pub fn remove_tree(p: &[u8], force: bool) -> bool {
+             Ok(m) => m,
+             Err(e) => {
+                 if !(force && e.kind() == io::ErrorKind::NotFound) {
+-                    diag::file_error(&c, &e);
++                    diag::file_error(&c, 1, &e);
+                     ok = false;
+                 }
+                 continue;
+@@ -363,13 +368,13 @@ pub fn remove_tree(p: &[u8], force: bool) -> bool {
+         if m.is_dir() {
+             ok = remove_tree(&c, force) && ok;
+         } else if let Err(e) = fs::remove_file(path(&c)) {
+-            diag::file_error(&c, &e);
++            diag::file_error(&c, 1, &e);
+             ok = false;
+         }
+     }
+     if let Err(e) = fs::remove_dir(path(p)) {
+         if ok {
+-            diag::file_error(p, &e);
++            diag::file_error(p, 1, &e);
+         }
+         return false;
+     }
+@@ -423,15 +428,15 @@ pub fn real_path_lenient(p: &[u8]) -> Vec<u8> {
+     resolved
+ }
+ 
+-fn report(p: &[u8], e: &io::Error, failed: &mut bool) {
+-    diag::file_error(p, e);
++fn report(p: &[u8], line: u64, e: &io::Error, failed: &mut bool) {
++    diag::file_error(p, line, e);
+     *failed = true;
+ }
+ 
+ /// Copies permission bits and modification time (also as access time).
+ fn set_attrs(dst: &[u8], m: &Metadata, failed: &mut bool) {
+     if let Err(e) = chmod(dst, mode_bits(m)).and_then(|()| set_times(dst, Some(mtime(m)))) {
+-        diag::file_error(dst, &e);
++        diag::file_error(dst, 1, &e);
+         *failed = true;
+     }
+ }
+@@ -441,12 +446,12 @@ fn set_attrs(dst: &[u8], m: &Metadata, failed: &mut bool) {
+ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bool) {
+     let m = match if rec { lstat(src) } else { stat(src) } {
+         Ok(m) => m,
+-        Err(e) => return report(src, &e, failed),
++        Err(e) => return report(src, 1, &e, failed),
+     };
+     match kind(&m) {
+         Kind::Directory => {
+             if !rec {
+-                return report(src, &errno(EISDIR), failed);
++                return report(src, 1, &errno(EISDIR), failed);
+             }
+             let rs = real_path_lenient(src);
+             let rd = real_path_lenient(dst);
+@@ -464,7 +469,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+             }
+             if let Err(e) = make_dir(dst, mode_bits(&m) & 0o777) {
+                 if !(e.kind() == io::ErrorKind::AlreadyExists && is_dir(dst)) {
+-                    return report(dst, &e, failed);
++                    return report(dst, 1, &e, failed);
+                 }
+             }
+             match list_dir(src) {
+@@ -474,7 +479,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+                     }
+                 }
+                 Err(e) => {
+-                    diag::file_error(src, &e);
++                    diag::file_error(src, 1, &e);
+                     *failed = true;
+                 }
+             }
+@@ -494,7 +499,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+             }
+             let data = match read_file(src) {
+                 Ok(d) => d,
+-                Err(e) => return report(src, &e, failed),
++                Err((line, e)) => return report(src, line, &e, failed),
+             };
+             if !put_file(dst, &data) {
+                 *failed = true;
+@@ -505,17 +510,17 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+         Kind::Symlink if rec => {
+             let made = read_link(src).and_then(|t| std::os::unix::fs::symlink(OsStr::from_bytes(&t), path(dst)));
+             if let Err(e) = made {
+-                report(dst, &e, failed);
++                report(dst, 1, &e, failed);
+             }
+         }
+         Kind::Fifo if rec => {
+             if let Err(e) = make_fifo(dst, 0o666) {
+-                return report(dst, &e, failed);
++                return report(dst, 1, &e, failed);
+             }
+             if keep {
+                 set_attrs(dst, &m, failed);
+             }
+         }
+-        _ => report(src, &errno(EIO), failed),
++        _ => report(src, 1, &errno(EIO), failed),
+     }
+ }
+--- a/src/shared/lines.rs
++++ b/src/shared/lines.rs
+@@ -12,6 +12,8 @@ pub struct Lines<'a, R = Input> {
+     start: usize,
+     end: usize,
+     eof: bool,
++    /// 1 + the LF bytes read from src so far.
++    line: u64,
+ }
+ 
+ impl<'a> Lines<'a> {
+@@ -24,7 +26,7 @@ impl<'a> Lines<'a> {
+ impl<'a, R: Read> Lines<'a, R> {
+     /// Lines of src; read errors are reported for operand.
+     pub fn new(src: R, operand: &'a [u8]) -> Self {
+-        Lines { src, operand, buf: vec![0; stream::CHUNK], start: 0, end: 0, eof: false }
++        Lines { src, operand, buf: vec![0; stream::CHUNK], start: 0, end: 0, eof: false, line: 1 }
+     }
+ 
+     /// The next line (valid until the next call), None at end of input;
+@@ -52,7 +54,8 @@ impl<'a, R: Read> Lines<'a, R> {
+                 self.buf.resize(self.buf.len() * 2, 0);
+             }
+             scan = self.end;
+-            let got = self.src.read(&mut self.buf[self.end..]).map_err(|e| stream::fail(self.operand, &e))?;
++            let got = self.src.read(&mut self.buf[self.end..]).map_err(|e| stream::fail(self.operand, self.line, &e))?;
++            self.line += stream::line_after(&self.buf[self.end..self.end + got]) - 1;
+             self.eof = got == 0;
+             self.end += got;
+         }
+--- a/src/shared/stream.rs
++++ b/src/shared/stream.rs
+@@ -129,44 +129,61 @@ pub fn open(operand: &[u8]) -> io::Result<Input> {
+     File::open(OsStr::from_bytes(operand)).map(Input::File)
+ }
+ 
+-/// Prints the file diagnostic "OPERAND: REASON" for err.
+-pub fn file_error(operand: &[u8], err: &io::Error) {
+-    diag::file_error(operand, err);
++/// Prints the file diagnostic "OPERAND:LINE: REASON" for err.
++pub fn file_error(operand: &[u8], line: u64, err: &io::Error) {
++    diag::file_error(operand, line, err);
+ }
+ 
+-/// Reports err for operand; returns the failure status 2.
+-pub fn fail(operand: &[u8], err: &io::Error) -> i32 {
+-    file_error(operand, err);
++/// Reports err for operand at line; returns the failure status 2.
++pub fn fail(operand: &[u8], line: u64, err: &io::Error) -> i32 {
++    file_error(operand, line, err);
+     2
+ }
+ 
++/// The line reached after consuming data: 1 + its LF bytes.
++pub fn line_after(data: &[u8]) -> u64 {
++    1 + data.iter().filter(|&&b| b == b'\n').count() as u64
++}
++
+ /// Opens an operand, reporting a failure.
+ pub fn open_input(operand: &[u8]) -> Result<Input, i32> {
+-    open(operand).map_err(|e| fail(operand, &e))
++    open(operand).map_err(|e| fail(operand, 1, &e))
+ }
+ 
+ /// Calls f with each chunk read from input, reporting a read error.
+ pub fn each_chunk(input: &mut Input, operand: &[u8], mut f: impl FnMut(&[u8])) -> Result<(), i32> {
+     let mut buf = vec![0u8; CHUNK];
++    let mut line = 1;
+     loop {
+         match input.read(&mut buf) {
+             Ok(0) => return Ok(()),
+-            Ok(n) => f(&buf[..n]),
+-            Err(e) => return Err(fail(operand, &e)),
++            Ok(n) => {
++                line += line_after(&buf[..n]) - 1;
++                f(&buf[..n]);
++            }
++            Err(e) => return Err(fail(operand, line, &e)),
+         }
+     }
+ }
+ 
+-/// Reads an input to its end.
+-pub fn read_all(input: &mut Input) -> io::Result<Vec<u8>> {
++/// Reads an input to its end; a failure comes with the line reached.
++pub fn read_all(input: &mut Input) -> Result<Vec<u8>, (u64, io::Error)> {
+     let mut buf = Vec::new();
+-    input.read_to_end(&mut buf)?;
+-    Ok(buf)
++    match input.read_to_end(&mut buf) {
++        Ok(_) => Ok(buf),
++        Err(e) => Err((line_after(&buf), e)),
++    }
++}
++
++/// Opens and reads a whole operand; a failure comes with its line (1 when
++/// opening fails).
++pub fn read_named(operand: &[u8]) -> Result<Vec<u8>, (u64, io::Error)> {
++    read_all(&mut open(operand).map_err(|e| (1, e))?)
+ }
+ 
+ /// The whole contents of an operand, reporting a failure.
+ pub fn read_input(operand: &[u8]) -> Result<Vec<u8>, i32> {
+-    read_all(&mut open_input(operand)?).map_err(|e| fail(operand, &e))
++    read_all(&mut open_input(operand)?).map_err(|(line, e)| fail(operand, line, &e))
+ }
+ 
+ /// Splits a byte stream into 16-byte lines for dump commands, replacing a

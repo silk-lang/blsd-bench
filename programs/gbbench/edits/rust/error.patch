@@ -1,0 +1,11 @@
+--- a/src/mbc.rs
++++ b/src/mbc.rs
+@@ -209,7 +209,7 @@ impl Gb {
+             self.mbc.mbc5_rom_bank_low = 1;
+             self.mbc.mbc_rom_bank = 1;
+         } else {
+-            self.mbc.mbc_rom_bank = 1;
++            self.mbc.mbc_rom_bank = self.cart;
+         }
+     }
+ 

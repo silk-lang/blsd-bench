@@ -1,0 +1,20 @@
+--- /dev/null
++++ b/src/percent.blood
+@@ -0,0 +1,6 @@
++namespace siteb.percent
++
++/// Part of whole in percent, rounded down; 0 when there is nothing.
++pub fn percent(part: u64, whole: u64) -> u64 {
++    if whole > 0u64 { part * 100u64 / whole } else { 0u64 }
++}
+--- a/src/stats.blood
++++ b/src/stats.blood
+@@ -46,5 +46,8 @@ pub fn Stats.to_bytes(s: Stats) -> Vec<u8> {
+     b.push_str("terms_changed "); b.push_u64(s.terms_changed); b.push_byte(10u8)
+     b.push_str("cache_used "); b.push_u64(s.cache_used); b.push_byte(10u8)
+     b.push_str("cache_bytes "); b.push_u64(s.cache_bytes); b.push_byte(10u8)
++    b.push_str("rendered_percent ")
++    b.push_u64(siteb.percent.percent(s.pages_rendered, s.files_discovered))
++    b.push_byte(10u8)
+     b
+ }

@@ -1,0 +1,90 @@
+// unexpand [-a] [-t N] [FILE] (spec/small.md): runs of blanks to tabs.
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn isBlank(c: u8) -> bool {
+  return c == ' ' || c == '\t'
+}
+
+fn convert(l: &[u8], tab: u64, all: bool) {
+  var col: u64 = 0
+  var i: usize = 0
+  var first = true
+  while (i < l.len) {
+    var c = l[i]
+    if (isBlank(c) && (all || first)) {
+      var j = i
+      var c0 = col
+      var c1 = col
+      while (j < l.len && isBlank(l[j])) {
+        c1 = l[j] == '\t' ? c1 + (tab - c1 % tab) : c1 + 1
+        j = j + 1
+      }
+      var stops = c1 / tab - c0 / tab
+      if ((j - i == 1 && l[i] == ' ') || stops == 0) {
+        stream.write(l[i..j])
+      } else {
+        stream.repeat('\t', @cast<usize>(stops))
+        stream.repeat(' ', @cast<usize>(c1 - (c1 / tab) * tab))
+      }
+      col = c1
+      i = j
+      first = false
+      continue
+    }
+    first = false
+    stream.byte(c)
+    col = c == '\n' ? 0 : col + 1
+    i = i + 1
+  }
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var all = false
+  var haveT = false
+  var tArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "at:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'a') all = true
+    if (c == 't') {
+      haveT = true
+      tArg = o.arg
+    }
+  }
+  var tab: u64 = 8
+  if (haveT) {
+    var t = numconv.parsePositive(tArg)
+    if (t < 0) return diag.usage("invalid number: ", tArg)
+    tab = @cast<u64>(t)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var r = lines.open(a, fd)
+  while (true) {
+    var got = lines.next(&mut r)
+    if (got < 0) {
+      stream.closeInput(fd)
+      diag.fileError(op, diag.reason(r.err))
+      return 2
+    }
+    if (got == 0) break
+    convert(lines.line(&r), tab, all)
+  }
+  stream.closeInput(fd)
+  return 0
+}

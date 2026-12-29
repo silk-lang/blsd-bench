@@ -1,0 +1,131 @@
+namespace sqlb
+
+// CSV loading into the B+ trees (spec/m2.md section 2).
+
+fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn parse_field(d: [u8], mut pos: u64, end: u8) -> Option<i64> {
+    let i: u64 = pos
+    let n: u64 = d.len()
+    let neg: bool = i < n && d[i] == 45u8
+    if neg {
+        i = i + 1u64
+    }
+    let max_pos: u64 = std.i64.MAX.to_u64()
+    let limit: u64 = if neg { max_pos + 1u64 } else { max_pos }
+    let mag: u64 = 0u64
+    let start: u64 = i
+    while i < n && is_ascii_digit(d[i]) {
+        let dig: u64 = (d[i] - 48u8).to_u64()
+        if mag > (limit - dig) / 10u64 {
+            return Option.None
+        }
+        mag = mag * 10u64 + dig
+        i = i + 1u64
+    }
+    if i == start || i >= n || d[i] != end {
+        return Option.None
+    }
+    pos = i + 1u64
+    if neg {
+        Option.Some(0i64.wrapping_sub(mag.to_i64()))
+    } else {
+        Option.Some(mag.to_i64())
+    }
+}
+
+pub fn parse_i64_str(s: str) -> Option<i64> {
+    let sb: [u8] = s
+    let d: Vec<u8> = Vec.with_capacity<u8>(sb.len() + 1u64)
+    let i: u64 = 0u64
+    while i < sb.len() {
+        d.push(sb[i])
+        i = i + 1u64
+    }
+    d.push(0u8)
+    let pos: u64 = 0u64
+    match parse_field(d, mut pos, 0u8) {
+        Option.Some(v) => {
+            if pos == d.len() {
+                Option.Some(v)
+            } else {
+                Option.None
+            }
+        }
+        Option.None => Option.None,
+    }
+}
+
+pub fn read_file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SqlbError } {
+    try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail io_err("io: cannot read ", path)
+        }
+    }
+}
+
+fn csv_err(t: u64, line: u64, msg: str) -> SqlbError {
+    let b = std.bytes.Bytes.new()
+    b.push_str("csv ")
+    b.push_str(table_name(t))
+    b.push_str(" at line ")
+    b.push_u64(line)
+    b.push_str(": ")
+    b.push_str(msg)
+    let s: str = try { b.to_str()? } catch { std.Malformed { .. } => "csv error" }
+    fail_err(2i32, move s)
+}
+
+fn starts_with_bytes(d: [u8], prefix: [u8]) -> bool {
+    if d.len() < prefix.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        if d[i] != prefix[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn insert_csv(mut db: Db, t: u64, d: [u8]) needs { std.os.Libc } fails { SqlbError } {
+    let hdr_str: str = table_csv_header(t)
+    let hdr: [u8] = hdr_str
+    if !starts_with_bytes(d, hdr) {
+        fail csv_err(t, 1u64, "bad header")
+    }
+    let pos: u64 = hdr.len()
+    let line: u64 = 1u64
+    let cols: u64 = table_cols(t)
+    let last: u64 = cols - 1u64
+    let row: Row = zero_row()
+    while pos < d.len() {
+        line = line + 1u64
+        let c: u64 = 0u64
+        while c < cols {
+            let end: u8 = if c == last { 10u8 } else { 44u8 }
+            match parse_field(d, mut pos, end) {
+                Option.Some(v) => { row.c[c] = v }
+                Option.None => { fail csv_err(t, line, "bad field") }
+            }
+            c = c + 1u64
+        }
+        if row.c[0u64] < 1i64 {
+            fail csv_err(t, line, "id must be positive")
+        }
+        if t == ORDERS {
+            if db.lookup(CUSTOMERS, row.c[1u64])? is .None {
+                fail csv_err(t, line, "unknown customer")
+            }
+        }
+        if !db.insert(t, row)? {
+            fail csv_err(t, line, "duplicate id")
+        }
+    }
+}

@@ -1,0 +1,296 @@
+// tar -c|-t|-x [-v] [-f ARCHIVE] [-C DIR] [PATH]... (spec/full.md section 8).
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.archive
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn errLine(text: &[u8]) {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  _ = b.pushBytes(text)
+  _ = b.push('\n')
+  _ = fsx.writeAll(2, b.asBytes())
+}
+
+struct Create {
+  out: ByteBuf,
+  verbose: bool,
+  failed: bool,
+}
+
+fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+  var st = fsx.emptyStat()
+  var r = fsx.lstat(path, &mut st)
+  if (r != 0) {
+    diag.fileError(path, diag.reason(r))
+    c.failed = true
+    return
+  }
+  var body = ByteBuf.new(a)
+  var link = ByteBuf.new(a)
+  var name = ByteBuf.new(a)
+  _ = name.pushBytes(path)
+  var typ: u8 = '0'
+  if (fsx.isDir(st.mode)) {
+    typ = '5'
+    if (path.len == 0 || path[path.len - 1] != '/') _ = name.push('/')
+  } else if (fsx.isLnk(st.mode)) {
+    typ = '2'
+    r = fsx.readLink(path, &mut link)
+    if (r != 0) {
+      diag.fileError(path, diag.reason(r))
+      c.failed = true
+      return
+    }
+  } else if (fsx.isReg(st.mode)) {
+    r = stream.readFile(path, &mut body)
+    if (r != 0) {
+      diag.fileError(path, diag.reason(r))
+      c.failed = true
+      return
+    }
+  } else {
+    diag.fileError(path, diag.reason(fsx.EIO))
+    c.failed = true
+    return
+  }
+  if (!archive.tarHeader(&mut c.out, name.asBytes(), st.mode & 0o7777, @cast<u64>(body.len()), st.mtime, typ, link.asBytes())) {
+    diag.fileError(path, "name too long")
+    c.failed = true
+  } else {
+    _ = c.out.pushBytes(body.asBytes())
+    archive.padTo(&mut c.out, body.len(), 512)
+    if (c.verbose) errLine(name.asBytes())
+  }
+  if (typ == '5') {
+    var names = Vec<ByteBuf>.new(a)
+    r = fsx.listDir(a, path, &mut names)
+    if (r != 0) {
+      diag.fileError(path, diag.reason(r))
+      c.failed = true
+      return
+    }
+    var sub = ByteBuf.new(a)
+    var i: usize = 0
+    while (i < names.len()) {
+      fsx.child(path, names.asSlice()[i].asBytes(), &mut sub)
+      add(a, c, sub.asBytes())
+      i++
+    }
+  }
+}
+
+fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str<'static>], first: usize, verbose: bool) -> i32 {
+  var fd: i32 = 1
+  var toStdout = archiveName.len == 1 && archiveName[0] == '-'
+  if (!toStdout) {
+    var err: i32 = 0
+    fd = fsx.create(archiveName, 0o666, &mut err)
+    if (fd < 0) {
+      diag.fileError(archiveName, diag.reason(err))
+      return 2
+    }
+  }
+  if (haveC && !archive.enterDir(cdir)) return 2
+  var c: Create = { .out = ByteBuf.new(a), .verbose = verbose, .failed = false }
+  var k = first
+  while (k < args.len) {
+    add(a, &mut c, args[k])
+    k++
+  }
+  _ = c.out.pushRepeated(0, 1024)
+  var total = c.out.len()
+  archive.padTo(&mut c.out, total, 10240)
+  if (toStdout) {
+    stream.write(c.out.asBytes())
+  } else {
+    var r = fsx.writeAll(fd, c.out.asBytes())
+    fsx.close(fd)
+    if (r != 0) {
+      diag.fileError(archiveName, diag.reason(r))
+      return 2
+    }
+  }
+  return c.failed ? 2 : 0
+}
+
+fn stripSlashes(p: &[u8]) -> &[u8] {
+  var e = p.len
+  while (e > 0 && p[e - 1] == '/') e--
+  return p[0..e]
+}
+
+fn kindOf(typ: u8) -> u8 {
+  if (typ == '0' || typ == 0) return archive.KIND_FILE
+  if (typ == '5') return archive.KIND_DIR
+  if (typ == '2') return archive.KIND_LINK
+  return 0
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var mc = false
+  var mt = false
+  var mx = false
+  var verbose = false
+  var archiveName: &'static [u8] = "-"
+  var haveC = false
+  var cdir: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "ctxvf:C:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'c') mc = true
+    if (c == 't') mt = true
+    if (c == 'x') mx = true
+    if (c == 'v') verbose = true
+    if (c == 'f') archiveName = o.arg
+    if (c == 'C') {
+      haveC = true
+      cdir = o.arg
+    }
+  }
+  var nmodes = (mc ? 1 : 0) + (mt ? 1 : 0) + (mx ? 1 : 0)
+  if (nmodes > 1) return diag.usageMsg("conflicting options")
+  if (nmodes == 0) return diag.usageMsg("missing option")
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var nops = args.len - o.index
+  if (mc) {
+    if (nops < 1) return diag.usageMsg("missing operand")
+    return create(a, archiveName, cdir, haveC, args, o.index, verbose)
+  }
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(archiveName, &mut data)) return 2
+  if (haveC && !archive.enterDir(cdir)) return 2
+  var matched = Vec<bool>.new(a)
+  _ = matched.pushRepeated(false, nops)
+  var dirs = Vec<archive.Dir>.new(a)
+  var failed = false
+  var d = data.asBytes()
+  var n = d.len
+  var pos: usize = 0
+  var line = ByteBuf.new(a)
+  var full = ByteBuf.new(a)
+  var bad = false
+  while (true) {
+    if (pos == n) break
+    if (n - pos < 512) {
+      bad = true
+      break
+    }
+    var hdr = d[pos..pos + 512]
+    var zero = true
+    var i: usize = 0
+    while (i < 512) {
+      if (hdr[i] != 0) {
+        zero = false
+        break
+      }
+      i++
+    }
+    if (zero) break
+    var stored = archive.parseOctal(hdr[148..156])
+    var sum: i64 = 256
+    i = 0
+    while (i < 512) {
+      if (i < 148 || i >= 156) sum = sum + @cast<i64>(hdr[i])
+      i++
+    }
+    var mode = archive.parseOctal(hdr[100..108])
+    var size = archive.parseOctal(hdr[124..136])
+    var mtime = archive.parseOctal(hdr[136..148])
+    if (stored < 0 || stored != sum || mode < 0 || size < 0 || mtime < 0) {
+      bad = true
+      break
+    }
+    full.clear()
+    if (hdr[257..263] == "ustar\x00") {
+      var prefix = archive.cstr(hdr[345..500])
+      if (prefix.len > 0) {
+        _ = full.pushBytes(prefix)
+        _ = full.push('/')
+      }
+    }
+    _ = full.pushBytes(archive.cstr(hdr[0..100]))
+    var name = full.asBytes()
+    var link = archive.cstr(hdr[157..257])
+    var typ = hdr[156]
+    pos = pos + 512
+    var usize_size = @cast<usize>(size)
+    var end = pos + usize_size + (usize_size % 512 == 0 ? 0 : 512 - usize_size % 512)
+    if (end > n) {
+      bad = true
+      break
+    }
+    var body = d[pos..pos + usize_size]
+    pos = end
+    var kind = kindOf(typ)
+    if (kind == 0) continue
+    if (nops > 0) {
+      var nm = stripSlashes(name)
+      var hit = false
+      var k: usize = 0
+      while (k < nops) {
+        var p = stripSlashes(args[o.index + k])
+        if (nm == p || (nm.len > p.len && nm[0..p.len] == p && nm[p.len] == '/')) {
+          matched.asMutSlice()[k] = true
+          hit = true
+        }
+        k++
+      }
+      if (!hit) continue
+    }
+    if (mt) {
+      line.clear()
+      if (verbose) {
+        var bits: u32 = kind == archive.KIND_FILE ? fsx.S_IFREG : (kind == archive.KIND_DIR ? fsx.S_IFDIR : fsx.S_IFLNK)
+        fsx.modeString(bits | (@cast<u32>(mode) & 0o777), &mut line)
+        _ = line.push(' ')
+        numconv.pushRadix(&mut line, @cast<u64>(size), 10, 0, false)
+        _ = line.push(' ')
+        _ = line.pushBytes(name)
+        if (kind == archive.KIND_LINK) {
+          _ = line.pushStr(" -> ")
+          _ = line.pushBytes(link)
+        }
+      } else {
+        _ = line.pushBytes(name)
+      }
+      _ = line.push('\n')
+      stream.write(line.asBytes())
+      continue
+    }
+    if (archive.unsafeName(name)) {
+      diag.fileError(name, "unsafe path")
+      failed = true
+      continue
+    }
+    var r = archive.extract(a, name, kind, @cast<u32>(mode), mtime, body, link, true, &mut dirs)
+    if (r != 0) {
+      diag.fileError(name, diag.reason(r))
+      failed = true
+      continue
+    }
+    if (verbose) errLine(name)
+  }
+  archive.finishDirs(&dirs)
+  if (bad) {
+    diag.dataError(archiveName)
+    return 2
+  }
+  var k: usize = 0
+  while (k < nops) {
+    if (!matched.asSlice()[k]) {
+      diag.fileError(args[o.index + k], "not found")
+      failed = true
+    }
+    k++
+  }
+  return failed ? 2 : 0
+}

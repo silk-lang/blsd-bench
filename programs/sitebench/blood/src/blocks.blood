@@ -1,0 +1,269 @@
+namespace siteb.blocks
+
+// Block parser (spec/m2.md section 4): body lines to a block tree.
+
+pub const MAX_DEPTH: u64 = 8u64
+
+pub enum Block {
+    Heading { level: u8, inl: siteb.inline.InlineBlock, slug: Vec<u8> },
+    Para(siteb.inline.InlineBlock),
+    Code { lang: siteb.text.Span, lines: Vec<siteb.text.Span> },
+    Quote(Vec<Block>),
+    List { ordered: bool, start: u32, items: Vec<Vec<Block>> },
+}
+
+fn fence_of(t: [u8]) -> u64 {
+    let n: u64 = 0u64
+    let len = t.len()
+    while n < len && t[n] == 96u8 {
+        n = n + 1u64
+    }
+    if n >= 3u64 { n } else { 0u64 }
+}
+
+fn heading_of(data: [u8], s: siteb.text.Span) -> Option<(u8, siteb.text.Span)> {
+    let t: [u8] = s.of(data)
+    let len = t.len()
+    let n: u64 = 0u64
+    while n < len && t[n] == 35u8 {
+        n = n + 1u64
+    }
+    if n >= 1u64 && n <= 6u64 && (n == len || siteb.text.is_ws(t[n])) {
+        .Some((n.to_u8(), siteb.text.trim_span(data, siteb.text.span_new(s.start + n, s.end))))
+    } else {
+        .None
+    }
+}
+
+@derive(Copy)
+struct Marker {
+    indent: u64,
+    ordered: bool,
+    number: u32,
+    column: u64,
+}
+
+fn list_marker(t: [u8]) -> Option<Marker> {
+    let indent = siteb.text.indent_of(t)
+    let len = t.len()
+    if indent >= len {
+        return .None
+    }
+    let first = t[indent]
+    let m: u64 = 0u64
+    let ordered = false
+    let number: u32 = 0u32
+    if first == 45u8 || first == 42u8 {
+        m = 1u64
+        ordered = false
+        number = 0u32
+    } else {
+        let d: u64 = 0u64
+        while d < 9u64 && indent + d < len && siteb.text.is_ascii_digit(t[indent + d]) {
+            number = number * 10u32 + (t[indent + d] - 48u8).to_u32()
+            d = d + 1u64
+        }
+        if d == 0u64 || indent + d >= len || t[indent + d] != 46u8 {
+            return .None
+        }
+        m = d + 1u64
+        ordered = true
+    }
+    if indent + m < len && t[indent + m] != 32u8 {
+        return .None
+    }
+    .Some(Marker { indent, ordered, number, column: indent + m + 1u64 })
+}
+
+fn is_block_start(data: [u8], s: siteb.text.Span) -> bool {
+    let t: [u8] = s.of(data)
+    if fence_of(t) > 0u64 { return true }
+    if heading_of(data, s) is .Some(_) { return true }
+    if t.len() > 0u64 && t[0u64] == 62u8 { return true }
+    list_marker(t) is .Some(_)
+}
+
+fn is_py_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
+}
+
+fn first_word(data: [u8], info: siteb.text.Span) -> siteb.text.Span {
+    let t: [u8] = info.of(data)
+    let len = t.len()
+    let a: u64 = 0u64
+    while a < len && is_py_ws(t[a]) {
+        a = a + 1u64
+    }
+    let b = a
+    while b < len && !is_py_ws(t[b]) {
+        b = b + 1u64
+    }
+    siteb.text.span_new(info.start + a, info.start + b)
+}
+
+fn all_backticks(s: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s[i] != 96u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn parse(
+    data: [u8],
+    path: [u8],
+    lines: [siteb.text.Span],
+    depth: u64,
+    mut links: Vec<siteb.inline.LinkFact>,
+) -> Vec<Block> fails { siteb.diag.SiteError } {
+    let n = lines.len()
+    let blocks = Vec.new<Block>()
+    let i: u64 = 0u64
+    while i < n {
+        let line = lines[i]
+        let t: [u8] = line.of(data)
+        if siteb.text.is_blank(data, line) {
+            i = i + 1u64
+            continue
+        }
+        let ft = fence_of(t)
+        if ft > 0u64 {
+            let j = i + 1u64
+            while j < n {
+                let cl: [u8] = siteb.text.trim_end(lines[j].of(data))
+                if cl.len() >= ft && all_backticks(cl) {
+                    break
+                }
+                j = j + 1u64
+            }
+            if j >= n {
+                fail siteb.diag.make_err(.UnclosedFence, path, line.start)
+            }
+            let info = siteb.text.trim_span(data, siteb.text.span_new(line.start + ft, line.end))
+            let code_lines = Vec.with_capacity<siteb.text.Span>(j - (i + 1u64))
+            let k = i + 1u64
+            while k < j {
+                code_lines.push(lines[k])
+                k = k + 1u64
+            }
+            blocks.push(.Code { lang: first_word(data, info), lines: move code_lines })
+            i = j + 1u64
+            continue
+        }
+        match heading_of(data, line) {
+            .Some(h) => {
+                let segs = Vec.with_capacity<siteb.text.Span>(1u64)
+                segs.push(h.1)
+                let inl = siteb.inline.parse(data, segs.view_of(), mut links)
+                blocks.push(.Heading { level: h.0, inl: move inl, slug: Vec.new<u8>() })
+                i = i + 1u64
+                continue
+            }
+            .None => {}
+        }
+        if t[0u64] == 62u8 {
+            if depth + 1u64 > MAX_DEPTH {
+                fail siteb.diag.make_err(.TooDeep, path, line.start)
+            }
+            let sub = Vec.new<siteb.text.Span>()
+            while i < n {
+                let l = lines[i]
+                let lt: [u8] = l.of(data)
+                if lt.len() == 0u64 || lt[0u64] != 62u8 {
+                    break
+                }
+                let cut: u64 = if lt.len() >= 2u64 && lt[1u64] == 32u8 { 2u64 } else { 1u64 }
+                sub.push(siteb.text.span_new(l.start + cut, l.end))
+                i = i + 1u64
+            }
+            let children = parse(data, path, sub.view_of(), depth + 1u64, mut links)?
+            blocks.push(.Quote(move children))
+            continue
+        }
+        match list_marker(t) {
+            .Some(first) => {
+                if depth + 1u64 > MAX_DEPTH {
+                    fail siteb.diag.make_err(.TooDeep, path, line.start)
+                }
+                let items = Vec.new<Vec<Block>>()
+                loop {
+                    let l = lines[i]
+                    let c: u64 = match list_marker(l.of(data)) {
+                        .Some(mk) => mk.column,
+                        .None => 0u64,
+                    }
+                    let content = Vec.new<siteb.text.Span>()
+                    let s0 = if l.start + c < l.end { l.start + c } else { l.end }
+                    content.push(siteb.text.span_new(s0, l.end))
+                    let j = i + 1u64
+                    while j < n {
+                        let lj = lines[j]
+                        if siteb.text.is_blank(data, lj) {
+                            let k = j
+                            while k < n && siteb.text.is_blank(data, lines[k]) {
+                                k = k + 1u64
+                            }
+                            if k < n && siteb.text.indent_of(lines[k].of(data)) >= c {
+                                let bi = j
+                                while bi < k {
+                                    let b = lines[bi]
+                                    let bs = if b.start + c < b.end { b.start + c } else { b.end }
+                                    content.push(siteb.text.span_new(bs, b.end))
+                                    bi = bi + 1u64
+                                }
+                                j = k
+                                continue
+                            }
+                            break
+                        }
+                        if siteb.text.indent_of(lj.of(data)) >= c {
+                            content.push(siteb.text.span_new(lj.start + c, lj.end))
+                            j = j + 1u64
+                            continue
+                        }
+                        break
+                    }
+                    let item = parse(data, path, content.view_of(), depth + 1u64, mut links)?
+                    items.push(move item)
+                    let k = j
+                    while k < n && siteb.text.is_blank(data, lines[k]) {
+                        k = k + 1u64
+                    }
+                    let cont = false
+                    if k < n {
+                        match list_marker(lines[k].of(data)) {
+                            .Some(mk) => {
+                                cont = mk.indent == first.indent && mk.ordered == first.ordered
+                            }
+                            .None => {}
+                        }
+                    }
+                    if cont {
+                        i = k
+                        continue
+                    }
+                    i = j
+                    break
+                }
+                blocks.push(.List { ordered: first.ordered, start: first.number, items: move items })
+                continue
+            }
+            .None => {}
+        }
+        let segs = Vec.new<siteb.text.Span>()
+        while i < n {
+            let l = lines[i]
+            if siteb.text.is_blank(data, l) || (segs.len() > 0u64 && is_block_start(data, l)) {
+                break
+            }
+            segs.push(siteb.text.trim_span(data, l))
+            i = i + 1u64
+        }
+        let inl = siteb.inline.parse(data, segs.view_of(), mut links)
+        blocks.push(.Para(move inl))
+    }
+    blocks
+}

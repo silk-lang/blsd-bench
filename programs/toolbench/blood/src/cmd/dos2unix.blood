@@ -1,0 +1,19 @@
+// dos2unix [FILE] (spec/full.md)
+namespace toolb.cmd.dos2unix
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let .Some(data_b) = toolb.shared.stream.read_input(op_b.view_of(), mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+    let n = data.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        let b = data[i]
+        if !(b == 13u8 && i + 1u64 < n && data[i + 1u64] == 10u8) {
+            out.push_byte(b)
+        }
+    }
+    o.out(out.view_of())
+    0
+}

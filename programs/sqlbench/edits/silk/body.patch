@@ -1,0 +1,11 @@
+--- a/src/exec.silk
++++ b/src/exec.silk
+@@ -302,7 +302,7 @@ fn matches(preds: &[PPred], r: &Row) -> bool {
+       .Lt => v < p.val,
+       .Le => v <= p.val,
+       .Gt => v > p.val,
+-      .Ge => v >= p.val,
++      .Ge => v > p.val,
+     }
+     if (!ok) return false
+   }

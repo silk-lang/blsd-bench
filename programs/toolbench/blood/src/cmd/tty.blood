@@ -1,0 +1,26 @@
+// tty [-s] (spec/full.md 3)
+namespace toolb.cmd.tty
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "s", mut d) else { return 2 }
+    if !p.check_operands(0u64, 0u64, mut d) {
+        return 2
+    }
+    let silent = p.has(115u8)
+    if toolb.posix.Posix.isatty(0) == 1 {
+        let buf = std.bytes.Bytes.zeroed(4096u64)
+        let dst = buf.slice_mut(0u64, 4096u64)
+        let got = try { std.sys.FsSys.readlink("/proc/self/fd/0", mut dst)? } catch { _ => 0i64 }
+        if got > 0i64 {
+            if !silent {
+                o.out(buf.view_range(0u64, got.to_u64()))
+                o.out_byte(10u8)
+            }
+            return 0
+        }
+    }
+    if !silent {
+        o.out("not a tty\n")
+    }
+    1
+}

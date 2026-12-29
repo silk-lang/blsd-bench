@@ -1,0 +1,24 @@
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -54,6 +54,12 @@ pub fn quantize(x: f64) -> u8 {
+     (255.0 * y + 0.5).floor() as u8
+ }
+ 
++/// Rolls bright values off instead of clipping them; 0 and 1 stay.
++#[inline]
++fn tone(x: f64) -> f64 {
++    x * 1.25 / (x + 0.25)
++}
++
+ #[inline]
+ fn offset(p: Vec3, n: Vec3, s: f64) -> Vec3 {
+     Vec3::new(p.x + n.x * s, p.y + n.y * s, p.z + n.z * s)
+@@ -208,7 +214,7 @@ impl<'a> Renderer<'a> {
+             }
+         }
+         let n = spp as f64;
+-        [quantize(acc[0] / n), quantize(acc[1] / n), quantize(acc[2] / n)]
++        [quantize(tone(acc[0] / n)), quantize(tone(acc[1] / n)), quantize(tone(acc[2] / n))]
+     }
+ }
+ 

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+{{> _head}}
+<body>
+<header><a href="{{root}}index.html">{{site_title}}</a> | <a href="{{root}}nav.html">All pages</a></header>
+{{#if toc}}<aside>
+{{toc}}
+</aside>
+{{/if}}<main>
+{{body}}
+</main>
+{{> _tags}}</body>
+</html>

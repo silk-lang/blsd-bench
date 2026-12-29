@@ -1,0 +1,10 @@
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -13,6 +13,7 @@ priv fn label(b: str) -> str {
+     }
+ }
+ 
++// Append a file type suffix.
+ priv fn indicator(r: Entry,style: str) -> str {
+     if style == "none" { return "" }
+     if r.kind == 4 { return "/" }

@@ -1,0 +1,10 @@
+--- a/src/entry.blood
++++ b/src/entry.blood
+@@ -8,6 +8,7 @@ priv struct Entry {
+     mode: u16
+     kind: u8
+     git: u8 = 0
++    spare: bool = false
+     marker: bool = false
+     broken: bool = false
+     links_dir: bool = false

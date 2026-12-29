@@ -1,0 +1,198 @@
+// Base64, base32 (RFC 4648 standard alphabets, '=' padding), and hex encoding/decoding.
+namespace toolb.shared.codec
+
+fn b64_char(i: u32) -> u8 {
+    if i < 26u32 { return (65u32 + i).to_u8() }
+    if i < 52u32 { return (97u32 + (i - 26u32)).to_u8() }
+    if i < 62u32 { return (48u32 + (i - 52u32)).to_u8() }
+    if i == 62u32 { return 43u8 }
+    47u8
+}
+
+fn b64_val(c: u8) -> Option<u32> {
+    if c >= 65u8 && c <= 90u8 { return .Some((c - 65u8).to_u32()) }
+    if c >= 97u8 && c <= 122u8 { return .Some((c - 97u8).to_u32() + 26u32) }
+    if c >= 48u8 && c <= 57u8 { return .Some((c - 48u8).to_u32() + 52u32) }
+    if c == 43u8 { return .Some(62u32) }
+    if c == 47u8 { return .Some(63u32) }
+    .None
+}
+
+pub fn base64_encode(data: [u8]) -> std.bytes.Bytes {
+    let n = data.len()
+    let out = std.bytes.Bytes.with_capacity(((n + 2u64) / 3u64) * 4u64)
+    let i: u64 = 0u64
+    while i < n {
+        let rem = n - i
+        let glen = if rem < 3u64 { rem } else { 3u64 }
+        let b0 = data[i].to_u32()
+        let b1 = if glen > 1u64 { data[i + 1u64].to_u32() } else { 0u32 }
+        let b2 = if glen > 2u64 { data[i + 2u64].to_u32() } else { 0u32 }
+        let v = (b0 << 16u32) | (b1 << 8u32) | b2
+        out.push_byte(b64_char((v >> 18u32) & 63u32))
+        out.push_byte(b64_char((v >> 12u32) & 63u32))
+        out.push_byte(if glen > 1u64 { b64_char((v >> 6u32) & 63u32) } else { 61u8 })
+        out.push_byte(if glen > 2u64 { b64_char(v & 63u32) } else { 61u8 })
+        i = i + 3u64
+    }
+    out
+}
+
+pub fn base64_decode(text: [u8]) -> Option<std.bytes.Bytes> {
+    let n = text.len()
+    if n % 4u64 != 0u64 {
+        return .None
+    }
+    let out = std.bytes.Bytes.with_capacity((n / 4u64) * 3u64)
+    if n == 0u64 {
+        return .Some(move out)
+    }
+    let pad: u64 = 0u64
+    if text[n - 1u64] == 61u8 {
+        pad = 1u64
+        if n >= 2u64 && text[n - 2u64] == 61u8 {
+            pad = 2u64
+        }
+    }
+    let groups = n / 4u64
+    for g in 0..groups {
+        let base = g * 4u64
+        let used = if g + 1u64 == groups { 4u64 - pad } else { 4u64 }
+        let v: u32 = 0u32
+        for j in 0..used {
+            let .Some(d) = b64_val(text[base + j]) else { return .None }
+            v = v | (d << (18u32 - 6u32 * j.to_u32()))
+        }
+        if used >= 2u64 {
+            out.push_byte(((v >> 16u32) & 255u32).to_u8())
+        }
+        if used >= 3u64 {
+            out.push_byte(((v >> 8u32) & 255u32).to_u8())
+        }
+        if used >= 4u64 {
+            out.push_byte((v & 255u32).to_u8())
+        }
+    }
+    .Some(move out)
+}
+
+fn b32_char(i: u32) -> u8 {
+    if i < 26u32 { return (65u32 + i).to_u8() }
+    (50u32 + (i - 26u32)).to_u8()
+}
+
+fn b32_val(c: u8) -> Option<u64> {
+    if c >= 65u8 && c <= 90u8 { return .Some((c - 65u8).to_u64()) }
+    if c >= 50u8 && c <= 55u8 { return .Some((c - 50u8).to_u64() + 26u64) }
+    .None
+}
+
+fn b32_used(glen: u64) -> u64 {
+    if glen == 0u64 { return 0u64 }
+    if glen == 1u64 { return 2u64 }
+    if glen == 2u64 { return 4u64 }
+    if glen == 3u64 { return 5u64 }
+    if glen == 4u64 { return 7u64 }
+    8u64
+}
+
+pub fn base32_encode(data: [u8]) -> std.bytes.Bytes {
+    let n = data.len()
+    let out = std.bytes.Bytes.with_capacity(((n + 4u64) / 5u64) * 8u64)
+    let i: u64 = 0u64
+    while i < n {
+        let rem = n - i
+        let glen = if rem < 5u64 { rem } else { 5u64 }
+        let v: u64 = 0u64
+        for j in 0..5u64 {
+            let b: u64 = if j < glen { data[i + j].to_u64() } else { 0u64 }
+            v = (v << 8u64) | b
+        }
+        let used = b32_used(glen)
+        for j in 0..8u64 {
+            if j < used {
+                let shift = 35u64 - 5u64 * j
+                out.push_byte(b32_char(((v >> shift) & 31u64).to_u32()))
+            } else {
+                out.push_byte(61u8)
+            }
+        }
+        i = i + 5u64
+    }
+    out
+}
+
+pub fn base32_decode(text: [u8]) -> Option<std.bytes.Bytes> {
+    let n = text.len()
+    if n % 8u64 != 0u64 {
+        return .None
+    }
+    let groups = n / 8u64
+    let out = std.bytes.Bytes.with_capacity(groups * 5u64)
+    for g in 0..groups {
+        let base = g * 8u64
+        let body_len: u64 = 0u64
+        for j in 0..8u64 {
+            if text[base + j] != 61u8 {
+                body_len = j + 1u64
+            }
+        }
+        let pad = 8u64 - body_len
+        if pad != 0u64 && g + 1u64 != groups {
+            return .None
+        }
+        if pad != 0u64 && pad != 1u64 && pad != 3u64 && pad != 4u64 && pad != 6u64 {
+            return .None
+        }
+        let v: u64 = 0u64
+        for j in 0..body_len {
+            let .Some(d) = b32_val(text[base + j]) else { return .None }
+            v = v | (d << (35u64 - 5u64 * j))
+        }
+        let out_bytes = (body_len * 5u64) / 8u64
+        for j in 0..out_bytes {
+            let shift = 32u64 - 8u64 * j
+            out.push_byte(((v >> shift) & 255u64).to_u8())
+        }
+    }
+    .Some(move out)
+}
+
+pub fn hex_digit(v: u8) -> u8 {
+    let x = v & 15u8
+    if x < 10u8 { return 48u8 + x }
+    87u8 + x
+}
+
+pub fn hex_val(c: u8) -> Option<u8> {
+    if c >= 48u8 && c <= 57u8 { return .Some(c - 48u8) }
+    if c >= 97u8 && c <= 102u8 { return .Some(c - 87u8) }
+    if c >= 65u8 && c <= 70u8 { return .Some(c - 55u8) }
+    .None
+}
+
+pub fn hex_encode(data: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(data.len() * 2u64)
+    for i in 0..data.len() {
+        let b = data[i]
+        out.push_byte(hex_digit(b >> 4u8))
+        out.push_byte(hex_digit(b & 15u8))
+    }
+    out
+}
+
+pub fn hex_decode(text: [u8]) -> Option<std.bytes.Bytes> {
+    let n = text.len()
+    if n % 2u64 != 0u64 {
+        return .None
+    }
+    let out = std.bytes.Bytes.with_capacity(n / 2u64)
+    let i: u64 = 0u64
+    while i < n {
+        let .Some(hi) = hex_val(text[i]) else { return .None }
+        let .Some(lo) = hex_val(text[i + 1u64]) else { return .None }
+        out.push_byte((hi << 4u8) | lo)
+        i = i + 2u64
+    }
+    .Some(move out)
+}

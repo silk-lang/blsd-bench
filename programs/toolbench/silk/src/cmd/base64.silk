@@ -1,0 +1,70 @@
+// base64 [-d] [-w COLS] [FILE] (spec/small.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.codec
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var decode = false
+  var haveW = false
+  var wArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "dw:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'd') decode = true
+    if (c == 'w') {
+      haveW = true
+      wArg = o.arg
+    }
+  }
+  var cols: usize = 76
+  if (haveW) {
+    var w = numconv.parseCount(wArg)
+    if (w < 0) return diag.usage("invalid number: ", wArg)
+    cols = @cast<usize>(w)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var out = ByteBuf.new(a)
+  if (decode) {
+    var chars = ByteBuf.new(a)
+    var d = data.asBytes()
+    var i: usize = 0
+    while (i < d.len) {
+      if (d[i] != '\n' && d[i] != '\r') _ = chars.push(d[i])
+      i = i + 1
+    }
+    if (!codec.base64Decode(chars.asBytes(), &mut out)) {
+      diag.dataError(op)
+      return 2
+    }
+    stream.write(out.asBytes())
+    return 0
+  }
+  codec.base64Encode(data.asBytes(), &mut out)
+  var t = out.asBytes()
+  if (t.len == 0) return 0
+  if (cols == 0) {
+    stream.write(t)
+    stream.byte('\n')
+    return 0
+  }
+  var s: usize = 0
+  while (s < t.len) {
+    var e = t.len - s > cols ? s + cols : t.len
+    stream.write(t[s..e])
+    stream.byte('\n')
+    s = e
+  }
+  return 0
+}

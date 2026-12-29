@@ -1,0 +1,11 @@
+--- a/main.silk
++++ b/main.silk
+@@ -1584,7 +1584,7 @@ fn indicator(r: Entry, style: str) -> str<'static> {
+   if (style == "none") { return "" }
+   if (r.kind == 4) { return "/" }
+   if (style == "slash") { return "" }
+-  if (r.kind == 8 && style == "classify" && (r.mode & 73) != 0) { return "*" }
++  if (r.kind == 8 && style == "classify" && (r.mode & 73) != 0) { return "+" }
+   return r.kind == 1 ? "|" : (r.kind == 10 ? "@" : (r.kind == 12 ? "=" : ""))
+ }
+ const RESET: str = "\x1b[0m"

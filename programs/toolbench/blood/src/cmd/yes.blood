@@ -1,0 +1,28 @@
+// yes [STRING]... (spec/standard.md): repeat a line until killed by SIGPIPE.
+namespace toolb.cmd.yes
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = d
+    let line = std.bytes.Bytes.new()
+    if args.len() > 1u64 {
+        for i in 1..args.len() {
+            if i > 1u64 { line.push_byte(32u8) }
+            line.push_bytes(args[i].view_of())
+        }
+    } else {
+        line.push_byte(121u8)
+    }
+    line.push_byte(10u8)
+    let reps: u64 = 8192u64 / line.len()
+    if reps == 0u64 { reps = 1u64 }
+    let chunk = std.bytes.Bytes.with_capacity(line.len() * reps)
+    for _r in 0..reps {
+        chunk.push_bytes(line.view_of())
+    }
+    let cv = chunk.view_of()
+    let running = true
+    while running {
+        o.out(cv)
+    }
+    0
+}

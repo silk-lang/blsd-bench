@@ -1,0 +1,66 @@
+--- a/src/facts.rs
++++ b/src/facts.rs
+@@ -116,7 +116,7 @@ impl Facts {
+         }
+         let lv = BodyLinks { by_id, slots: RefCell::new(Vec::new()) };
+         let mut html = Vec::with_capacity(page.source.len() * 2);
+-        render_blocks(&mut html, &page.source, &page.blocks, &lv);
++        render_blocks(&mut html, &page.source, &page.blocks, &lv, true);
+         let slots = lv
+             .slots
+             .into_inner()
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -6,17 +6,18 @@ use crate::inline::{self, LinkView};
+ use crate::page::TocEntry;
+ use crate::text::push_int;
+ 
+-/// Append blocks rendered and joined with LF.
+-pub fn render_blocks(out: &mut Vec<u8>, data: &[u8], blocks: &[Block], lv: &dyn LinkView) {
++/// Append blocks rendered and joined with LF; with `self_link`, each heading
++/// starts with an anchor linking to itself.
++pub fn render_blocks(out: &mut Vec<u8>, data: &[u8], blocks: &[Block], lv: &dyn LinkView, self_link: bool) {
+     for (i, b) in blocks.iter().enumerate() {
+         if i > 0 {
+             out.push(b'\n');
+         }
+-        render_block(out, data, b, lv);
++        render_block(out, data, b, lv, self_link);
+     }
+ }
+ 
+-fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
++fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView, self_link: bool) {
+     match b {
+         Block::Heading { level, inl, slug } => {
+             let d = b'0' + level;
+@@ -25,6 +26,11 @@ fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
+             out.extend_from_slice(b" id=\"");
+             out.extend_from_slice(slug);
+             out.extend_from_slice(b"\">");
++            if self_link {
++                out.extend_from_slice(b"<a class=\"anchor\" href=\"#");
++                out.extend_from_slice(slug);
++                out.extend_from_slice(b"\">#</a>");
++            }
+             inline::render(out, inl, &inl.nodes, lv);
+             out.extend_from_slice(b"</h");
+             out.push(d);
+@@ -54,7 +60,7 @@ fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
+                 out.extend_from_slice(b"<blockquote></blockquote>");
+             } else {
+                 out.extend_from_slice(b"<blockquote>\n");
+-                render_blocks(out, data, children, lv);
++                render_blocks(out, data, children, lv, self_link);
+                 out.extend_from_slice(b"\n</blockquote>");
+             }
+         }
+@@ -79,7 +85,7 @@ fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
+                     }
+                     match child {
+                         Block::Para(inl) if idx == 0 => inline::render(out, inl, &inl.nodes, lv),
+-                        _ => render_block(out, data, child, lv),
++                        _ => render_block(out, data, child, lv, self_link),
+                     }
+                 }
+                 out.extend_from_slice(b"</li>");

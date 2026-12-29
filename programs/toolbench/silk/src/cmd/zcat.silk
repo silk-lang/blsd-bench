@@ -1,0 +1,178 @@
+// zcat [FILE]... (spec/full.md section 8). gzip, gunzip and zcat share this source.
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.deflate
+import lib.diag
+import lib.digest
+import lib.fsx
+import lib.opts
+import lib.stream
+
+const PROG: i32 = 2
+
+fn le32(d: &[u8], p: usize) -> u32 {
+  return @cast<u32>(d[p]) | (@cast<u32>(d[p + 1]) << 8) | (@cast<u32>(d[p + 2]) << 16) | (@cast<u32>(d[p + 3]) << 24)
+}
+
+/// Decodes every gzip member of data (RFC 1952); false for invalid input.
+fn gunzipData(a: AllocRef, data: &[u8], out: &mut ByteBuf) -> bool {
+  var n = data.len
+  if (n == 0) return false
+  var pos: usize = 0
+  while (pos < n) {
+    if (n - pos < 10 || data[pos] != 0x1F || data[pos + 1] != 0x8B || data[pos + 2] != 8) return false
+    var flg = data[pos + 3]
+    if ((flg & 0xE0) != 0) return false
+    var p = pos + 10
+    if ((flg & 4) != 0) {
+      if (p + 2 > n) return false
+      var xlen = @cast<usize>(data[p]) | (@cast<usize>(data[p + 1]) << 8)
+      p = p + 2 + xlen
+    }
+    var bit: u8 = 8
+    while (bit <= 16) {
+      if ((flg & bit) != 0) {
+        while (p < n && data[p] != 0) p++
+        if (p >= n) return false
+        p++
+      }
+      bit = bit + 8
+    }
+    if ((flg & 2) != 0) p = p + 2
+    if (p > n) return false
+    var start = out.len()
+    var q = p
+    if (!deflate.inflate(a, data, &mut q, out)) return false
+    if (n - q < 8) return false
+    var body = out.asBytes()[start..out.len()]
+    if (le32(data, q) != digest.crc32Of(body)) return false
+    if (le32(data, q + 4) != @cast<u32>(body.len & 0xFFFFFFFF)) return false
+    pos = q + 8
+  }
+  return true
+}
+
+fn gzipData(a: AllocRef, data: &[u8], out: &mut ByteBuf) {
+  _ = out.pushBytes("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff")
+  deflate.compressFixed(a, data, out)
+  var c = digest.crc32Of(data)
+  var l = @cast<u32>(data.len & 0xFFFFFFFF)
+  var k: u32 = 0
+  while (k < 4) {
+    _ = out.push(@cast<u8>((c >> (8 * k)) & 0xFF))
+    k++
+  }
+  k = 0
+  while (k < 4) {
+    _ = out.push(@cast<u8>((l >> (8 * k)) & 0xFF))
+    k++
+  }
+}
+
+fn isDash(s: &[u8]) -> bool {
+  return s.len == 1 && s[0] == '-'
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var dFlag = false
+  var cFlag = false
+  var kFlag = false
+  var fFlag = false
+  var spec: str = PROG == 0 ? "cdkf" : (PROG == 1 ? "ckf" : "")
+  while (true) {
+    var c = opts.next(&mut o, args, spec)
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'd') dFlag = true
+    if (c == 'c') cFlag = true
+    if (c == 'k') kFlag = true
+    if (c == 'f') fFlag = true
+  }
+  var decompress = PROG != 0 || dFlag
+  var toStdout = PROG == 2 || cFlag
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  var result = ByteBuf.new(a)
+  var target = ByteBuf.new(a)
+  var nops = args.len - o.index
+  var failed = false
+  var k = o.index
+  while (k < args.len || (nops == 0 && k == o.index)) {
+    var op: &[u8] = nops == 0 ? "-" : args[k]
+    k++
+    var dash = isDash(op)
+    if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
+      diag.fileError(op, "unknown suffix")
+      failed = true
+      continue
+    }
+    data.clear()
+    var st = fsx.emptyStat()
+    var fd = stream.openInput(op)
+    var err: i32 = 0
+    if (fd < 0) {
+      err = stream.errno()
+    } else {
+      if (!dash) err = fsx.fstat(fd, &mut st)
+      if (err == 0 && stream.readAll(fd, &mut data) < 0) err = stream.errno()
+      stream.closeInput(fd)
+    }
+    if (err != 0) {
+      diag.fileError(op, diag.reason(err))
+      failed = true
+      continue
+    }
+    result.clear()
+    if (decompress) {
+      if (!gunzipData(a, data.asBytes(), &mut result)) {
+        diag.dataError(op)
+        failed = true
+        continue
+      }
+    } else {
+      gzipData(a, data.asBytes(), &mut result)
+    }
+    if (dash || toStdout) {
+      stream.write(result.asBytes())
+      continue
+    }
+    target.clear()
+    if (decompress) {
+      _ = target.pushBytes(op[0..op.len - 3])
+    } else {
+      _ = target.pushBytes(op)
+      _ = target.pushStr(".gz")
+    }
+    var t = target.asBytes()
+    var ts = fsx.emptyStat()
+    if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
+      diag.fileError(t, "File exists")
+      failed = true
+      continue
+    }
+    var werr: i32 = 0
+    var wfd = fsx.create(t, 0o600, &mut werr)
+    if (wfd >= 0) {
+      werr = fsx.writeAll(wfd, result.asBytes())
+      if (werr == 0) werr = fsx.fdChmod(wfd, st.mode & 0o7777)
+      fsx.close(wfd)
+      if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
+    }
+    if (werr != 0) {
+      diag.fileError(t, diag.reason(werr))
+      failed = true
+      continue
+    }
+    if (!kFlag) {
+      var uerr = fsx.unlink(op)
+      if (uerr != 0) {
+        diag.fileError(op, diag.reason(uerr))
+        failed = true
+      }
+    }
+  }
+  return failed ? 2 : 0
+}

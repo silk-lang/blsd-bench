@@ -1,0 +1,117 @@
+// tree [-a] [-d] [PATH] (spec/standard.md)
+namespace toolb.cmd.tree
+
+struct Entry {
+    name: std.bytes.Bytes
+    path: std.bytes.Bytes
+    is_dir: bool
+    is_link: bool
+}
+
+fn walk(path: [u8], mut prefix: std.bytes.Bytes, all: bool, dirs_only: bool, counts: (u64, u64), mut o: toolb.shared.stream.Out) -> (u64, u64) needs { std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let names = match toolb.shared.fsx.list_dir(path) {
+        .Ok(ns) => move ns,
+        .Err(_) => return counts,
+    }
+    let shown: Vec<Entry> = []
+    for i in 0..names.len() {
+        let nm = names[i].view_of()
+        if !all && nm.len() > 0u64 && nm[0u64] == 46u8 {
+            continue
+        }
+        let cp = toolb.shared.fsx.child(path, nm)
+        let m = match toolb.shared.fsx.lstat(cp.view_of()) {
+            .Ok(meta) => meta,
+            .Err(_) => continue,
+        }
+        let is_d = toolb.shared.fsx.is_dir_meta(m)
+        let is_l = toolb.shared.fsx.is_link_meta(m)
+        if dirs_only && !is_d {
+            continue
+        }
+        shown.push(Entry {
+            name: toolb.shared.stream.dup_bytes(nm),
+            path: move cp,
+            is_dir: is_d,
+            is_link: is_l,
+        })
+    }
+    let (dc, fc) = counts
+    for i in 0..shown.len() {
+        let last = i + 1u64 == shown.len()
+        o.out(prefix.view_of())
+        if last {
+            o.out("└── ")
+        } else {
+            o.out("├── ")
+        }
+        o.out(shown[i].name.view_of())
+        if shown[i].is_link {
+            o.out(" -> ")
+            match toolb.shared.fsx.read_link(shown[i].path.view_of()) {
+                .Ok(t) => o.out(t.view_of()),
+                .Err(_) => (),
+            }
+        }
+        o.out_byte(10u8)
+        if shown[i].is_dir {
+            dc = dc + 1u64
+            let plen = prefix.len()
+            if last {
+                prefix.push_str("    ")
+            } else {
+                prefix.push_str("│   ")
+            }
+            let (nd, nf) = walk(shown[i].path.view_of(), mut prefix, all, dirs_only, (dc, fc), mut o)
+            dc = nd
+            fc = nf
+            prefix.truncate(plen)
+        } else {
+            fc = fc + 1u64
+        }
+    }
+    (dc, fc)
+}
+
+fn print_summary(dc: u64, fc: u64, dirs_only: bool, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    o.out_byte(10u8)
+    o.out_u64(dc)
+    if dc == 1u64 {
+        o.out(" directory")
+    } else {
+        o.out(" directories")
+    }
+    if !dirs_only {
+        o.out(", ")
+        o.out_u64(fc)
+        if fc == 1u64 {
+            o.out(" file")
+        } else {
+            o.out(" files")
+        }
+    }
+    o.out_byte(10u8)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "ad", mut d) else { return 2 }
+    if !p.check_operands(0u64, 1u64, mut d) { return 2 }
+    let root: [u8] = if p.operand_count() == 1u64 { p.operand(0u64) } else { "." }
+    let all = p.has(97u8)
+    let dirs_only = p.has(100u8)
+    o.out(root)
+    let is_root_dir = match toolb.shared.fsx.lstat(root) {
+        .Ok(m) => toolb.shared.fsx.is_dir_meta(m),
+        .Err(_) => false,
+    }
+    if !is_root_dir {
+        o.out("  [error opening dir]\n")
+        print_summary(0u64, 0u64, dirs_only, mut o)
+        return 2
+    }
+    o.out_byte(10u8)
+    let prefix = std.bytes.Bytes.new()
+    let (dc, fc) = walk(root, mut prefix, all, dirs_only, (0u64, 0u64), mut o)
+    print_summary(dc, fc, dirs_only, mut o)
+    0
+}

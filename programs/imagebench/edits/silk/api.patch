@@ -1,0 +1,166 @@
+--- a/src/kernels.silk
++++ b/src/kernels.silk
+@@ -1,5 +1,5 @@
+ // Portable kernels (spec/m2.md section 2): ordinary loops over checked slices, one worker.
+-import view { ImgView, ImgViewMut, AxisTap, row, rowMut }
++import view { ImgView, ImgViewMut, AxisTap, scanline, scanlineMut }
+ 
+ // Luma coefficients shared by the portable and vector kernels (spec/m1.md).
+ pub const GRAY_R: u32 = 77
+@@ -12,8 +12,8 @@ pub fn luma(r: u8, g: u8, b: u8) -> u32 {
+ 
+ pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+   for (var y: usize = 0; y < src.height; y++) {
+-    var s = row(src, y)
+-    var d = rowMut(dst, y)
++    var s = scanline(src, y)
++    var d = scanlineMut(dst, y)
+     for (var x: usize = 0; x < src.width; x++) {
+       var p = 4 * x
+       var v = @cast<u8>(luma(s[p], s[p + 1], s[p + 2]))
+@@ -27,9 +27,9 @@ pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+ 
+ pub fn composite(bg: &ImgView, fg: &ImgView, dst: &mut ImgViewMut) {
+   for (var y: usize = 0; y < bg.height; y++) {
+-    var b = row(bg, y)
+-    var f = row(fg, y)
+-    var d = rowMut(dst, y)
++    var b = scanline(bg, y)
++    var f = scanline(fg, y)
++    var d = scanlineMut(dst, y)
+     for (var x: usize = 0; x < bg.width; x++) {
+       var p = 4 * x
+       var a = @cast<u32>(f[p + 3])
+@@ -53,7 +53,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+   var w = src.width
+   var h = src.height
+   for (var y: usize = 0; y < h; y++) {
+-    var s = row(src, y)
++    var s = scanline(src, y)
+     var base = y * w * 4
+     for (var x: usize = 0; x < w; x++) {
+       var xi = @cast<i64>(x)
+@@ -76,7 +76,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+     var r2 = y * n
+     var r3 = clampIndex(yi + 1, h) * n
+     var r4 = clampIndex(yi + 2, h) * n
+-    var d = rowMut(dst, y)
++    var d = scanlineMut(dst, y)
+     for (var i: usize = 0; i < n; i++) {
+       var s = @cast<u32>(tmp[r0 + i]) + 4 * @cast<u32>(tmp[r1 + i]) + 6 * @cast<u32>(tmp[r2 + i])
+         + 4 * @cast<u32>(tmp[r3 + i]) + @cast<u32>(tmp[r4 + i])
+@@ -88,7 +88,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+ pub fn histogram(src: &ImgView, counts: &mut [256]u32) {
+   for (var i: usize = 0; i < 256; i++) counts[i] = 0
+   for (var y: usize = 0; y < src.height; y++) {
+-    var s = row(src, y)
++    var s = scanline(src, y)
+     for (var x: usize = 0; x < src.width; x++) {
+       var p = 4 * x
+       counts[luma(s[p], s[p + 1], s[p + 2])] += 1
+@@ -98,8 +98,8 @@ pub fn histogram(src: &ImgView, counts: &mut [256]u32) {
+ 
+ pub fn copy(src: &ImgView, dst: &mut ImgViewMut) {
+   for (var y: usize = 0; y < src.height; y++) {
+-    var s = row(src, y)
+-    var d = rowMut(dst, y)
++    var s = scanline(src, y)
++    var d = scanlineMut(dst, y)
+     for (var i: usize = 0; i < s.len; i++) d[i] = s[i]
+   }
+ }
+@@ -130,9 +130,9 @@ pub fn resize(src: &ImgView, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ImgViewMu
+   var dw = dst.width
+   for (var y: usize = 0; y < dh; y++) {
+     var ty = yt[y]
+-    var s0 = row(src, @cast<usize>(ty.p0))
+-    var s1 = row(src, @cast<usize>(ty.p1))
+-    var d = rowMut(dst, y)
++    var s0 = scanline(src, @cast<usize>(ty.p0))
++    var s1 = scanline(src, @cast<usize>(ty.p1))
++    var d = scanlineMut(dst, y)
+     for (var x: usize = 0; x < dw; x++) {
+       var tx = xt[x]
+       var a = 4 * @cast<usize>(tx.p0)
+@@ -152,9 +152,9 @@ pub fn resize(src: &ImgView, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ImgViewMu
+ 
+ pub fn transpose(src: &ImgView, dst: &mut ImgViewMut) {
+   for (var y: usize = 0; y < src.height; y++) {
+-    var s = row(src, y)
++    var s = scanline(src, y)
+     for (var x: usize = 0; x < src.width; x++) {
+-      var d = rowMut(dst, x)
++      var d = scanlineMut(dst, x)
+       var p = 4 * x
+       var q = 4 * y
+       d[q] = s[p]
+--- a/src/vector.silk
++++ b/src/vector.silk
+@@ -3,7 +3,7 @@
+ // Needs std.simd's widenLow/widenHigh/narrowTruncate (Silk with @simd).
+ // Helpers stay in this module so both backends can inline them.
+ import std.simd { Vector }
+-import view { ImgView, ImgViewMut, row, rowMut }
++import view { ImgView, ImgViewMut, scanline, scanlineMut }
+ import kernels { luma, clampIndex, GRAY_R, GRAY_G, GRAY_B }
+ 
+ pub const KERNEL: str = "silk-simd-128"
+@@ -44,8 +44,8 @@ pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+   var rnd = Vector<u32, u128>.splat(128)
+   var w = src.width
+   for (var y: usize = 0; y < src.height; y++) {
+-    var s = row(src, y)
+-    var d = rowMut(dst, y)
++    var s = scanline(src, y)
++    var d = scanlineMut(dst, y)
+     var x: usize = 0
+     while (x + 4 <= w) {
+       var u = load8(s, 4 * x).bitcast<u32>()
+@@ -84,9 +84,9 @@ pub fn composite(bg: &ImgView, fg: &ImgView, dst: &mut ImgViewMut) {
+   var rep = Vector<u32, u128>.splat(0x01010101u32)
+   var w = bg.width
+   for (var y: usize = 0; y < bg.height; y++) {
+-    var bs = row(bg, y)
+-    var fs = row(fg, y)
+-    var d = rowMut(dst, y)
++    var bs = scanline(bg, y)
++    var fs = scanline(fg, y)
++    var d = scanlineMut(dst, y)
+     var x: usize = 0
+     while (x + 4 <= w) {
+       var f = load8(fs, 4 * x)
+@@ -135,7 +135,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+   var w = src.width
+   var h = src.height
+   for (var y: usize = 0; y < h; y++) {
+-    var s = row(src, y)
++    var s = scanline(src, y)
+     var base = y * w * 4
+     var x: usize = 0
+     while (x < w && x < 2) {
+@@ -170,7 +170,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+     var r2 = y * n
+     var r3 = clampIndex(yi + 1, h) * n
+     var r4 = clampIndex(yi + 2, h) * n
+-    var d = rowMut(dst, y)
++    var d = scanlineMut(dst, y)
+     var i: usize = 0
+     while (i + 16 <= n) {
+       var o0 = z
+--- a/src/view.silk
++++ b/src/view.silk
+@@ -16,12 +16,12 @@ pub struct ImgViewMut<'a> {
+ }
+ 
+ /// The width*4 pixel bytes of row y.
+-pub fn row<'a>(v: &ImgView<'a>, y: usize) -> &'a [u8] {
++pub fn scanline<'a>(v: &ImgView<'a>, y: usize) -> &'a [u8] {
+   var o = y * v.stride
+   return v.data[o..o + v.width * 4]
+ }
+ 
+-pub fn rowMut<'a, 'b>(v: &'b mut ImgViewMut<'a>, y: usize) -> &'b mut [u8] {
++pub fn scanlineMut<'a, 'b>(v: &'b mut ImgViewMut<'a>, y: usize) -> &'b mut [u8] {
+   var o = y * v.stride
+   return v.data[o..o + v.width * 4]
+ }

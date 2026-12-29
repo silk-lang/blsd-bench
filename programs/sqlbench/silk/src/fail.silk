@@ -1,0 +1,26 @@
+// Failures carry the spec's exit code (1 query, 2 other) and one message line.
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+
+pub struct Fail {
+  pub code: i32,
+  pub msg: ByteBuf,
+}
+
+/// Message builder: start with `fail(a, code, prefix)`, then append parts.
+pub fn fail(a: AllocRef, code: i32, text: str) -> Fail {
+  var m = ByteBuf.new(a)
+  _ = m.pushStr(text)
+  return { .code = code, .msg = m }
+}
+
+/// `<what> <n>: <rest>`; callers pass "syntax at", "csv at line", ...
+pub fn failAt(a: AllocRef, code: i32, what: str, n: u64, rest: str) -> Fail {
+  var m = ByteBuf.new(a)
+  _ = m.pushStr(what)
+  _ = m.push(' ')
+  _ = m.pushU64(n)
+  _ = m.pushStr(": ")
+  _ = m.pushStr(rest)
+  return { .code = code, .msg = m }
+}

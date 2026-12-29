@@ -1,0 +1,60 @@
+// look [-f] STRING FILE (spec/full.md section 7).
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.opts
+import lib.stream
+
+fn lower(c: u8) -> u8 {
+  return c >= 'A' && c <= 'Z' ? c + 32 : c
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var fold = false
+  while (true) {
+    var c = opts.next(&mut o, args, "f")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'f') fold = true
+  }
+  var n = args.len - o.index
+  if (n < 2) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var prefix: &[u8] = args[o.index]
+  var op: &[u8] = args[o.index + 1]
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  var found = false
+  var pos: usize = 0
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var line = lines.chomp(d[pos..e])
+    pos = e
+    if (line.len < prefix.len) continue
+    var ok = true
+    var i: usize = 0
+    while (i < prefix.len) {
+      var x = line[i]
+      var y = prefix[i]
+      if (fold) {
+        x = lower(x)
+        y = lower(y)
+      }
+      if (x != y) {
+        ok = false
+        break
+      }
+      i++
+    }
+    if (!ok) continue
+    stream.write(line)
+    stream.byte('\n')
+    found = true
+  }
+  return found ? 0 : 1
+}

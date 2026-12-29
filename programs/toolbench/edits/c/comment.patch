@@ -1,0 +1,7 @@
+--- a/lib/digest.c
++++ b/lib/digest.c
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ #include "toolb/digest.h"
+ 
+ #include <string.h>

@@ -1,0 +1,29 @@
+--- /dev/null
++++ b/src/header.rs
+@@ -0,0 +1,8 @@
++/// The boot ROM refuses a cartridge whose header checksum is wrong.
++pub fn header_ok(rom: &[u8]) -> bool {
++    if rom.len() < 0x150 {
++        return false;
++    }
++    let sum = rom[0x134..0x14D].iter().fold(0u8, |sum, &b| sum.wrapping_sub(b).wrapping_sub(1));
++    sum == rom[0x14D]
++}
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -5,6 +5,7 @@ mod apu_constants;
+ mod cpu;
+ mod display;
+ mod gb;
++mod header;
+ mod host;
+ mod joypad;
+ mod mbc;
+@@ -221,6 +222,7 @@ fn main() {
+     }
+ 
+     let _ = writeln!(gb.host.out, "gbrun 1");
++    let _ = writeln!(gb.host.out, "header {}", if header::header_ok(&rom) { "ok" } else { "bad" });
+     let t1 = Instant::now();
+     let mut cycles: u64 = 0;
+     let mut event_next = 0usize;

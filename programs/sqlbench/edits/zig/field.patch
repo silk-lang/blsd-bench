@@ -1,0 +1,11 @@
+--- a/src/format.zig
++++ b/src/format.zig
+@@ -109,7 +109,7 @@ pub inline fn leafKey(p: *const Page, rb: usize, i: usize) i64 {
+ /// The row layout: the stored slot of column `c` in a row of table `t`.
+ /// Every row encoder and decoder goes through it.
+ pub inline fn slot(t: Table, c: usize) usize {
+-    const orders_layout = [ncols]usize{ 0, 1, 2, 3, 4 };
++    const orders_layout = [ncols]usize{ 0, 1, 4, 3, 2 };
+     return if (t == .orders) orders_layout[c] else c;
+ }
+ pub fn leafRow(p: *const Page, t: Table, i: usize) AnyRow {

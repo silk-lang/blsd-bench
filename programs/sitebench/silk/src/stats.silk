@@ -1,0 +1,49 @@
+// Work counters (spec/m2.md section 11, spec/m3.md section 6).
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+
+pub struct Stats {
+  pub filesDiscovered: u64,
+  pub bytesRead: u64,
+  pub pagesParsed: u64,
+  pub pagesRendered: u64,
+  pub outputsWritten: u64,
+  pub outputsDeleted: u64,
+  pub linksResolved: u64,
+  pub indexTerms: u64,
+  pub termsChanged: u64,
+  pub cacheUsed: u64,
+  pub cacheBytes: u64,
+}
+
+pub fn newStats() -> Stats {
+  return {
+    .filesDiscovered = 0, .bytesRead = 0, .pagesParsed = 0, .pagesRendered = 0,
+    .outputsWritten = 0, .outputsDeleted = 0, .linksResolved = 0, .indexTerms = 0,
+    .termsChanged = 0, .cacheUsed = 0, .cacheBytes = 0,
+  }
+}
+
+fn line(b: &mut ByteBuf, name: str, v: u64) {
+  _ = b.pushStr(name)
+  _ = b.push(' ')
+  _ = b.pushU64(v)
+  _ = b.push('\n')
+}
+
+/// The `--stats` file content.
+pub fn formatStats(a: AllocRef, s: &Stats) -> ByteBuf {
+  var b = ByteBuf.new(a)
+  line(&mut b, "files_discovered", s.filesDiscovered)
+  line(&mut b, "bytes_read", s.bytesRead)
+  line(&mut b, "pages_parsed", s.pagesParsed)
+  line(&mut b, "pages_rendered", s.pagesRendered)
+  line(&mut b, "outputs_written", s.outputsWritten)
+  line(&mut b, "outputs_deleted", s.outputsDeleted)
+  line(&mut b, "links_resolved", s.linksResolved)
+  line(&mut b, "index_terms", s.indexTerms)
+  line(&mut b, "terms_changed", s.termsChanged)
+  line(&mut b, "cache_used", s.cacheUsed)
+  line(&mut b, "cache_bytes", s.cacheBytes)
+  return b
+}

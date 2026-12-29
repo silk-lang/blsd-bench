@@ -1,0 +1,53 @@
+--- a/build.txt
++++ b/build.txt
+@@ -15,3 +15,4 @@ sameboy/Core/save_state.c
+ sameboy/Core/sgb.c
+ sameboy/Core/sm83_cpu.c
+ sameboy/Core/timing.c
++header.c
+--- a/gbrun.c
++++ b/gbrun.c
+@@ -10,6 +10,7 @@
+ #endif
+ #include <Core/gb.h>
+ #include <Core/random.h>
++#include "header.h"
+ 
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -214,6 +215,7 @@ int main(int argc, char **argv)
+     }
+ 
+     printf("gbrun 1\n");
++    printf("header %s\n", header_ok(rom, rom_size) ? "ok" : "bad");
+     double t1 = now_ms();
+     uint64_t cycles = 0;
+     while (frames_done < frames_target) {
+--- /dev/null
++++ b/header.c
+@@ -0,0 +1,11 @@
++#include "header.h"
++
++bool header_ok(const uint8_t *rom, size_t size)
++{
++    if (size < 0x150) return false;
++    uint8_t sum = 0;
++    for (size_t i = 0x134; i < 0x14D; i++) {
++        sum -= rom[i] + 1;
++    }
++    return sum == rom[0x14D];
++}
+--- /dev/null
++++ b/header.h
+@@ -0,0 +1,11 @@
++#ifndef GBRUN_HEADER_H
++#define GBRUN_HEADER_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++/* The boot ROM refuses a cartridge whose header checksum is wrong. */
++bool header_ok(const uint8_t *rom, size_t size);
++
++#endif

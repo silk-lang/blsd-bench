@@ -1,0 +1,66 @@
+// mkdir [-p] [-m MODE] DIR... (spec/full.md section 2).
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var parents = false
+  var haveM = false
+  var mArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "pm:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'p') parents = true
+    if (c == 'm') {
+      haveM = true
+      mArg = o.arg
+    }
+  }
+  if (haveM && !fsx.modeValid(mArg)) return diag.usage("invalid argument: ", mArg)
+  if (args.len - o.index < 1) return diag.usageMsg("missing operand")
+  var failed = false
+  var k = o.index
+  while (k < args.len) {
+    var d: &[u8] = args[k]
+    k++
+    if (parents) {
+      var bad = false
+      var i: usize = 1
+      while (i < d.len) {
+        if (d[i] == '/' && d[i - 1] != '/') {
+          var j = i
+          while (j < d.len && d[j] == '/') j++
+          if (j < d.len) {
+            var r = fsx.mkdir(d[0..i], 0o777)
+            if (r != 0 && r != fsx.EEXIST) {
+              diag.fileError(d, diag.reason(r))
+              failed = true
+              bad = true
+              break
+            }
+          }
+        }
+        i++
+      }
+      if (bad) continue
+    }
+    var r = fsx.mkdir(d, 0o777)
+    if (r != 0) {
+      if (parents && r == fsx.EEXIST && fsx.isDirPath(d)) continue
+      diag.fileError(d, diag.reason(r))
+      failed = true
+      continue
+    }
+    if (haveM) {
+      r = fsx.chmod(d, fsx.applyMode(mArg, 0o777, true))
+      if (r != 0) {
+        diag.fileError(d, diag.reason(r))
+        failed = true
+      }
+    }
+  }
+  return failed ? 2 : 0
+}

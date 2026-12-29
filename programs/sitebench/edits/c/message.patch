@@ -1,0 +1,11 @@
+--- a/cli/main.c
++++ b/cli/main.c
+@@ -5,7 +5,7 @@
+ #include <string.h>
+ 
+ static int usage(void) {
+-    fputs("error usage - 0\n", stderr);
++    fputs("error_usage - 0\n", stderr);
+     return 2;
+ }
+ 

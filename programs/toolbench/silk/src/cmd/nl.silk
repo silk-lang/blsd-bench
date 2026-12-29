@@ -1,0 +1,66 @@
+// nl [-b a|t] [-w WIDTH] [-s SEP] [FILE] (spec/small.md)
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var style: &'static [u8] = "t"
+  var haveW = false
+  var wArg: &'static [u8] = ""
+  var sep: &'static [u8] = "\t"
+  while (true) {
+    var c = opts.next(&mut o, args, "b:w:s:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'b') style = o.arg
+    if (c == 'w') {
+      haveW = true
+      wArg = o.arg
+    }
+    if (c == 's') sep = o.arg
+  }
+  if (style.len != 1 || (style[0] != 't' && style[0] != 'a')) return diag.usage("invalid argument: ", style)
+  var all = style[0] == 'a'
+  var width: usize = 6
+  if (haveW) {
+    var w = numconv.parsePositive(wArg)
+    if (w < 0) return diag.usage("invalid number: ", wArg)
+    width = @cast<usize>(w)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var r = lines.open(a, fd)
+  var num: u64 = 0
+  while (true) {
+    var got = lines.next(&mut r)
+    if (got < 0) {
+      stream.closeInput(fd)
+      diag.fileError(op, diag.reason(r.err))
+      return 2
+    }
+    if (got == 0) break
+    var l = lines.line(&r)
+    if (all || lines.chomp(l).len > 0) {
+      num = num + 1
+      stream.decimalPad(num, width)
+      stream.write(sep)
+    } else {
+      stream.repeat(' ', width + sep.len)
+    }
+    stream.write(l)
+  }
+  stream.closeInput(fd)
+  return 0
+}

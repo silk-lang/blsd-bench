@@ -1,0 +1,28 @@
+--- a/render.c
++++ b/render.c
+@@ -33,6 +33,12 @@ static unsigned char quantize(double x)
+     return (unsigned char)floor(255.0 * y + 0.5);
+ }
+ 
++/* Rolls bright values off instead of clipping them; 0 and 1 stay. */
++static double tone(double x)
++{
++    return x * 1.25 / (x + 0.25);
++}
++
+ static void render_pixel(Worker *wk, int i, int j)
+ {
+     const Job *job = wk->job;
+@@ -65,9 +71,9 @@ static void render_pixel(Worker *wk, int i, int j)
+         acc[2] = acc[2] + c[2];
+     }
+     n = (double)spp;
+-    px[0] = quantize(acc[0] / n);
+-    px[1] = quantize(acc[1] / n);
+-    px[2] = quantize(acc[2] / n);
++    px[0] = quantize(tone(acc[0] / n));
++    px[1] = quantize(tone(acc[1] / n));
++    px[2] = quantize(tone(acc[2] / n));
+ }
+ 
+ static void *worker_main(void *arg)

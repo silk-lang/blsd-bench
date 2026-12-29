@@ -1,0 +1,246 @@
+// Strings, files and commands for the runner. Results live as long as the process.
+import std.collections { ByteBuf, Vec }
+import std.crypto.sha2 { Sha256 }
+import std.env
+import std.fs
+import std.io
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import std.panic { die }
+import std.proc { Command }
+import std.text
+
+pub fn keep(s: str) -> str<'static> {
+  if (s.len == 0) return ""
+  var sys = SystemAllocator.new()
+  var p = match sys.allocRef().alloc({ s.len, 1 }) { .Ok(v) => v, .Err(_) => { die("out of memory") } }
+  unsafe {
+    _ = @memcpy(p, s.ptr, s.len)
+    var bytes: &'static [u8] = { .ptr = @cast<*u8>(p), .len = s.len }
+    return bytes
+  }
+}
+
+pub fn put(out: &mut ByteBuf, s: str) {
+  if let .Err(_) = out.pushStr(s) { die("out of memory") }
+}
+
+pub fn num(out: &mut ByteBuf, n: u64) {
+  if let .Err(_) = out.pushU64(n) { die("out of memory") }
+}
+
+pub fn add<T>(list: &mut Vec<T>, v: T) {
+  if let .Err(_) = list.push(v) { die("out of memory") }
+}
+
+pub fn cat(a: AllocRef, parts: []const str) -> str<'static> {
+  var out = ByteBuf.new(a)
+  for (var i: usize = 0; i < parts.len; i++) put(&mut out, parts[i])
+  return keep(out.asStr())
+}
+
+pub fn cat2(a: AllocRef, x: str, y: str) -> str<'static> {
+  var parts: [2]str = { x, y }
+  return cat(a, parts[..])
+}
+
+pub fn cat3(a: AllocRef, x: str, y: str, z: str) -> str<'static> {
+  var parts: [3]str = { x, y, z }
+  return cat(a, parts[..])
+}
+
+pub fn join(a: AllocRef, dir: str, name: str) -> str<'static> { return cat3(a, dir, "/", name) }
+
+/// A number with `digits` decimals, given as an integer in units of 10^-digits.
+pub fn fixed(out: &mut ByteBuf, scaled: u64, digits: usize) {
+  var unit: u64 = 1
+  for (var i: usize = 0; i < digits; i++) unit *= 10
+  num(out, scaled / unit)
+  if (digits == 0) return
+  put(out, ".")
+  for (var u = unit / 10; u > 0; u /= 10) num(out, (scaled / u) % 10)
+}
+
+/// Milliseconds with two decimals.
+pub fn showMs(a: AllocRef, ms: f64) -> str<'static> {
+  var out = ByteBuf.new(a)
+  fixed(&mut out, @cast<u64>(ms * 100.0 + 0.5), 2)
+  return keep(out.asStr())
+}
+
+pub fn fail(what: str, why: str) -> never {
+  io.eprint("bench: ")
+  io.eprint(what)
+  if (why.len > 0) io.eprint(": ")
+  io.eprintln(why)
+  unsafe { exit(1) }
+  die("exit failed")
+}
+extern fn exit(code: i32)
+
+pub fn exists(a: AllocRef, file: str) -> bool { return fs.exists(a, file) }
+
+pub fn load(a: AllocRef, file: str) -> ByteBuf {
+  return match fs.readFile(a, file) { .Ok(v) => v, .Err(_) => { fail("cannot read", file) } }
+}
+
+pub fn read(a: AllocRef, file: str) -> str<'static> {
+  var bytes = load(a, file)
+  return keep(bytes.asStr())
+}
+
+pub fn write(a: AllocRef, file: str, bytes: str) {
+  if let .Err(_) = fs.writeFile(a, file, bytes) { fail("cannot write", file) }
+}
+
+pub fn mkdir(a: AllocRef, dir: str) {
+  if let .Err(_) = fs.mkdirAll(a, dir) { fail("cannot create", dir) }
+}
+
+pub fn remove(a: AllocRef, path: str) {
+  match fs.lstat(a, path) {
+    .Ok(m) => {
+      if (m.isDir && !m.isSymlink) {
+        if let .Err(_) = fs.removeDirAll(a, path) { fail("cannot remove", path) }
+      } else if let .Err(_) = fs.removeFile(a, path) { fail("cannot remove", path) }
+    },
+    .Err(_) => {},
+  }
+}
+
+extern fn rename(from: *const u8, to: *const u8) -> i32
+pub fn move(a: AllocRef, from: str, to: str) {
+  var x = cat2(a, from, "\0")
+  var y = cat2(a, to, "\0")
+  if (unsafe { rename(x.ptr, y.ptr) } != 0) fail("cannot create", to)
+}
+
+pub fn sha(a: AllocRef, bytes: str) -> str<'static> {
+  _ = &a
+  var d = Sha256.hash(bytes)
+  var hex: [64]u8 = {}
+  d.toHex(&mut hex)
+  return keep(hex[..])
+}
+
+pub fn shaFile(a: AllocRef, file: str) -> str<'static> {
+  var bytes = match fs.readFile(a, file) { .Ok(v) => v, .Err(_) => { return "" } }
+  return sha(a, bytes.asStr())
+}
+
+pub fn getenv(a: AllocRef, name: str) -> str<'static> {
+  var found = match env.get(a, name) { .Ok(v) => v, .Err(_) => { return "" } }
+  return match found { .Some(v) => keep(v.asStr()), .None => "" }
+}
+
+/// The lines of a text, without their ends and without a last empty one.
+pub fn lines(a: AllocRef, s: str<'static>) -> Vec<str<'static>> {
+  var out = Vec<str<'static>>.new(a)
+  var at: usize = 0
+  while (at < s.len) {
+    var end = match text.findByte(s, '\n', at) { .Some(n) => n, .None => s.len }
+    add(&mut out, s[at..end])
+    at = end + 1
+  }
+  return out
+}
+
+pub fn words(a: AllocRef, s: str<'static>) -> Vec<str<'static>> {
+  var out = Vec<str<'static>>.new(a)
+  var at: usize = 0
+  while (at < s.len) {
+    var end = match text.findByte(s, ' ', at) { .Some(n) => n, .None => s.len }
+    if (end > at) add(&mut out, s[at..end])
+    at = end + 1
+  }
+  return out
+}
+
+pub fn has(s: str, part: str) -> bool {
+  return match text.findStr(s, part, 0) { .Some(_) => true, .None => false }
+}
+
+/// Run a command outside the clock. Its output is returned, and it has to succeed unless `mayFail`.
+pub fn output(cmd: &mut Command, what: str, mayFail: bool) -> str<'static> {
+  cmd.stdinMode(.Null)
+  cmd.stdoutMode(.Pipe)
+  return match cmd.output() {
+    .Ok(r) => {
+      if (r.code != 0) {
+        if (mayFail) return ""
+        fail(what, "failed")
+      }
+      keep(r.stdout.asStr())
+    },
+    .Err(_) => {
+      if (mayFail) return ""
+      fail(what, "cannot run")
+    },
+  }
+}
+
+/// Copy a folder with the times and links of its files.
+pub fn copyTree(a: AllocRef, from: str, to: str) {
+  var cmd = Command.new(a, "/bin/cp")
+  var args: [3]str = { "-a", from, to }
+  cmd.args(args[..])
+  _ = output(&mut cmd, "cp", false)
+}
+
+/// The path of a program, from its variable, the PATH or a usual place. Empty without it.
+pub fn find(a: AllocRef, variable: str, name: str, usual: str) -> str<'static> {
+  var set = getenv(a, variable)
+  if (set.len > 0) return exists(a, set) ? set : ""
+  var dirs = getenv(a, "PATH")
+  var at: usize = 0
+  while (at < dirs.len) {
+    var end = match text.findByte(dirs, ':', at) { .Some(n) => n, .None => dirs.len }
+    var file = join(a, dirs[at..end], name)
+    if (end > at && exists(a, file)) return file
+    at = end + 1
+  }
+  if (usual.len == 0) return ""
+  var file = usual[0] == '/' ? keep(usual) : join(a, getenv(a, "HOME"), usual)
+  return exists(a, file) ? file : ""
+}
+
+pub fn median(values: &Vec<f64>) -> f64 {
+  if (values.len() == 0) return 0.0
+  var v = values.asSlice()
+  // Few values: the k-th smallest by counting.
+  var low: f64 = 0.0
+  var high: f64 = 0.0
+  for (var i: usize = 0; i < v.len; i++) {
+    var less: usize = 0
+    var same: usize = 0
+    for (var j: usize = 0; j < v.len; j++) {
+      if (v[j] < v[i]) less++
+      else if (v[j] == v[i]) same++
+    }
+    if (less <= (v.len - 1) / 2 && (v.len - 1) / 2 < less + same) low = v[i]
+    if (less <= v.len / 2 && v.len / 2 < less + same) high = v[i]
+  }
+  return (low + high) / 2.0
+}
+
+/// SplitMix64: the same numbers everywhere.
+pub struct Rng { state: u64 }
+impl Rng {
+  pub fn new(seed: u64) -> Self { return { .state = seed } }
+  pub fn next(self: &mut Self) -> u64 {
+    self.state = self.state + 0x9e3779b97f4a7c15
+    var z = self.state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    return z ^ (z >> 31)
+  }
+  pub fn below(self: &mut Self, n: u64) -> u64 { return self.next() % n }
+  pub fn shuffle(self: &mut Self, v: &mut [usize]) {
+    for (var i = v.len; i > 1; i--) {
+      var j = @cast<usize>(self.below(@cast<u64>(i)))
+      var t = v[i - 1]
+      v[i - 1] = v[j]
+      v[j] = t
+    }
+  }
+}

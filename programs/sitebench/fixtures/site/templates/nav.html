@@ -1,0 +1,5 @@
+<!doctype html>
+<title>All pages - {{site_title}}</title>
+<ul class="nav">
+{{#each pages}}<li class="depth-{{depth}}"><a href="{{root}}{{url}}">{{title}}</a>{{#if tags}} <small>{{#each tags}}#{{name}} {{/each}}</small>{{/if}}</li>
+{{/each}}</ul>

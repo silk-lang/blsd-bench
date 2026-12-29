@@ -1,0 +1,11 @@
+--- a/src/plan.zig
++++ b/src/plan.zig
+@@ -54,7 +54,7 @@ pub fn passes(row: *const format.AnyRow, filters: []const Pred) bool {
+             .lt => v < p.val,
+             .le => v <= p.val,
+             .gt => v > p.val,
+-            .ge => v >= p.val,
++            .ge => v > p.val,
+         };
+         if (!ok) return false;
+     }

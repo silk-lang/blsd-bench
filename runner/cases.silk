@@ -1,0 +1,467 @@
+// The work that the programs do, with the results they have to give.
+//
+// Every run is checked. The expected digests come from implementations that share no code with the
+// programs here: SQLite, a ray tracer, a site generator and an image program in Python, and SameBoy.
+import std.collections { ByteBuf, Vec }
+import std.fs
+import std.mem.allocator { AllocRef }
+import std.proc { Command }
+import std.text
+import measure as m { Lab, Cost }
+import util as u { put, add, Rng }
+
+pub struct Sample {
+  pub name: str<'static>,
+  pub ms: f64,     // What is compared.
+  pub wall: f64,   // The whole command, where that is something else. 0 otherwise.
+  pub kib: u64,
+}
+
+const AGGREGATE: str = "SELECT customer_id, SUM(amount_cents) FROM orders WHERE status = 1 GROUP BY customer_id ORDER BY customer_id"
+const JOIN: str = "SELECT region, day, SUM(amount_cents), COUNT(*) FROM orders JOIN customers ON orders.customer_id = customers.id GROUP BY region, day ORDER BY region, day"
+
+// ---- images
+
+struct Picture { name: str<'static>, w: u64, h: u64 }
+const PICTURES: [7]Picture = {
+  { .name = "photo-1920x1080", .w = 1920, .h = 1080 },
+  { .name = "photo-1919x1080", .w = 1919, .h = 1080 },
+  { .name = "photo-3840x2160", .w = 3840, .h = 2160 },
+  { .name = "photo-3841x2161", .w = 3841, .h = 2161 },
+  { .name = "overlay-1920x1080", .w = 1920, .h = 1080 },
+  { .name = "overlay-1919x1080", .w = 1919, .h = 1080 },
+  { .name = "noise-3840x2160", .w = 3840, .h = 2160 },
+}
+
+struct ImageCase {
+  name: str<'static>, op: str<'static>, first: str<'static>, second: str<'static>, size: str<'static>,
+  vector: bool, sha: str<'static>,
+}
+const IMAGES: [10]ImageCase = {
+  { .name = "gray-1920x1080", .op = "gray", .first = "photo-1920x1080", .second = "", .size = "", .vector = true, .sha = "a9e5c80cce9e7cf4921e0ffc3c1f9c4db346780834dd07c039bb160715bb55a1" },
+  { .name = "gray-1919x1080", .op = "gray", .first = "photo-1919x1080", .second = "", .size = "", .vector = true, .sha = "638254bbb4337bab7024dcd51371229e13cf44aee99420e3974333223579581a" },
+  { .name = "composite-1920x1080", .op = "composite", .first = "photo-1920x1080", .second = "overlay-1920x1080", .size = "", .vector = true, .sha = "3da9b98162401f6c88b36269cc4c249ea5df5b0177289cad919b653c8bfe3e66" },
+  { .name = "composite-1919x1080", .op = "composite", .first = "photo-1919x1080", .second = "overlay-1919x1080", .size = "", .vector = true, .sha = "99b3e39b7257922550c0b579e1c920bf326c341e4fa280c3709b238c37052e63" },
+  { .name = "blur-3840x2160", .op = "blur", .first = "photo-3840x2160", .second = "", .size = "", .vector = true, .sha = "8abd2fcb17b7ed38decb27905e2215899937dc79b4162f568a802c688571c4fc" },
+  { .name = "histogram-3840x2160", .op = "histogram", .first = "photo-3840x2160", .second = "", .size = "", .vector = false, .sha = "9fb8f4d5f78e2a69d87715977d6eec7401f4d4ddf5a6c7eafa64ea14dc695930" },
+  { .name = "transpose-3840x2160", .op = "transpose", .first = "noise-3840x2160", .second = "", .size = "", .vector = false, .sha = "c6ce13693823df259400562f7162b8501cc9ccc3bc2f19ec87fdd36c972b2066" },
+  { .name = "resize-3841x2161", .op = "resize", .first = "photo-3841x2161", .second = "", .size = "1280x720", .vector = false, .sha = "89565cacb23e51ad1c5f3f7c065cb7eb6221d3eaf6ac35fbd319dae9db519e40" },
+  { .name = "pipeline-3841x2161", .op = "pipeline", .first = "photo-3841x2161", .second = "", .size = "1280x720", .vector = true, .sha = "3091a7ad53da667bf42af4cc835e3de6f70e172384d1ac43369fbad3edf38d53" },
+  { .name = "copy-3840x2160", .op = "copy", .first = "photo-3840x2160", .second = "", .size = "", .vector = false, .sha = "ae0e414ba4153d396fdd600ce6274371213138c1af7f57fea6105e3ab93013ce" },
+}
+
+const PHOTO_W: u64 = 1024
+const PHOTO_H: u64 = 576
+
+/// A colour of the photo at a place given in 1/256 of its pixels.
+fn between(photo: &[u8], x: u64, y: u64, colour: u64) -> u8 {
+  var x0 = x >> 8
+  var y0 = y >> 8
+  var x1 = x0 + 1 < PHOTO_W ? x0 + 1 : x0
+  var y1 = y0 + 1 < PHOTO_H ? y0 + 1 : y0
+  var fx = x & 255
+  var fy = y & 255
+  var top = @cast<u64>(photo[(y0 * PHOTO_W + x0) * 3 + colour]) * (256 - fx) + @cast<u64>(photo[(y0 * PHOTO_W + x1) * 3 + colour]) * fx
+  var low = @cast<u64>(photo[(y1 * PHOTO_W + x0) * 3 + colour]) * (256 - fx) + @cast<u64>(photo[(y1 * PHOTO_W + x1) * 3 + colour]) * fx
+  return @cast<u8>((top * (256 - fy) + low * fy + 32768) >> 16)
+}
+
+fn picture(a: AllocRef, p: &Picture, photo: &[u8], file: str) {
+  var head = ByteBuf.new(a)
+  put(&mut head, "P7\nWIDTH ")
+  u.num(&mut head, p.w)
+  put(&mut head, "\nHEIGHT ")
+  u.num(&mut head, p.h)
+  put(&mut head, "\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
+  var skip = @cast<u64>(head.len())
+  var room = match ByteBuf.zeroed(a, @cast<usize>(skip + p.w * p.h * 4)) { .Ok(b) => b, .Err(_) => { u.fail("out of memory", "") } }
+  var out = room.asMutBytes()
+  for (var i: u64 = 0; i < skip; i++) out[i] = head.asStr()[i]
+  var noise = Rng.new(7)
+  // An odd width shows the same picture as the even one, without its last column.
+  var wide = p.w == 1919 ? 1920 : p.w
+  var kind = p.name[0]
+  for (var y: u64 = 0; y < p.h; y++) {
+    var py = y * ((PHOTO_H - 1) << 8) / (p.h - 1)
+    for (var x: u64 = 0; x < p.w; x++) {
+      var at = skip + (y * p.w + x) * 4
+      if (kind == 'p') {
+        var px = x * ((PHOTO_W - 1) << 8) / (wide - 1)
+        for (var k: u64 = 0; k < 3; k++) out[at + k] = between(photo, px, py, k)
+        out[at + 3] = 255
+      } else if (kind == 'o') {
+        // Tiles of clear, solid, a ramp and a pattern.
+        out[at] = @cast<u8>(x * 255 / (wide - 1))
+        out[at + 1] = @cast<u8>(y * 255 / (p.h - 1))
+        out[at + 2] = @cast<u8>((x ^ y) & 255)
+        var tile = (x / 64 + y / 64) % 4
+        out[at + 3] = @cast<u8>(tile == 0 ? 0 : tile == 1 ? 255 : tile == 2 ? x * 255 / (wide - 1) : (x + y) & 255)
+      } else {
+        var v = noise.next()
+        for (var k: u64 = 0; k < 4; k++) out[at + k] = @cast<u8>((v >> (k * 8)) & 255)
+      }
+    }
+  }
+  u.write(a, file, room.asStr())
+}
+
+fn images(a: AllocRef, dir: str) {
+  var bytes = u.load(a, "programs/imagebench/fixtures/photo.ppm")
+  const head: str = "P6\n1024 576\n255\n"
+  if (!text.startsWith(bytes.asStr(), head)) u.fail("unexpected photo", "")
+  for (var i: usize = 0; i < 7; i++) {
+    picture(a, &PICTURES[i], bytes.asBytes()[head.len..], u.cat3(a, dir, PICTURES[i].name, ".pam"))
+  }
+}
+
+// ---- tools
+
+const MIB: usize = 1048576
+
+fn padded(out: &mut ByteBuf, n: u64, width: usize) {
+  var unit: u64 = 1
+  for (var i: usize = 1; i < width; i++) unit *= 10
+  for (; unit > 1 && n < unit; unit /= 10) put(out, "0")
+  u.num(out, n)
+}
+
+fn toolInputs(a: AllocRef, dir: str) {
+  const levels: [5]str = { "INFO", "INFO", "WARN", "ERROR", "DEBUG" }
+  const kinds: [8]str = { "timeout", "refused", "retry", "closed", "accepted", "expired", "missing", "parsed" }
+  var r = Rng.new(1)
+  var log = ByteBuf.new(a)
+  while (log.len() < 16 * MIB) {
+    put(&mut log, "2024-")
+    padded(&mut log, 1 + r.below(12), 2)
+    put(&mut log, "-")
+    padded(&mut log, 1 + r.below(28), 2)
+    put(&mut log, " ")
+    put(&mut log, levels[@cast<usize>(r.below(5))])
+    put(&mut log, " ")
+    put(&mut log, kinds[@cast<usize>(r.below(8))])
+    put(&mut log, " req=")
+    u.num(&mut log, r.below(1000000))
+    put(&mut log, "\n")
+  }
+  u.write(a, u.cat2(a, dir, "app.log"), log.asStr())
+  var data = match ByteBuf.zeroed(a, 16 * MIB) { .Ok(b) => b, .Err(_) => { u.fail("out of memory", "") } }
+  var bytes = data.asMutBytes()
+  for (var i: usize = 0; i < bytes.len; i += 8) {
+    var v = r.next()
+    for (var k: usize = 0; k < 8; k++) bytes[i + k] = @cast<u8>((v >> @cast<u64>(k * 8)) & 255)
+  }
+  u.write(a, u.cat2(a, dir, "data.bin"), data.asStr())
+  // 4096 small files in 128 folders.
+  for (var i: u64 = 0; i < 4096; i++) {
+    var file = ByteBuf.new(a)
+    put(&mut file, dir)
+    put(&mut file, "tree/d")
+    padded(&mut file, i % 16, 2)
+    put(&mut file, "/s")
+    u.num(&mut file, (i / 16) % 8)
+    if (i < 128) u.mkdir(a, file.asStr())
+    put(&mut file, "/f")
+    padded(&mut file, i, 5)
+    put(&mut file, ".txt")
+    u.write(a, file.asStr(), log.asStr()[..@cast<usize>(1 + r.below(8191))])
+  }
+}
+
+struct ToolCase { name: str<'static>, script: str<'static>, sha: str<'static> }
+const TOOLS: [5]ToolCase = {
+  { .name = "logs", .script = "\"$T\" grep -F ERROR app.log | \"$T\" cut -d ' ' -f 3 | \"$T\" sort | \"$T\" uniq -c | \"$T\" sort -rn", .sha = "75dbd619514aa57bc433ba6748a43cbf398b2436f70894875fb70e58a9fee782" },
+  { .name = "base64", .script = "\"$T\" base64 data.bin | \"$T\" base64 -d | \"$T\" cksum", .sha = "7627cca5c4d7298dc8526b1ed3e709bdda8a6a8afdc28e6a712a1b01d2eb3f26" },
+  { .name = "sort", .script = "\"$T\" sort app.log", .sha = "6a5045498d3a67b5fc07bafd43b34b4161c2deda523a5e8197604ecae193f64a" },
+  { .name = "find", .script = "\"$T\" find tree -type f | \"$T\" sort", .sha = "2f81c20fd9eaf3e961b252122848bae8102ee41a793c831b2ef20ce93302891b" },
+  { .name = "du", .script = "\"$T\" du -s tree", .sha = "" },  // Depends on the file system: all have to agree.
+}
+
+// ---- ls
+
+struct Timespec { sec: i64, nsec: i64 }
+extern fn utimensat(dir: i32, path: *const u8, times: *const Timespec, flags: i32) -> i32
+extern fn truncate(path: *const u8, size: i64) -> i32
+
+struct Folder { name: str<'static>, files: usize }
+fn folders(a: AllocRef, dir: str) {
+  const kinds: [7]str = { "zip", "rs", "c", "md", "py", "txt", "json" }
+  const sets: [4]Folder = {
+    { .name = "tiny", .files = 20 }, { .name = "flat", .files = 12000 },
+    { .name = "large", .files = 50000 }, { .name = "styled", .files = 2000 },
+  }
+  var r = Rng.new(120)
+  for (var s: usize = 0; s < 4; s++) {
+    var folder = u.cat2(a, dir, sets[s].name)
+    u.mkdir(a, folder)
+    var order = Vec<usize>.new(a)
+    for (var i: usize = 0; i < sets[s].files; i++) add(&mut order, i)
+    r.shuffle(order.asMutSlice())
+    for (var k: usize = 0; k < order.len(); k++) {
+      var i = *order.at(k)
+      var file = ByteBuf.new(a)
+      put(&mut file, folder)
+      put(&mut file, i % 2 == 1 ? "/ABcd-" : "/aBcD-")
+      padded(&mut file, @cast<u64>(i), 6)
+      put(&mut file, ".")
+      put(&mut file, kinds[i % 7])
+      u.write(a, file.asStr(), "")
+      if (i % 37 == 0) _ = fs.chmod(a, file.asStr(), 0o755)
+      var path = match file.asCStr() { .Ok(p) => p, .Err(_) => { u.fail("out of memory", "") } }
+      var when: Timespec = { .sec = 1600000000 + @cast<i64>(i), .nsec = 0 }
+      var times: [2]Timespec = { when, when }
+      unsafe {
+        if (i % 5 == 0) _ = truncate(path, @cast<i64>(i * 1237 % 10000000))
+        _ = utimensat(-100, path, &times[0], 0)
+      }
+    }
+  }
+  for (var j: u64 = 0; j < 64; j++) {
+    var folder = ByteBuf.new(a)
+    put(&mut folder, dir)
+    put(&mut folder, "broad/dir-")
+    padded(&mut folder, j, 2)
+    u.mkdir(a, folder.asStr())
+    for (var i: u64 = 0; i < 128; i++) {
+      var file = ByteBuf.new(a)
+      put(&mut file, folder.asStr())
+      put(&mut file, "/item-")
+      u.num(&mut file, 127 - i)
+      put(&mut file, ".rs")
+      u.write(a, file.asStr(), "")
+    }
+  }
+  var deep = ByteBuf.new(a)
+  put(&mut deep, dir)
+  put(&mut deep, "deep")
+  for (var i: usize = 0; i < 60; i++) {
+    put(&mut deep, "/more")
+    u.mkdir(a, deep.asStr())
+    u.write(a, u.cat2(a, deep.asStr(), "/leaf"), "")
+  }
+  u.mkdir(a, u.cat2(a, dir, "home"))
+}
+
+struct ListCase { name: str<'static>, args: str<'static> }
+const LISTS: [13]ListCase = {
+  { .name = "startup", .args = "tiny" },
+  { .name = "names", .args = "flat" },
+  { .name = "large names", .args = "large" },
+  { .name = "unsorted", .args = "-f large" },
+  { .name = "version", .args = "-v flat" },
+  { .name = "grid", .args = "--grid -w 120 flat" },
+  { .name = "long", .args = "-la flat" },
+  { .name = "size sort", .args = "-S flat" },
+  { .name = "json", .args = "--json flat" },
+  { .name = "styled", .args = "--color always --icon always -l styled" },
+  { .name = "recursive", .args = "-R broad" },
+  { .name = "tree", .args = "--tree broad" },
+  { .name = "deep", .args = "--tree deep" },
+}
+
+// ---- all programs
+
+/// Make the inputs of a program once. They are the same in every run and on every machine.
+pub fn inputs(a: AllocRef, lab: &Lab, program: str) {
+  var dir = u.cat3(a, lab.work, "/inputs/", program)
+  if (u.exists(a, dir)) return
+  if (program != "imagebench" && program != "toolbench" && program != "blsd") return
+  var making = u.cat2(a, dir, ".new/")
+  u.remove(a, making[..making.len - 1])
+  u.mkdir(a, making)
+  if (program == "imagebench") images(a, making)
+  else if (program == "toolbench") toolInputs(a, making)
+  else folders(a, making)
+  u.move(a, making[..making.len - 1], dir)
+}
+
+/// How many pieces of work a program has.
+pub fn count(program: str) -> usize {
+  if (program == "sqlbench") return 3
+  if (program == "raybench" || program == "sitebench" || program == "self") return 1
+  if (program == "gbbench") return 2
+  if (program == "imagebench") return 10 + 4
+  if (program == "toolbench") return 5
+  return 13
+}
+
+/// The rounds: short work needs more of them.
+pub fn rounds(program: str) -> usize { return program == "gbbench" || program == "self" ? 3 : program == "blsd" ? 15 : 9 }
+
+/// Outputs that depend on the machine are compared with those of the first program that ran.
+pub struct Agreed { pub names: Vec<str<'static>>, pub shas: Vec<str<'static>> }
+
+fn agree(a: AllocRef, agreed: &mut Agreed, name: str, sha: str<'static>) -> str<'static> {
+  for (var i: usize = 0; i < agreed.names.len(); i++) {
+    if (*agreed.names.at(i) != name) continue
+    return *agreed.shas.at(i) == sha ? "" : u.cat2(a, "another result than the others for ", name)
+  }
+  add(&mut agreed.names, u.keep(name))
+  add(&mut agreed.shas, sha)
+  return ""
+}
+
+fn check(a: AllocRef, file: str, want: str, what: str) -> str<'static> {
+  var got = u.shaFile(a, file)
+  if (got == want) return ""
+  var parts: [4]str = { "wrong result for ", what, ", digest ", got }
+  return u.cat(a, parts[..])
+}
+
+/// Do one piece of work once and check it. The answer says what is wrong with the program, if anything.
+pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>, agreed: &mut Agreed, out: &mut Vec<Sample>) -> str<'static> {
+  var dir = u.join(a, lab.work, "run")
+  u.mkdir(a, dir)
+  var result = u.join(a, dir, "out")
+  var fixtures = u.cat3(a, "programs/", program, "/fixtures/")
+  var made = u.cat3(a, lab.work, "/inputs/", program)
+  var cmd = Command.new(a, lab.launch)
+  cmd.envClear()
+  cmd.env("PATH", "/usr/bin:/bin")
+  cmd.env("LC_ALL", "C")
+  cmd.env("TZ", "UTC")
+  var args = Vec<str>.new(a)
+  var name: str<'static> = ""
+  var want: str<'static> = ""
+  var checked = result
+  if (program == "sqlbench") {
+    var db = u.join(a, dir, "db")
+    if (which == 0) {
+      name = "load"
+      u.remove(a, db)
+      add(&mut args, "load")
+      add(&mut args, db)
+      add(&mut args, u.cat2(a, fixtures, "customers.csv"))
+      add(&mut args, u.cat2(a, fixtures, "orders.csv"))
+      checked = db
+      want = "c722096c56bef26e061b4275714ed6bca7e5de39e98c7f919e06ffcba2071534"
+    } else {
+      name = which == 1 ? "aggregate" : "join"
+      add(&mut args, "query")
+      add(&mut args, db)
+      add(&mut args, which == 1 ? AGGREGATE : JOIN)
+      checked = m.outFile(a, lab)
+      want = which == 1 ? "5c0ceafd24dd7c26298a972b0c5fa018faafde45079ce5b3984ed711dc160ec5" : "31a0d94a30e57891692746cc60a02aa6270fa424912dcd4df2ee5f0eeccebeb9"
+    }
+  } else if (program == "raybench") {
+    name = "render"
+    const options: [10]str = { "--workers", "1", "--spp", "4", "--depth", "4", "--seed", "1729", "--out", "" }
+    add(&mut args, "render")
+    add(&mut args, u.cat2(a, fixtures, "scene/combined.ray"))
+    for (var i: usize = 0; i < 9; i++) add(&mut args, options[i])
+    add(&mut args, result)
+    want = "f04c8d156f0171db99e8f74db1ef44a54b6e018d5a130df0571cae3d9e7a05e5"
+  } else if (program == "gbbench") {
+    var color = which == 1
+    name = color ? "color" : "dmg"
+    const options: [6]str = { "--frames", "300", "--every", "60", "--audio", "48000" }
+    add(&mut args, "--model")
+    add(&mut args, color ? "cgb" : "dmg")
+    add(&mut args, "--boot")
+    add(&mut args, u.cat2(a, fixtures, color ? "cgb_boot.bin" : "dmg_boot.bin"))
+    for (var i: usize = 0; i < 6; i++) add(&mut args, options[i])
+    add(&mut args, u.cat2(a, fixtures, color ? "cgb-acid2.gbc" : "dmg-acid2.gb"))
+    checked = m.outFile(a, lab)
+    want = color ? "b4ad8ee740ce465b4058e912dc052965264a02d09720e136acb735b6bad0b6f7" : "1e70eeeca702cf87210bd23c295e6f2772bcbc4c7ddf6feea78fcc74d1f35714"
+  } else if (program == "imagebench") {
+    // The ten with plain code, then those that have vector code too.
+    var at = which
+    var vector = which >= 10
+    if (vector) {
+      const again: [4]usize = { 0, 2, 4, 8 }
+      at = again[which - 10]
+    }
+    var c = &IMAGES[at]
+    name = vector ? u.cat2(a, c.name, " vector") : c.name
+    add(&mut args, c.op)
+    add(&mut args, u.cat3(a, made, "/", u.cat2(a, c.first, ".pam")))
+    if (c.second.len > 0) add(&mut args, u.cat3(a, made, "/", u.cat2(a, c.second, ".pam")))
+    if (c.size.len > 0) {
+      add(&mut args, "--size")
+      add(&mut args, c.size)
+    }
+    add(&mut args, "--out")
+    add(&mut args, result)
+    add(&mut args, "--impl")
+    add(&mut args, vector ? "vector" : "portable")
+    add(&mut args, "--timings")
+    want = c.sha
+  } else if (program == "toolbench") {
+    name = TOOLS[which].name
+    want = TOOLS[which].sha
+    cmd.env("T", exe)
+    cmd.cwd(made)
+    add(&mut args, "-c")
+    add(&mut args, u.cat2(a, "set -o pipefail; ", TOOLS[which].script))
+    checked = m.outFile(a, lab)
+  } else if (program == "blsd") {
+    name = LISTS[which].name
+    cmd.env("HOME", u.join(a, made, "home"))
+    cmd.env("XDG_CONFIG_HOME", u.join(a, made, "home"))
+    cmd.cwd(made)
+    var given = u.words(a, LISTS[which].args)
+    for (var i: usize = 0; i < given.len(); i++) add(&mut args, *given.at(i))
+    checked = m.outFile(a, lab)
+  } else if (program == "sitebench") {
+    return site(a, lab, exe, dir, out)
+  } else {
+    // The compiler that it has built compiles a program.
+    name = "compile sqlbench"
+    cmd.env("SILK_HOME", u.join(a, dir, "home"))
+    cmd.env("SILK_NO_LLVM_DAEMON", "1")
+    u.remove(a, u.join(a, dir, "home"))
+    u.remove(a, u.join(a, dir, "cache"))
+    u.remove(a, u.cat2(a, result, ".units"))
+    u.remove(a, result)
+    const options: [6]str = { "--backend=direct", "-O2", "--root", "programs/sqlbench/silk/src", "--stdlib", "" }
+    for (var i: usize = 0; i < 5; i++) add(&mut args, options[i])
+    add(&mut args, lab.stdlib)
+    add(&mut args, "--cache-dir")
+    add(&mut args, u.join(a, dir, "cache"))
+    add(&mut args, "-o")
+    add(&mut args, result)
+    add(&mut args, "programs/sqlbench/silk/src/main.silk")
+  }
+  var shell = program == "toolbench"
+  var cost = m.run(a, lab, &mut cmd, !shell && program != "self", "120", shell ? "/bin/bash" : exe, args.asSlice())
+  if (program == "imagebench" && which >= 10 && cost.code == 5) return ""  // This compiler has no vector code here.
+  if (cost.code != 0) return u.cat3(a, name, " failed: ", m.message(a, lab))
+  var wrong = want.len > 0 ? check(a, checked, want, name) : agree(a, agreed, name, u.shaFile(a, checked))
+  if (wrong.len > 0) return wrong
+  if (program != "imagebench") {
+    add(out, { .name = name, .ms = cost.ms, .wall = 0.0, .kib = cost.kib })
+    return ""
+  }
+  // Reading and writing the files is not the work: the program times that itself.
+  var said = u.read(a, m.errFile(a, lab))
+  const key: str = "process_ns="
+  var ns: u64 = 0
+  if let .Some(n) = text.findStr(said, key, 0) {
+    for (var i = n + key.len; i < said.len && said[i] >= '0' && said[i] <= '9'; i++) ns = ns * 10 + @cast<u64>(said[i] - '0')
+  }
+  if (ns == 0) return u.cat2(a, name, " did not print its time")
+  add(out, { .name = name, .ms = @cast<f64>(ns) / 1000000.0, .wall = cost.ms, .kib = cost.kib })
+  return ""
+}
+
+/// Generate a site, then again with everything up to date.
+fn site(a: AllocRef, lab: &Lab, exe: str<'static>, dir: str, out: &mut Vec<Sample>) -> str<'static> {
+  var result = u.join(a, dir, "site")
+  var cache = u.join(a, dir, "site-cache")
+  u.remove(a, result)
+  u.remove(a, cache)
+  var expected = u.lines(a, u.read(a, "programs/sitebench/fixtures/expected.txt"))
+  const modes: [2]str<'static> = { "full", "incremental" }
+  for (var i: usize = 0; i < 2; i++) {
+    var cmd = Command.new(a, lab.launch)
+    var args: [8]str = { "build", "programs/sitebench/fixtures/site", "--out", result, "--cache", cache, "--mode", modes[i] }
+    var cost = m.run(a, lab, &mut cmd, true, "120", exe, args[..])
+    if (cost.code != 0) return u.cat3(a, modes[i], " failed: ", m.message(a, lab))
+    for (var k: usize = 0; k < expected.len(); k++) {
+      var line = *expected.at(k)
+      var wrong = check(a, u.join(a, result, line[66..]), line[..64], line[66..])
+      if (wrong.len > 0) return wrong
+    }
+    add(out, { .name = modes[i], .ms = cost.ms, .wall = 0.0, .kib = cost.kib })
+  }
+  return ""
+}

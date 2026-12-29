@@ -1,0 +1,691 @@
+namespace siteb.site
+
+// Build orchestration (spec/m3.md).
+
+@derive(Copy, Eq)
+pub enum Mode {
+    Full,
+    Incremental,
+}
+
+pub struct Options {
+    pub src: Vec<u8>,
+    pub out: Vec<u8>,
+    pub cache: Vec<u8>,
+    pub mode: Mode,
+}
+
+fn read_input(src: [u8], rel: [u8], mut st: siteb.stats.Stats) -> Vec<u8> needs { std.os.Libc } fails { siteb.diag.SiteError } {
+    let full = siteb.discover.join_path(src, rel)
+    let r = try siteb.discover.read_whole(full.view_of())
+    let .Ok(data) = r else {
+        fail siteb.diag.make_err(.Io, rel, 0u64)
+    }
+    st.files_discovered = st.files_discovered + 1u64
+    st.bytes_read = st.bytes_read + data.len()
+    data
+}
+
+fn check_inputs(src: [u8]) needs { std.os.Libc } fails { siteb.diag.SiteError } {
+    let sc = siteb.discover.join_path(src, "site.conf")
+    if !siteb.discover.is_file_nofollow(sc.view_of()) {
+        fail siteb.diag.make_err(.MissingInput, "site.conf", 0u64)
+    }
+    let cd = siteb.discover.join_path(src, "content")
+    if !siteb.discover.is_dir_nofollow(cd.view_of()) {
+        fail siteb.diag.make_err(.MissingInput, "content", 0u64)
+    }
+    let tp = siteb.discover.join_path(src, "templates/page.html")
+    if !siteb.discover.is_file_nofollow(tp.view_of()) {
+        fail siteb.diag.make_err(.MissingInput, "templates/page.html", 0u64)
+    }
+    let tn = siteb.discover.join_path(src, "templates/nav.html")
+    if !siteb.discover.is_file_nofollow(tn.view_of()) {
+        fail siteb.diag.make_err(.MissingInput, "templates/nav.html", 0u64)
+    }
+}
+
+fn load_templates(src: [u8], mut st: siteb.stats.Stats) -> siteb.template.Templates needs { std.os.Libc } fails { siteb.diag.SiteError } {
+    let tdir = siteb.discover.join_path(src, "templates")
+    let r = try siteb.discover.list_templates(tdir.view_of())
+    let .Ok(names) = r else {
+        fail siteb.diag.make_err(.Io, "templates", 0u64)
+    }
+    let list = Vec.with_capacity<siteb.template.Template>(names.len())
+    for fname in names {
+        let fv: [u8] = fname.view_of()
+        let rel = Vec.with_capacity<u8>(10u64 + fv.len())
+        rel.push_str("templates/")
+        rel.push_bytes(fv)
+        let stem: [u8] = fv[0u64..fv.len() - 5u64]
+        if !siteb.text.is_name(stem) {
+            fail siteb.diag.make_err(.BadPath, rel.view_of(), 0u64)
+        }
+        let data = read_input(src, rel.view_of(), mut st)?
+        match siteb.text.invalid_utf8_offset(data.view_of()) {
+            .Some(off) => { fail siteb.diag.make_err(.BadUtf8, rel.view_of(), off) }
+            .None => {}
+        }
+        let stem_vec = siteb.text.clone_bytes(stem)
+        let tpl = siteb.template.parse(move data, move stem_vec, move rel)?
+        list.push(move tpl)
+    }
+    let tpls = siteb.template.new_templates(move list)
+    tpls.check()?
+    tpls
+}
+
+fn make_tag_list(tags: [Vec<u8>]) -> Vec<siteb.template.RenderTag> {
+    let out = Vec.with_capacity<siteb.template.RenderTag>(tags.len())
+    for t in tags {
+        out.push(siteb.template.RenderTag { name: siteb.text.clone_bytes(t.view_of()) })
+    }
+    out
+}
+
+fn render_page_html(
+    tpls: siteb.template.Templates,
+    conf: siteb.config.Config,
+    f: siteb.facts.Facts,
+    body: [u8],
+) -> Vec<u8> {
+    let root = Vec.with_capacity<u8>(f.depth * 3u64)
+    let d: u64 = 0u64
+    while d < f.depth {
+        root.push_str("../")
+        d = d + 1u64
+    }
+    let ctx = siteb.template.PageCtx {
+        site_title: siteb.text.clone_bytes(conf.title.view_of()),
+        base_url: siteb.text.clone_bytes(conf.base_url.view_of()),
+        root,
+        url: siteb.text.clone_bytes(f.url.view_of()),
+        title: siteb.text.clone_bytes(f.title.view_of()),
+        weight: siteb.text.decimal_i64(f.weight.to_i64()),
+        body: siteb.text.clone_bytes(body),
+        toc: siteb.text.clone_bytes(f.toc.view_of()),
+        tags: make_tag_list(f.tags.view_of()),
+    }
+    let ti = tpls.index(f.template.view_of()) ?? 0u64
+    let html = Vec.with_capacity<u8>(body.len() + 1024u64)
+    tpls.render_page(ti, ctx, mut html)
+    html
+}
+
+fn render_nav_html(
+    tpls: siteb.template.Templates,
+    conf: siteb.config.Config,
+    facts: [siteb.facts.Facts],
+    published: [u64],
+) -> Vec<u8> {
+    let order = Vec.with_capacity<u64>(published.len())
+    for idx in published {
+        order.push(idx)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        let wa = facts[a].weight
+        let wb = facts[b].weight
+        if wa < wb {
+            .Less
+        } else if wa > wb {
+            .Greater
+        } else {
+            siteb.text.cmp_bytes(facts[a].url.view_of(), facts[b].url.view_of())
+        }
+    }
+    let items = Vec.with_capacity<siteb.template.RenderNavItem>(order.len())
+    for idx in order {
+        items.push(siteb.template.RenderNavItem {
+            title: siteb.text.clone_bytes(facts[idx].title.view_of()),
+            url: siteb.text.clone_bytes(facts[idx].url.view_of()),
+            depth: siteb.text.decimal_u64(facts[idx].depth),
+            weight: siteb.text.decimal_i64(facts[idx].weight.to_i64()),
+            tags: make_tag_list(facts[idx].tags.view_of()),
+        })
+    }
+    let ctx = siteb.template.NavCtx {
+        site_title: siteb.text.clone_bytes(conf.title.view_of()),
+        base_url: siteb.text.clone_bytes(conf.base_url.view_of()),
+        items,
+    }
+    let nav_ti = tpls.index("nav") ?? 0u64
+    let out = Vec.new<u8>()
+    tpls.render_nav(nav_ti, ctx, mut out)
+    out
+}
+
+fn render_search_json(facts: [siteb.facts.Facts], by_url: [u64]) -> (Vec<u8>, u64) {
+    let postings = Map.new<Vec<u8>, Vec<(u32, u32)>>()
+    let num: u64 = 0u64
+    for i in by_url {
+        for tc in facts[i].terms {
+            match postings.index_of_slice_opt(tc.0.view_of()) {
+                .Some(idx) => {
+                    postings.push_at(idx, (num.to_u32(), tc.1))
+                }
+                .None => {
+                    let pv = Vec.new<(u32, u32)>()
+                    pv.push((num.to_u32(), tc.1))
+                    postings.insert(siteb.text.clone_bytes(tc.0.view_of()), move pv)
+                }
+            }
+        }
+        num = num + 1u64
+    }
+    let terms = Map.into_entries(move postings)
+    terms.sort_by { (a: (Vec<u8>, Vec<(u32, u32)>), b: (Vec<u8>, Vec<(u32, u32)>)) -> std.Ordering =>
+        siteb.text.cmp_bytes(a.0.view_of(), b.0.view_of())
+    }
+    let out = Vec.with_capacity<u8>(4096u64)
+    out.push_str("{\"pages\":[\n")
+    let k: u64 = 0u64
+    for i in by_url {
+        if k > 0u64 {
+            out.push_str(",\n")
+        }
+        out.push_str("{\"url\":")
+        siteb.escape.json_string_into(mut out, facts[i].url.view_of())
+        out.push_str(",\"title\":")
+        siteb.escape.json_string_into(mut out, facts[i].title.view_of())
+        out.push_byte(125u8)
+        k = k + 1u64
+    }
+    out.push_str("\n],\"terms\":[\n")
+    k = 0u64
+    for entry in terms {
+        if k > 0u64 {
+            out.push_str(",\n")
+        }
+        out.push_byte(91u8)
+        siteb.escape.json_string_into(mut out, entry.0.view_of())
+        out.push_str(",[")
+        let j: u64 = 0u64
+        for pc in entry.1 {
+            if j > 0u64 {
+                out.push_byte(44u8)
+            }
+            out.push_byte(91u8)
+            out.push_u64(pc.0.to_u64())
+            out.push_byte(44u8)
+            out.push_u64(pc.1.to_u64())
+            out.push_byte(93u8)
+            j = j + 1u64
+        }
+        out.push_str("]]")
+        k = k + 1u64
+    }
+    out.push_str("\n]}\n")
+    let nterms = terms.len()
+    (out, nterms)
+}
+
+fn render_sitemap_xml(conf: siteb.config.Config, facts: [siteb.facts.Facts], by_url: [u64]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(1024u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    let loc = Vec.new<u8>()
+    for i in by_url {
+        loc.clear()
+        loc.push_bytes(conf.base_url.view_of())
+        loc.push_bytes(facts[i].url.view_of())
+        out.push_str("<url><loc>")
+        siteb.escape.xml_escape_into(mut out, loc.view_of())
+        out.push_str("</loc></url>\n")
+    }
+    out.push_str("</urlset>\n")
+    out
+}
+
+fn collect_partials(nodes: [siteb.template.TNode], mut todo: Vec<u64>) {
+    for nd in nodes {
+        match nd {
+            .Partial { target, .. } => {
+                match target {
+                    .Some(pt) => { todo.push(pt) }
+                    .None => {}
+                }
+            }
+            .If { then_b, else_b, .. } => {
+                collect_partials(then_b.view_of(), mut todo)
+                collect_partials(else_b.view_of(), mut todo)
+            }
+            .Each { body, .. } => {
+                collect_partials(body.view_of(), mut todo)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn closure_changed(tpls: siteb.template.Templates, ti: u64, changed: [bool]) -> bool {
+    let nt = tpls.list.len()
+    let seen = Vec.with_capacity<bool>(nt)
+    let init: u64 = 0u64
+    while init < nt {
+        seen.push(false)
+        init = init + 1u64
+    }
+    let todo = Vec.new<u64>()
+    todo.push(ti)
+    while todo.len() > 0u64 {
+        let .Ok(t) = try todo.pop() else { break }
+        if seen[t] {
+            continue
+        }
+        seen[t] = true
+        if changed[t] {
+            return true
+        }
+        collect_partials(tpls.list[t].nodes.view_of(), mut todo)
+    }
+    false
+}
+
+fn count_terms_changed(old: siteb.cache.OldCache, facts: [siteb.facts.Facts], by_rel: Map<Vec<u8>, u64>) -> u64 {
+    let changed = Map.new<Vec<u8>, bool>()
+    for pi in by_rel.values_view() {
+        let f = facts[pi]
+        if !f.reparsed {
+            continue
+        }
+        let old_terms: Map<Vec<u8>, u32> = match old.pages.index_of_slice_opt(f.rel.view_of()) {
+            .Some(idx) => {
+                if !old.pages.values_view()[idx].draft {
+                    siteb.facts.term_map(old.pages.values_view()[idx].terms.view_of())
+                } else {
+                    Map.new<Vec<u8>, u32>()
+                }
+            }
+            .None => Map.new<Vec<u8>, u32>(),
+        }
+        for tc in f.terms {
+            let same = match old_terms.index_of_slice_opt(tc.0.view_of()) {
+                .Some(idx) => old_terms.values_view()[idx] == tc.1,
+                .None => false,
+            }
+            if !same {
+                changed.insert(siteb.text.clone_bytes(tc.0.view_of()), true)
+            }
+        }
+        let new_terms = siteb.facts.term_map(f.terms.view_of())
+        for ok in old_terms.keys_view() {
+            if new_terms.index_of_slice_opt(ok.view_of()) is .None {
+                changed.insert(siteb.text.clone_bytes(ok.view_of()), true)
+            }
+        }
+    }
+    let old_keys = old.pages.keys_view()
+    let oi: u64 = 0u64
+    while oi < old_keys.len() {
+        let ok: [u8] = old_keys[oi].view_of()
+        let oval = old.pages.values_view()[oi]
+        if !oval.draft && by_rel.index_of_slice_opt(ok) is .None {
+            for tc in oval.terms {
+                changed.insert(siteb.text.clone_bytes(tc.0.view_of()), true)
+            }
+        }
+        oi = oi + 1u64
+    }
+    changed.len()
+}
+
+fn is_reserved_url(url: [u8]) -> bool {
+    siteb.text.bytes_eq(url, "nav.html")
+        || siteb.text.bytes_eq(url, "search.json")
+        || siteb.text.bytes_eq(url, "sitemap.xml")
+}
+
+fn output_differs(old: Option<siteb.cache.OldCache>, path: [u8], h: u64) -> bool {
+    match old {
+        .None => true,
+        .Some(c) => match c.outputs.index_of_slice_opt(path) {
+            .Some(idx) => c.outputs.values_view()[idx] != h,
+            .None => true,
+        },
+    }
+}
+
+pub fn build(o: Options) -> siteb.stats.Stats needs { std.os.Libc } fails { siteb.diag.SiteError } {
+    let st = siteb.stats.empty()
+    let src: [u8] = o.src.view_of()
+    let out_arg: [u8] = o.out.view_of()
+    let cache_dir: [u8] = o.cache.view_of()
+
+    // Phase 1: inputs, cache, settings, templates.
+    check_inputs(src)?
+    let old: Option<siteb.cache.OldCache> = match o.mode {
+        .Incremental => siteb.cache.load(cache_dir, out_arg),
+        .Full => .None,
+    }
+    st.cache_used = if old is .Some(_) { 1u64 } else { 0u64 }
+    let cdata = read_input(src, "site.conf", mut st)?
+    let conf = siteb.config.parse(cdata.view_of())?
+    let conf_hash = siteb.text.fnv1a64(cdata.view_of())
+    let tpls = load_templates(src, mut st)?
+    let tpl_hashes = Vec.with_capacity<u64>(tpls.list.len())
+    for t in tpls.list {
+        tpl_hashes.push(siteb.text.fnv1a64(t.source.view_of()))
+    }
+
+    // Phase 2: pages in path order; unchanged pages come from cache.
+    let pr = try siteb.discover.discover_pages(src)
+    let .Ok(paths) = pr else {
+        fail siteb.diag.make_err(.Io, "content", 0u64)
+    }
+    let facts = Vec.with_capacity<siteb.facts.Facts>(paths.len())
+    for rel in move paths {
+        if !siteb.page.valid_page_path(rel.view_of()) {
+            fail siteb.diag.make_err(.BadPath, rel.view_of(), 0u64)
+        }
+        let data = read_input(src, rel.view_of(), mut st)?
+        let h = siteb.text.fnv1a64(data.view_of())
+        let cached: Option<siteb.facts.Facts> = .None
+        let old_taken = std.mem.replace(mut old, .None)
+        match old_taken {
+            .Some(c) => {
+                match c.pages.index_of_slice_opt(rel.view_of()) {
+                    .Some(idx) => {
+                        if c.pages.values_view()[idx].hash == h {
+                            cached = c.pages.remove(siteb.text.clone_bytes(rel.view_of()))
+                        }
+                    }
+                    .None => {}
+                }
+                old = .Some(move c)
+            }
+            .None => {}
+        }
+        match cached {
+            .Some(cf) => {
+                match cf.template_off {
+                    .Some(off) => {
+                        if !tpls.is_page_template(cf.template.view_of()) {
+                            fail siteb.diag.make_err(.BadValue, rel.view_of(), off)
+                        }
+                    }
+                    .None => {}
+                }
+                facts.push(move cf)
+            }
+            .None => {
+                let p = siteb.page.parse_page(move rel, move data, tpls)?
+                st.pages_parsed = st.pages_parsed + 1u64
+                let tname = siteb.text.clone_bytes(tpls.list[p.template].name.view_of())
+                facts.push(siteb.facts.from_page(move p, h, tname.view_of()))
+            }
+        }
+    }
+
+    // Phase 3: collisions and links.
+    let published = Vec.new<u64>()
+    let pi: u64 = 0u64
+    while pi < facts.len() {
+        if !facts[pi].draft {
+            published.push(pi)
+        }
+        pi = pi + 1u64
+    }
+    for i in published {
+        if is_reserved_url(facts[i].url.view_of()) {
+            fail siteb.diag.make_err(.OutputCollision, facts[i].rel.view_of(), 0u64)
+        }
+    }
+    let by_rel = Map.with_capacity<Vec<u8>, u64>(published.len())
+    for i in published {
+        by_rel.insert(siteb.text.clone_bytes(facts[i].rel.view_of()), i)
+    }
+    let resolved = Vec.with_capacity<Option<Vec<siteb.links.Resolved>>>(facts.len())
+    let ri: u64 = 0u64
+    while ri < facts.len() {
+        resolved.push(.None)
+        ri = ri + 1u64
+    }
+    for i in published {
+        let rr = siteb.links.resolve(facts.view_of(), i, by_rel)?
+        st.links_resolved = st.links_resolved + rr.1
+        if facts[i].reparsed {
+            resolved[i] = .Some(move rr.0)
+        }
+    }
+
+    // Phase 4: render pages that need it.
+    let nt = tpls.list.len()
+    let changed_tpl = Vec.with_capacity<bool>(nt)
+    let ti: u64 = 0u64
+    while ti < nt {
+        let ch: bool = match old {
+            .None => true,
+            .Some(c) => match c.templates.index_of_slice_opt(tpls.list[ti].name.view_of()) {
+                .Some(idx) => c.templates.values_view()[idx] != tpl_hashes[ti],
+                .None => true,
+            },
+        }
+        changed_tpl.push(ch)
+        ti = ti + 1u64
+    }
+    let conf_changed: bool = match old {
+        .None => true,
+        .Some(c) => c.conf_hash != conf_hash,
+    }
+    let title_changed = Vec.with_capacity<bool>(facts.len())
+    for f in facts {
+        let tc: bool = if f.draft {
+            false
+        } else {
+            match old {
+                .Some(c) => match c.pages.index_of_slice_opt(f.rel.view_of()) {
+                    .Some(idx) => {
+                        let op = c.pages.values_view()[idx]
+                        !op.draft && !siteb.text.bytes_eq(op.title.view_of(), f.title.view_of())
+                    }
+                    .None => false,
+                },
+                .None => false,
+            }
+        }
+        title_changed.push(tc)
+    }
+    for i in published {
+        let opt_r = std.mem.take(mut resolved[i])
+        match opt_r {
+            .Some(rvec) => {
+                let rels = Vec.with_capacity<Vec<u8>>(rvec.len())
+                for rv in rvec {
+                    match rv.target {
+                        .Some(tidx) => { rels.push(siteb.text.clone_bytes(facts[tidx].rel.view_of())) }
+                        .None => { rels.push(Vec.new<u8>()) }
+                    }
+                }
+                facts[i].render_body(rvec.view_of(), rels.view_of())
+            }
+            .None => {}
+        }
+    }
+    let closure_memo = Vec.with_capacity<Option<bool>>(nt)
+    ti = 0u64
+    while ti < nt {
+        closure_memo.push(.None)
+        ti = ti + 1u64
+    }
+    let outputs = Vec.with_capacity<(Vec<u8>, u64)>(published.len() + 3u64)
+    let writes = Vec.new<(Vec<u8>, Vec<u8>)>()
+    let new_out_hash = Vec.new<(u64, u64)>()
+    for i in published {
+        let f_url: [u8] = facts[i].url.view_of()
+        let t_idx = tpls.index(facts[i].template.view_of()) ?? 0u64
+        let dest = siteb.discover.join_path(out_arg, f_url)
+        let checked_file = false
+        let file_exists = false
+        let need = (old is .None) || facts[i].reparsed || conf_changed
+        if !need {
+            let cm: bool = match closure_memo[t_idx] {
+                .Some(b) => b,
+                .None => {
+                    let b = closure_changed(tpls, t_idx, changed_tpl.view_of())
+                    closure_memo[t_idx] = .Some(b)
+                    b
+                }
+            }
+            if cm { need = true }
+        }
+        if !need {
+            match facts[i].body {
+                .Some(body) => {
+                    for sl in body.slots {
+                        match by_rel.index_of_slice_opt(sl.target.view_of()) {
+                            .Some(bidx) => {
+                                let tgt = by_rel.values_view()[bidx]
+                                if title_changed[tgt] {
+                                    need = true
+                                    break
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                .None => { need = true }
+            }
+        }
+        if !need && (facts[i].out_hash is .None) {
+            need = true
+        }
+        if !need {
+            file_exists = siteb.discover.is_file_nofollow(dest.view_of())
+            checked_file = true
+            if !file_exists { need = true }
+        }
+        if !need {
+            let .Some(oh) = facts[i].out_hash else { continue }
+            outputs.push((siteb.text.clone_bytes(f_url), oh))
+            continue
+        }
+        let filled = match facts[i].body {
+            .Some(body) => siteb.facts.fill_body(body, facts.view_of(), by_rel),
+            .None => Vec.new<u8>(),
+        }
+        let html = render_page_html(tpls, conf, facts[i], filled.view_of())
+        st.pages_rendered = st.pages_rendered + 1u64
+        let h = siteb.text.fnv1a64(html.view_of())
+        if !checked_file {
+            file_exists = siteb.discover.is_file_nofollow(dest.view_of())
+        }
+        if output_differs(old, f_url, h) || !file_exists {
+            writes.push((siteb.text.clone_bytes(f_url), move html))
+        }
+        new_out_hash.push((i, h))
+        outputs.push((siteb.text.clone_bytes(f_url), h))
+    }
+
+    // Phase 5: global outputs.
+    let by_url = Vec.with_capacity<u64>(published.len())
+    for i in published {
+        by_url.push(i)
+    }
+    by_url.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        siteb.text.cmp_bytes(facts[a].url.view_of(), facts[b].url.view_of())
+    }
+    let search_res = render_search_json(facts.view_of(), by_url.view_of())
+    let nterms = search_res.1
+    st.index_terms = nterms
+    let nav_html = render_nav_html(tpls, conf, facts.view_of(), published.view_of())
+    let sitemap_xml = render_sitemap_xml(conf, facts.view_of(), by_url.view_of())
+
+    let g_paths = Vec.with_capacity<Vec<u8>>(3u64)
+    g_paths.push(siteb.text.clone_bytes("nav.html"))
+    g_paths.push(siteb.text.clone_bytes("search.json"))
+    g_paths.push(siteb.text.clone_bytes("sitemap.xml"))
+    let g_data = Vec.with_capacity<Vec<u8>>(3u64)
+    g_data.push(move nav_html)
+    g_data.push(move search_res.0)
+    g_data.push(move sitemap_xml)
+    let gi: u64 = 0u64
+    while gi < 3u64 {
+        let gp: [u8] = g_paths[gi].view_of()
+        let gd: [u8] = g_data[gi].view_of()
+        let gh = siteb.text.fnv1a64(gd)
+        let dest = siteb.discover.join_path(out_arg, gp)
+        if output_differs(old, gp, gh) || !siteb.discover.is_file_nofollow(dest.view_of()) {
+            writes.push((siteb.text.clone_bytes(gp), siteb.text.clone_bytes(gd)))
+        }
+        outputs.push((siteb.text.clone_bytes(gp), gh))
+        gi = gi + 1u64
+    }
+
+    st.terms_changed = match old {
+        .Some(c) => count_terms_changed(c, facts.view_of(), by_rel),
+        .None => nterms,
+    }
+
+    let stale = Vec.new<Vec<u8>>()
+    match old {
+        .Some(c) => {
+            let cur = Map.with_capacity<Vec<u8>, bool>(outputs.len())
+            for o in outputs {
+                cur.insert(siteb.text.clone_bytes(o.0.view_of()), true)
+            }
+            for ok in c.outputs.keys_view() {
+                if cur.index_of_slice_opt(ok.view_of()) is .None {
+                    stale.push(siteb.text.clone_bytes(ok.view_of()))
+                }
+            }
+            stale.sort_by { (a: Vec<u8>, b: Vec<u8>) -> std.Ordering =>
+                siteb.text.cmp_bytes(a.view_of(), b.view_of())
+            }
+        }
+        .None => {}
+    }
+
+    // Phase 6: writes, deletions, then cache save.
+    let edr = try siteb.discover.ensure_dir(out_arg)
+    match edr {
+        .Ok(_) => {}
+        .Err(_) => { fail siteb.diag.make_err(.Io, out_arg, 0u64) }
+    }
+    let made = Map.new<Vec<u8>, bool>()
+    for w in writes {
+        let dest = siteb.discover.join_path(out_arg, w.0.view_of())
+        let par: [u8] = siteb.discover.parent_bytes(dest.view_of())
+        if par.len() > 0u64 && made.index_of_slice_opt(par) is .None {
+            let mr = try siteb.discover.ensure_dir(par)
+            match mr {
+                .Ok(_) => { made.insert(siteb.text.clone_bytes(par), true) }
+                .Err(_) => { fail siteb.diag.make_err(.Io, dest.view_of(), 0u64) }
+            }
+        }
+        let wr = try siteb.discover.write_whole_raw(dest.view_of(), w.1.view_of())
+        match wr {
+            .Ok(_) => {}
+            .Err(_) => { fail siteb.diag.make_err(.Io, dest.view_of(), 0u64) }
+        }
+        st.outputs_written = st.outputs_written + 1u64
+    }
+    for rel in stale {
+        let dest = siteb.discover.join_path(out_arg, rel.view_of())
+        if siteb.discover.is_file_nofollow(dest.view_of()) {
+            let rr = try siteb.discover.remove_file(dest.view_of())
+            match rr {
+                .Ok(_) => {}
+                .Err(_) => { fail siteb.diag.make_err(.Io, dest.view_of(), 0u64) }
+            }
+            st.outputs_deleted = st.outputs_deleted + 1u64
+        }
+    }
+    for nh in new_out_hash {
+        facts[nh.0].out_hash = .Some(nh.1)
+    }
+    let tpl_list = Vec.with_capacity<(Vec<u8>, u64)>(tpls.list.len())
+    ti = 0u64
+    while ti < tpls.list.len() {
+        tpl_list.push((siteb.text.clone_bytes(tpls.list[ti].name.view_of()), tpl_hashes[ti]))
+        ti = ti + 1u64
+    }
+    let cbytes = siteb.cache.encode(out_arg, conf_hash, tpl_list.view_of(), facts.view_of(), outputs.view_of())
+    let sr = try siteb.cache.save(cache_dir, cbytes.view_of())
+    match sr {
+        .Ok(_) => {}
+        .Err(_) => { fail siteb.diag.make_err(.Io, cache_dir, 0u64) }
+    }
+    st.cache_bytes = siteb.discover.dir_size(cache_dir)
+    st
+}

@@ -1,0 +1,250 @@
+// dd [OPERAND]... (spec/full.md 7)
+namespace toolb.cmd.dd
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn find_eq(s: [u8]) -> Option<u64> {
+    for i in 0..s.len() {
+        if s[i] == 61u8 { return .Some(i) }
+    }
+    .None
+}
+
+fn read_retry(fd: i32, mut buf: [u8]) -> Result<u64, i32> needs { std.os.Libc } {
+    loop {
+        let got = try { std.os.Libc.read(fd, mut buf)? } catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                return .Err(e.code)
+            }
+        }
+        if got < 0i64 { return .Err(std.os.EIO) }
+        break .Ok(got.to_u64())
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+
+    let has_in = false
+    let iname = std.bytes.Bytes.new()
+    let has_out = false
+    let oname = std.bytes.Bytes.new()
+    let bs: u64 = 512u64
+    let has_count = false
+    let count: u64 = 0u64
+    let skip: u64 = 0u64
+    let seek: u64 = 0u64
+    let notrunc = false
+    let ucase = false
+    let lcase = false
+
+    for i in 0..p.operand_count() {
+        let a = p.operand(i)
+        let .Some(eq) = find_eq(a) else { return toolb.shared.opts.invalid_argument(mut d, a) }
+        let key = a[0u64..eq]
+        let val = a[eq + 1u64..a.len()]
+        if eq_bytes(key, "if") {
+            has_in = true
+            iname.clear()
+            iname.push_bytes(val)
+        } else if eq_bytes(key, "of") {
+            has_out = true
+            oname.clear()
+            oname.push_bytes(val)
+        } else if eq_bytes(key, "bs") {
+            let .Some(v) = toolb.shared.numconv.parse_size(val) else { return toolb.shared.opts.invalid_number(mut d, val) }
+            if v == 0u64 { return toolb.shared.opts.invalid_number(mut d, val) }
+            bs = v
+        } else if eq_bytes(key, "count") {
+            let .Some(v) = toolb.shared.numconv.parse_count(val) else { return toolb.shared.opts.invalid_number(mut d, val) }
+            has_count = true
+            count = v
+        } else if eq_bytes(key, "skip") {
+            let .Some(v) = toolb.shared.numconv.parse_count(val) else { return toolb.shared.opts.invalid_number(mut d, val) }
+            skip = v
+        } else if eq_bytes(key, "seek") {
+            let .Some(v) = toolb.shared.numconv.parse_count(val) else { return toolb.shared.opts.invalid_number(mut d, val) }
+            seek = v
+        } else if eq_bytes(key, "conv") {
+            let nt = false
+            let uc = false
+            let lc = false
+            let start: u64 = 0u64
+            let vlen = val.len()
+            for j in 0..=vlen {
+                if j == vlen || val[j] == 44u8 {
+                    let item = val[start..j]
+                    if eq_bytes(item, "notrunc") {
+                        nt = true
+                    } else if eq_bytes(item, "ucase") {
+                        uc = true
+                    } else if eq_bytes(item, "lcase") {
+                        lc = true
+                    } else {
+                        return toolb.shared.opts.invalid_argument(mut d, val)
+                    }
+                    start = j + 1u64
+                }
+            }
+            notrunc = nt
+            ucase = uc
+            lcase = lc
+            if ucase && lcase {
+                return d.usage("conflicting options", "")
+            }
+        } else {
+            return toolb.shared.opts.invalid_argument(mut d, a)
+        }
+    }
+
+    let ishown: [u8] = if has_in { iname.view_of() } else { "-" }
+    let oshown: [u8] = if has_out { oname.view_of() } else { "-" }
+
+    let in_fd: i32 = 0
+    if has_in {
+        provide { std.mem.Arena } {
+            let cpath = try { std.ffi.CStr.from_bytes(iname.view_of())? } catch {
+                _ => { return toolb.shared.stream.fail_err(mut d, ishown, std.os.ENOENT) }
+            }
+            let fd = try { std.os.Libc.open_cstr(cpath, std.os.O_RDONLY, 0u32)? } catch {
+                e => { return toolb.shared.stream.fail_err(mut d, ishown, e.code) }
+            }
+            in_fd = fd
+        }
+    }
+
+    let out_fd: i32 = 1
+    if has_out {
+        match toolb.shared.fsx.open_write(oname.view_of(), false, 438u32, 0) {
+            .Ok(fd) => { out_fd = fd },
+            .Err(err) => {
+                if has_in { toolb.shared.fsx.close_fd(in_fd) }
+                return toolb.shared.stream.fail_err(mut d, oshown, err)
+            },
+        }
+    }
+
+    let max_i64: u64 = 9223372036854775807u64
+    if seek > 0u64 && seek > max_i64 / bs {
+        if has_in { toolb.shared.fsx.close_fd(in_fd) }
+        if has_out { toolb.shared.fsx.close_fd(out_fd) }
+        return toolb.shared.stream.fail_err(mut d, oshown, std.os.EIO)
+    }
+    let off = (seek * bs).to_i64()
+    if off != 0i64 {
+        match toolb.shared.fsx.lseek(out_fd, off, std.os.SEEK_CUR) {
+            .Ok(_) => (),
+            .Err(err) => {
+                if has_in { toolb.shared.fsx.close_fd(in_fd) }
+                if has_out { toolb.shared.fsx.close_fd(out_fd) }
+                return toolb.shared.stream.fail_err(mut d, oshown, err)
+            },
+        }
+    }
+    if has_out && !notrunc {
+        match toolb.shared.fsx.ftruncate(out_fd, off) {
+            .Ok(()) => (),
+            .Err(err) => {
+                if has_in { toolb.shared.fsx.close_fd(in_fd) }
+                toolb.shared.fsx.close_fd(out_fd)
+                return toolb.shared.stream.fail_err(mut d, oshown, err)
+            },
+        }
+    }
+
+    let cap: u64 = if bs < 67108864u64 { bs } else { 67108864u64 }
+    let buf = std.bytes.Bytes.zeroed(cap)
+
+    let skip_blocks = skip
+    let skip_in_block: u64 = bs
+    let hit_eof_skip = false
+    while skip_blocks > 0u64 && !hit_eof_skip {
+        let want = if skip_in_block < cap { skip_in_block } else { cap }
+        let dst = buf.slice_mut(0u64, want)
+        match read_retry(in_fd, mut dst) {
+            .Ok(0u64) => { hit_eof_skip = true },
+            .Ok(n) => {
+                skip_in_block = skip_in_block - n
+                if skip_in_block == 0u64 {
+                    skip_blocks = skip_blocks - 1u64
+                    skip_in_block = bs
+                }
+            },
+            .Err(err) => {
+                if has_in { toolb.shared.fsx.close_fd(in_fd) }
+                if has_out { toolb.shared.fsx.close_fd(out_fd) }
+                return toolb.shared.stream.fail_err(mut d, ishown, err)
+            },
+        }
+    }
+
+    let full: u64 = 0u64
+    let part: u64 = 0u64
+    let total: u64 = 0u64
+    while !has_count || (full + part < count) {
+        let dst = buf.slice_mut(0u64, cap)
+        let n = match read_retry(in_fd, mut dst) {
+            .Ok(got) => got,
+            .Err(err) => {
+                if has_in { toolb.shared.fsx.close_fd(in_fd) }
+                if has_out { toolb.shared.fsx.close_fd(out_fd) }
+                return toolb.shared.stream.fail_err(mut d, ishown, err)
+            },
+        }
+        if n == 0u64 { break }
+        if n == bs {
+            full = full + 1u64
+        } else {
+            part = part + 1u64
+        }
+        if ucase {
+            for k in 0..n {
+                let b = buf.byte(k)
+                if b >= 97u8 && b <= 122u8 {
+                    buf.set(k, b - 32u8)
+                }
+            }
+        } else if lcase {
+            for k in 0..n {
+                let b = buf.byte(k)
+                if b >= 65u8 && b <= 90u8 {
+                    buf.set(k, b + 32u8)
+                }
+            }
+        }
+        match toolb.shared.stream.write_fd_all(out_fd, buf.view_range(0u64, n)) {
+            .Ok(()) => (),
+            .Err(err) => {
+                if has_in { toolb.shared.fsx.close_fd(in_fd) }
+                if has_out { toolb.shared.fsx.close_fd(out_fd) }
+                return toolb.shared.stream.fail_err(mut d, oshown, err)
+            },
+        }
+        total = total + n
+    }
+
+    if has_in { toolb.shared.fsx.close_fd(in_fd) }
+    if has_out { toolb.shared.fsx.close_fd(out_fd) }
+
+    let report = std.bytes.Bytes.new()
+    report.push_u64(full)
+    report.push_byte(43u8)
+    report.push_u64(part)
+    report.push_str(" records in\n")
+    report.push_u64(full)
+    report.push_byte(43u8)
+    report.push_u64(part)
+    report.push_str(" records out\n")
+    report.push_u64(total)
+    report.push_str(" bytes copied\n")
+    let _ = toolb.shared.diag.write_all_fd(2, report.view_of())
+    0
+}

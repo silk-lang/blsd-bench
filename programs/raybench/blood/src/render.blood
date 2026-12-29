@@ -1,0 +1,356 @@
+// Renderer (spec m3.2): Lambert + ambient + hard shadows, mirror, glass,
+// textures, jittered supersampling, and a tiled multi-threaded loop.
+// All binary64 in the spec's order; only sqrt and floor.
+namespace rayb.render
+
+pub const OFFSET: f64 = 1e-6
+pub const TILE: u32 = 16u32
+// Scale of the ambient term in `shade`.
+const AMBIENT_GAIN: f64 = 1.0
+
+@derive(Copy)
+pub struct Options {
+    workers: u32
+    spp: u32
+    depth: u32
+    seed: u64
+}
+
+@derive(Copy)
+pub struct RenderStats {
+    primary: u64
+    shadow: u64
+    secondary: u64
+    trav: rayb.intersect.Counters
+}
+
+pub fn RenderStats.zero() -> RenderStats {
+    RenderStats {
+        primary: 0u64,
+        shadow: 0u64,
+        secondary: 0u64,
+        trav: rayb.intersect.Counters.zero(),
+    }
+}
+
+fn RenderStats.add(mut st: RenderStats, o: RenderStats) {
+    st.primary = st.primary + o.primary
+    st.shadow = st.shadow + o.shadow
+    st.secondary = st.secondary + o.secondary
+    st.trav.nodes = st.trav.nodes + o.trav.nodes
+    st.trav.boxes = st.trav.boxes + o.trav.boxes
+    st.trav.prims = st.trav.prims + o.trav.prims
+}
+
+@inline
+pub fn quantize(x: f64) -> u8 {
+    let y = if x < 0.0 {
+        0.0
+    } else if x > 1.0 {
+        1.0
+    } else {
+        x
+    }
+    (255.0 * y + 0.5).floor().to_u32_sat().to_u8()
+}
+
+@inline
+fn offset(p: rayb.vecmath.Vec3, n: rayb.vecmath.Vec3, s: f64) -> rayb.vecmath.Vec3 {
+    rayb.vecmath.v3(p.x + n.x * s, p.y + n.y * s, p.z + n.z * s)
+}
+
+@inline
+fn reflect(d: rayb.vecmath.Vec3, n: rayb.vecmath.Vec3) -> rayb.vecmath.Vec3 {
+    let dn2 = 2.0 * rayb.vecmath.dot(d, n)
+    rayb.vecmath.normalize(rayb.vecmath.v3(d.x - n.x * dn2, d.y - n.y * dn2, d.z - n.z * dn2))
+}
+
+fn texel(tex: rayb.scene.Texture, s: f64, t: f64) -> rayb.scene.Rgb {
+    let fs = s - s.floor()
+    let ft = t - t.floor()
+    let x = (fs * tex.w.to_f64()).to_u64()
+    if x >= tex.w {
+        x = tex.w - 1u64
+    }
+    let y = (ft * tex.h.to_f64()).to_u64()
+    if y >= tex.h {
+        y = tex.h - 1u64
+    }
+    let row = tex.h - 1u64 - y
+    let k = (row * tex.w + x) * 3u64
+    let tv = tex.data.view_of()
+    rayb.scene.Rgb {
+        r: tv[k].to_f64() / 255.0,
+        g: tv[k + 1u64].to_f64() / 255.0,
+        b: tv[k + 2u64].to_f64() / 255.0,
+    }
+}
+
+struct Ctx {
+    stack: Vec<rayb.bvh.TravEntry>
+    st: RenderStats
+}
+
+fn shade(
+    sc: rayb.scene.Scene,
+    bvh: rayb.bvh.Bvh,
+    p: rayb.vecmath.Vec3,
+    n: rayb.vecmath.Vec3,
+    alb: rayb.scene.Rgb,
+    mut cx: Ctx,
+) -> rayb.scene.Rgb {
+    let amb = sc.ambient
+    let acc_r = (alb.r * amb.r) * AMBIENT_GAIN
+    let acc_g = (alb.g * amb.g) * AMBIENT_GAIN
+    let acc_b = (alb.b * amb.b) * AMBIENT_GAIN
+    let so = offset(p, n, OFFSET)
+    let lv = sc.lights.view_of()
+    for i in 0u64..lv.len {
+        let li = lv[i]
+        let lraw = rayb.vecmath.sub(li.pos, p)
+        let dist2 = rayb.vecmath.dot(lraw, lraw)
+        let dist = dist2.sqrt()
+        if dist == 0.0 {
+            continue
+        }
+        let l = rayb.vecmath.v3(lraw.x / dist, lraw.y / dist, lraw.z / dist)
+        let ndl = rayb.vecmath.dot(n, l)
+        if ndl <= 0.0 {
+            continue
+        }
+        cx.st.shadow = cx.st.shadow + 1u64
+        let h = bvh.closest(so, l, rayb.vecmath.TMIN, dist, mut cx.stack, mut cx.st.trav)
+        if h.id >= 0i64 {
+            continue
+        }
+        let f = ndl / dist2
+        acc_r = acc_r + alb.r * (li.rgb.r * f)
+        acc_g = acc_g + alb.g * (li.rgb.g * f)
+        acc_b = acc_b + alb.b * (li.rgb.b * f)
+    }
+    rayb.scene.Rgb { r: acc_r, g: acc_g, b: acc_b }
+}
+
+fn trace(
+    sc: rayb.scene.Scene,
+    bvh: rayb.bvh.Bvh,
+    geo: [rayb.intersect.GPrim],
+    mat_ids: [u32],
+    bg: rayb.scene.Rgb,
+    o: rayb.vecmath.Vec3,
+    d: rayb.vecmath.Vec3,
+    k: u32,
+    mut cx: Ctx,
+) -> rayb.scene.Rgb {
+    let ch = bvh.closest(o, d, rayb.vecmath.TMIN, rayb.vecmath.TMAX, mut cx.stack, mut cx.st.trav)
+    if ch.id < 0i64 {
+        return bg
+    }
+    let pid = ch.id.to_u64()
+    let mat = sc.materials[mat_ids[pid].to_u64()]
+    if mat.kind is .Flat { color } {
+        return color
+    }
+    let t = ch.t
+    let p = rayb.vecmath.v3(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t)
+    let g = geo[pid]
+    let ng = if g.sphere {
+        rayb.vecmath.normalize(rayb.vecmath.sub(p, g.a))
+    } else {
+        rayb.vecmath.normalize(rayb.vecmath.cross(g.b, g.c))
+    }
+    let front = rayb.vecmath.dot(d, ng) < 0.0
+    let n = if front { ng } else { rayb.vecmath.v3(-ng.x, -ng.y, -ng.z) }
+    match mat.kind {
+        .Diffuse { color } => shade(sc, bvh, p, n, color, mut cx),
+        .Textured { tex } => {
+            let s = 0.0
+            let tt = 0.0
+            if g.sphere {
+                s = 0.5 + ng.x * 0.5
+                tt = 0.5 + ng.y * 0.5
+            } else {
+                let u = 0.0
+                let v = 0.0
+                if rayb.intersect.hit_triangle(o, d, g.a, g.b, g.c, rayb.vecmath.TMIN, rayb.vecmath.TMAX) is .Some(th) {
+                    u = th.u
+                    v = th.v
+                }
+                match sc.prims[pid] {
+                    .Triangle { has_uv, uv0, uv1, uv2, .. } => {
+                        if has_uv {
+                            let w = (1.0 - u) - v
+                            s = (uv0.u * w + uv1.u * u) + uv2.u * v
+                            tt = (uv0.v * w + uv1.v * u) + uv2.v * v
+                        } else {
+                            s = u
+                            tt = v
+                        }
+                    },
+                    .Sphere { .. } => {
+                        s = u
+                        tt = v
+                    },
+                }
+            }
+            let alb = texel(tex, s, tt)
+            shade(sc, bvh, p, n, alb, mut cx)
+        },
+        .Flat { color } => color,
+        .Mirror { color } => {
+            if k == 0u32 {
+                return rayb.scene.Rgb { r: 0.0, g: 0.0, b: 0.0 }
+            }
+            let r = reflect(d, n)
+            cx.st.secondary = cx.st.secondary + 1u64
+            let c = trace(sc, bvh, geo, mat_ids, bg, offset(p, n, OFFSET), r, k - 1u32, mut cx)
+            rayb.scene.Rgb { r: color.r * c.r, g: color.g * c.g, b: color.b * c.b }
+        },
+        .Glass { ior } => {
+            if k == 0u32 {
+                return rayb.scene.Rgb { r: 0.0, g: 0.0, b: 0.0 }
+            }
+            let eta = if front { 1.0 / ior } else { ior }
+            let cosi = -rayb.vecmath.dot(d, n)
+            let kk = 1.0 - (eta * eta) * (1.0 - cosi * cosi)
+            cx.st.secondary = cx.st.secondary + 1u64
+            if kk < 0.0 {
+                return trace(sc, bvh, geo, mat_ids, bg, offset(p, n, OFFSET), reflect(d, n), k - 1u32, mut cx)
+            }
+            let f = eta * cosi - kk.sqrt()
+            let dir = rayb.vecmath.normalize(rayb.vecmath.v3(d.x * eta + n.x * f, d.y * eta + n.y * f, d.z * eta + n.z * f))
+            trace(sc, bvh, geo, mat_ids, bg, offset(p, n, -OFFSET), dir, k - 1u32, mut cx)
+        },
+    }
+}
+
+fn render_pixel(
+    sc: rayb.scene.Scene,
+    bvh: rayb.bvh.Bvh,
+    geo: [rayb.intersect.GPrim],
+    mat_ids: [u32],
+    bg: rayb.scene.Rgb,
+    cam: rayb.camera.Camera,
+    opts: Options,
+    i: u32,
+    j: u32,
+    mut cx: Ctx,
+) -> (u8, u8, u8) {
+    let spp = opts.spp
+    let pix = j.to_u64() * sc.width.to_u64() + i.to_u64()
+    let acc_r = 0.0
+    let acc_g = 0.0
+    let acc_b = 0.0
+    for s in 0u32..spp {
+        let sx = 0.5
+        let sy = 0.5
+        if spp != 1u32 {
+            sx = rayb.sampling.rand01(opts.seed, pix, s.to_u64(), 0u64)
+            sy = rayb.sampling.rand01(opts.seed, pix, s.to_u64(), 1u64)
+        }
+        let (o, d) = cam.ray(i, j, sx, sy)
+        cx.st.primary = cx.st.primary + 1u64
+        let c = trace(sc, bvh, geo, mat_ids, bg, o, d, opts.depth, mut cx)
+        acc_r = acc_r + c.r
+        acc_g = acc_g + c.g
+        acc_b = acc_b + c.b
+    }
+    let nf = spp.to_f64()
+    (quantize(acc_r / nf), quantize(acc_g / nf), quantize(acc_b / nf))
+}
+
+struct WorkerOut {
+    tiles: Vec<u64>
+    pixels: Vec<u8>
+    st: RenderStats
+}
+
+pub struct RenderResult {
+    rgb: Vec<u8>
+    st: RenderStats
+    tile_counts: Vec<u64>
+}
+
+pub fn render(sc: rayb.scene.Scene, bvh: rayb.bvh.Bvh, opts: Options) -> RenderResult needs { std.tasks.Tasks } {
+    let nprims = sc.prims.len()
+    let geo: Vec<rayb.intersect.GPrim> = Vec.with_capacity<rayb.intersect.GPrim>(nprims)
+    let mat_ids: Vec<u32> = Vec.with_capacity<u32>(nprims)
+    for i in 0u64..nprims {
+        let p = sc.prims[i]
+        geo.push(rayb.intersect.GPrim.new(i.to_u32(), p))
+        mat_ids.push(p.material())
+    }
+    let bg = rayb.scene.Rgb {
+        r: sc.bg_r.to_f64() / 255.0,
+        g: sc.bg_g.to_f64() / 255.0,
+        b: sc.bg_b.to_f64() / 255.0,
+    }
+    let cam = rayb.camera.Camera.new(sc)
+    let w = sc.width
+    let h = sc.height
+    let tx_n = ((w + TILE - 1u32) / TILE).to_u64()
+    let ty_n = ((h + TILE - 1u32) / TILE).to_u64()
+    let ntiles = tx_n * ty_n
+    let nworkers = if opts.workers == 0u32 { 1u64 } else { opts.workers.to_u64() }
+    let next_tile = std.sync.Atomic.new<u64>(0u64)
+
+    let outs = std.tasks.run_workers<WorkerOut>(nworkers, |_wid: u64| -> WorkerOut {
+        let cx = Ctx {
+            stack: Vec.with_capacity<rayb.bvh.TravEntry>(128u64),
+            st: RenderStats.zero(),
+        }
+        let tiles: Vec<u64> = Vec.new<u64>()
+        let pixels: Vec<u8> = Vec.new<u8>()
+        let gv = geo.view_of()
+        let mv = mat_ids.view_of()
+        loop {
+            let t = next_tile.fetch_add(1u64, std.sync.Ordering.Relaxed)
+            if t >= ntiles {
+                break
+            }
+            tiles.push(t)
+            let x0 = (t % tx_n).to_u32() * TILE
+            let y0 = (t / tx_n).to_u32() * TILE
+            let x1 = if x0 + TILE < w { x0 + TILE } else { w }
+            let y1 = if y0 + TILE < h { y0 + TILE } else { h }
+            for j in y0..y1 {
+                for i in x0..x1 {
+                    let (r, g, b) = render_pixel(sc, bvh, gv, mv, bg, cam, opts, i, j, mut cx)
+                    pixels.push(r)
+                    pixels.push(g)
+                    pixels.push(b)
+                }
+            }
+        }
+        WorkerOut { tiles: move tiles, pixels: move pixels, st: cx.st }
+    })
+
+    let img_len = w.to_u64() * h.to_u64() * 3u64
+    let img = Vec.filled<u8>(img_len, 0u8)
+    let st = RenderStats.zero()
+    let counts: Vec<u64> = Vec.with_capacity<u64>(outs.len())
+    for oi in 0u64..outs.len() {
+        let o = outs[oi]
+        st.add(o.st)
+        counts.push(o.tiles.len())
+        let k = 0u64
+        let tv = o.tiles.view_of()
+        let pv = o.pixels.view_of()
+        for ti in 0u64..tv.len {
+            let t = tv[ti]
+            let x0 = (t % tx_n).to_u32() * TILE
+            let y0 = (t / tx_n).to_u32() * TILE
+            let x1 = if x0 + TILE < w { x0 + TILE } else { w }
+            let y1 = if y0 + TILE < h { y0 + TILE } else { h }
+            let row = (x1 - x0).to_u64() * 3u64
+            for j in y0..y1 {
+                let dst = (j.to_u64() * w.to_u64() + x0.to_u64()) * 3u64
+                for c in 0u64..row {
+                    img[dst + c] = pv[k + c]
+                }
+                k = k + row
+            }
+        }
+    }
+    RenderResult { rgb: move img, st, tile_counts: move counts }
+}

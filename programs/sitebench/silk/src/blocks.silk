@@ -1,0 +1,307 @@
+// Block parser (spec/m2.md section 4). Produces the page's block tree as an
+// arena of nodes in document (pre)order: node 0 is the root, children are
+// linked through firstChild/nextSibling. Container content lines are spans
+// into the original file, so every offset is a file offset. The same Doc
+// also holds the inline trees (inline.silk) of headings and paragraphs.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import text { Span, span, trim, rtrim, isBlank, isSpaceTab, isPyWs }
+import diag { SiteError, siteError, UNCLOSED_FENCE, TOO_DEEP }
+
+pub enum Kind { Root, Heading, Paragraph, Code, Quote, List, Item }
+
+pub const NONE: usize = 0xffffffffffffffff
+pub const MAX_DEPTH: usize = 8
+
+pub struct Node {
+  pub kind: Kind,
+  /// Heading level 1-6.
+  pub level: u8,
+  /// List: ordered (`<ol>`) or not; start number.
+  pub ordered: bool,
+  pub start: u64,
+  /// Heading/paragraph text segments or code lines: Doc.segs[segFirst ..
+  /// segFirst + segCount].
+  pub segFirst: usize,
+  pub segCount: usize,
+  /// Code block language.
+  pub lang: Span,
+  /// Heading/paragraph: root of its inline tree in Doc.inodes.
+  pub inl: usize,
+  /// Heading: index of its final slug in the page's slug list.
+  pub slug: usize,
+  pub firstChild: usize,
+  pub lastChild: usize,
+  pub nextSibling: usize,
+}
+
+pub enum IKind { Root, Text, Code, Em, Strong, Link, Xref }
+
+/// Inline node. Spans are positions in Doc.itext.
+pub struct INode {
+  pub kind: IKind,
+  /// Text, code content, link destination or cross-reference target.
+  pub text: Span,
+  /// Link/xref: file offset of `[`.
+  pub off: usize,
+  /// Link/xref after resolution: href (in Doc.hrefs when hrefOwn, else in
+  /// itext) and, for a cross-reference, the target title (in Doc.hrefs).
+  pub href: Span,
+  pub hrefOwn: bool,
+  pub label: Span,
+  pub firstChild: usize,
+  pub lastChild: usize,
+  pub nextSibling: usize,
+}
+
+pub struct Doc {
+  pub nodes: Vec<Node>,
+  pub segs: Vec<Span>,
+  /// Joined inline source text of every heading and paragraph.
+  pub itext: ByteBuf,
+  pub inodes: Vec<INode>,
+  /// Links and cross-references (INode indices) in document order.
+  pub links: Vec<usize>,
+  pub hrefs: ByteBuf,
+}
+
+fn newNode(kind: Kind) -> Node {
+  return {
+    .kind = kind, .level = 0, .ordered = false, .start = 0, .segFirst = 0, .segCount = 0,
+    .lang = span(0, 0), .inl = NONE, .slug = NONE,
+    .firstChild = NONE, .lastChild = NONE, .nextSibling = NONE,
+  }
+}
+
+pub fn newDoc(a: AllocRef) -> Doc {
+  var d: Doc = {
+    .nodes = Vec<Node>.new(a), .segs = Vec<Span>.new(a), .itext = ByteBuf.new(a),
+    .inodes = Vec<INode>.new(a), .links = Vec<usize>.new(a), .hrefs = ByteBuf.new(a),
+  }
+  _ = d.nodes.push(newNode(.Root))
+  return d
+}
+
+impl Doc {
+  pub fn node(self: &Self, i: usize) -> &Node {
+    return self.nodes.at(i)
+  }
+
+  /// Appends nd as the last child of parent; returns its index.
+  fn append(self: &mut Self, parent: usize, nd: Node) -> usize {
+    var idx = self.nodes.len()
+    _ = self.nodes.push(nd)
+    var ns = self.nodes.asMutSlice()
+    if (ns[parent].lastChild == NONE) {
+      ns[parent].firstChild = idx
+    } else {
+      ns[ns[parent].lastChild].nextSibling = idx
+    }
+    ns[parent].lastChild = idx
+    return idx
+  }
+}
+
+/// Heading level when the line is an ATX heading, else 0.
+fn headingLevel(data: &[u8], ln: Span) -> usize {
+  var n: usize = 0
+  while (ln.start + n < ln.end && data[ln.start + n] == '#') n++
+  if (n < 1 || n > 6) return 0
+  if (ln.start + n == ln.end || isSpaceTab(data[ln.start + n])) return n
+  return 0
+}
+
+/// Number of opening backticks when >= 3, else 0.
+fn fenceLen(data: &[u8], ln: Span) -> usize {
+  var n: usize = 0
+  while (ln.start + n < ln.end && data[ln.start + n] == '`') n++
+  return n >= 3 ? n : 0
+}
+
+fn isQuote(data: &[u8], ln: Span) -> bool {
+  return ln.end > ln.start && data[ln.start] == '>'
+}
+
+fn indentOf(data: &[u8], ln: Span) -> usize {
+  var i: usize = 0
+  while (ln.start + i < ln.end && data[ln.start + i] == ' ') i++
+  return i
+}
+
+struct Marker {
+  ok: bool,
+  indent: usize,
+  ordered: bool,
+  num: u64,
+  col: usize,
+}
+
+fn listMarker(data: &[u8], ln: Span) -> Marker {
+  var m: Marker = { .ok = false, .indent = 0, .ordered = false, .num = 0, .col = 0 }
+  var i = indentOf(data, ln)
+  var r = ln.start + i
+  var rlen = ln.end - r
+  if (rlen == 0) return m
+  var ml: usize = 1
+  if (data[r] == '-' || data[r] == '*') {
+    m.ordered = false
+  } else {
+    var d: usize = 0
+    var num: u64 = 0
+    while (d < rlen && d < 9 && data[r + d] >= '0' && data[r + d] <= '9') {
+      num = num * 10 + @cast<u64>(data[r + d] - '0')
+      d++
+    }
+    if (d == 0 || d >= rlen || data[r + d] != '.') return m
+    ml = d + 1
+    m.ordered = true
+    m.num = num
+  }
+  if (rlen > ml && data[r + ml] != ' ') return m
+  m.ok = true
+  m.indent = i
+  m.col = i + ml + 1
+  return m
+}
+
+fn isBlockStart(data: &[u8], ln: Span) -> bool {
+  return fenceLen(data, ln) > 0 || headingLevel(data, ln) > 0 || isQuote(data, ln) || listMarker(data, ln).ok
+}
+
+fn allBackticks(data: &[u8], s: Span) -> bool {
+  for (var i: usize = s.start; i < s.end; i++) {
+    if (data[i] != '`') return false
+  }
+  return true
+}
+
+/// Parses lines (spans of the file data) as the content of parent, whose
+/// content has the given depth.
+pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], depth: usize, parent: usize, path: &[u8]) -> Result<bool, SiteError> {
+  var i: usize = 0
+  var n = lines.len
+  while (i < n) {
+    var ln = lines[i]
+    if (isBlank(data, ln)) {
+      i++
+      continue
+    }
+    var ft = fenceLen(data, ln)
+    if (ft > 0) {
+      var j = i + 1
+      while (j < n) {
+        var cl = rtrim(data, lines[j])
+        if (cl.end - cl.start >= ft && allBackticks(data, cl)) break
+        j++
+      }
+      if (j >= n) return .Err(siteError(a, UNCLOSED_FENCE, path, ln.start))
+      var info = trim(data, span(ln.start + ft, ln.end))
+      var ls = info.start
+      while (ls < info.end && isPyWs(data[ls])) ls++
+      var le = ls
+      while (le < info.end && !isPyWs(data[le])) le++
+      var nd = newNode(.Code)
+      nd.lang = span(ls, le)
+      nd.segFirst = doc.segs.len()
+      nd.segCount = j - i - 1
+      for (var k: usize = i + 1; k < j; k++) { _ = doc.segs.push(lines[k]) }
+      _ = doc.append(parent, nd)
+      i = j + 1
+      continue
+    }
+    var lvl = headingLevel(data, ln)
+    if (lvl > 0) {
+      var nd = newNode(.Heading)
+      nd.level = @cast<u8>(lvl)
+      nd.segFirst = doc.segs.len()
+      nd.segCount = 1
+      _ = doc.segs.push(trim(data, span(ln.start + lvl, ln.end)))
+      _ = doc.append(parent, nd)
+      i++
+      continue
+    }
+    if (isQuote(data, ln)) {
+      if (depth + 1 > MAX_DEPTH) return .Err(siteError(a, TOO_DEEP, path, ln.start))
+      var sub = Vec<Span>.new(a)
+      var j = i
+      while (j < n && isQuote(data, lines[j])) {
+        var l = lines[j]
+        var cut: usize = (l.end - l.start >= 2 && data[l.start + 1] == ' ') ? 2 : 1
+        _ = sub.push(span(l.start + cut, l.end))
+        j++
+      }
+      var q = doc.append(parent, newNode(.Quote))
+      _ = try parseBlocks(a, doc, data, sub.asSlice(), depth + 1, q, path)
+      i = j
+      continue
+    }
+    var m = listMarker(data, ln)
+    if (m.ok) {
+      if (depth + 1 > MAX_DEPTH) return .Err(siteError(a, TOO_DEEP, path, ln.start))
+      var ld = newNode(.List)
+      ld.ordered = m.ordered
+      ld.start = m.num
+      var lst = doc.append(parent, ld)
+      while (true) {
+        var il = lines[i]
+        var c = listMarker(data, il).col
+        var content = Vec<Span>.new(a)
+        if (il.end - il.start > c) {
+          _ = content.push(span(il.start + c, il.end))
+        } else {
+          _ = content.push(span(il.start + c, il.start + c))
+        }
+        var j = i + 1
+        while (j < n) {
+          var l = lines[j]
+          if (isBlank(data, l)) {
+            var k = j
+            while (k < n && isBlank(data, lines[k])) k++
+            if (k < n && indentOf(data, lines[k]) >= c) {
+              for (var t: usize = j; t < k; t++) {
+                var l2 = lines[t]
+                var len2 = l2.end - l2.start
+                var cut2 = c < len2 ? c : len2
+                _ = content.push(span(l2.start + cut2, l2.end))
+              }
+              j = k
+              continue
+            }
+            break
+          }
+          if (indentOf(data, l) >= c) {
+            _ = content.push(span(l.start + c, l.end))
+            j++
+            continue
+          }
+          break
+        }
+        var item = doc.append(lst, newNode(.Item))
+        _ = try parseBlocks(a, doc, data, content.asSlice(), depth + 1, item, path)
+        var k = j
+        while (k < n && isBlank(data, lines[k])) k++
+        if (k < n) {
+          var nm = listMarker(data, lines[k])
+          if (nm.ok && nm.indent == m.indent && nm.ordered == m.ordered) {
+            i = k
+            continue
+          }
+        }
+        i = j
+        break
+      }
+      continue
+    }
+    var nd = newNode(.Paragraph)
+    nd.segFirst = doc.segs.len()
+    while (i < n) {
+      var l = lines[i]
+      if (isBlank(data, l) || (nd.segCount > 0 && isBlockStart(data, l))) break
+      _ = doc.segs.push(trim(data, l))
+      nd.segCount++
+      i++
+    }
+    _ = doc.append(parent, nd)
+  }
+  return .Ok(true)
+}

@@ -1,0 +1,20 @@
+// Deterministic sampling (spec/m3.md "Sampling"). All integer arithmetic is
+// unsigned 64-bit with wraparound.
+
+pub fn mix64(x: u64) -> u64 {
+  var z = x
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u64
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebu64
+  return z ^ (z >> 31)
+}
+
+pub fn randU64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+  var h = mix64(seed + 0x9e3779b97f4a7c15u64)
+  h = mix64(h ^ pixel)
+  return mix64(h ^ ((sample << 8) | dim))
+}
+
+/// double(rand_u64 >> 11) * 2^-53
+pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+  return @cast<f64>(randU64(seed, pixel, sample, dim) >> 11) * (1.0 / 9007199254740992.0)
+}

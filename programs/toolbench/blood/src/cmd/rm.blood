@@ -1,0 +1,72 @@
+// rm [-r] [-f] PATH... (spec/full.md 2)
+namespace toolb.cmd.rm
+
+fn all_slashes(s: [u8]) -> bool {
+    for i in 0..s.len() {
+        if s[i] != 47u8 {
+            return false
+        }
+    }
+    true
+}
+
+fn is_dot_or_dotdot(s: [u8]) -> bool {
+    if s.len() == 1u64 && s[0u64] == 46u8 {
+        return true
+    }
+    if s.len() == 2u64 && s[0u64] == 46u8 && s[1u64] == 46u8 {
+        return true
+    }
+    false
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "rf", mut d) else { return 2 }
+    let force = p.has(102u8)
+    let rec = p.has(114u8)
+    let min_ops: u64 = if force { 0u64 } else { 1u64 }
+    if !p.check_operands(min_ops, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let op = p.operand(idx)
+        let last = toolb.shared.fsx.last_component(op)
+        if op.len() > 0u64 && (all_slashes(op) || is_dot_or_dotdot(last)) {
+            let msg = std.bytes.Bytes.new()
+            msg.push_bytes(op)
+            msg.push_str(": refusing to remove")
+            d.error(msg.view_of())
+            status = 2
+            continue
+        }
+        let m = match toolb.shared.fsx.lstat(op) {
+            .Ok(mm) => mm,
+            .Err(e) => {
+                if !(force && e == std.os.ENOENT) {
+                    d.file_error(op, toolb.shared.diag.reason(e))
+                    status = 2
+                }
+                continue
+            },
+        }
+        if toolb.shared.fsx.is_dir_meta(m) {
+            if !rec {
+                d.file_error(op, toolb.shared.diag.reason(std.os.EISDIR))
+                status = 2
+            } else if !toolb.shared.fsx.remove_tree(op, force, mut d) {
+                status = 2
+            }
+            continue
+        }
+        match toolb.shared.fsx.unlink(op) {
+            .Ok(()) => (),
+            .Err(e) => {
+                d.file_error(op, toolb.shared.diag.reason(e))
+                status = 2
+            },
+        }
+    }
+    status
+}

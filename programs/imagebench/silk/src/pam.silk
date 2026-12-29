@@ -1,0 +1,136 @@
+// PAM subset reader and writer (spec/m1.md section 1).
+import std.fs
+import std.fs.basic { writeFileParts }
+import std.os.fs { FsError }
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import fail
+import fail { Fail }
+
+pub const MAX_DIM: u64 = 16384
+pub const MAX_AREA: u64 = 64000000
+
+/// A file as read plus where its pixels start.
+pub struct Image {
+  pub file: ByteBuf,
+  pub width: usize,
+  pub height: usize,
+  pub offset: usize,
+}
+
+fn lit(d: &[u8], pos: &mut usize, s: str) -> bool {
+  if (d.len - *pos < s.len) return false
+  for (var i: usize = 0; i < s.len; i++) {
+    if (d[*pos + i] != s[i]) return false
+  }
+  *pos = *pos + s.len
+  return true
+}
+
+/// Value field: "0" or 1..9 digits without a leading zero, then LF.
+fn value(d: &[u8], pos: &mut usize, out: &mut u64) -> bool {
+  var p = *pos
+  var start = p
+  var v: u64 = 0
+  while (p < d.len && d[p] >= '0' && d[p] <= '9') {
+    if (p - start >= 9) return false
+    v = v * 10 + @cast<u64>(d[p] - '0')
+    p += 1
+  }
+  var nd = p - start
+  if (nd == 0 || p >= d.len || d[p] != '\n') return false
+  if (nd > 1 && d[start] == '0') return false
+  *out = v
+  *pos = p + 1
+  return true
+}
+
+const OK: u32 = 0
+const E_MAGIC: u32 = 1
+const E_HEADER: u32 = 2
+const E_DIM: u32 = 3
+const E_AREA: u32 = 4
+const E_TRUNC: u32 = 5
+const E_TRAIL: u32 = 6
+
+fn message(code: u32) -> str<'static> {
+  if (code == E_MAGIC) return "not a PAM file"
+  if (code == E_HEADER) return "unsupported header"
+  if (code == E_DIM) return "dimension out of range"
+  if (code == E_AREA) return "image too large"
+  if (code == E_TRUNC) return "truncated pixel data"
+  return "trailing data"
+}
+
+/// OK when valid, else the code of the spec message.
+fn parse(d: &[u8], w: &mut u64, h: &mut u64, off: &mut usize) -> u32 {
+  var pos: usize = 0
+  if (!lit(d, &mut pos, "P7\n")) return E_MAGIC
+  if (!lit(d, &mut pos, "WIDTH ") || !value(d, &mut pos, w)) return E_HEADER
+  if (!lit(d, &mut pos, "HEIGHT ") || !value(d, &mut pos, h)) return E_HEADER
+  if (!lit(d, &mut pos, "DEPTH 4\n") || !lit(d, &mut pos, "MAXVAL 255\n")) return E_HEADER
+  if (!lit(d, &mut pos, "TUPLTYPE RGB_ALPHA\n") || !lit(d, &mut pos, "ENDHDR\n")) return E_HEADER
+  if (*w == 0 || *w > MAX_DIM || *h == 0 || *h > MAX_DIM) return E_DIM
+  if (*w * *h > MAX_AREA) return E_AREA
+  var n = *w * *h * 4
+  var r = @cast<u64>(d.len - pos)
+  if (r < n) return E_TRUNC
+  if (r > n) return E_TRAIL
+  *off = pos
+  return OK
+}
+
+fn readFail(a: AllocRef, path: str, e: FsError) -> Fail {
+  match e {
+    .AllocFailed => { return fail.memory(a) },
+    _ => {},
+  }
+  return fail.io(a, path, "cannot read")
+}
+
+pub fn read(a: AllocRef, path: str) -> Result<Image, Fail> {
+  var data = match fs.readFile(a, path) {
+    .Ok(b) => b,
+    .Err(e) => { return .Err(readFail(a, path, e)) },
+  }
+  var w: u64 = 0
+  var h: u64 = 0
+  var off: usize = 0
+  var code = parse(data.asBytes(), &mut w, &mut h, &mut off)
+  if (code != OK) return .Err(fail.input(a, path, message(code)))
+  return .Ok({ .file = data, .width = @cast<usize>(w), .height = @cast<usize>(h), .offset = off })
+}
+
+pub fn pixels<'a>(img: &'a Image) -> &'a [u8] {
+  var d = img.file.asBytes()
+  return d[img.offset..d.len]
+}
+
+pub fn writeParts(a: AllocRef, path: str, head: &[u8], body: &[u8]) -> Result<bool, Fail> {
+  var parts: [2]str = { head, body }
+  match writeFileParts(a, path, parts[0..2]) {
+    .Ok(_) => {},
+    .Err(_) => { return .Err(fail.io(a, path, "cannot write")) },
+  }
+  return .Ok(true)
+}
+
+fn header(a: AllocRef, width: usize, height: usize) -> Result<ByteBuf, AllocError> {
+  var hd = ByteBuf.new(a)
+  try hd.pushStr("P7\nWIDTH ")
+  try hd.pushU64(@cast<u64>(width))
+  try hd.pushStr("\nHEIGHT ")
+  try hd.pushU64(@cast<u64>(height))
+  try hd.pushStr("\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
+  return .Ok(hd)
+}
+
+/// Writes the canonical header and the contiguous pixels.
+pub fn write(a: AllocRef, path: str, width: usize, height: usize, px: &[u8]) -> Result<bool, Fail> {
+  var hd = match header(a, width, height) {
+    .Ok(b) => b,
+    .Err(_) => { return .Err(fail.memory(a)) },
+  }
+  return writeParts(a, path, hd.asBytes(), px)
+}

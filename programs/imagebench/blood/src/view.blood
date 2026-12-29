@@ -1,0 +1,30 @@
+namespace imgb
+
+// Shared image-view API: interleaved RGBA8, `stride` bytes per row.
+// `data` starts at the first pixel and ends after the last pixel of the last row.
+
+@derive(Copy)
+pub struct ImgMeta {
+    width: u64,
+    height: u64,
+    stride: u64,
+}
+
+@derive(Copy)
+pub struct AxisTap {
+    p0: u32,
+    p1: u32,
+    w0: u32,
+    w1: u32,
+}
+
+// Bytes a view of this shape spans.
+pub fn span(width: u64, height: u64, stride: u64) -> u64 {
+    (height - 1u64) * stride + width * 4u64
+}
+
+// The width*4 pixel bytes of row y.
+pub fn row(data: [u8], m: ImgMeta, y: u64) -> [u8] from { data } {
+    let o = y * m.stride
+    data[o..o + m.width * 4u64]
+}

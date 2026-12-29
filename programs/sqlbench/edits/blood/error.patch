@@ -1,0 +1,11 @@
+--- a/src/btree.blood
++++ b/src/btree.blood
+@@ -86,7 +86,7 @@ fn Db.descend(mut db: Db, t: u64, x: i64, record: bool) -> (u64, u64) needs { st
+         if record {
+             db.path.push(PathEntry { page: p, frame: fi, child: i })
+         }
+-        p = ch
++        p = d
+         lvl = lvl + 1u32
+     }
+     let fi: u64 = db.pager.fetch(p, t, LEAF)?

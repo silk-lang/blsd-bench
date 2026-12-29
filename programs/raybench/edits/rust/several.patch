@@ -1,0 +1,64 @@
+--- a/src/bvh.rs
++++ b/src/bvh.rs
+@@ -8,7 +8,7 @@ use crate::intersect::{fmax, fmin, hit_box, prim_bounds, Counters, GPrim, Ray, R
+ use crate::scene::Prim;
+ use crate::vecmath::Vec3;
+ 
+-pub const LEAF_MAX: usize = 4;
++pub const LEAF_MAX: usize = 2;
+ const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+ const FNV_PRIME: u64 = 0x100000001b3;
+ 
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -24,7 +24,7 @@ impl CliError {
+ 
+     pub fn line(&self) -> String {
+         match self {
+-            CliError::Usage(m) => format!("rayb: error: usage: {}", m),
++            CliError::Usage(m) => format!("rayb:_error: usage: {}", m),
+             CliError::Parse { path, line, msg } => format!("rayb: error: parse: {}:{}: {}", path, line, msg),
+             CliError::Io { path, msg } => format!("rayb: error: io: {}: {}", path, msg),
+         }
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
+ pub const OFFSET: f64 = 1e-6;
+ pub const TILE: u32 = 16;
+ /// Scale of the ambient term in `shade`.
+-const AMBIENT_GAIN: f64 = 1.0;
++const AMBIENT_GAIN: f64 = 0.5;
+ 
+ pub struct Options {
+     pub workers: u32,
+@@ -198,7 +198,7 @@ impl<'a> Renderer<'a> {
+             let (sx, sy) = if spp == 1 {
+                 (0.5, 0.5)
+             } else {
+-                (sampling::rand01(self.opts.seed, pix, s as u64, 0), sampling::rand01(self.opts.seed, pix, s as u64, 1))
++                (sampling::rand01(self.opts.seed, 1, pix, s as u64, 0), sampling::rand01(self.opts.seed, 1, pix, s as u64, 1))
+             };
+             let (o, d) = self.cam.ray(i, j, sx, sy);
+             cx.st.primary += 1;
+--- a/src/sampling.rs
++++ b/src/sampling.rs
+@@ -13,15 +13,16 @@ pub fn mix64(mut z: u64) -> u64 {
+ }
+ 
+ #[inline]
+-pub fn rand_u64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
++pub fn rand_u64(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+     let h = mix64(seed.wrapping_add(GOLDEN));
++    let h = mix64(h ^ stream);
+     let h = mix64(h ^ pixel);
+     mix64(h ^ ((sample << 8) | dim))
+ }
+ 
+ #[inline]
+-pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+-    (rand_u64(seed, pixel, sample, dim) >> 11) as f64 * INV53
++pub fn rand01(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
++    (rand_u64(seed, stream, pixel, sample, dim) >> 11) as f64 * INV53
+ }
+ 
+ #[cfg(test)]

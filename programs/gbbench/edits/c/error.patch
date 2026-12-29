@@ -1,0 +1,10 @@
+--- a/sameboy/Core/mbc.c
++++ b/sameboy/Core/mbc.c
+@@ -287,6 +287,6 @@ void GB_reset_mbc(GB_gameboy_t *gb)
+         gb->mbc7.eeprom_do = true;
+     }
+     else {
+-        gb->mbc_rom_bank = 1;
++        gb->mbc_rom_bank = *gb->cartridge_type;
+     }
+ }

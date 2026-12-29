@@ -1,0 +1,58 @@
+// strings [-n MIN] [FILE] (spec/standard.md)
+namespace toolb.cmd.strings
+
+fn printable(b: u8) -> bool {
+    (b >= 32u8 && b <= 126u8) || b == 9u8
+}
+
+fn end_run(mut buf: std.bytes.Bytes, least: u64, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    if buf.len() >= least {
+        o.out(buf.view_of())
+        o.out_byte(10u8)
+    }
+    buf.clear()
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "n:", mut d) else { return 2 }
+    let least: u64 = 4u64
+    match p.value(110u8) {
+        .Some(v) => {
+            let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            least = n
+        },
+        .None => (),
+    }
+    let .Some(op) = p.single_input(mut d) else { return 2 }
+    let .Some(inp) = toolb.shared.stream.open_input(op.view_of(), mut d) else { return 2 }
+    let scratch = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let buf = std.bytes.Bytes.new()
+    let status = 0
+    loop {
+        let dst = scratch.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break,
+            .Ok(n) => {
+                let chunk = scratch.view_range(0u64, n)
+                for i in 0..n {
+                    let b = chunk[i]
+                    if printable(b) {
+                        buf.push_byte(b)
+                    } else {
+                        end_run(mut buf, least, mut o)
+                    }
+                }
+            },
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, op.view_of(), err)
+                break
+            },
+        }
+    }
+    inp.close()
+    if status != 0 { return status }
+    end_run(mut buf, least, mut o)
+    0
+}

@@ -1,0 +1,69 @@
+// Binary64 vector math of spec/m1.md ("Arithmetic"). Every expression keeps
+// the operation order the spec writes; only sqrt comes from the math library.
+import std.math { sqrt }
+
+pub const PI: f64 = 3.141592653589793
+pub const TMIN: f64 = 1e-9
+pub const TMAX: f64 = 1e30
+/// Relative slack of the box test (spec/m2.md).
+pub const ROBUST: f64 = 1.000000001
+
+pub struct Vec3 {
+  pub x: f64,
+  pub y: f64,
+  pub z: f64,
+}
+
+pub fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+  return { .x = x, .y = y, .z = z }
+}
+
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+  return { .x = a.x - b.x, .y = a.y - b.y, .z = a.z - b.z }
+}
+
+pub fn add(a: Vec3, b: Vec3) -> Vec3 {
+  return { .x = a.x + b.x, .y = a.y + b.y, .z = a.z + b.z }
+}
+
+pub fn scale(a: Vec3, s: f64) -> Vec3 {
+  return { .x = a.x * s, .y = a.y * s, .z = a.z * s }
+}
+
+pub fn dot(a: Vec3, b: Vec3) -> f64 {
+  return (a.x * b.x + a.y * b.y) + a.z * b.z
+}
+
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+  return { .x = a.y * b.z - a.z * b.y, .y = a.z * b.x - a.x * b.z, .z = a.x * b.y - a.y * b.x }
+}
+
+pub fn length(a: Vec3) -> f64 {
+  return sqrt(dot(a, a))
+}
+
+pub fn normalize(a: Vec3) -> Vec3 {
+  var n = length(a)
+  return { .x = a.x / n, .y = a.y / n, .z = a.z / n }
+}
+
+/// tan(fov/2) without libm: fixed Taylor series in Horner order (spec/m1.md).
+pub fn tanHalfFov(fov: f64) -> f64 {
+  var x = fov * (PI / 360.0)
+  var x2 = x * x
+  var sa: [11]f64 = {}
+  var ca: [11]f64 = {}
+  sa[0] = 1.0
+  ca[0] = 1.0
+  for (var k: i64 = 1; k <= 10; k++) {
+    sa[k] = sa[k - 1] / @cast<f64>(-((2 * k) * (2 * k + 1)))
+    ca[k] = ca[k - 1] / @cast<f64>(-((2 * k - 1) * (2 * k)))
+  }
+  var ps = sa[10]
+  var pc = ca[10]
+  for (var k: i64 = 9; k >= 0; k--) {
+    ps = ps * x2 + sa[k]
+    pc = pc * x2 + ca[k]
+  }
+  return (x * ps) / pc
+}

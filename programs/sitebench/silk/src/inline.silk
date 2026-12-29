@@ -1,0 +1,343 @@
+// Inline syntax (spec/m2.md section 5): escapes, code spans,
+// cross-references, links and emphasis. Each heading or paragraph's
+// segments are joined with LF into Doc.itext, tokenized left to right, and
+// the tokens are built into an inline tree in Doc.inodes (emphasis matching
+// over the token sequence, as in the reference).
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import text { Span, span, slice }
+import blocks { Doc, Node, INode, IKind, NONE }
+import escape { escapeText }
+import body { Body }
+
+enum TK { Text, Code, Xref, Link, Star }
+
+struct Tok {
+  kind: TK,
+  s: Span,
+  size: usize,
+  canOpen: bool,
+  canClose: bool,
+  off: usize,
+  lFirst: usize,
+  lEnd: usize,
+}
+
+/// Maps an itext position back to a file offset: segment pos -> off.
+pub struct Seg {
+  pub pos: usize,
+  pub off: usize,
+}
+
+/// Reusable scratch vectors for one page's inline parsing.
+pub struct Scratch {
+  toks: Vec<Tok>,
+  ltoks: Vec<Tok>,
+  segs: Vec<Seg>,
+}
+
+pub fn newScratch(a: AllocRef) -> Scratch {
+  return { .toks = Vec<Tok>.new(a), .ltoks = Vec<Tok>.new(a), .segs = Vec<Seg>.new(a) }
+}
+
+fn isPunct(c: u8) -> bool {
+  return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+}
+
+fn isWs(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n'
+}
+
+fn offsetOf(segs: &[Seg], pos: usize) -> usize {
+  var lo: usize = 0
+  var hi = segs.len
+  // Last segment with segs[k].pos <= pos.
+  while (hi - lo > 1) {
+    var mid = (lo + hi) / 2
+    if (segs[mid].pos <= pos) { lo = mid } else { hi = mid }
+  }
+  return segs[lo].off + (pos - segs[lo].pos)
+}
+
+fn tok(kind: TK, s: Span) -> Tok {
+  return { .kind = kind, .s = s, .size = 0, .canOpen = false, .canClose = false, .off = 0, .lFirst = 0, .lEnd = 0 }
+}
+
+fn flush(out: &mut Vec<Tok>, run: usize, i: usize) {
+  if (run < i) { _ = out.push(tok(.Text, span(run, i))) }
+}
+
+fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], out: &mut Vec<Tok>, lout: &mut Vec<Tok>) {
+  // With allowLinks false (a link label), lout is never used.
+  var i = start
+  var run = start
+  while (i < end) {
+    var c = t[i]
+    if (c == '\\' && i + 1 < end && isPunct(t[i + 1])) {
+      flush(out, run, i)
+      _ = out.push(tok(.Text, span(i + 1, i + 2)))
+      i = i + 2
+      run = i
+      continue
+    }
+    if (c == '`') {
+      var n: usize = 1
+      while (i + n < end && t[i + n] == '`') n++
+      var j = i + n
+      var found = NONE
+      while (j < end) {
+        if (t[j] == '`') {
+          var m: usize = 1
+          while (j + m < end && t[j + m] == '`') m++
+          if (m == n) {
+            found = j
+            break
+          }
+          j = j + m
+        } else {
+          j++
+        }
+      }
+      if (found != NONE) {
+        flush(out, run, i)
+        _ = out.push(tok(.Code, span(i + n, found)))
+        i = found + n
+        run = i
+      } else {
+        i = i + n
+      }
+      continue
+    }
+    if (c == '[' && allowLinks) {
+      if (i + 1 < end && t[i + 1] == '[') {
+        var j = i + 2
+        while (j + 1 < end && !(t[j] == ']' && t[j + 1] == ']')) j++
+        if (j + 1 < end) {
+          var okT = j > i + 2
+          for (var q: usize = i + 2; q < j; q++) {
+            var ch = t[q]
+            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == ']') {
+              okT = false
+              break
+            }
+          }
+          if (okT) {
+            flush(out, run, i)
+            var x = tok(.Xref, span(i + 2, j))
+            x.off = offsetOf(segs, i)
+            _ = out.push(x)
+            i = j + 2
+            run = i
+            continue
+          }
+        }
+      }
+      var k = i + 1
+      var ok = false
+      while (k < end) {
+        var ch = t[k]
+        if (ch == '\\' && k + 1 < end) {
+          k = k + 2
+          continue
+        }
+        if (ch == '[') break
+        if (ch == ']') {
+          ok = true
+          break
+        }
+        k++
+      }
+      if (ok && k + 1 < end && t[k + 1] == '(') {
+        var m = k + 2
+        while (m < end && t[m] != ')') m++
+        if (m < end && m > k + 2) {
+          var okD = true
+          for (var q: usize = k + 2; q < m; q++) {
+            var ch = t[q]
+            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '(') {
+              okD = false
+              break
+            }
+          }
+          if (okD) {
+            flush(out, run, i)
+            var lf = lout.len()
+            tokenize(t, i + 1, k, false, segs, lout, out)
+            var x = tok(.Link, span(k + 2, m))
+            x.off = offsetOf(segs, i)
+            x.lFirst = lf
+            x.lEnd = lout.len()
+            _ = out.push(x)
+            i = m + 1
+            run = i
+            continue
+          }
+        }
+      }
+      i++
+      continue
+    }
+    if (c == '*') {
+      var n: usize = 1
+      while (i + n < end && t[i + n] == '*') n++
+      flush(out, run, i)
+      var p = i
+      var pairs = n / 2
+      for (var q: usize = 0; q < pairs + n % 2; q++) {
+        var s: usize = q < pairs ? 2 : 1
+        var x = tok(.Star, span(p, p + s))
+        x.size = s
+        x.canOpen = p + s < end && !isWs(t[p + s])
+        x.canClose = p > start && !isWs(t[p - 1])
+        _ = out.push(x)
+        p = p + s
+      }
+      i = i + n
+      run = i
+      continue
+    }
+    i++
+  }
+  flush(out, run, end)
+}
+
+fn newINode(kind: IKind, s: Span) -> INode {
+  return {
+    .kind = kind, .text = s, .off = 0, .href = span(0, 0), .hrefOwn = false, .label = span(0, 0),
+    .firstChild = NONE, .lastChild = NONE, .nextSibling = NONE,
+  }
+}
+
+fn appendI(doc: &mut Doc, parent: usize, nd: INode) -> usize {
+  var idx = doc.inodes.len()
+  _ = doc.inodes.push(nd)
+  var ns = doc.inodes.asMutSlice()
+  if (ns[parent].lastChild == NONE) {
+    ns[parent].firstChild = idx
+  } else {
+    ns[ns[parent].lastChild].nextSibling = idx
+  }
+  ns[parent].lastChild = idx
+  return idx
+}
+
+/// Builds toks[from..to] as children of parent (emphasis matching: an
+/// opener pairs with the nearest later closer of the same size with at
+/// least one token between).
+fn build(doc: &mut Doc, toks: &[Tok], ltoks: &[Tok], from: usize, to: usize, parent: usize) {
+  var i = from
+  while (i < to) {
+    var t = toks[i]
+    if (t.kind == TK.Star) {
+      if (t.canOpen) {
+        var j = i + 2
+        while (j < to && !(toks[j].kind == TK.Star && toks[j].size == t.size && toks[j].canClose)) j++
+        if (j < to) {
+          var e = appendI(doc, parent, newINode(t.size == 2 ? IKind.Strong : IKind.Em, span(0, 0)))
+          build(doc, toks, ltoks, i + 1, j, e)
+          i = j + 1
+          continue
+        }
+      }
+      _ = appendI(doc, parent, newINode(.Text, t.s))
+    } else if (t.kind == TK.Text) {
+      _ = appendI(doc, parent, newINode(.Text, t.s))
+    } else if (t.kind == TK.Code) {
+      _ = appendI(doc, parent, newINode(.Code, t.s))
+    } else if (t.kind == TK.Xref) {
+      var nd = newINode(.Xref, t.s)
+      nd.off = t.off
+      var x = appendI(doc, parent, nd)
+      _ = doc.links.push(x)
+    } else {
+      var nd = newINode(.Link, t.s)
+      nd.off = t.off
+      var x = appendI(doc, parent, nd)
+      _ = doc.links.push(x)
+      build(doc, ltoks, ltoks, t.lFirst, t.lEnd, x)
+    }
+    i++
+  }
+}
+
+/// Parses the inline content of block node bi (heading or paragraph).
+pub fn parseInline(doc: &mut Doc, data: &[u8], bi: usize, sc: &mut Scratch) {
+  var nd = *doc.nodes.at(bi)
+  sc.segs.clear()
+  sc.toks.clear()
+  sc.ltoks.clear()
+  var start = doc.itext.len()
+  for (var k: usize = 0; k < nd.segCount; k++) {
+    var sp = doc.segs.asSlice()[nd.segFirst + k]
+    if (k > 0) { _ = doc.itext.push('\n') }
+    _ = sc.segs.push({ .pos = doc.itext.len(), .off = sp.start })
+    _ = doc.itext.pushBytes(slice(data, sp))
+  }
+  if (nd.segCount == 0) { _ = sc.segs.push({ .pos = start, .off = 0 }) }
+  var end = doc.itext.len()
+  tokenize(doc.itext.asBytes(), start, end, true, sc.segs.asSlice(), &mut sc.toks, &mut sc.ltoks)
+  var root = doc.inodes.len()
+  _ = doc.inodes.push(newINode(.Root, span(start, end)))
+  doc.nodes.asMutSlice()[bi].inl = root
+  build(doc, sc.toks.asSlice(), sc.ltoks.asSlice(), 0, sc.toks.len(), root)
+}
+
+/// Appends the plain text (search false) or search text (search true) of
+/// the children of inline node p.
+pub fn inlineText(doc: &Doc, p: usize, search: bool, out: &mut ByteBuf) {
+  var it = doc.itext.asBytes()
+  var i = doc.inodes.at(p).firstChild
+  while (i != NONE) {
+    var nd = doc.inodes.at(i)
+    if (nd.kind == IKind.Text) {
+      _ = out.pushBytes(slice(it, nd.text))
+    } else if (nd.kind == IKind.Code || nd.kind == IKind.Xref) {
+      if (search) {
+        _ = out.push(' ')
+      } else {
+        _ = out.pushBytes(slice(it, nd.text))
+      }
+    } else {
+      inlineText(doc, i, search, out)
+    }
+    i = nd.nextSibling
+  }
+}
+
+/// Appends the HTML of the children of inline node p (links resolved). A
+/// cross-reference label becomes a slot naming the target page (its label
+/// span in Doc.hrefs holds the target's `content/P.md`).
+pub fn renderInline(doc: &Doc, p: usize, out: &mut Body) {
+  var it = doc.itext.asBytes()
+  var hr = doc.hrefs.asBytes()
+  var i = doc.inodes.at(p).firstChild
+  while (i != NONE) {
+    var nd = doc.inodes.at(i)
+    if (nd.kind == IKind.Text) {
+      escapeText(&mut out.html, slice(it, nd.text))
+    } else if (nd.kind == IKind.Code) {
+      _ = out.html.pushStr("<code>")
+      escapeText(&mut out.html, slice(it, nd.text))
+      _ = out.html.pushStr("</code>")
+    } else if (nd.kind == IKind.Em) {
+      _ = out.html.pushStr("<em>")
+      renderInline(doc, i, out)
+      _ = out.html.pushStr("</em>")
+    } else if (nd.kind == IKind.Strong) {
+      _ = out.html.pushStr("<strong>")
+      renderInline(doc, i, out)
+      _ = out.html.pushStr("</strong>")
+    } else {
+      _ = out.html.pushStr("<a href=\"")
+      escapeText(&mut out.html, nd.hrefOwn ? slice(hr, nd.href) : slice(it, nd.href))
+      _ = out.html.pushStr("\">")
+      if (nd.kind == IKind.Link) {
+        renderInline(doc, i, out)
+      } else {
+        out.slot(slice(hr, nd.label))
+      }
+      _ = out.html.pushStr("</a>")
+    }
+    i = nd.nextSibling
+  }
+}

@@ -1,0 +1,170 @@
+// File format version 2 (spec/format.md): constants, page layout helpers,
+// positional page I/O and per-page validation.
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.encoding.endian { readU32Le, readU64Le, readI64Le }
+import std.os.fs as os_fs
+import fail { Fail, fail }
+
+pub const PAGE_SIZE: usize = 4096
+pub const VERSION: u32 = 2
+pub const NCOLS: usize = 5
+pub const COL_ID: usize = 0
+pub const IC: usize = 253
+pub const KIND_LEAF: u32 = 1
+pub const KIND_INTERNAL: u32 = 2
+/// Rows of a leaf and child 0 of an internal page start here.
+pub const BODY: usize = 32
+pub const MAX_DEPTH: u32 = 16
+
+pub const MAGIC: str = "SQLBENCH"
+
+// std.os.fs has no positional read or write, so these come straight from libc.
+extern fn pread(fd: i32, buf: *void, count: usize, offset: i64) -> i64
+extern fn pwrite(fd: i32, buf: *const void, count: usize, offset: i64) -> i64
+extern fn lseek(fd: i32, offset: i64, whence: i32) -> i64
+
+const SEEK_END: i32 = 2
+
+/// One row; customers use the first two columns.
+pub struct Row {
+  pub v: [5]i64,
+}
+
+/// Columns per table (0 customers, 1 orders).
+pub fn tableCols(t: u32) -> usize {
+  return t == 0 ? 2 : 5
+}
+
+/// Leaf capacity LC per table.
+pub fn tableLc(t: u32) -> usize {
+  return t == 0 ? 254 : 101
+}
+
+pub fn tableName(t: u32) -> str<'static> {
+  return t == 0 ? "customers" : "orders"
+}
+
+pub fn cPath(a: AllocRef, path: str) -> Result<ByteBuf, Fail> {
+  var b = match ByteBuf.fromStr(a, path) {
+    .Ok(x) => x,
+    .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
+  }
+  return .Ok(b)
+}
+
+pub fn ioFail(a: AllocRef, what: str, path: str) -> Fail {
+  var f = fail(a, 2, what)
+  _ = f.msg.pushStr(path)
+  return f
+}
+
+/// Opens path with flags; returns the fd or -1.
+pub fn openPath(a: AllocRef, path: str, flags: i32) -> Result<i32, Fail> {
+  var cp = try cPath(a, path)
+  var cstr = match cp.asCStr() {
+    .Ok(p) => p,
+    .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
+  }
+  var fd = unsafe { os_fs.open(cstr, flags | os_fs.O_CLOEXEC, 0o644) }
+  return .Ok(fd)
+}
+
+pub fn fileSize(fd: i32) -> i64 {
+  return unsafe { lseek(fd, 0, SEEK_END) }
+}
+
+/// Reads the page at byte offset `off` into buf[base..base+4096] with one
+/// positional read (repeated only after a short read or EINTR). False on a
+/// short file or error.
+pub fn readPage(fd: i32, buf: &mut [u8], base: usize, off: u64) -> bool {
+  var got: usize = 0
+  while (got < PAGE_SIZE) {
+    var n = unsafe { pread(fd, @cast<*void>(buf.ptr + base + got), PAGE_SIZE - got, @cast<i64>(off + @cast<u64>(got))) }
+    if (n < 0) {
+      if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
+      return false
+    }
+    if (n == 0) return false
+    got = got + @cast<usize>(n)
+  }
+  return true
+}
+
+/// Writes buf[base..base+4096] at byte offset `off` with one positional write.
+pub fn writePage(fd: i32, buf: &[u8], base: usize, off: u64) -> bool {
+  var put: usize = 0
+  while (put < PAGE_SIZE) {
+    var n = unsafe { pwrite(fd, @cast<*const void>(buf.ptr + base + put), PAGE_SIZE - put, @cast<i64>(off + @cast<u64>(put))) }
+    if (n < 0) {
+      if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
+      return false
+    }
+    if (n == 0) return false
+    put = put + @cast<usize>(n)
+  }
+  return true
+}
+
+// ---------------------------------------------------------------- page fields
+
+pub fn pageKind(d: &[u8], b: usize) -> u32 {
+  return readU32Le(d, b)
+}
+
+pub fn pageTable(d: &[u8], b: usize) -> u32 {
+  return readU32Le(d, b + 4)
+}
+
+/// Row count of a leaf or key count of an internal page.
+pub fn pageCount(d: &[u8], b: usize) -> usize {
+  return @cast<usize>(readU32Le(d, b + 8))
+}
+
+pub fn leafNext(d: &[u8], b: usize) -> u64 {
+  return readU64Le(d, b + 16)
+}
+
+/// Key of leaf row i (rb = row bytes).
+pub fn leafKey(d: &[u8], b: usize, rb: usize, i: usize) -> i64 {
+  return readI64Le(d, b + BODY + i * rb)
+}
+
+pub fn innerKey(d: &[u8], b: usize, i: usize) -> i64 {
+  return readI64Le(d, b + 40 + 16 * i)
+}
+
+pub fn innerChild(d: &[u8], b: usize, i: usize) -> u64 {
+  return readU64Le(d, b + BODY + 16 * i)
+}
+
+/// Validates the page at d[b..] as read from disk (format.md section 9):
+/// table id, kind, count range, pointer ranges, key order. Returns "" when
+/// the page is well formed, otherwise the error message.
+pub fn pageError(d: &[u8], b: usize, pageCount_: u64) -> str<'static> {
+  var t = pageTable(d, b)
+  if (t > 1) return "format: bad table id"
+  var kind = pageKind(d, b)
+  var n = pageCount(d, b)
+  if (kind == KIND_LEAF) {
+    if (n < 1 || n > tableLc(t)) return "format: bad leaf row count"
+    if (leafNext(d, b) >= pageCount_) return "format: bad next pointer"
+    var rb = 8 * tableCols(t)
+    for (var i: usize = 1; i < n; i++) {
+      if (leafKey(d, b, rb, i) <= leafKey(d, b, rb, i - 1)) return "format: keys out of order"
+    }
+    return ""
+  }
+  if (kind == KIND_INTERNAL) {
+    if (n < 1 || n > IC) return "format: bad key count"
+    for (var i: usize = 0; i <= n; i++) {
+      var c = innerChild(d, b, i)
+      if (c < 1 || c >= pageCount_) return "format: bad child pointer"
+    }
+    for (var i: usize = 1; i < n; i++) {
+      if (innerKey(d, b, i) <= innerKey(d, b, i - 1)) return "format: keys out of order"
+    }
+    return ""
+  }
+  return "format: bad page kind"
+}

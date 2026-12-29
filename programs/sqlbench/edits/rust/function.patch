@@ -1,0 +1,25 @@
+--- a/src/csv.rs
++++ b/src/csv.rs
+@@ -44,6 +44,11 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
+     std::fs::read(path).map_err(|_| fail(2, format!("io: cannot read {path}")))
+ }
+ 
++/// Whether an empty line starts at pos. Exports often end with one.
++fn at_blank_line(d: &[u8], pos: usize) -> bool {
++    d.get(pos) == Some(&b'\n')
++}
++
+ /// Inserts the rows of CSV text `d` into table `t` in file order, checking
+ /// each row in the order of spec/m2.md section 2.
+ pub fn insert_csv(db: &mut Db, t: usize, d: &[u8]) -> Result<()> {
+@@ -58,6 +63,10 @@ pub fn insert_csv(db: &mut Db, t: usize, d: &[u8]) -> Result<()> {
+     let row = &mut row[..def.cols];
+     while pos < d.len() {
+         line += 1;
++        if at_blank_line(d, pos) {
++            pos += 1;
++            continue;
++        }
+         let last = row.len() - 1;
+         for (c, v) in row.iter_mut().enumerate() {
+             let end = if c == last { b'\n' } else { b',' };

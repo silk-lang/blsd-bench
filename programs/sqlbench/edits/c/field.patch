@@ -1,0 +1,25 @@
+--- a/src/btree.c
++++ b/src/btree.c
+@@ -74,16 +74,18 @@ int sqlb_lookup(sqlb_pager *p, uint32_t table, int64_t key, int64_t *row, sqlb_e
+ }
+ 
+ /* The row encoding (format.md section 4), shared by every reader and
+- * writer: column c of the table is stored at byte 8 c. The id is always
+- * stored first. */
++ * writer: column c of the table is stored at byte 8 POS[table][c]. The id
++ * is always stored first. Orders store status before day. */
++static const uint32_t POS[SQLB_TABLES][SQLB_NCOLS] = {{0, 1}, {0, 1, 4, 3, 2}};
++
+ void sqlb_encode_row(unsigned char *dst, const int64_t *row, uint32_t table) {
+   uint32_t c;
+-  for (c = 0; c < SQLB_COLS[table]; c++) sqlb_put_u64(dst + 8u * c, (uint64_t)row[c]);
++  for (c = 0; c < SQLB_COLS[table]; c++) sqlb_put_u64(dst + 8u * POS[table][c], (uint64_t)row[c]);
+ }
+ 
+ void sqlb_decode_row(int64_t *row, const unsigned char *src, uint32_t table) {
+   uint32_t c;
+-  for (c = 0; c < SQLB_COLS[table]; c++) row[c] = get_i64(src + 8u * c);
++  for (c = 0; c < SQLB_COLS[table]; c++) row[c] = get_i64(src + 8u * POS[table][c]);
+ }
+ 
+ static void init_page(unsigned char *d, uint32_t kind, uint32_t table, uint32_t count) {

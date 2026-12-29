@@ -1,0 +1,67 @@
+// unvis [FILE] (spec/full.md)
+namespace toolb.cmd.unvis
+
+fn decode(data: [u8]) -> Option<std.bytes.Bytes> {
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let i: u64 = 0u64
+    let n = data.len()
+    while i < n {
+        if data[i] != 92u8 {
+            out.push_byte(data[i])
+            i = i + 1u64
+            continue
+        }
+        if i + 1u64 >= n {
+            return .None
+        }
+        let c = data[i + 1u64]
+        if c == 92u8 {
+            out.push_byte(92u8)
+            i = i + 2u64
+        } else if c == 97u8 {
+            out.push_byte(7u8)
+            i = i + 2u64
+        } else if c == 98u8 {
+            out.push_byte(8u8)
+            i = i + 2u64
+        } else if c == 102u8 {
+            out.push_byte(12u8)
+            i = i + 2u64
+        } else if c == 118u8 {
+            out.push_byte(11u8)
+            i = i + 2u64
+        } else if c == 114u8 {
+            out.push_byte(13u8)
+            i = i + 2u64
+        } else if c >= 48u8 && c <= 55u8 {
+            if i + 4u64 > n {
+                return .None
+            }
+            let d1 = data[i + 1u64]
+            let d2 = data[i + 2u64]
+            let d3 = data[i + 3u64]
+            if d1 < 48u8 || d1 > 55u8 || d2 < 48u8 || d2 > 55u8 || d3 < 48u8 || d3 > 55u8 {
+                return .None
+            }
+            let v = (d1 - 48u8).to_u32() * 64u32 + (d2 - 48u8).to_u32() * 8u32 + (d3 - 48u8).to_u32()
+            if v > 255u32 {
+                return .None
+            }
+            out.push_byte(v.to_u8())
+            i = i + 4u64
+        } else {
+            return .None
+        }
+    }
+    .Some(move out)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let op: [u8] = op_b.view_of()
+    let .Some(data_b) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+    let .Some(out) = decode(data_b.view_of()) else { return d.data_error(op) }
+    o.out(out.view_of())
+    0
+}

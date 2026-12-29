@@ -1,0 +1,11 @@
+--- a/bvh.silk
++++ b/bvh.silk
+@@ -11,7 +11,7 @@ import vecmath { Vec3, v3, TMIN, TMAX, ROBUST }
+ import scene { Prim, PRIM_SPHERE }
+ import intersect { GPrim, Hit, Counters, hitPrim }
+ 
+-pub const LEAF_MAX: usize = 4
++pub const LEAF_MAX: usize = 2
+ 
+ /// Interior: cnt == 0, left child is the next node, right child at `right`.
+ /// Leaf: prims order[first..first+cnt].

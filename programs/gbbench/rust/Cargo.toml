@@ -1,0 +1,11 @@
+[package]
+name = "gbrun"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "gbrun"
+path = "src/main.rs"
+
+[dependencies]

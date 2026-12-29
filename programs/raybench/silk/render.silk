@@ -1,0 +1,414 @@
+// Shaded renderer (spec/m3.md): trace() with Lambert + ambient + hard
+// shadows, mirror and glass, jittered samples, and a tile renderer on
+// --workers OS threads sharing one atomic next-tile counter.
+import std.math { sqrt, floor }
+import std.thread
+import std.thread { JoinHandle }
+import std.sync.atomic { AtomicU64, Ordering }
+import std.collections { Vec, ByteBuf }
+import std.mem.allocator { AllocRef, SyncAllocRef }
+import std.mem.layout { AllocError }
+import std.mem.system { SystemAllocator }
+import std.time { Instant }
+import vecmath { Vec3, v3, sub, dot, cross, normalize, TMAX }
+import scene {
+  Scene, Material, Texture, Light, Prim, PRIM_SPHERE, MAT_FLAT, MAT_DIFFUSE, MAT_MIRROR, MAT_GLASS, MAT_TEXTURED
+}
+import camera { Camera, makeCamera, rayDir }
+import intersect { GPrim, Hit, Counters, newCounters, makeGeometry, triangleUv }
+import bvh { Node, Tracer, buildBvh, newTracerDepth, closestBvhLim }
+import sampling { rand01 }
+import ppm { newImage }
+
+pub const TILE: u32 = 16
+const OFFSET: f64 = 1e-6
+/// Scale of the ambient term (spec/m4.md "ambient" edit).
+const AMBIENT_GAIN: f64 = 1.0
+
+pub struct RenderStats {
+  pub primary: u64,
+  pub shadow: u64,
+  pub secondary: u64,
+  pub ctr: Counters,
+  pub workers: u64,
+  /// Tiles rendered by each worker (first `workers` entries).
+  pub tiles: [64]u64,
+  /// Monotonic time when the setup (BVH, geometry, image) was done and the
+  /// first worker was about to start (--timings: end of the build stage).
+  pub buildDone: Instant,
+}
+
+/// Read-only render state shared by all workers (raw parts of the slices,
+/// which outlive the worker pool), plus the next-tile counter.
+struct Ctx {
+  nodesPtr: *const Node,
+  nodesLen: usize,
+  geoPtr: *const GPrim,
+  geoLen: usize,
+  primsPtr: *const Prim,
+  primsLen: usize,
+  matsPtr: *const Material,
+  matsLen: usize,
+  texsPtr: *const Texture,
+  texsLen: usize,
+  texelPtr: *const u8,
+  texelLen: usize,
+  lightsPtr: *const Light,
+  lightsLen: usize,
+  amb: Vec3,
+  bg: Vec3,
+  cam: Camera,
+  width: u32,
+  height: u32,
+  tilesX: u32,
+  ntiles: u64,
+  spp: u64,
+  depth: u64,
+  seed: u64,
+  treeDepth: u64,
+  next: AtomicU64,
+  imgPtr: *u8,
+  imgLen: usize,
+  /// Offset of the first pixel byte (after the P6 header).
+  imgOff: usize,
+}
+
+struct WorkerArg {
+  ctx: *const Ctx,
+}
+
+unsafe impl Send for WorkerArg {}
+
+struct WorkerOut {
+  ok: bool,
+  primary: u64,
+  shadow: u64,
+  secondary: u64,
+  nodes: u64,
+  boxes: u64,
+  prims: u64,
+  tiles: u64,
+}
+
+/// Per-worker slices and mutable state.
+struct View<'a> {
+  nodes: &'a [Node],
+  geo: &'a [GPrim],
+  prims: &'a [Prim],
+  mats: &'a [Material],
+  texs: &'a [Texture],
+  texels: &'a [u8],
+  lights: &'a [Light],
+  amb: Vec3,
+  bg: Vec3,
+}
+
+struct Wk {
+  tr: Tracer,
+  primary: u64,
+  ctr: Counters,
+  shadow: u64,
+  secondary: u64,
+}
+
+fn offsetPt(p: Vec3, n: Vec3, s: f64) -> Vec3 {
+  return v3(p.x + n.x * s, p.y + n.y * s, p.z + n.z * s)
+}
+
+fn reflect(d: Vec3, n: Vec3) -> Vec3 {
+  var dn2 = 2.0 * dot(d, n)
+  return normalize(v3(d.x - n.x * dn2, d.y - n.y * dn2, d.z - n.z * dn2))
+}
+
+/// Nearest-neighbour wrapping texture lookup.
+fn texel(v: &View, tx: &Texture, s: f64, t: f64) -> Vec3 {
+  var fs = s - floor(s)
+  var ft = t - floor(t)
+  var w = @cast<u64>(tx.w)
+  var h = @cast<u64>(tx.h)
+  var x = @cast<u64>(@cast<i64>(fs * @cast<f64>(tx.w)))
+  if (x >= w) x = w - 1
+  var y = @cast<u64>(@cast<i64>(ft * @cast<f64>(tx.h)))
+  if (y >= h) y = h - 1
+  var row = h - 1 - y
+  var k = tx.off + @cast<usize>((row * w + x) * 3)
+  return v3(@cast<f64>(v.texels[k]) / 255.0, @cast<f64>(v.texels[k + 1]) / 255.0, @cast<f64>(v.texels[k + 2]) / 255.0)
+}
+
+fn shade(v: &View, wk: &mut Wk, p: Vec3, n: Vec3, alb: Vec3) -> Vec3 {
+  var amb = v.amb
+  var ar = (alb.x * amb.x)*AMBIENT_GAIN
+  var ag = (alb.y * amb.y)*AMBIENT_GAIN
+  var ab = (alb.z * amb.z)*AMBIENT_GAIN
+  var so = offsetPt(p, n, OFFSET)
+  for (var i: usize = 0; i < v.lights.len; i++) {
+    var lt = &v.lights[i]
+    var L = sub(lt.pos, p)
+    var dist2 = dot(L, L)
+    var dist = sqrt(dist2)
+    if (dist == 0.0) continue
+    var l = v3(L.x / dist, L.y / dist, L.z / dist)
+    var ndl = dot(n, l)
+    if (ndl <= 0.0) continue
+    wk.shadow += 1
+    var h = closestBvhLim(v.nodes, v.geo, &mut wk.tr, so, l, dist, &mut wk.ctr)
+    if (h.id >= 0) continue
+    var f = ndl / dist2
+    var li = lt.col
+    ar = ar + alb.x * (li.x * f)
+    ag = ag + alb.y * (li.y * f)
+    ab = ab + alb.z * (li.z * f)
+  }
+  return v3(ar, ag, ab)
+}
+
+fn trace(v: &View, wk: &mut Wk, o: Vec3, d: Vec3, k: u64) -> Vec3 {
+  var hit = closestBvhLim(v.nodes, v.geo, &mut wk.tr, o, d, TMAX, &mut wk.ctr)
+  if (hit.id < 0) return v.bg
+  var pr = &v.prims[@cast<usize>(hit.id)]
+  var m = &v.mats[@cast<usize>(pr.mat)]
+  var kind = m.kind
+  if (kind == MAT_FLAT) return m.col
+  var t = hit.t
+  var p = v3(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t)
+  var g = &v.geo[@cast<usize>(hit.k)]
+  var ng = v3(0.0, 0.0, 0.0)
+  var su: f64 = 0.0
+  var sv: f64 = 0.0
+  if (pr.kind == PRIM_SPHERE) {
+    ng = normalize(sub(p, g.p0))
+    su = 0.5 + ng.x * 0.5
+    sv = 0.5 + ng.y * 0.5
+  } else {
+    ng = normalize(cross(g.p1, g.p2))
+    if (kind == MAT_TEXTURED) {
+      var u: f64 = 0.0
+      var vv: f64 = 0.0
+      triangleUv(o, d, g.p0, g.p1, g.p2, &mut u, &mut vv)
+      if (pr.hasUv) {
+        var w = (1.0 - u) - vv
+        su = (pr.ta.x * w + pr.tb.x * u) + pr.tc.x * vv
+        sv = (pr.ta.y * w + pr.tb.y * u) + pr.tc.y * vv
+      } else {
+        su = u
+        sv = vv
+      }
+    }
+  }
+  var n = ng
+  var front = true
+  if (!(dot(d, ng) < 0.0)) {
+    n = v3(-ng.x, -ng.y, -ng.z)
+    front = false
+  }
+  if (kind == MAT_DIFFUSE || kind == MAT_TEXTURED) {
+    var alb = m.col
+    if (kind == MAT_TEXTURED) alb = texel(v, &v.texs[@cast<usize>(m.tex)], su, sv)
+    return shade(v, wk, p, n, alb)
+  }
+  if (k == 0) return v3(0.0, 0.0, 0.0)
+  if (kind == MAT_MIRROR) {
+    var r = reflect(d, n)
+    wk.secondary += 1
+    var c = trace(v, wk, offsetPt(p, n, OFFSET), r, k - 1)
+    return v3(m.col.x * c.x, m.col.y * c.y, m.col.z * c.z)
+  }
+  // glass
+  var ior = m.ior
+  var eta = front ? 1.0 / ior : ior
+  var cosi = -dot(d, n)
+  var kk = 1.0 - (eta * eta)*(1.0 - cosi * cosi)
+  wk.secondary += 1
+  if (kk < 0.0) return trace(v, wk, offsetPt(p, n, OFFSET), reflect(d, n), k - 1)
+  var sk = sqrt(kk)
+  var f = eta * cosi - sk
+  var tdir = normalize(v3(d.x * eta + n.x * f, d.y * eta + n.y * f, d.z * eta + n.z * f))
+  return trace(v, wk, offsetPt(p, n, -OFFSET), tdir, k - 1)
+}
+
+fn quantize(x: f64) -> u8 {
+  var y = x
+  if (x < 0.0) {
+    y = 0.0
+  } else if (x > 1.0) {
+    y = 1.0
+  }
+  return @cast<u8>(floor(255.0 * y + 0.5))
+}
+
+fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+  var tx = @cast<u32>(tile % @cast<u64>(c.tilesX)) * TILE
+  var ty = @cast<u32>(tile / @cast<u64>(c.tilesX)) * TILE
+  var x1 = tx + TILE < c.width ? tx + TILE : c.width
+  var y1 = ty + TILE < c.height ? ty + TILE : c.height
+  var spp = c.spp
+  var n = @cast<f64>(spp)
+  for (var j: u32 = ty; j < y1; j++) {
+    for (var i: u32 = tx; i < x1; i++) {
+      var pix = @cast<u64>(j) * @cast<u64>(c.width) + @cast<u64>(i)
+      var ar: f64 = 0.0
+      var ag: f64 = 0.0
+      var ab: f64 = 0.0
+      for (var s: u64 = 0; s < spp; s++) {
+        var sx: f64 = 0.5
+        var sy: f64 = 0.5
+        if (spp != 1) {
+          sx = rand01(c.seed, pix, s, 0)
+          sy = rand01(c.seed, pix, s, 1)
+        }
+        var d = rayDir(&c.cam, i, j, sx, sy)
+        wk.primary += 1
+        var col = trace(v, wk, c.cam.eye, d, c.depth)
+        ar = ar + col.x
+        ag = ag + col.y
+        ab = ab + col.z
+      }
+      var k = c.imgOff + @cast<usize>(pix) * 3
+      img[k] = quantize(ar / n)
+      img[k + 1] = quantize(ag / n)
+      img[k + 2] = quantize(ab / n)
+    }
+  }
+}
+
+fn worker(arg: WorkerArg) -> WorkerOut {
+  var c: &Ctx = unsafe { &*arg.ctx }
+  var out: WorkerOut = {
+    .ok = false, .primary = 0, .shadow = 0, .secondary = 0, .nodes = 0, .boxes = 0, .prims = 0, .tiles = 0
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var tr = match newTracerDepth(a, c.treeDepth) {
+    .Ok(t) => t,
+    .Err(_) => { return out },
+  }
+  // SAFETY: ptr and len of each slice come from one slice of render(), which joins the workers before it frees them.
+  var v: View
+  unsafe { v = {
+    .nodes = { .ptr = c.nodesPtr, .len = c.nodesLen },
+    .geo = { .ptr = c.geoPtr, .len = c.geoLen },
+    .prims = { .ptr = c.primsPtr, .len = c.primsLen },
+    .mats = { .ptr = c.matsPtr, .len = c.matsLen },
+    .texs = { .ptr = c.texsPtr, .len = c.texsLen },
+    .texels = { .ptr = c.texelPtr, .len = c.texelLen },
+    .lights = { .ptr = c.lightsPtr, .len = c.lightsLen },
+    .amb = c.amb,
+    .bg = c.bg,
+  } }
+  // SAFETY: as above; `next` gives each tile to one worker, so no two write the same pixel.
+  var img: &mut [u8] = unsafe {
+    var s: &mut [u8] = { .ptr = c.imgPtr, .len = c.imgLen }
+    s
+  }
+  var wk: Wk = { .tr = tr, .ctr = newCounters(), .primary = 0, .shadow = 0, .secondary = 0 }
+  while (true) {
+    var tile = c.next.fetchAdd(1, Ordering.Relaxed)
+    if (tile >= c.ntiles) break
+    renderTile(c, &v, &mut wk, img, tile)
+    out.tiles += 1
+  }
+  out.ok = true
+  out.primary = wk.primary
+  out.shadow = wk.shadow
+  out.secondary = wk.secondary
+  out.nodes = wk.ctr.nodes
+  out.boxes = wk.ctr.boxes
+  out.prims = wk.ctr.prims
+  return out
+}
+
+/// Renders the scene into a complete P6 file; per-worker counters are summed
+/// into st after the join. Returns .Err on allocation or thread failure.
+pub fn render(a: AllocRef, sc: &Scene, spp: u64, depth: u64, seed: u64, workers: u64, st: &mut RenderStats) -> Result<ByteBuf, AllocError> {
+  var cam = makeCamera(sc)
+  var img = try newImage(a, sc.width, sc.height)
+  var hdr = img.len()
+  var npix = @cast<usize>(sc.width) * @cast<usize>(sc.height)
+  try img.pushRepeated(0, npix * 3)
+  var prims = sc.prims.asSlice()
+  var tree = try buildBvh(a, prims)
+  var gv = try makeGeometry(a, prims, tree.order.asSlice())
+  var tilesX = (sc.width + TILE - 1) / TILE
+  var tilesY = (sc.height + TILE - 1) / TILE
+  var pixels = img.asMutBytes()
+  var geo = gv.asSlice()
+  var nodes = tree.nodes.asSlice()
+  var mats = sc.mats.asSlice()
+  var texs = sc.texs.asSlice()
+  var texels = sc.texData.asSlice()
+  var lights = sc.lights.asSlice()
+  var ctx: Ctx = {
+    .nodesPtr = nodes.ptr, .nodesLen = nodes.len,
+    .geoPtr = geo.ptr, .geoLen = geo.len,
+    .primsPtr = prims.ptr, .primsLen = prims.len,
+    .matsPtr = mats.ptr, .matsLen = mats.len,
+    .texsPtr = texs.ptr, .texsLen = texs.len,
+    .texelPtr = texels.ptr, .texelLen = texels.len,
+    .lightsPtr = lights.ptr, .lightsLen = lights.len,
+    .amb = sc.ambient,
+    .bg = v3(@cast<f64>(sc.background[0]) / 255.0, @cast<f64>(sc.background[1]) / 255.0, @cast<f64>(sc.background[2]) / 255.0),
+    .cam = cam,
+    .width = sc.width, .height = sc.height, .tilesX = tilesX,
+    .ntiles = @cast<u64>(tilesX) * @cast<u64>(tilesY),
+    .spp = spp, .depth = depth, .seed = seed, .treeDepth = tree.depth,
+    .next = AtomicU64.new(0),
+    .imgPtr = @cast<*u8>(pixels.ptr), .imgLen = pixels.len, .imgOff = hdr,
+  }
+  st.buildDone = Instant.now()
+  var sys = SystemAllocator.new()
+  var sa = sys.syncAllocRef()
+  var hs = try Vec<JoinHandle<WorkerOut>>.withCapacity(a, @cast<usize>(workers))
+  var outs = try Vec<WorkerOut>.withCapacity(a, @cast<usize>(workers))
+  var failed = false
+  for (var w: u64 = 0; w < workers; w++) {
+    var arg: WorkerArg = { .ctx = &ctx }
+    match thread.spawnWith<WorkerArg, WorkerOut>(sa, arg, worker) {
+      .Ok(h) => { try hs.push(h) },
+      .Err(_) => {
+        failed = true
+        break
+      },
+    }
+  }
+  // Join every spawned worker (in spawn order) before anything is freed.
+  var nh = hs.len()
+  for (var w: usize = 0; w < nh; w++) {
+    try outs.push({
+      .ok = false, .primary = 0, .shadow = 0, .secondary = 0, .nodes = 0, .boxes = 0, .prims = 0, .tiles = 0
+    })
+  }
+  var os = outs.asMutSlice()
+  var w2 = nh
+  while (w2 > 0) {
+    w2--
+    match hs.pop() {
+      .Some(h) => {
+        match h.join() {
+          .Ok(r) => { os[w2] = r },
+          .Err(_) => { failed = true },
+        }
+      },
+      .None => { failed = true },
+    }
+  }
+  if (failed) return .Err(AllocError.OutOfMemory)
+  st.workers = @cast<u64>(nh)
+  for (var w: usize = 0; w < nh; w++) {
+    var r = os[w]
+    if (!r.ok) return .Err(AllocError.OutOfMemory)
+    st.primary += r.primary
+    st.shadow += r.shadow
+    st.secondary += r.secondary
+    st.ctr.nodes += r.nodes
+    st.ctr.boxes += r.boxes
+    st.ctr.prims += r.prims
+    if (w < 64) st.tiles[w] = r.tiles
+  }
+  return .Ok(img)
+}
+
+pub fn newRenderStats() -> RenderStats {
+  return {
+    .primary = 0, .shadow = 0, .secondary = 0, .ctr = newCounters(), .workers = 0, .tiles = {}, .buildDone = Instant.now()
+}
+}

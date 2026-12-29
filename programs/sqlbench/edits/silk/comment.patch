@@ -1,0 +1,7 @@
+--- a/src/exec.silk
++++ b/src/exec.silk
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ // Statement execution (spec/m3.md sections 5.2 and 6): pull iterators over
+ // the access paths with the transaction's write buffer merged in, hash join,
+ // hash aggregation, sort, limit, INSERT, UPDATE and commit.

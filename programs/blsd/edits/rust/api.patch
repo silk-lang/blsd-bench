@@ -1,0 +1,22 @@
+--- a/render.rs
++++ b/render.rs
+@@ -693,8 +693,8 @@ fn right(k: &str) -> bool {
+         "size" | "size_value" | "allocated_size" | "links" | "inode"
+     )
+ }
+-fn columns(available: usize, w: usize, n: usize) -> usize {
+-    1.max(n.min(available.saturating_add(2) / (w + 2)))
++fn columns(available: usize, w: usize, n: usize, gap: usize) -> usize {
++    1.max(n.min(available.saturating_add(gap) / (w + gap)))
+ }
+ fn pad(b: &mut String, n: usize) {
+     b.extend(std::iter::repeat_n(' ', n))
+@@ -1038,7 +1038,7 @@ impl Render {
+         }
+         let w = sizes.len().saturating_sub(1) + sizes.iter().sum::<usize>();
+         let cols = if o.layout == "grid" {
+-            columns(o.width.saturating_sub(indent), w, v.len())
++            columns(o.width.saturating_sub(indent), w, v.len(), 2)
+         } else {
+             1
+         };

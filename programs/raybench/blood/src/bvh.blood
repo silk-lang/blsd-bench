@@ -1,0 +1,461 @@
+// BVH build, summary digest and stack traversal (spec m2.2).
+//
+// Flat preorder layout: a node's left child is the next node; interior
+// nodes store their right child index. Leaves index `order` (and `prims`,
+// the intersection data permuted into the same order).
+namespace rayb.bvh
+
+pub const LEAF_MAX: u64 = 4u64
+const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+const FNV_PRIME: u64 = 0x100000001b3u64
+
+@derive(Copy)
+pub struct Node {
+    lo: rayb.vecmath.Vec3
+    hi: rayb.vecmath.Vec3
+    // Interior: right child index. Leaf: offset into `order`.
+    idx: u32
+    // 0 for interior nodes, 1..4 for leaves.
+    count: u32
+}
+
+pub struct Bvh {
+    nodes: Vec<Node>
+    order: Vec<u32>
+    prims: Vec<rayb.intersect.GPrim>
+    leaves: u64
+    depth: u64
+}
+
+@derive(Copy)
+struct BuildFrame {
+    s: u64
+    e: u64
+    has_parent: bool
+    parent: u64
+    depth: u64
+}
+
+@derive(Copy)
+pub struct TravEntry {
+    idx: u32
+    tn: f64
+}
+
+@inline
+fn cent_axis(c: rayb.vecmath.Vec3, axis: u8) -> f64 {
+    if axis == 0u8 {
+        c.x
+    } else if axis == 1u8 {
+        c.y
+    } else {
+        c.z
+    }
+}
+
+@inline
+fn key_less(cent: [rayb.vecmath.Vec3], axis: u8, a: u32, b: u32) -> bool {
+    let ca = cent_axis(cent[a.to_u64()], axis)
+    let cb = cent_axis(cent[b.to_u64()], axis)
+    ca < cb || (ca == cb && a < b)
+}
+
+fn swap_ids(mut ids: Vec<u32>, i: u64, j: u64) {
+    let tmp = ids[i]
+    ids[i] = ids[j]
+    ids[j] = tmp
+}
+
+fn insertion_sort(mut ids: Vec<u32>, cent: [rayb.vecmath.Vec3], axis: u8, lo: u64, hi: u64) {
+    for i in (lo + 1u64)..hi {
+        let key = ids[i]
+        let j = i
+        loop {
+            if j <= lo {
+                break
+            }
+            if !key_less(cent, axis, key, ids[j - 1u64]) {
+                break
+            }
+            ids[j] = ids[j - 1u64]
+            j = j - 1u64
+        }
+        ids[j] = key
+    }
+}
+
+fn sift_down(mut ids: Vec<u32>, cent: [rayb.vecmath.Vec3], axis: u8, base: u64, len: u64, root_rel: u64) {
+    let root = root_rel
+    loop {
+        let child = 2u64 * root + 1u64
+        if child >= len {
+            break
+        }
+        let best = root
+        if key_less(cent, axis, ids[base + best], ids[base + child]) {
+            best = child
+        }
+        if child + 1u64 < len && key_less(cent, axis, ids[base + best], ids[base + child + 1u64]) {
+            best = child + 1u64
+        }
+        if best == root {
+            break
+        }
+        swap_ids(mut ids, base + root, base + best)
+        root = best
+    }
+}
+
+fn heap_sort(mut ids: Vec<u32>, cent: [rayb.vecmath.Vec3], axis: u8, lo: u64, hi: u64) {
+    let len = hi - lo
+    if len <= 1u64 {
+        return
+    }
+    let start = len / 2u64
+    loop {
+        if start == 0u64 {
+            break
+        }
+        start = start - 1u64
+        sift_down(mut ids, cent, axis, lo, len, start)
+    }
+    let end = len
+    loop {
+        if end <= 1u64 {
+            break
+        }
+        end = end - 1u64
+        swap_ids(mut ids, lo, lo + end)
+        sift_down(mut ids, cent, axis, lo, end, 0u64)
+    }
+}
+
+fn introsort(mut ids: Vec<u32>, cent: [rayb.vecmath.Vec3], axis: u8, lo0: u64, hi0: u64, depth0: u64) {
+    let lo = lo0
+    let hi = hi0
+    let depth = depth0
+    loop {
+        let len = hi - lo
+        if len <= 16u64 {
+            insertion_sort(mut ids, cent, axis, lo, hi)
+            return
+        }
+        if depth == 0u64 {
+            heap_sort(mut ids, cent, axis, lo, hi)
+            return
+        }
+        depth = depth - 1u64
+        let mid = lo + len / 2u64
+        let last = hi - 1u64
+        if key_less(cent, axis, ids[mid], ids[lo]) { swap_ids(mut ids, lo, mid) }
+        if key_less(cent, axis, ids[last], ids[lo]) { swap_ids(mut ids, lo, last) }
+        if key_less(cent, axis, ids[last], ids[mid]) { swap_ids(mut ids, mid, last) }
+        let pivot = ids[mid]
+        let i = lo
+        let j = hi
+        loop {
+            loop {
+                if !key_less(cent, axis, ids[i], pivot) { break }
+                i = i + 1u64
+            }
+            loop {
+                j = j - 1u64
+                if !key_less(cent, axis, pivot, ids[j]) { break }
+            }
+            if i >= j {
+                break
+            }
+            swap_ids(mut ids, i, j)
+            i = i + 1u64
+        }
+        let split = j + 1u64
+        // Recurse on smaller half to keep stack O(log n).
+        if split - lo < hi - split {
+            introsort(mut ids, cent, axis, lo, split, depth)
+            lo = split
+        } else {
+            introsort(mut ids, cent, axis, split, hi, depth)
+            hi = split
+        }
+    }
+}
+
+fn sort_range(mut ids: Vec<u32>, cent: [rayb.vecmath.Vec3], axis: u8, lo: u64, hi: u64) {
+    let n = hi - lo
+    if n <= 1u64 {
+        return
+    }
+    let depth = 0u64
+    let t = n
+    while t > 1u64 {
+        t = t >> 1u64
+        depth = depth + 2u64
+    }
+    introsort(mut ids, cent, axis, lo, hi, depth)
+}
+
+@overflow(wrap)
+fn fnv_byte(h: u64, b: u8) -> u64 {
+    (h ^ b.to_u64()) * FNV_PRIME
+}
+
+fn fnv_u32_le(h0: u64, v: u32) -> u64 {
+    let h = fnv_byte(h0, (v & 0xffu32).to_u8())
+    h = fnv_byte(h, ((v >> 8u32) & 0xffu32).to_u8())
+    h = fnv_byte(h, ((v >> 16u32) & 0xffu32).to_u8())
+    fnv_byte(h, ((v >> 24u32) & 0xffu32).to_u8())
+}
+
+fn fnv_u64_le(h0: u64, v: u64) -> u64 {
+    let h = h0
+    for s in 0u64..8u64 {
+        h = fnv_byte(h, ((v >> (s * 8u64)) & 0xffu64).to_u8())
+    }
+    h
+}
+
+pub fn Bvh.build(prims: [rayb.scene.Prim]) -> Bvh {
+    let n = prims.len
+    if n == 0u64 {
+        return Bvh {
+            nodes: Vec.new<Node>(),
+            order: Vec.new<u32>(),
+            prims: Vec.new<rayb.intersect.GPrim>(),
+            leaves: 0u64,
+            depth: 0u64,
+        }
+    }
+    let bounds: Vec<rayb.intersect.Bounds> = Vec.with_capacity<rayb.intersect.Bounds>(n)
+    let cent: Vec<rayb.vecmath.Vec3> = Vec.with_capacity<rayb.vecmath.Vec3>(n)
+    let ids: Vec<u32> = Vec.with_capacity<u32>(n)
+    for i in 0u64..n {
+        let b = rayb.intersect.prim_bounds(prims[i])
+        cent.push(rayb.vecmath.v3(
+            (b.lo.x + b.hi.x) * 0.5,
+            (b.lo.y + b.hi.y) * 0.5,
+            (b.lo.z + b.hi.z) * 0.5,
+        ))
+        bounds.push(b)
+        ids.push(i.to_u32())
+    }
+
+    let nodes: Vec<Node> = Vec.with_capacity<Node>(2u64 * n / LEAF_MAX + 1u64)
+    let leaves = 0u64
+    let max_depth = 0u64
+    let stack: Vec<BuildFrame> = Vec.with_capacity<BuildFrame>(128u64)
+    stack.push(BuildFrame { s: 0u64, e: n, has_parent: false, parent: 0u64, depth: 0u64 })
+
+    loop {
+        let slen = stack.len()
+        if slen == 0u64 {
+            break
+        }
+        let fr = stack[slen - 1u64]
+        stack.truncate(slen - 1u64)
+        let idx = nodes.len()
+        if fr.has_parent {
+            nodes[fr.parent].idx = idx.to_u32()
+        }
+        if fr.depth > max_depth {
+            max_depth = fr.depth
+        }
+        let b0 = bounds[ids[fr.s].to_u64()]
+        let lo = b0.lo
+        let hi = b0.hi
+        for pos in (fr.s + 1u64)..fr.e {
+            let b = bounds[ids[pos].to_u64()]
+            lo.x = rayb.intersect.fmin(lo.x, b.lo.x)
+            lo.y = rayb.intersect.fmin(lo.y, b.lo.y)
+            lo.z = rayb.intersect.fmin(lo.z, b.lo.z)
+            hi.x = rayb.intersect.fmax(hi.x, b.hi.x)
+            hi.y = rayb.intersect.fmax(hi.y, b.hi.y)
+            hi.z = rayb.intersect.fmax(hi.z, b.hi.z)
+        }
+        let cnt = fr.e - fr.s
+        if cnt <= LEAF_MAX {
+            nodes.push(Node { lo, hi, idx: fr.s.to_u32(), count: cnt.to_u32() })
+            leaves = leaves + 1u64
+            continue
+        }
+        let clo = cent[ids[fr.s].to_u64()]
+        let chi = clo
+        for pos in (fr.s + 1u64)..fr.e {
+            let c = cent[ids[pos].to_u64()]
+            clo.x = rayb.intersect.fmin(clo.x, c.x)
+            clo.y = rayb.intersect.fmin(clo.y, c.y)
+            clo.z = rayb.intersect.fmin(clo.z, c.z)
+            chi.x = rayb.intersect.fmax(chi.x, c.x)
+            chi.y = rayb.intersect.fmax(chi.y, c.y)
+            chi.z = rayb.intersect.fmax(chi.z, c.z)
+        }
+        let ext_x = chi.x - clo.x
+        let ext_y = chi.y - clo.y
+        let ext_z = chi.z - clo.z
+        let axis = 0u8
+        let best_ext = ext_x
+        if ext_y > best_ext {
+            axis = 1u8
+            best_ext = ext_y
+        }
+        if ext_z > best_ext {
+            axis = 2u8
+        }
+        sort_range(mut ids, cent.view_of(), axis, fr.s, fr.e)
+        let mid = fr.s + cnt / 2u64
+        nodes.push(Node { lo, hi, idx: 0u32, count: 0u32 })
+        stack.push(BuildFrame { s: mid, e: fr.e, has_parent: true, parent: idx, depth: fr.depth + 1u64 })
+        stack.push(BuildFrame { s: fr.s, e: mid, has_parent: false, parent: 0u64, depth: fr.depth + 1u64 })
+    }
+
+    let gprims: Vec<rayb.intersect.GPrim> = Vec.with_capacity<rayb.intersect.GPrim>(n)
+    for i in 0u64..n {
+        let id = ids[i]
+        gprims.push(rayb.intersect.GPrim.new(id, prims[id.to_u64()]))
+    }
+    Bvh {
+        nodes: move nodes,
+        order: move ids,
+        prims: move gprims,
+        leaves,
+        depth: max_depth,
+    }
+}
+
+/// 64-bit FNV-1a over the serialized nodes (spec m2.2 "Summary").
+pub fn Bvh.digest(bvh: Bvh) -> u64 {
+    let h = FNV_OFFSET
+    let nv = bvh.nodes.view_of()
+    let ov = bvh.order.view_of()
+    for i in 0u64..nv.len {
+        let nd = nv[i]
+        if nd.count == 0u32 {
+            h = fnv_byte(h, 0u8)
+            h = fnv_u32_le(h, nd.idx)
+        } else {
+            h = fnv_byte(h, 1u8)
+            h = fnv_u32_le(h, nd.count)
+            let s = nd.idx.to_u64()
+            let e = s + nd.count.to_u64()
+            for k in s..e {
+                h = fnv_u32_le(h, ov[k])
+            }
+        }
+        h = fnv_u64_le(h, nd.lo.x.to_bits())
+        h = fnv_u64_le(h, nd.lo.y.to_bits())
+        h = fnv_u64_le(h, nd.lo.z.to_bits())
+        h = fnv_u64_le(h, nd.hi.x.to_bits())
+        h = fnv_u64_le(h, nd.hi.y.to_bits())
+        h = fnv_u64_le(h, nd.hi.z.to_bits())
+    }
+    h
+}
+
+pub fn Bvh.summary(bvh: Bvh, primitives: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("raybench-bvh 1\nprimitives ")
+    out.push_u64(primitives)
+    out.push_str("\nnodes ")
+    out.push_u64(bvh.nodes.len())
+    out.push_str("\nleaves ")
+    out.push_u64(bvh.leaves)
+    out.push_str("\ndepth ")
+    out.push_u64(bvh.depth)
+    out.push_str("\ndigest ")
+    out.push_hex(bvh.digest(), 16u64, std.enc.Case.Lower)
+    out.push_byte(10u8)
+    out
+}
+
+/// Closest hit by stack traversal. `stack` is scratch space reused across rays.
+@inline
+pub fn Bvh.closest(
+    bvh: Bvh,
+    o: rayb.vecmath.Vec3,
+    d: rayb.vecmath.Vec3,
+    tmin: f64,
+    tmax: f64,
+    mut stack: Vec<TravEntry>,
+    mut ctr: rayb.intersect.Counters,
+) -> rayb.intersect.ClosestHit {
+    let best_t = tmax
+    let best_id = -1i64
+    let nodes = bvh.nodes.view_of()
+    if nodes.len == 0u64 {
+        return rayb.intersect.ClosestHit { id: best_id, t: best_t }
+    }
+    let ray = rayb.intersect.Ray.new(o, d)
+    ctr.boxes = ctr.boxes + 1u64
+    let root = nodes[0]
+    let tn0 = match rayb.intersect.hit_box(ray, root.lo, root.hi, tmin, best_t) {
+        .Some(t) => t,
+        .None => return rayb.intersect.ClosestHit { id: best_id, t: best_t },
+    }
+    stack.clear()
+    stack.push(TravEntry { idx: 0u32, tn: tn0 })
+    let cn = 0u64
+    let cb = 0u64
+    let cp = 0u64
+    let gprims = bvh.prims.view_of()
+    loop {
+        let slen = stack.len()
+        if slen == 0u64 {
+            break
+        }
+        let ent = stack[slen - 1u64]
+        stack.truncate(slen - 1u64)
+        if ent.tn > best_t * rayb.intersect.ROBUST {
+            continue
+        }
+        cn = cn + 1u64
+        let nd = nodes[ent.idx.to_u64()]
+        if nd.count > 0u32 {
+            let s = nd.idx.to_u64()
+            let e = s + nd.count.to_u64()
+            cp = cp + nd.count.to_u64()
+            for k in s..e {
+                let g = gprims[k]
+                if g.hit(o, d, tmin, best_t) is .Some(t) {
+                    let pid = g.id.to_i64()
+                    if t < best_t || pid < best_id {
+                        best_t = t
+                        best_id = pid
+                    }
+                }
+            }
+            continue
+        }
+        let li = ent.idx + 1u32
+        let ri = nd.idx
+        cb = cb + 2u64
+        let ln = nodes[li.to_u64()]
+        let rn = nodes[ri.to_u64()]
+        let tl = rayb.intersect.hit_box(ray, ln.lo, ln.hi, tmin, best_t)
+        let tr = rayb.intersect.hit_box(ray, rn.lo, rn.hi, tmin, best_t)
+        match tl {
+            .Some(tlv) => {
+                match tr {
+                    .Some(trv) => {
+                        if trv < tlv {
+                            stack.push(TravEntry { idx: li, tn: tlv })
+                            stack.push(TravEntry { idx: ri, tn: trv })
+                        } else {
+                            stack.push(TravEntry { idx: ri, tn: trv })
+                            stack.push(TravEntry { idx: li, tn: tlv })
+                        }
+                    },
+                    .None => stack.push(TravEntry { idx: li, tn: tlv }),
+                }
+            },
+            .None => {
+                match tr {
+                    .Some(trv) => stack.push(TravEntry { idx: ri, tn: trv }),
+                    .None => {},
+                }
+            },
+        }
+    }
+    ctr.nodes = ctr.nodes + cn
+    ctr.boxes = ctr.boxes + cb
+    ctr.prims = ctr.prims + cp
+    rayb.intersect.ClosestHit { id: best_id, t: best_t }
+}

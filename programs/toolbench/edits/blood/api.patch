@@ -1,0 +1,992 @@
+--- a/src/cmd/ar.blood
++++ b/src/cmd/ar.blood
+@@ -95,7 +95,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+     }
+ 
+     let .Some(members) = toolb.shared.archive.ar_parse(data.view_of()) else {
+-        return d.data_error(archive)
++        return d.data_error(archive, 1u64)
+     }
+     let failed = false
+ 
+@@ -114,7 +114,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let body = match toolb.shared.fsx.read_file(f) {
+                 .Ok(b) => move b,
+                 .Err(err) => {
+-                    d.file_error(f, toolb.shared.diag.reason(err))
++                    d.file_error(f, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -223,7 +223,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let fd = match toolb.shared.fsx.open_write(name, true, 438u32, 0) {
+                 .Ok(f) => f,
+                 .Err(err) => {
+-                    d.file_error(name, toolb.shared.diag.reason(err))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -239,7 +239,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                     }
+                 },
+                 .Err(err) => {
+-                    d.file_error(name, toolb.shared.diag.reason(err))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                 },
+             }
+--- a/src/cmd/base32.blood
++++ b/src/cmd/base32.blood
+@@ -25,7 +25,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             }
+         }
+         let .Some(decoded) = toolb.shared.codec.base32_decode(text.view_of()) else {
+-            return d.data_error(op.view_of())
++            return d.data_error(op.view_of(), 1u64)
+         }
+         o.out(decoded.view_of())
+         return 0
+--- a/src/cmd/base64.blood
++++ b/src/cmd/base64.blood
+@@ -22,7 +22,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             }
+         }
+         let .Some(decoded) = toolb.shared.codec.base64_decode(filtered.view_of()) else {
+-            return d.data_error(operand.view_of())
++            return d.data_error(operand.view_of(), 1u64)
+         }
+         o.out(decoded.view_of())
+         return 0
+--- a/src/cmd/chmod.blood
++++ b/src/cmd/chmod.blood
+@@ -6,7 +6,7 @@ fn apply_one(path: [u8], m: toolb.shared.fsx.Meta, mode: toolb.shared.fsx.Mode,
+     match toolb.shared.fsx.chmod(path, bits) {
+         .Ok(()) => true,
+         .Err(e) => {
+-            d.file_error(path, toolb.shared.diag.reason(e))
++            d.file_error(path, 1u64, toolb.shared.diag.reason(e))
+             false
+         },
+     }
+@@ -21,7 +21,7 @@ fn apply_below(path: [u8], mode: toolb.shared.fsx.Mode, mut d: toolb.shared.diag
+         let m = match toolb.shared.fsx.lstat(cv) {
+             .Ok(mm) => mm,
+             .Err(e) => {
+-                d.file_error(cv, toolb.shared.diag.reason(e))
++                d.file_error(cv, 1u64, toolb.shared.diag.reason(e))
+                 ok = false
+                 continue
+             },
+@@ -55,7 +55,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         let m = match toolb.shared.fsx.stat(path) {
+             .Ok(mm) => mm,
+             .Err(e) => {
+-                d.file_error(path, toolb.shared.diag.reason(e))
++                d.file_error(path, 1u64, toolb.shared.diag.reason(e))
+                 status = 2
+                 continue
+             },
+--- a/src/cmd/cpio.blood
++++ b/src/cmd/cpio.blood
+@@ -77,7 +77,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let m = match toolb.shared.fsx.lstat(name) {
+                 .Ok(meta) => meta,
+                 .Err(err) => {
+-                    d.file_error(name, toolb.shared.diag.reason(err))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -90,7 +90,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                     match toolb.shared.fsx.read_file(name) {
+                         .Ok(b) => { body = move b },
+                         .Err(err) => {
+-                            d.file_error(name, toolb.shared.diag.reason(err))
++                            d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                             failed = true
+                             read_ok = false
+                         },
+@@ -100,7 +100,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                     match toolb.shared.fsx.read_link(name) {
+                         .Ok(b) => { body = move b },
+                         .Err(err) => {
+-                            d.file_error(name, toolb.shared.diag.reason(err))
++                            d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                             failed = true
+                             read_ok = false
+                         },
+@@ -188,14 +188,14 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 }
+             },
+             .Err(err) => {
+-                d.file_error(name, toolb.shared.diag.reason(err))
++                d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                 failed = true
+             },
+         }
+     }
+     toolb.shared.archive.finish_dirs(dirs.view_of())
+     if bad {
+-        return d.data_error("-")
++        return d.data_error("-", 1u64)
+     }
+     if failed { 2 } else { 0 }
+ }
+--- a/src/cmd/gunzip.blood
++++ b/src/cmd/gunzip.blood
+@@ -74,7 +74,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match r {
+                 .Ok(b) => { data = move b },
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -83,7 +83,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let inp = match toolb.shared.stream.open_raw(op) {
+                 .Ok(x) => x,
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -92,7 +92,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 .Ok(m) => m,
+                 .Err(err) => {
+                     inp.close()
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -108,7 +108,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                     mnsec = meta.mtime_nsec()
+                 },
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -117,7 +117,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         let result = match decompress(data.view_of()) {
+             .Some(r) => move r,
+             .None => {
+-                let _ = d.data_error(op)
++                let _ = d.data_error(op, 1u64)
+                 failed = true
+                 continue
+             },
+@@ -145,7 +145,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         match write_target(target, result.view_of(), mode, msec, mnsec) {
+             .Ok(()) => (),
+             .Err(err) => {
+-                d.file_error(target, toolb.shared.diag.reason(err))
++                d.file_error(target, 1u64, toolb.shared.diag.reason(err))
+                 failed = true
+                 continue
+             },
+@@ -154,7 +154,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match toolb.shared.fsx.unlink(op) {
+                 .Ok(()) => (),
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                 },
+             }
+--- a/src/cmd/gzip.blood
++++ b/src/cmd/gzip.blood
+@@ -75,7 +75,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match r {
+                 .Ok(b) => { data = move b },
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -84,7 +84,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let inp = match toolb.shared.stream.open_raw(op) {
+                 .Ok(x) => x,
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -93,7 +93,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 .Ok(m) => m,
+                 .Err(err) => {
+                     inp.close()
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -109,7 +109,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                     mnsec = meta.mtime_nsec()
+                 },
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                     continue
+                 },
+@@ -120,7 +120,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match decompress(dv) {
+                 .Some(r) => move r,
+                 .None => {
+-                    let _ = d.data_error(op)
++                    let _ = d.data_error(op, 1u64)
+                     failed = true
+                     continue
+                 },
+@@ -156,7 +156,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         match write_target(target, result.view_of(), mode, msec, mnsec) {
+             .Ok(()) => (),
+             .Err(err) => {
+-                d.file_error(target, toolb.shared.diag.reason(err))
++                d.file_error(target, 1u64, toolb.shared.diag.reason(err))
+                 failed = true
+                 continue
+             },
+@@ -165,7 +165,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match toolb.shared.fsx.unlink(op) {
+                 .Ok(()) => (),
+                 .Err(err) => {
+-                    d.file_error(op, toolb.shared.diag.reason(err))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(err))
+                     failed = true
+                 },
+             }
+--- a/src/cmd/hex.blood
++++ b/src/cmd/hex.blood
+@@ -19,7 +19,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             }
+         }
+         let .Some(decoded) = toolb.shared.codec.hex_decode(digits.view_of()) else {
+-            return d.data_error(operand.view_of())
++            return d.data_error(operand.view_of(), 1u64)
+         }
+         o.out(decoded.view_of())
+         return 0
+--- a/src/cmd/iconv.blood
++++ b/src/cmd/iconv.blood
+@@ -257,7 +257,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+     let .Some(op_b) = p.single_input(mut d) else { return 2 }
+     let op: [u8] = op_b.view_of()
+     let .Some(data_b) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+-    let .Some(text) = decode(from_enc, data_b.view_of()) else { return d.data_error(op) }
++    let .Some(text) = decode(from_enc, data_b.view_of()) else { return d.data_error(op, 1u64) }
+     let .Some(out) = encode(to_enc, text.view_of()) else {
+         let msg = std.bytes.Bytes.new()
+         msg.push_bytes(op)
+--- a/src/cmd/link.blood
++++ b/src/cmd/link.blood
+@@ -13,7 +13,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         .Ok(()) => 0,
+         .Err(e) => {
+             let who = if e == std.os.EEXIST { dst } else { src }
+-            d.file_error(who, toolb.shared.diag.reason(e))
++            d.file_error(who, 1u64, toolb.shared.diag.reason(e))
+             2
+         },
+     }
+--- a/src/cmd/ln.blood
++++ b/src/cmd/ln.blood
+@@ -27,14 +27,14 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         if force {
+             if toolb.shared.fsx.lstat(dst) is .Ok(m) {
+                 if toolb.shared.fsx.is_dir_meta(m) {
+-                    d.file_error(dst, toolb.shared.diag.reason(std.os.EISDIR))
++                    d.file_error(dst, 1u64, toolb.shared.diag.reason(std.os.EISDIR))
+                     status = 2
+                     continue
+                 }
+                 match toolb.shared.fsx.unlink(dst) {
+                     .Ok(()) => (),
+                     .Err(e) => {
+-                        d.file_error(dst, toolb.shared.diag.reason(e))
++                        d.file_error(dst, 1u64, toolb.shared.diag.reason(e))
+                         status = 2
+                         continue
+                     },
+@@ -50,7 +50,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             .Ok(()) => (),
+             .Err(e) => {
+                 let who = if symbolic || e == std.os.EEXIST { dst } else { t }
+-                d.file_error(who, toolb.shared.diag.reason(e))
++                d.file_error(who, 1u64, toolb.shared.diag.reason(e))
+                 status = 2
+             },
+         }
+--- a/src/cmd/mkdir.blood
++++ b/src/cmd/mkdir.blood
+@@ -36,7 +36,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                         .Ok(()) => (),
+                         .Err(e) => {
+                             if e != std.os.EEXIST {
+-                                d.file_error(dir, toolb.shared.diag.reason(e))
++                                d.file_error(dir, 1u64, toolb.shared.diag.reason(e))
+                                 status = 2
+                                 parent_failed = true
+                                 break
+@@ -54,7 +54,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             .Ok(()) => (),
+             .Err(e) => {
+                 if !(parents && e == std.os.EEXIST && toolb.shared.fsx.is_dir(dir)) {
+-                    d.file_error(dir, toolb.shared.diag.reason(e))
++                    d.file_error(dir, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 }
+                 continue
+@@ -64,7 +64,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match toolb.shared.fsx.chmod(dir, m.apply(511u32, true)) {
+                 .Ok(()) => (),
+                 .Err(e) => {
+-                    d.file_error(dir, toolb.shared.diag.reason(e))
++                    d.file_error(dir, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 },
+             }
+--- a/src/cmd/mkfifo.blood
++++ b/src/cmd/mkfifo.blood
+@@ -20,7 +20,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         match toolb.shared.fsx.make_fifo(name, 438u32) {
+             .Ok(()) => (),
+             .Err(e) => {
+-                d.file_error(name, toolb.shared.diag.reason(e))
++                d.file_error(name, 1u64, toolb.shared.diag.reason(e))
+                 status = 2
+                 continue
+             },
+@@ -29,7 +29,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match toolb.shared.fsx.chmod(name, m.apply(438u32, false)) {
+                 .Ok(()) => (),
+                 .Err(e) => {
+-                    d.file_error(name, toolb.shared.diag.reason(e))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 },
+             }
+--- a/src/cmd/mv.blood
++++ b/src/cmd/mv.blood
+@@ -13,7 +13,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             .Ok(()) => continue,
+             .Err(e) => {
+                 if e != std.os.EXDEV {
+-                    d.file_error(src, toolb.shared.diag.reason(e))
++                    d.file_error(src, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                     continue
+                 }
+@@ -35,7 +35,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match toolb.shared.fsx.unlink(src) {
+                 .Ok(()) => (),
+                 .Err(e) => {
+-                    d.file_error(src, toolb.shared.diag.reason(e))
++                    d.file_error(src, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 },
+             }
+--- a/src/cmd/patch.blood
++++ b/src/cmd/patch.blood
+@@ -259,7 +259,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         .None => dash,
+     }
+     let .Some(data_b) = toolb.shared.stream.read_input(pop, mut d) else { return 2 }
+-    let .Some(sections) = parse_patch(data_b.view_of()) else { return d.data_error(pop) }
++    let .Some(sections) = parse_patch(data_b.view_of()) else { return d.data_error(pop, 1u64) }
+     let reverse = p.has(82u8)
+     let failed = false
+     let missing = false
+@@ -292,7 +292,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                         }
+                     },
+                     .Err(err) => {
+-                        d.file_error(target, toolb.shared.diag.reason(err))
++                        d.file_error(target, 1u64, toolb.shared.diag.reason(err))
+                         missing = true
+                         open_ok = false
+                     },
+@@ -302,7 +302,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 if err == std.os.ENOENT && old_is_devnull {
+                     // New file created by patch
+                 } else {
+-                    d.file_error(target, toolb.shared.diag.reason(err))
++                    d.file_error(target, 1u64, toolb.shared.diag.reason(err))
+                     missing = true
+                     open_ok = false
+                 }
+@@ -386,7 +386,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             match toolb.shared.fsx.unlink(target) {
+                 .Ok(()) => (),
+                 .Err(err) => {
+-                    d.file_error(target, toolb.shared.diag.reason(err))
++                    d.file_error(target, 1u64, toolb.shared.diag.reason(err))
+                     missing = true
+                 },
+             }
+--- a/src/cmd/rm.blood
++++ b/src/cmd/rm.blood
+@@ -45,7 +45,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             .Ok(mm) => mm,
+             .Err(e) => {
+                 if !(force && e == std.os.ENOENT) {
+-                    d.file_error(op, toolb.shared.diag.reason(e))
++                    d.file_error(op, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 }
+                 continue
+@@ -53,7 +53,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         }
+         if toolb.shared.fsx.is_dir_meta(m) {
+             if !rec {
+-                d.file_error(op, toolb.shared.diag.reason(std.os.EISDIR))
++                d.file_error(op, 1u64, toolb.shared.diag.reason(std.os.EISDIR))
+                 status = 2
+             } else if !toolb.shared.fsx.remove_tree(op, force, mut d) {
+                 status = 2
+@@ -63,7 +63,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         match toolb.shared.fsx.unlink(op) {
+             .Ok(()) => (),
+             .Err(e) => {
+-                d.file_error(op, toolb.shared.diag.reason(e))
++                d.file_error(op, 1u64, toolb.shared.diag.reason(e))
+                 status = 2
+             },
+         }
+--- a/src/cmd/rmdir.blood
++++ b/src/cmd/rmdir.blood
+@@ -24,7 +24,7 @@ fn remove_one(p: [u8], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Lib
+     match toolb.shared.fsx.rmdir(p) {
+         .Ok(()) => true,
+         .Err(e) => {
+-            d.file_error(p, toolb.shared.diag.reason(e))
++            d.file_error(p, 1u64, toolb.shared.diag.reason(e))
+             false
+         },
+     }
+--- a/src/cmd/tar.blood
++++ b/src/cmd/tar.blood
+@@ -14,12 +14,12 @@ fn check_dir_opt(has_dir: bool, dir: [u8], mut d: toolb.shared.diag.Diag) -> boo
+     }
+     match toolb.shared.fsx.stat(dir) {
+         .Err(err) => {
+-            d.file_error(dir, toolb.shared.diag.reason(err))
++            d.file_error(dir, 1u64, toolb.shared.diag.reason(err))
+             false
+         },
+         .Ok(m) => {
+             if !toolb.shared.fsx.is_dir_meta(m) {
+-                d.file_error(dir, toolb.shared.diag.reason(std.os.ENOTDIR))
++                d.file_error(dir, 1u64, toolb.shared.diag.reason(std.os.ENOTDIR))
+                 return false
+             }
+             true
+@@ -72,7 +72,7 @@ fn creator_add(mut c: Creator, path: [u8], mut d: toolb.shared.diag.Diag) needs
+     let m = match toolb.shared.fsx.lstat(fs_path) {
+         .Ok(meta) => meta,
+         .Err(err) => {
+-            d.file_error(path, toolb.shared.diag.reason(err))
++            d.file_error(path, 1u64, toolb.shared.diag.reason(err))
+             c.failed = true
+             return
+         },
+@@ -96,7 +96,7 @@ fn creator_add(mut c: Creator, path: [u8], mut d: toolb.shared.diag.Diag) needs
+                     link = move t
+                 },
+                 .Err(err) => {
+-                    d.file_error(path, toolb.shared.diag.reason(err))
++                    d.file_error(path, 1u64, toolb.shared.diag.reason(err))
+                     c.failed = true
+                     return
+                 },
+@@ -110,7 +110,7 @@ fn creator_add(mut c: Creator, path: [u8], mut d: toolb.shared.diag.Diag) needs
+                     body = move b
+                 },
+                 .Err(err) => {
+-                    d.file_error(path, toolb.shared.diag.reason(err))
++                    d.file_error(path, 1u64, toolb.shared.diag.reason(err))
+                     c.failed = true
+                     return
+                 },
+@@ -118,7 +118,7 @@ fn creator_add(mut c: Creator, path: [u8], mut d: toolb.shared.diag.Diag) needs
+             .File
+         },
+         _ => {
+-            d.file_error(path, toolb.shared.diag.reason(std.os.EIO))
++            d.file_error(path, 1u64, toolb.shared.diag.reason(std.os.EIO))
+             c.failed = true
+             return
+         },
+@@ -151,7 +151,7 @@ fn creator_add(mut c: Creator, path: [u8], mut d: toolb.shared.diag.Diag) needs
+                 }
+             },
+             .Err(err) => {
+-                d.file_error(path, toolb.shared.diag.reason(err))
++                d.file_error(path, 1u64, toolb.shared.diag.reason(err))
+                 c.failed = true
+             },
+         }
+@@ -317,7 +317,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                         }
+                     },
+                     .Err(err) => {
+-                        d.file_error(mname, toolb.shared.diag.reason(err))
++                        d.file_error(mname, 1u64, toolb.shared.diag.reason(err))
+                         failed = true
+                     },
+                 }
+@@ -326,7 +326,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+     }
+     toolb.shared.archive.finish_dirs(dirs.view_of())
+     if bad {
+-        return d.data_error(archive)
++        return d.data_error(archive, 1u64)
+     }
+     for k in 0..nops {
+         if !matched[k] {
+--- a/src/cmd/touch.blood
++++ b/src/cmd/touch.blood
+@@ -44,18 +44,18 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                             match apply_times(f, has_time, epoch) {
+                                 .Ok(()) => (),
+                                 .Err(e2) => {
+-                                    d.file_error(f, toolb.shared.diag.reason(e2))
++                                    d.file_error(f, 1u64, toolb.shared.diag.reason(e2))
+                                     status = 2
+                                 },
+                             }
+                         },
+                         .Err(e2) => {
+-                            d.file_error(f, toolb.shared.diag.reason(e2))
++                            d.file_error(f, 1u64, toolb.shared.diag.reason(e2))
+                             status = 2
+                         },
+                     }
+                 } else {
+-                    d.file_error(f, toolb.shared.diag.reason(e))
++                    d.file_error(f, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 }
+             },
+--- a/src/cmd/truncate.blood
++++ b/src/cmd/truncate.blood
+@@ -26,7 +26,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         let fd = match toolb.shared.fsx.open_write(f, false, 438u32, toolb.shared.fsx.O_NONBLOCK_LINUX) {
+             .Ok(fdv) => fdv,
+             .Err(e) => {
+-                d.file_error(f, toolb.shared.diag.reason(e))
++                d.file_error(f, 1u64, toolb.shared.diag.reason(e))
+                 status = 2
+                 continue
+             },
+@@ -35,7 +35,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             .Ok(mm) => mm,
+             .Err(e) => {
+                 toolb.shared.fsx.close_fd(fd)
+-                d.file_error(f, toolb.shared.diag.reason(e))
++                d.file_error(f, 1u64, toolb.shared.diag.reason(e))
+                 status = 2
+                 continue
+             },
+@@ -53,13 +53,13 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             new_len = if size >= cur { 0u64 } else { cur - size }
+         }
+         if !ok_len {
+-            d.file_error(f, "Input/output error")
++            d.file_error(f, 1u64, "Input/output error")
+             status = 2
+         } else {
+             match toolb.shared.fsx.ftruncate(fd, new_len.to_i64()) {
+                 .Ok(()) => (),
+                 .Err(e) => {
+-                    d.file_error(f, toolb.shared.diag.reason(e))
++                    d.file_error(f, 1u64, toolb.shared.diag.reason(e))
+                     status = 2
+                 },
+             }
+--- a/src/cmd/tsort.blood
++++ b/src/cmd/tsort.blood
+@@ -48,7 +48,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         tok_ends.push(pos)
+     }
+     if (tok_starts.len() % 2u64) != 0u64 {
+-        return d.data_error(op)
++        return d.data_error(op, 1u64)
+     }
+ 
+     let names: Vec<std.bytes.Bytes> = []
+--- a/src/cmd/unlink.blood
++++ b/src/cmd/unlink.blood
+@@ -11,7 +11,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+     match toolb.shared.fsx.unlink(file) {
+         .Ok(()) => 0,
+         .Err(e) => {
+-            d.file_error(file, toolb.shared.diag.reason(e))
++            d.file_error(file, 1u64, toolb.shared.diag.reason(e))
+             2
+         },
+     }
+--- a/src/cmd/unvis.blood
++++ b/src/cmd/unvis.blood
+@@ -61,7 +61,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+     let .Some(op_b) = p.single_input(mut d) else { return 2 }
+     let op: [u8] = op_b.view_of()
+     let .Some(data_b) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+-    let .Some(out) = decode(data_b.view_of()) else { return d.data_error(op) }
++    let .Some(out) = decode(data_b.view_of()) else { return d.data_error(op, 1u64) }
+     o.out(out.view_of())
+     0
+ }
+--- a/src/cmd/uudecode.blood
++++ b/src/cmd/uudecode.blood
+@@ -65,7 +65,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         }
+     }
+     if !found_begin {
+-        return d.data_error(op)
++        return d.data_error(op, 1u64)
+     }
+ 
+     let out = std.bytes.Bytes.new()
+@@ -83,7 +83,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         let n = u6(line[0u64]).to_u64()
+         let need = ((n + 2u64) / 3u64) * 4u64
+         if line.len() - 1u64 < need {
+-            return d.data_error(op)
++            return d.data_error(op, 1u64)
+         }
+         let produced: u64 = 0u64
+         let j: u64 = 0u64
+@@ -108,13 +108,13 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         }
+     }
+     if !ended {
+-        return d.data_error(op)
++        return d.data_error(op, 1u64)
+     }
+ 
+     let has_target = p.value(111u8).is_some()
+     let name: [u8] = name_b.view_of()
+     if !has_target && toolb.shared.archive.unsafe_name(name) {
+-        return d.data_error(op)
++        return d.data_error(op, 1u64)
+     }
+     match p.value(111u8) {
+         .Some(t) => {
+@@ -125,7 +125,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let fd = match toolb.shared.fsx.open_write(t, true, 438u32, 0) {
+                 .Ok(f) => f,
+                 .Err(err) => {
+-                    d.file_error(t, toolb.shared.diag.reason(err))
++                    d.file_error(t, 1u64, toolb.shared.diag.reason(err))
+                     return 2
+                 },
+             }
+@@ -133,7 +133,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 .Ok(()) => (),
+                 .Err(err) => {
+                     toolb.shared.fsx.close_fd(fd)
+-                    d.file_error(t, toolb.shared.diag.reason(err))
++                    d.file_error(t, 1u64, toolb.shared.diag.reason(err))
+                     return 2
+                 },
+             }
+@@ -141,7 +141,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 .Ok(()) => (),
+                 .Err(err) => {
+                     toolb.shared.fsx.close_fd(fd)
+-                    d.file_error(t, toolb.shared.diag.reason(err))
++                    d.file_error(t, 1u64, toolb.shared.diag.reason(err))
+                     return 2
+                 },
+             }
+@@ -152,7 +152,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+             let fd = match toolb.shared.fsx.open_write(name, true, 438u32, 0) {
+                 .Ok(f) => f,
+                 .Err(err) => {
+-                    d.file_error(name, toolb.shared.diag.reason(err))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                     return 2
+                 },
+             }
+@@ -160,7 +160,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 .Ok(()) => (),
+                 .Err(err) => {
+                     toolb.shared.fsx.close_fd(fd)
+-                    d.file_error(name, toolb.shared.diag.reason(err))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                     return 2
+                 },
+             }
+@@ -168,7 +168,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 .Ok(()) => (),
+                 .Err(err) => {
+                     toolb.shared.fsx.close_fd(fd)
+-                    d.file_error(name, toolb.shared.diag.reason(err))
++                    d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+                     return 2
+                 },
+             }
+--- a/src/cmd/xxd.blood
++++ b/src/cmd/xxd.blood
+@@ -78,7 +78,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 }
+             }
+             let .Some(decoded) = toolb.shared.codec.hex_decode(digits.view_of()) else {
+-                return d.data_error(op)
++                return d.data_error(op, 1u64)
+             }
+             o.out(decoded.view_of())
+             return 0
+@@ -96,7 +96,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+                 }
+             }
+             let .Some(decoded) = toolb.shared.codec.hex_decode(digits.view_of()) else {
+-                return d.data_error(op)
++                return d.data_error(op, 1u64)
+             }
+             out_buf.push_bytes(decoded.view_of())
+         }
+--- a/src/cmd/zcat.blood
++++ b/src/cmd/zcat.blood
+@@ -30,7 +30,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
+         let result = match decompress(data_b.view_of()) {
+             .Some(r) => move r,
+             .None => {
+-                let _ = d.data_error(op)
++                let _ = d.data_error(op, 1u64)
+                 failed = true
+                 continue
+             },
+--- a/src/shared/diag.blood
++++ b/src/shared/diag.blood
+@@ -81,11 +81,13 @@ pub fn Diag.usage(d: Diag, what: [u8], arg: [u8]) -> i32 needs { std.os.Libc } {
+ }
+ 
+ /// "toolb: CMD: OPERAND: REASON"
+-pub fn Diag.file_error(d: Diag, operand: [u8], reason_text: [u8]) needs { std.os.Libc } {
++pub fn Diag.file_error(d: Diag, operand: [u8], line_no: u64, reason_text: [u8]) needs { std.os.Libc } {
+     let line = start_line()
+     line.push_bytes(d.cmd.view_of())
+     line.push_str(": ")
+     line.push_bytes(operand)
++    line.push_byte(58u8)
++    line.push_u64(line_no)
+     line.push_str(": ")
+     line.push_bytes(reason_text)
+     line.push_byte(10u8)
+@@ -93,11 +95,13 @@ pub fn Diag.file_error(d: Diag, operand: [u8], reason_text: [u8]) needs { std.os
+ }
+ 
+ /// "toolb: CMD: OPERAND: invalid input"; returns 2.
+-pub fn Diag.data_error(d: Diag, operand: [u8]) -> i32 needs { std.os.Libc } {
++pub fn Diag.data_error(d: Diag, operand: [u8], line_no: u64) -> i32 needs { std.os.Libc } {
+     let line = start_line()
+     line.push_bytes(d.cmd.view_of())
+     line.push_str(": ")
+     line.push_bytes(operand)
++    line.push_byte(58u8)
++    line.push_u64(line_no)
+     line.push_str(": invalid input\n")
+     emit_line(line.view_of())
+     2
+--- a/src/shared/fsx.blood
++++ b/src/shared/fsx.blood
+@@ -54,7 +54,7 @@ pub fn lstat_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Meta> n
+     match lstat(p) {
+         .Ok(m) => .Some(m),
+         .Err(err) => {
+-            d.file_error(p, toolb.shared.diag.reason(err))
++            d.file_error(p, 1u64, toolb.shared.diag.reason(err))
+             .None
+         },
+     }
+@@ -186,7 +186,7 @@ pub fn list_dir_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Vec<
+     match list_dir(p) {
+         .Ok(ns) => .Some(move ns),
+         .Err(err) => {
+-            d.file_error(p, toolb.shared.diag.reason(err))
++            d.file_error(p, 1u64, toolb.shared.diag.reason(err))
+             .None
+         },
+     }
+@@ -433,7 +433,7 @@ pub fn put_file(name: [u8], data: [u8], mut d: toolb.shared.diag.Diag) -> bool n
+     let fd = match open_write(name, true, 438u32, 0) {
+         .Ok(f) => f,
+         .Err(err) => {
+-            d.file_error(name, toolb.shared.diag.reason(err))
++            d.file_error(name, 1u64, toolb.shared.diag.reason(err))
+             return false
+         },
+     }
+@@ -443,13 +443,13 @@ pub fn put_file(name: [u8], data: [u8], mut d: toolb.shared.diag.Diag) -> bool n
+         let got = try { std.os.Libc.write(fd, data[off..data.len()])? } catch {
+             e => {
+                 if e.code == std.os.EINTR { continue }
+-                d.file_error(name, toolb.shared.diag.reason(e.code))
++                d.file_error(name, 1u64, toolb.shared.diag.reason(e.code))
+                 ok = false
+                 break
+             }
+         }
+         if got <= 0i64 {
+-            d.file_error(name, "Input/output error")
++            d.file_error(name, 1u64, "Input/output error")
+             ok = false
+             break
+         }
+@@ -629,7 +629,7 @@ pub fn remove_tree(p: [u8], force: bool, mut d: toolb.shared.diag.Diag) -> bool
+         match lstat(cv) {
+             .Err(err) => {
+                 if !(force && err == std.os.ENOENT) {
+-                    d.file_error(cv, toolb.shared.diag.reason(err))
++                    d.file_error(cv, 1u64, toolb.shared.diag.reason(err))
+                     ok = false
+                 }
+             },
+@@ -641,7 +641,7 @@ pub fn remove_tree(p: [u8], force: bool, mut d: toolb.shared.diag.Diag) -> bool
+                     match unlink(cv) {
+                         .Ok(()) => (),
+                         .Err(e2) => {
+-                            d.file_error(cv, toolb.shared.diag.reason(e2))
++                            d.file_error(cv, 1u64, toolb.shared.diag.reason(e2))
+                             ok = false
+                         },
+                     }
+@@ -653,7 +653,7 @@ pub fn remove_tree(p: [u8], force: bool, mut d: toolb.shared.diag.Diag) -> bool
+         .Ok(()) => ok,
+         .Err(err) => {
+             if ok {
+-                d.file_error(p, toolb.shared.diag.reason(err))
++                d.file_error(p, 1u64, toolb.shared.diag.reason(err))
+             }
+             false
+         },
+@@ -730,14 +730,14 @@ pub fn real_path_lenient(p: [u8]) -> std.bytes.Bytes needs { std.sys.FsSys, tool
+ fn set_attrs(dst: [u8], m: Meta, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, toolb.posix.Posix } {
+     match chmod(dst, m.mode_bits()) {
+         .Err(err) => {
+-            d.file_error(dst, toolb.shared.diag.reason(err))
++            d.file_error(dst, 1u64, toolb.shared.diag.reason(err))
+             return false
+         },
+         .Ok(()) => (),
+     }
+     match set_times(dst, m.mtime_sec(), m.mtime_nsec()) {
+         .Err(err) => {
+-            d.file_error(dst, toolb.shared.diag.reason(err))
++            d.file_error(dst, 1u64, toolb.shared.diag.reason(err))
+             return false
+         },
+         .Ok(()) => true,
+@@ -748,14 +748,14 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+     let m = match (if rec { lstat(src) } else { stat(src) }) {
+         .Ok(mm) => mm,
+         .Err(err) => {
+-            d.file_error(src, toolb.shared.diag.reason(err))
++            d.file_error(src, 1u64, toolb.shared.diag.reason(err))
+             return false
+         },
+     }
+     match kind(m) {
+         .Directory => {
+             if !rec {
+-                d.file_error(src, toolb.shared.diag.reason(std.os.EISDIR))
++                d.file_error(src, 1u64, toolb.shared.diag.reason(std.os.EISDIR))
+                 return false
+             }
+             let rs = real_path_lenient(src)
+@@ -797,7 +797,7 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+                 .Ok(()) => (),
+                 .Err(err) => {
+                     if !(err == std.os.EEXIST && is_dir(dst)) {
+-                        d.file_error(dst, toolb.shared.diag.reason(err))
++                        d.file_error(dst, 1u64, toolb.shared.diag.reason(err))
+                         return false
+                     }
+                 },
+@@ -814,7 +814,7 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+                     }
+                 },
+                 .Err(err) => {
+-                    d.file_error(src, toolb.shared.diag.reason(err))
++                    d.file_error(src, 1u64, toolb.shared.diag.reason(err))
+                     ok = false
+                 },
+             }
+@@ -836,7 +836,7 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+             let data = match read_file(src) {
+                 .Ok(dt) => move dt,
+                 .Err(err) => {
+-                    d.file_error(src, toolb.shared.diag.reason(err))
++                    d.file_error(src, 1u64, toolb.shared.diag.reason(err))
+                     return false
+                 },
+             }
+@@ -850,7 +850,7 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+         },
+         .Symlink => {
+             if !rec {
+-                d.file_error(src, "Input/output error")
++                d.file_error(src, 1u64, "Input/output error")
+                 return false
+             }
+             match read_link(src) {
+@@ -858,20 +858,20 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+                     match symlink(t.view_of(), dst) {
+                         .Ok(()) => true,
+                         .Err(err) => {
+-                            d.file_error(dst, toolb.shared.diag.reason(err))
++                            d.file_error(dst, 1u64, toolb.shared.diag.reason(err))
+                             false
+                         },
+                     }
+                 },
+                 .Err(err) => {
+-                    d.file_error(src, toolb.shared.diag.reason(err))
++                    d.file_error(src, 1u64, toolb.shared.diag.reason(err))
+                     false
+                 },
+             }
+         },
+         .Fifo => {
+             if !rec {
+-                d.file_error(src, "Input/output error")
++                d.file_error(src, 1u64, "Input/output error")
+                 return false
+             }
+             match make_fifo(dst, 438u32) {
+@@ -880,13 +880,13 @@ pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shar
+                     true
+                 },
+                 .Err(err) => {
+-                    d.file_error(dst, toolb.shared.diag.reason(err))
++                    d.file_error(dst, 1u64, toolb.shared.diag.reason(err))
+                     false
+                 },
+             }
+         },
+         .Other => {
+-            d.file_error(src, "Input/output error")
++            d.file_error(src, 1u64, "Input/output error")
+             false
+         },
+     }
+--- a/src/shared/stream.blood
++++ b/src/shared/stream.blood
+@@ -160,7 +160,7 @@ pub fn Input.raw_fd(inp: Input) -> i32 {
+ }
+ 
+ pub fn fail_err(mut d: toolb.shared.diag.Diag, operand: [u8], errno: i32) -> i32 needs { std.os.Libc } {
+-    d.file_error(operand, toolb.shared.diag.reason(errno))
++    d.file_error(operand, 1u64, toolb.shared.diag.reason(errno))
+     2
+ }
+ 

@@ -1,0 +1,28 @@
+--- a/src/check.silk
++++ b/src/check.silk
+@@ -5,6 +5,7 @@ import std.mem.allocator { AllocRef }
+ import format { KIND_LEAF, KIND_INTERNAL, BODY, tableCols, readPage, pageError, pageKind, pageTable, pageCount,
+   leafNext, leafKey, innerKey, innerChild }
+ import pager { Pager }
++import units { pagesKib }
+ import fail { Fail, fail }
+ 
+ struct Walk {
+@@ -124,6 +125,8 @@ pub fn checkFile(a: AllocRef, path: str, stats: &mut ByteBuf) -> Result<ByteBuf,
+   _ = line.pushU64(counts[1])
+   _ = line.pushStr(" pages=")
+   _ = line.pushU64(pc)
++  _ = line.pushStr(" kib=")
++  _ = line.pushU64(pagesKib(pc))
+   _ = line.push('\n')
+   return .Ok(line)
+ }
+--- /dev/null
++++ b/src/units.silk
+@@ -0,0 +1,6 @@
++import format { PAGE_SIZE }
++
++/// The size of so many pages in KiB.
++pub fn pagesKib(pages: u64) -> u64 {
++  return pages * (@cast<u64>(PAGE_SIZE) / 1024)
++}

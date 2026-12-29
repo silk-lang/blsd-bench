@@ -1,0 +1,11 @@
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
+ pub const OFFSET: f64 = 1e-6;
+ pub const TILE: u32 = 16;
+ /// Scale of the ambient term in `shade`.
+-const AMBIENT_GAIN: f64 = 1.0;
++const AMBIENT_GAIN: f64 = 0.5;
+ 
+ pub struct Options {
+     pub workers: u32,

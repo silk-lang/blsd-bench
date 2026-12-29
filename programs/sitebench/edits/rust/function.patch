@@ -1,0 +1,27 @@
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -16,6 +16,15 @@ pub fn render_blocks(out: &mut Vec<u8>, data: &[u8], blocks: &[Block], lv: &dyn
+     }
+ }
+ 
++/// The language of a code block under the name that syntax highlighters use for it.
++fn render_lang(out: &mut Vec<u8>, lang: &[u8]) {
++    match lang {
++        b"console" => out.extend_from_slice(b"shell-session"),
++        b"sh" => out.extend_from_slice(b"bash"),
++        _ => escape_into(out, lang),
++    }
++}
++
+ fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
+     match b {
+         Block::Heading { level, inl, slug } => {
+@@ -39,7 +48,7 @@ fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
+             out.extend_from_slice(b"<pre><code");
+             if !lang.is_empty() {
+                 out.extend_from_slice(b" class=\"language-");
+-                escape_into(out, lang.of(data));
++                render_lang(out, lang.of(data));
+                 out.push(b'"');
+             }
+             out.push(b'>');

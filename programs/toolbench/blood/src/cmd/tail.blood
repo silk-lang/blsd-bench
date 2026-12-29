@@ -1,0 +1,54 @@
+// tail [-n COUNT] [FILE] (spec/m1.md)
+namespace toolb.cmd.tail
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "n:", mut d) else { return 2 }
+    let count: u64 = 10u64
+    if p.value(110u8) is .Some(v) {
+        let .Some(n) = toolb.shared.numconv.parse_count(v) else {
+            return toolb.shared.opts.invalid_number(mut d, v)
+        }
+        count = n
+    }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
+    if count == 0u64 {
+        lr.close()
+        return 0
+    }
+    // Ring buffer retaining at most `count` lines.
+    let ring: Vec<std.bytes.Bytes> = []
+    let head: u64 = 0u64
+    let filled: u64 = 0u64
+    let line = std.bytes.Bytes.new()
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                if filled < count {
+                    let saved = toolb.shared.stream.dup_bytes(line.view_of())
+                    ring.push(move saved)
+                    filled = filled + 1u64
+                } else {
+                    ring[head].clear()
+                    ring[head].push_bytes(line.view_of())
+                    head = (head + 1u64) % count
+                }
+            },
+        }
+    }
+    lr.close()
+    if status != 0 {
+        return status
+    }
+    for i in 0..filled {
+        let idx = (head + i) % filled
+        o.out(ring[idx].view_of())
+    }
+    0
+}

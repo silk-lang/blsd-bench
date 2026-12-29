@@ -1,0 +1,7 @@
+.{
+    .name = .sqlb,
+    .version = "0.1.0",
+    .fingerprint = 0x6709f6d672b3859d,
+    .minimum_zig_version = "0.17.0",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

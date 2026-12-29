@@ -1,0 +1,174 @@
+// paste [-s] [-d LIST] [FILE]... (spec/small.md)
+namespace toolb.cmd.paste
+
+struct Delim {
+    has_byte: bool
+    byte: u8
+}
+
+fn parse_delims(list: [u8]) -> Option<Vec<Delim>> {
+    if list.len() == 0u64 {
+        return .None
+    }
+    let out: Vec<Delim> = []
+    let i: u64 = 0u64
+    let n = list.len()
+    while i < n {
+        let b = list[i]
+        if b == 92u8 {
+            i = i + 1u64
+            if i >= n {
+                return .None
+            }
+            let e = list[i]
+            if e == 92u8 {
+                out.push(Delim { has_byte: true, byte: 92u8 })
+            } else if e == 110u8 {
+                out.push(Delim { has_byte: true, byte: 10u8 })
+            } else if e == 116u8 {
+                out.push(Delim { has_byte: true, byte: 9u8 })
+            } else if e == 48u8 {
+                out.push(Delim { has_byte: false, byte: 0u8 })
+            } else {
+                return .None
+            }
+        } else {
+            out.push(Delim { has_byte: true, byte: b })
+        }
+        i = i + 1u64
+    }
+    .Some(move out)
+}
+
+fn emit_delim(delims: [Delim], j: u64, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    let dl = delims[(j - 1u64) % delims.len()]
+    if dl.has_byte {
+        o.out_byte(dl.byte)
+    }
+}
+
+struct FileLines {
+    data: std.bytes.Bytes
+    spans: Vec<(u64, u64)>
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "sd:", mut d) else { return 2 }
+    let delims: Vec<Delim> = []
+    if p.value(100u8) is .Some(list) {
+        let .Some(parsed) = parse_delims(list) else {
+            return toolb.shared.opts.invalid_argument(mut d, list)
+        }
+        delims = move parsed
+    } else {
+        delims.push(Delim { has_byte: true, byte: 9u8 })
+    }
+
+    let ops: Vec<std.bytes.Bytes> = []
+    let op_count = p.operand_count()
+    if op_count == 0u64 {
+        let dash = std.bytes.Bytes.new()
+        dash.push_byte(45u8)
+        ops.push(move dash)
+    } else {
+        for i in 0..op_count {
+            ops.push(toolb.shared.stream.dup_bytes(p.operand(i)))
+        }
+    }
+
+    let dash_count: u64 = 0u64
+    for i in 0..ops.len() {
+        if toolb.shared.stream.is_dash(ops[i].view_of()) {
+            dash_count = dash_count + 1u64
+        }
+    }
+    if dash_count > 1u64 {
+        return toolb.shared.opts.invalid_argument(mut d, "-")
+    }
+
+    // Open every operand (reporting each failure) before reading any.
+    let inputs: Vec<toolb.shared.stream.Input> = []
+    let open_failed = false
+    for i in 0..ops.len() {
+        match toolb.shared.stream.open_input(ops[i].view_of(), mut d) {
+            .Some(inp) => inputs.push(move inp),
+            .None => {
+                open_failed = true
+            },
+        }
+    }
+    if open_failed {
+        for i in 0..inputs.len() {
+            let inp = inputs[i]
+            inp.close()
+        }
+        return 2
+    }
+
+    let files: Vec<FileLines> = []
+    let read_failed = false
+    for i in 0..inputs.len() {
+        let inp = inputs[i]
+        let res = toolb.shared.stream.read_all(inp)
+        inp.close()
+        match res {
+            .Ok(bytes) => {
+                let spans = toolb.shared.lines.split_spans(bytes.view_of())
+                files.push(FileLines { data: move bytes, spans: move spans })
+            },
+            .Err(err) => {
+                let _ = toolb.shared.stream.fail_err(mut d, ops[i].view_of(), err)
+                read_failed = true
+                break
+            },
+        }
+    }
+    if read_failed {
+        return 2
+    }
+
+    let dv = delims.view_of()
+    let nfiles = files.len()
+    if p.has(115u8) {
+        for i in 0..nfiles {
+            let fdata = files[i].data.view_of()
+            let fspans = files[i].spans.view_of()
+            for j in 0..fspans.len() {
+                if j > 0u64 {
+                    emit_delim(dv, j, mut o)
+                }
+                let sp = fspans[j]
+                let line = fdata[sp.0..sp.1]
+                o.out(toolb.shared.lines.content(line))
+            }
+            o.out_byte(10u8)
+        }
+        return 0
+    }
+
+    let row: u64 = 0u64
+    loop {
+        let any = false
+        for i in 0..nfiles {
+            if row < files[i].spans.len() {
+                any = true
+                break
+            }
+        }
+        if !any {
+            return 0
+        }
+        for i in 0..nfiles {
+            if i > 0u64 {
+                emit_delim(dv, i, mut o)
+            }
+            if row < files[i].spans.len() {
+                let sp = files[i].spans[row]
+                let line = files[i].data.view_range(sp.0, sp.1)
+                o.out(toolb.shared.lines.content(line))
+            }
+        }
+        o.out_byte(10u8)
+        row = row + 1u64
+    }
+}

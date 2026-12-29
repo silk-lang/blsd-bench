@@ -1,0 +1,100 @@
+// hexdump [-C] [FILE] (spec/standard.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+  if (a.len != b.len) return false
+  var i: usize = 0
+  while (i < a.len) {
+    if (a[i] != b[i]) return false
+    i = i + 1
+  }
+  return true
+}
+
+fn render(out: &mut ByteBuf, off: usize, chunk: &[u8], canon: bool) {
+  if (!canon) {
+    numconv.pushRadix(out, @cast<u64>(off), 16, 7, false)
+    var i: usize = 0
+    while (i < chunk.len) {
+      var lo = @cast<u64>(chunk[i])
+      var hi: u64 = i + 1 < chunk.len ? @cast<u64>(chunk[i + 1]) : 0
+      _ = out.push(' ')
+      numconv.pushRadix(out, lo | (hi << 8), 16, 4, false)
+      i = i + 2
+    }
+    return
+  }
+  numconv.pushRadix(out, @cast<u64>(off), 16, 8, false)
+  _ = out.pushStr("  ")
+  var area = out.len()
+  var i: usize = 0
+  while (i < chunk.len) {
+    numconv.pushRadix(out, @cast<u64>(chunk[i]), 16, 2, false)
+    _ = out.push(' ')
+    if (i == 7) _ = out.push(' ')
+    i = i + 1
+  }
+  while (out.len() - area < 49) _ = out.push(' ')
+  _ = out.pushStr(" |")
+  i = 0
+  while (i < chunk.len) {
+    var c = chunk[i]
+    _ = out.push((c >= 0x20 && c <= 0x7e) ? c : '.')
+    i = i + 1
+  }
+  _ = out.push('|')
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var canon = false
+  while (true) {
+    var c = opts.next(&mut o, args, "C")
+    if (c == -1) break
+    if (c == '?') return 2
+    canon = true
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var buf = ByteBuf.new(al)
+  if (!stream.readOrReport(op, &mut buf)) return 2
+  var d = buf.asBytes()
+  var line = ByteBuf.new(al)
+  var prevStart: usize = 0
+  var havePrev = false
+  var starred = false
+  var off: usize = 0
+  while (off < d.len) {
+    var end = d.len - off > 16 ? off + 16 : d.len
+    var chunk = d[off..end]
+    if (havePrev && chunk.len == 16 && same(chunk, d[prevStart..prevStart + 16])) {
+      if (!starred) {
+        stream.write("*\n")
+        starred = true
+      }
+      off = end
+      continue
+    }
+    starred = false
+    havePrev = chunk.len == 16
+    prevStart = off
+    line.clear()
+    render(&mut line, off, chunk, canon)
+    _ = line.push('\n')
+    stream.write(line.asBytes())
+    off = end
+  }
+  line.clear()
+  numconv.pushRadix(&mut line, @cast<u64>(d.len), 16, canon ? 8 : 7, false)
+  _ = line.push('\n')
+  stream.write(line.asBytes())
+  return 0
+}

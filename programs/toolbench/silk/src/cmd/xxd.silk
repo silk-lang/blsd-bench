@@ -1,0 +1,154 @@
+// xxd [-p] [-r] [-c COLS] [FILE] (spec/full.md section 5): hex dump and reverse.
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.codec
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn isHexDigits(d: &[u8]) -> bool {
+  var i: usize = 0
+  while (i < d.len) {
+    if (codec.hexValue(d[i]) < 0) return false
+    i++
+  }
+  return true
+}
+
+fn isSpace(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == 0x0B || c == 0x0C || c == '\r'
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var plain = false
+  var rev = false
+  var haveC = false
+  var cArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "prc:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'p') plain = true
+    if (c == 'r') rev = true
+    if (c == 'c') {
+      haveC = true
+      cArg = o.arg
+    }
+  }
+  var cols: usize = plain ? 30 : 16
+  if (haveC) {
+    var v = numconv.parsePositive(cArg)
+    if (v < 0) return diag.usage("invalid number: ", cArg)
+    cols = @cast<usize>(v)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  var out = ByteBuf.new(a)
+  if (rev) {
+    var digits = ByteBuf.new(a)
+    if (plain) {
+      var i: usize = 0
+      while (i < d.len) {
+        if (!isSpace(d[i])) _ = digits.push(d[i])
+        i++
+      }
+      if (digits.len() % 2 != 0 || !isHexDigits(digits.asBytes())) {
+        diag.dataError(op)
+        return 2
+      }
+      _ = codec.hexDecode(digits.asBytes(), &mut out)
+    } else {
+      var pos: usize = 0
+      while (pos < d.len) {
+        var e = lines.endOf(d, pos)
+        var line = lines.chomp(d[pos..e])
+        pos = e
+        var k: usize = 0
+        var found = false
+        while (k + 1 < line.len) {
+          if (line[k] == ':' && line[k + 1] == ' ') {
+            found = true
+            break
+          }
+          k++
+        }
+        if (!found) continue
+        var rest = line[k + 2..line.len]
+        var end = rest.len
+        var j: usize = 0
+        while (j + 1 < rest.len) {
+          if (rest[j] == ' ' && rest[j + 1] == ' ') {
+            end = j
+            break
+          }
+          j++
+        }
+        digits.clear()
+        j = 0
+        while (j < end) {
+          if (rest[j] != ' ') _ = digits.push(rest[j])
+          j++
+        }
+        if (digits.len() % 2 != 0 || !isHexDigits(digits.asBytes())) {
+          diag.dataError(op)
+          return 2
+        }
+        _ = codec.hexDecode(digits.asBytes(), &mut out)
+      }
+    }
+    stream.write(out.asBytes())
+    return 0
+  }
+  var hexd: str<'static> = "0123456789abcdef"
+  if (plain) {
+    var i: usize = 0
+    while (i < d.len) {
+      var e = d.len - i > cols ? i + cols : d.len
+      while (i < e) {
+        stream.byte(hexd[@cast<usize>(d[i] >> 4)])
+        stream.byte(hexd[@cast<usize>(d[i] & 15)])
+        i++
+      }
+      stream.byte('\n')
+    }
+    return 0
+  }
+  var width = 2 * cols + (cols + 1) / 2
+  var i: usize = 0
+  while (i < d.len) {
+    var e = d.len - i > cols ? i + cols : d.len
+    out.clear()
+    numconv.pushRadix(&mut out, @cast<u64>(i), 16, 8, false)
+    _ = out.pushStr(": ")
+    var start = out.len()
+    var k: usize = 0
+    while (i + k < e) {
+      var b = d[i + k]
+      _ = out.push(hexd[@cast<usize>(b >> 4)])
+      _ = out.push(hexd[@cast<usize>(b & 15)])
+      if (k % 2 == 1) _ = out.push(' ')
+      k++
+    }
+    while (out.len() - start < width) _ = out.push(' ')
+    _ = out.push(' ')
+    k = i
+    while (k < e) {
+      var b = d[k]
+      _ = out.push(b >= 0x20 && b <= 0x7E ? b : '.')
+      k++
+    }
+    _ = out.push('\n')
+    stream.write(out.asBytes())
+    i = e
+  }
+  return 0
+}

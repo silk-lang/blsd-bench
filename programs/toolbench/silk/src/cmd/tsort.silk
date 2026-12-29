@@ -1,0 +1,192 @@
+// tsort [FILE] (spec/full.md section 7): topological sort, first appearance first.
+import std.collections { ByteBuf, Vec }
+import std.collections.slice
+import std.mem.ops { Ordering }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn isWs(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C
+}
+
+fn hashOf(t: &[u8]) -> u64 {
+  var h: u64 = 1469598103934665603
+  var i: usize = 0
+  while (i < t.len) {
+    h = (h ^ @cast<u64>(t[i])) * 1099511628211
+    i++
+  }
+  return h
+}
+
+fn cmpPair(a: &u64, b: &u64) -> Ordering {
+  if (*a < *b) return Ordering.Less
+  if (*a > *b) return Ordering.Greater
+  return Ordering.Equal
+}
+
+fn heapPush(h: &mut Vec<usize>, v: usize) {
+  _ = h.push(v)
+  var s = h.asMutSlice()
+  var i = s.len - 1
+  while (i > 0) {
+    var p = (i - 1) / 2
+    if (s[p] <= s[i]) break
+    var t = s[p]
+    s[p] = s[i]
+    s[i] = t
+    i = p
+  }
+}
+
+fn heapPop(h: &mut Vec<usize>) -> usize {
+  var s = h.asMutSlice()
+  var top = s[0]
+  var n = s.len - 1
+  s[0] = s[n]
+  var i: usize = 0
+  while (true) {
+    var l = 2 * i + 1
+    if (l >= n) break
+    var m = l
+    if (l + 1 < n && s[l + 1] < s[l]) m = l + 1
+    if (s[i] <= s[m]) break
+    var t = s[m]
+    s[m] = s[i]
+    s[i] = t
+    i = m
+  }
+  h.truncate(n)
+  return top
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  // tokens as node ids
+  var starts = Vec<usize>.new(a)
+  var ends = Vec<usize>.new(a)
+  var toks = Vec<usize>.new(a)
+  var cap: usize = 1024
+  while (cap < d.len / 2 + 16) cap = cap * 2
+  var table = Vec<i64>.new(a)
+  _ = table.pushRepeated(-1, cap)
+  var i: usize = 0
+  while (i < d.len) {
+    while (i < d.len && isWs(d[i])) i++
+    if (i >= d.len) break
+    var s = i
+    while (i < d.len && !isWs(d[i])) i++
+    var t = d[s..i]
+    var slot = @cast<usize>(hashOf(t) & @cast<u64>(cap - 1))
+    var tv = table.asMutSlice()
+    var id: usize = 0
+    while (true) {
+      if (tv[slot] < 0) {
+        id = starts.len()
+        _ = starts.push(s)
+        _ = ends.push(i)
+        tv[slot] = @cast<i64>(id)
+        break
+      }
+      var k = @cast<usize>(tv[slot])
+      if (d[starts.asSlice()[k]..ends.asSlice()[k]] == t) {
+        id = k
+        break
+      }
+      slot = (slot + 1) & (cap - 1)
+    }
+    _ = toks.push(id)
+  }
+  var tk = toks.asSlice()
+  if (tk.len % 2 != 0) {
+    diag.dataError(op)
+    return 2
+  }
+  var nn = starts.len()
+  var edges = Vec<u64>.new(a)
+  var k: usize = 0
+  while (k < tk.len) {
+    if (tk[k] != tk[k + 1]) _ = edges.push((@cast<u64>(tk[k]) << 32) | @cast<u64>(tk[k + 1]))
+    k = k + 2
+  }
+  slice.sortBy<u64>(edges.asMutSlice(), cmpPair)
+  var ev = edges.asSlice()
+  // unique edges, CSR by source
+  var first = Vec<usize>.new(a)
+  _ = first.pushRepeated(0, nn + 1)
+  var succ = Vec<usize>.new(a)
+  var indeg = Vec<usize>.new(a)
+  _ = indeg.pushRepeated(0, nn)
+  var fv = first.asMutSlice()
+  var iv = indeg.asMutSlice()
+  k = 0
+  while (k < ev.len) {
+    if (k > 0 && ev[k] == ev[k - 1]) {
+      k++
+      continue
+    }
+    var src = @cast<usize>(ev[k] >> 32)
+    var dst = @cast<usize>(ev[k] & 0xFFFFFFFF)
+    _ = succ.push(dst)
+    fv[src + 1]++
+    iv[dst]++
+    k++
+  }
+  k = 0
+  while (k < nn) {
+    fv[k + 1] = fv[k + 1] + fv[k]
+    k++
+  }
+  var sv = succ.asSlice()
+  var printed = Vec<bool>.new(a)
+  _ = printed.pushRepeated(false, nn)
+  var pv = printed.asMutSlice()
+  var heap = Vec<usize>.new(a)
+  k = 0
+  while (k < nn) {
+    if (iv[k] == 0) heapPush(&mut heap, k)
+    k++
+  }
+  var scan: usize = 0
+  var done: usize = 0
+  var status: i32 = 0
+  while (done < nn) {
+    var v: usize = 0
+    if (heap.len() > 0) {
+      v = heapPop(&mut heap)
+      if (pv[v]) continue
+    } else {
+      while (pv[scan]) scan++
+      v = scan
+      diag.fileError(op, "input contains a loop")
+      status = 1
+    }
+    pv[v] = true
+    done++
+    stream.write(d[starts.asSlice()[v]..ends.asSlice()[v]])
+    stream.byte('\n')
+    var j = fv[v]
+    while (j < fv[v + 1]) {
+      var b = sv[j]
+      iv[b]--
+      if (iv[b] == 0 && !pv[b]) heapPush(&mut heap, b)
+      j++
+    }
+  }
+  return status
+}

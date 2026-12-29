@@ -1,0 +1,202 @@
+// Vector kernels (spec/m3.md): std.simd.Vector, 128-bit (u128 width marker).
+// Same algorithms as the C SSE2 kernels; tails use the scalar formulas.
+// Needs std.simd's widenLow/widenHigh/narrowTruncate (Silk with @simd).
+// Helpers stay in this module so both backends can inline them.
+import std.simd { Vector }
+import view { ImgView, ImgViewMut, row, rowMut }
+import kernels { luma, clampIndex, GRAY_R, GRAY_G, GRAY_B }
+
+pub const KERNEL: str = "silk-simd-128"
+
+pub fn kernelName(op: str) -> str<'static> {
+  if (op == "gray" || op == "composite" || op == "blur" || op == "pipeline") return KERNEL
+  return ""
+}
+
+
+fn shr32(v: Vector<u32, u128>, n: u32) -> Vector<u32, u128> {
+  return match v.shiftRight(Vector<u32, u128>.splat(n)) { .Some(r) => r, .None => v }
+}
+
+fn shl32(v: Vector<u32, u128>, n: u32) -> Vector<u32, u128> {
+  return match v.shiftLeft(Vector<u32, u128>.splat(n)) { .Some(r) => r, .None => v }
+}
+
+fn shr16(v: Vector<u16, u128>, n: u16) -> Vector<u16, u128> {
+  return match v.shiftRight(Vector<u16, u128>.splat(n)) { .Some(r) => r, .None => v }
+}
+
+fn shl16(v: Vector<u16, u128>, n: u16) -> Vector<u16, u128> {
+  return match v.shiftLeft(Vector<u16, u128>.splat(n)) { .Some(r) => r, .None => v }
+}
+
+fn load8(s: &[u8], off: usize) -> Vector<u8, u128> {
+  return match Vector<u8, u128>.load(s, off) { .Some(v) => v, .None => Vector<u8, u128>.splat(0) }
+}
+
+/// 4 pixels per step in 32-bit lanes.
+pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+  var m8 = Vector<u32, u128>.splat(255)
+  var ma = Vector<u32, u128>.splat(0xff000000u32)
+  var cr = Vector<u32, u128>.splat(GRAY_R)
+  var cg = Vector<u32, u128>.splat(GRAY_G)
+  var cb = Vector<u32, u128>.splat(GRAY_B)
+  var rnd = Vector<u32, u128>.splat(128)
+  var w = src.width
+  for (var y: usize = 0; y < src.height; y++) {
+    var s = row(src, y)
+    var d = rowMut(dst, y)
+    var x: usize = 0
+    while (x + 4 <= w) {
+      var u = load8(s, 4 * x).bitcast<u32>()
+      var r = u.bitAnd(m8)
+      var g = shr32(u, 8).bitAnd(m8)
+      var b = shr32(u, 16).bitAnd(m8)
+      var l = shr32(r.multiply(cr).add(g.multiply(cg)).add(b.multiply(cb)).add(rnd), 8)
+      var o = l.bitOr(shl32(l, 8)).bitOr(shl32(l, 16)).bitOr(u.bitAnd(ma))
+      _ = o.bitcast<u8>().store(d, 4 * x)
+      x += 4
+    }
+    while (x < w) {
+      var p = 4 * x
+      var v = @cast<u8>(luma(s[p], s[p + 1], s[p + 2]))
+      d[p] = v
+      d[p + 1] = v
+      d[p + 2] = v
+      d[p + 3] = s[p + 3]
+      x += 1
+    }
+  }
+}
+
+/// Two pixels in 16-bit lanes (a: each pixel's alpha in all four lanes):
+/// u = fg*a + bg*(255-a) + 128, (u + (u >> 8)) >> 8 equals (t + 127) / 255
+/// for every t in 0..65025 (tests/test_identities.py).
+fn blend2(f: Vector<u16, u128>, b: Vector<u16, u128>, a: Vector<u16, u128>) -> Vector<u16, u128> {
+  var na = Vector<u16, u128>.splat(255).subtract(a)
+  var u = f.multiply(a).add(b.multiply(na)).add(Vector<u16, u128>.splat(128))
+  return shr16(u.add(shr16(u, 8)), 8)
+}
+
+/// 4 pixels per step: widen to two 8-lane halves, blend, pack, set alpha.
+pub fn composite(bg: &ImgView, fg: &ImgView, dst: &mut ImgViewMut) {
+  var ma = Vector<u32, u128>.splat(0xff000000u32)
+  var rep = Vector<u32, u128>.splat(0x01010101u32)
+  var w = bg.width
+  for (var y: usize = 0; y < bg.height; y++) {
+    var bs = row(bg, y)
+    var fs = row(fg, y)
+    var d = rowMut(dst, y)
+    var x: usize = 0
+    while (x + 4 <= w) {
+      var f = load8(fs, 4 * x)
+      var b = load8(bs, 4 * x)
+      // Alpha copied into every byte of its pixel: (p >> 24) * 0x01010101.
+      var a = shr32(f.bitcast<u32>(), 24).multiply(rep).bitcast<u8>()
+      var lo = blend2(f.widenLow<u16>(), b.widenLow<u16>(), a.widenLow<u16>())
+      var hi = blend2(f.widenHigh<u16>(), b.widenHigh<u16>(), a.widenHigh<u16>())
+      var o = lo.narrowTruncate<u8>(hi).bitcast<u32>().bitOr(ma)
+      _ = o.bitcast<u8>().store(d, 4 * x)
+      x += 4
+    }
+    while (x < w) {
+      var p = 4 * x
+      var a = @cast<u32>(fs[p + 3])
+      var na = 255 - a
+      for (var c: usize = 0; c < 3; c++) {
+        d[p + c] = @cast<u8>((@cast<u32>(fs[p + c]) * a + @cast<u32>(bs[p + c]) * na + 127) / 255)
+      }
+      d[p + 3] = 255
+      x += 1
+    }
+  }
+}
+
+fn hsum(a: Vector<u16, u128>, b: Vector<u16, u128>, c: Vector<u16, u128>, d: Vector<u16, u128>, e: Vector<u16, u128>) -> Vector<u16, u128> {
+  return a.add(e).add(shl16(b.add(d), 2)).add(shl16(c, 2)).add(shl16(c, 1))
+}
+
+fn scalarH(s: &[u8], w: usize, x: usize, t: &mut [u16], base: usize) {
+  var xi = @cast<i64>(x)
+  var x0 = 4 * clampIndex(xi - 2, w)
+  var x1 = 4 * clampIndex(xi - 1, w)
+  var x3 = 4 * clampIndex(xi + 1, w)
+  var x4 = 4 * clampIndex(xi + 2, w)
+  var p = 4 * x
+  for (var c: usize = 0; c < 4; c++) {
+    t[base + p + c] = @cast<u16>(@cast<u32>(s[x0 + c]) + 4 * @cast<u32>(s[x1 + c]) + 6 * @cast<u32>(s[p + c])
+      + 4 * @cast<u32>(s[x3 + c]) + @cast<u32>(s[x4 + c]))
+  }
+}
+
+/// Horizontal: 4 interior pixels per step (16-byte loads at -8, -4, 0, +4, +8
+/// widened to two 8-lane halves); vertical: 16 bytes per step in 16-bit lanes.
+pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+  var w = src.width
+  var h = src.height
+  for (var y: usize = 0; y < h; y++) {
+    var s = row(src, y)
+    var base = y * w * 4
+    var x: usize = 0
+    while (x < w && x < 2) {
+      scalarH(s, w, x, tmp, base)
+      x += 1
+    }
+    while (x + 6 <= w) {
+      var p = 4 * x
+      var va = load8(s, p - 8)
+      var vb = load8(s, p - 4)
+      var vc = load8(s, p)
+      var vd = load8(s, p + 4)
+      var ve = load8(s, p + 8)
+      var lo = hsum(va.widenLow<u16>(), vb.widenLow<u16>(), vc.widenLow<u16>(), vd.widenLow<u16>(), ve.widenLow<u16>())
+      var hi = hsum(va.widenHigh<u16>(), vb.widenHigh<u16>(), vc.widenHigh<u16>(), vd.widenHigh<u16>(), ve.widenHigh<u16>())
+      _ = lo.store(tmp, base + p)
+      _ = hi.store(tmp, base + p + 8)
+      x += 4
+    }
+    while (x < w) {
+      scalarH(s, w, x, tmp, base)
+      x += 1
+    }
+  }
+  var n = w * 4
+  var rnd = Vector<u16, u128>.splat(128)
+  var z = Vector<u16, u128>.splat(0)
+  for (var y: usize = 0; y < h; y++) {
+    var yi = @cast<i64>(y)
+    var r0 = clampIndex(yi - 2, h) * n
+    var r1 = clampIndex(yi - 1, h) * n
+    var r2 = y * n
+    var r3 = clampIndex(yi + 1, h) * n
+    var r4 = clampIndex(yi + 2, h) * n
+    var d = rowMut(dst, y)
+    var i: usize = 0
+    while (i + 16 <= n) {
+      var o0 = z
+      var o1 = z
+      for (var k: usize = 0; k < 2; k++) {
+        var j = i + 8 * k
+        var a = match Vector<u16, u128>.load(tmp, r0 + j) { .Some(v) => v, .None => z }
+        var b = match Vector<u16, u128>.load(tmp, r1 + j) { .Some(v) => v, .None => z }
+        var c = match Vector<u16, u128>.load(tmp, r2 + j) { .Some(v) => v, .None => z }
+        var e = match Vector<u16, u128>.load(tmp, r3 + j) { .Some(v) => v, .None => z }
+        var f = match Vector<u16, u128>.load(tmp, r4 + j) { .Some(v) => v, .None => z }
+        var o = shr16(hsum(a, b, c, e, f).add(rnd), 8)
+        if (k == 0) {
+          o0 = o
+        } else {
+          o1 = o
+        }
+      }
+      _ = o0.narrowTruncate<u8>(o1).store(d, i)
+      i += 16
+    }
+    while (i < n) {
+      var s = @cast<u32>(tmp[r0 + i]) + 4 * @cast<u32>(tmp[r1 + i]) + 6 * @cast<u32>(tmp[r2 + i])
+        + 4 * @cast<u32>(tmp[r3 + i]) + @cast<u32>(tmp[r4 + i])
+      d[i] = @cast<u8>((s + 128) >> 8)
+      i += 1
+    }
+  }
+}

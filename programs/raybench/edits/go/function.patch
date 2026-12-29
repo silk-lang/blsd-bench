@@ -1,0 +1,27 @@
+--- a/internal/render/render.go
++++ b/internal/render/render.go
+@@ -213,6 +213,11 @@ func Quantize(x float64) byte {
+ 	return byte(math.Floor(float64(255.0*y) + 0.5))
+ }
+ 
++// tone rolls bright values off instead of clipping them; 0 and 1 stay.
++func tone(x float64) float64 {
++	return x * 1.25 / (x + 0.25)
++}
++
+ func (w *worker) pixel(out []byte, i, j, spp, depth int, seed uint64) {
+ 	pix := uint64(j*w.sc.Width + i)
+ 	var acc Color
+@@ -230,9 +235,9 @@ func (w *worker) pixel(out []byte, i, j, spp, depth int, seed uint64) {
+ 		acc[2] = acc[2] + c[2]
+ 	}
+ 	n := float64(spp)
+-	out[0] = Quantize(acc[0] / n)
+-	out[1] = Quantize(acc[1] / n)
+-	out[2] = Quantize(acc[2] / n)
++	out[0] = Quantize(tone(acc[0] / n))
++	out[1] = Quantize(tone(acc[1] / n))
++	out[2] = Quantize(tone(acc[2] / n))
+ }
+ 
+ func offset(p, n vec.Vec3, s float64) vec.Vec3 {

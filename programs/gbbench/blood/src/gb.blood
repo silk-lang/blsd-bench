@@ -1,0 +1,717 @@
+// Emulator state (SameBoy's GB_gameboy_t) plus init, reset, ROM loading and
+// GB_run (gb.c), for the DMG-B and CGB-E models.
+namespace gbrun.gb
+
+pub const MODEL_DMG_B: u32 = 0x002u32
+pub const MODEL_CGB_C: u32 = 0x203u32
+pub const MODEL_CGB_D: u32 = 0x204u32
+pub const MODEL_CGB_E: u32 = 0x205u32
+pub const MODEL_FAMILY_MASK: u32 = 0xF00u32
+pub const MODEL_CGB_FAMILY: u32 = 0x200u32
+
+pub const LCDC_PERIOD: u32 = 70224u32
+pub const CPU_FREQUENCY: u32 = 0x400000u32
+
+pub const VBLANK_NORMAL: u8 = 0u8
+pub const VBLANK_LCD_OFF: u8 = 1u8
+pub const VBLANK_ARTIFICIAL: u8 = 2u8
+pub const VBLANK_REPEAT: u8 = 3u8
+
+pub const REG_AF: u64 = 0u64
+pub const REG_BC: u64 = 1u64
+pub const REG_DE: u64 = 2u64
+pub const REG_HL: u64 = 3u64
+pub const REG_SP: u64 = 4u64
+pub const REG_PC: u64 = 5u64
+
+pub const CARRY_FLAG: u16 = 0x10u16
+pub const HALF_CARRY_FLAG: u16 = 0x20u16
+pub const SUBTRACT_FLAG: u16 = 0x40u16
+pub const ZERO_FLAG: u16 = 0x80u16
+
+pub const LCDC_BG_EN: u8 = 1u8
+pub const LCDC_OBJ_EN: u8 = 2u8
+pub const LCDC_OBJ_SIZE: u8 = 4u8
+pub const LCDC_BG_MAP: u8 = 8u8
+pub const LCDC_TILE_SEL: u8 = 0x10u8
+pub const LCDC_WIN_ENABLE: u8 = 0x20u8
+pub const LCDC_WIN_MAP: u8 = 0x40u8
+pub const LCDC_ENABLE: u8 = 0x80u8
+
+pub const IO_JOYP: u64 = 0x00u64
+pub const IO_SB: u64 = 0x01u64
+pub const IO_SC: u64 = 0x02u64
+pub const IO_DIV: u64 = 0x04u64
+pub const IO_TIMA: u64 = 0x05u64
+pub const IO_TMA: u64 = 0x06u64
+pub const IO_TAC: u64 = 0x07u64
+pub const IO_IF: u64 = 0x0Fu64
+pub const IO_NR10: u64 = 0x10u64
+pub const IO_NR11: u64 = 0x11u64
+pub const IO_NR12: u64 = 0x12u64
+pub const IO_NR13: u64 = 0x13u64
+pub const IO_NR14: u64 = 0x14u64
+pub const IO_NR21: u64 = 0x16u64
+pub const IO_NR22: u64 = 0x17u64
+pub const IO_NR23: u64 = 0x18u64
+pub const IO_NR24: u64 = 0x19u64
+pub const IO_NR30: u64 = 0x1Au64
+pub const IO_NR31: u64 = 0x1Bu64
+pub const IO_NR32: u64 = 0x1Cu64
+pub const IO_NR33: u64 = 0x1Du64
+pub const IO_NR34: u64 = 0x1Eu64
+pub const IO_NR41: u64 = 0x20u64
+pub const IO_NR42: u64 = 0x21u64
+pub const IO_NR43: u64 = 0x22u64
+pub const IO_NR44: u64 = 0x23u64
+pub const IO_NR50: u64 = 0x24u64
+pub const IO_NR51: u64 = 0x25u64
+pub const IO_NR52: u64 = 0x26u64
+pub const IO_WAV_START: u64 = 0x30u64
+pub const IO_WAV_END: u64 = 0x3Fu64
+pub const IO_LCDC: u64 = 0x40u64
+pub const IO_STAT: u64 = 0x41u64
+pub const IO_SCY: u64 = 0x42u64
+pub const IO_SCX: u64 = 0x43u64
+pub const IO_LY: u64 = 0x44u64
+pub const IO_LYC: u64 = 0x45u64
+pub const IO_DMA: u64 = 0x46u64
+pub const IO_BGP: u64 = 0x47u64
+pub const IO_OBP0: u64 = 0x48u64
+pub const IO_OBP1: u64 = 0x49u64
+pub const IO_WY: u64 = 0x4Au64
+pub const IO_WX: u64 = 0x4Bu64
+pub const IO_KEY0: u64 = 0x4Cu64
+pub const IO_KEY1: u64 = 0x4Du64
+pub const IO_VBK: u64 = 0x4Fu64
+pub const IO_BANK: u64 = 0x50u64
+pub const IO_HDMA1: u64 = 0x51u64
+pub const IO_HDMA2: u64 = 0x52u64
+pub const IO_HDMA3: u64 = 0x53u64
+pub const IO_HDMA4: u64 = 0x54u64
+pub const IO_HDMA5: u64 = 0x55u64
+pub const IO_RP: u64 = 0x56u64
+pub const IO_BGPI: u64 = 0x68u64
+pub const IO_BGPD: u64 = 0x69u64
+pub const IO_OBPI: u64 = 0x6Au64
+pub const IO_OBPD: u64 = 0x6Bu64
+pub const IO_OPRI: u64 = 0x6Cu64
+pub const IO_SVBK: u64 = 0x70u64
+pub const IO_PSWX: u64 = 0x72u64
+pub const IO_PSWY: u64 = 0x73u64
+pub const IO_PSW: u64 = 0x74u64
+pub const IO_PGB: u64 = 0x75u64
+pub const IO_PCM12: u64 = 0x76u64
+pub const IO_PCM34: u64 = 0x77u64
+
+pub const TIMA_RUNNING: u8 = 0u8
+pub const TIMA_RELOADING: u8 = 1u8
+pub const TIMA_RELOADED: u8 = 2u8
+
+pub const FRAMESKIP_LCD_TURNED_ON: u8 = 0u8
+pub const FRAMESKIP_FIRST_FRAME_RENDERED: u8 = 1u8
+
+pub const OBJECT_PRIORITY_X: u8 = 0u8
+pub const OBJECT_PRIORITY_INDEX: u8 = 1u8
+
+pub const OAM_SIZE: u64 = 0xA0u64
+pub const BG_PALETTES: u64 = 0xA0u64
+pub const OBJ_PALETTES: u64 = 0xE0u64
+pub const OAM_BLOCK_SIZE: u64 = 0x120u64
+
+pub const SCREEN_SIZE: u64 = 256u64 * 224u64
+
+pub struct State {
+    // core_state
+    pub regs: [u16; 6],
+    pub ime: bool,
+    pub interrupt_enable: u8,
+    pub cgb_ram_bank: u8,
+    pub model: u32,
+    pub cgb_mode: bool,
+    pub cgb_double_speed: bool,
+    pub halted: bool,
+    pub stopped: bool,
+    pub boot_rom_finished: bool,
+    pub ime_toggle: bool,
+    pub halt_bug: bool,
+    pub just_halted: bool,
+    pub infrared_input: bool,
+    pub ram_size: u32,
+    pub ir_warmup: i32,
+    pub effective_ir_input: bool,
+    pub address_bus: u16,
+    pub data_bus: u8,
+    pub data_bus_decay_countdown: u32,
+    pub ir_decay: i32,
+
+    // dma
+    pub hdma_on: bool,
+    pub hdma_on_hblank: bool,
+    pub hdma_steps_left: u8,
+    pub hdma_current_src: u16,
+    pub hdma_current_dest: u16,
+    pub dma_current_dest: u8,
+    pub dma_current_src: u16,
+    pub dma_cycles: u16,
+    pub dma_cycles_modulo: i8,
+    pub dma_ppu_vram_conflict: bool,
+    pub dma_ppu_vram_conflict_addr: u16,
+    pub allow_hdma_on_wake: bool,
+    pub dma_restarting: bool,
+
+    // hram & io
+    pub hram: [u8; 127],
+    pub io: [u8; 128],
+
+    // timing
+    pub display_cycles: i32,
+    pub display_state: i32,
+    pub div_cycles: i32,
+    pub div_state: i32,
+    pub div_counter: u16,
+    pub tima_reload_state: u8,
+    pub serial_master_clock: bool,
+    pub serial_mask: u8,
+    pub double_speed_alignment: u8,
+    pub serial_count: u8,
+    pub speed_switch_halt_countdown: i32,
+    pub speed_switch_countdown: u8,
+    pub speed_switch_freeze: u8,
+    pub cycles_since_vblank_callback: u32,
+    pub lcd_disabled_outside_of_vblank: bool,
+    pub mode3_batching_length: u16,
+    pub joyp_switching_delay: u8,
+    pub joyp_switch_value: u8,
+
+    // apu
+    pub apu: gbrun.apu.Apu,
+
+    // video
+    pub vram_size: u32,
+    pub cgb_vram_bank: bool,
+    pub oam: [u8; 288],
+    pub position_in_line: u8,
+    pub stat_interrupt_line: bool,
+    pub window_y: u8,
+    pub frame_skip_state: u8,
+    pub oam_read_blocked: bool,
+    pub vram_read_blocked: bool,
+    pub oam_write_blocked: bool,
+    pub vram_write_blocked: bool,
+    pub current_line: u8,
+    pub ly_for_comparison: u16,
+    pub bg_fifo: gbrun.display.Fifo,
+    pub oam_fifo: gbrun.display.Fifo,
+    pub fetcher_y: u8,
+    pub cycles_for_line: u16,
+    pub current_tile: u8,
+    pub current_tile_attributes: u8,
+    pub current_tile_data: [u8; 2],
+    pub fetcher_state: u8,
+    pub window_is_being_fetched: bool,
+    pub wx_triggered: bool,
+    pub visible_objs: [u8; 10],
+    pub objects_x: [u8; 10],
+    pub objects_y: [u8; 10],
+    pub object_tile_data: [u8; 2],
+    pub mode2_y_bus: u8,
+    pub mode2_x_bus: u8,
+    pub n_visible_objs: u8,
+    pub orig_n_visible_objs: u8,
+    pub oam_search_index: u8,
+    pub accessed_oam_row: u8,
+    pub mode_for_interrupt: u8,
+    pub lyc_interrupt_line: bool,
+    pub cgb_palettes_blocked: bool,
+    pub current_lcd_line: u8,
+    pub object_priority: u8,
+    pub oam_ppu_blocked: bool,
+    pub vram_ppu_blocked: bool,
+    pub cgb_palettes_ppu_blocked: bool,
+    pub object_fetch_aborted: bool,
+    pub during_object_fetch: bool,
+    pub object_low_line_address: u16,
+    pub wy_triggered: bool,
+    pub window_tile_x: u8,
+    pub lcd_x: u8,
+    pub is_odd_frame: bool,
+    pub last_tile_data_address: u16,
+    pub last_tile_index_address: u16,
+    pub data_for_sel_glitch: u8,
+    pub delayed_glitch_hblank_interrupt: bool,
+    pub frame_repeat_countdown: u32,
+    pub disable_window_pixel_insertion_glitch: bool,
+    pub insert_bg_pixel: bool,
+    pub cpu_vram_bus: u8,
+    pub frame_parity_ticks: u32,
+    pub last_tileset: bool,
+    pub cgb_wx_glitch: bool,
+    pub line_has_fractional_scrolling: bool,
+    pub wy_check_modulo: u8,
+    pub wy_check_scheduled: bool,
+    pub wy_just_checked: bool,
+    pub wx_166_interrupt_glitch: bool,
+}
+
+pub fn new_state() -> State {
+    State {
+        regs: [0u16; 6],
+        ime: false,
+        interrupt_enable: 0u8,
+        cgb_ram_bank: 0u8,
+        model: 0u32,
+        cgb_mode: false,
+        cgb_double_speed: false,
+        halted: false,
+        stopped: false,
+        boot_rom_finished: false,
+        ime_toggle: false,
+        halt_bug: false,
+        just_halted: false,
+        infrared_input: false,
+        ram_size: 0u32,
+        ir_warmup: 0i32,
+        effective_ir_input: false,
+        address_bus: 0u16,
+        data_bus: 0u8,
+        data_bus_decay_countdown: 0u32,
+        ir_decay: 0i32,
+        hdma_on: false,
+        hdma_on_hblank: false,
+        hdma_steps_left: 0u8,
+        hdma_current_src: 0u16,
+        hdma_current_dest: 0u16,
+        dma_current_dest: 0u8,
+        dma_current_src: 0u16,
+        dma_cycles: 0u16,
+        dma_cycles_modulo: 0i8,
+        dma_ppu_vram_conflict: false,
+        dma_ppu_vram_conflict_addr: 0u16,
+        allow_hdma_on_wake: false,
+        dma_restarting: false,
+        hram: [0u8; 127],
+        io: [0u8; 128],
+        display_cycles: 0i32,
+        display_state: 0i32,
+        div_cycles: 0i32,
+        div_state: 0i32,
+        div_counter: 0u16,
+        tima_reload_state: 0u8,
+        serial_master_clock: false,
+        serial_mask: 0u8,
+        double_speed_alignment: 0u8,
+        serial_count: 0u8,
+        speed_switch_halt_countdown: 0i32,
+        speed_switch_countdown: 0u8,
+        speed_switch_freeze: 0u8,
+        cycles_since_vblank_callback: 0u32,
+        lcd_disabled_outside_of_vblank: false,
+        mode3_batching_length: 0u16,
+        joyp_switching_delay: 0u8,
+        joyp_switch_value: 0u8,
+        apu: gbrun.apu.new_apu(),
+        vram_size: 0u32,
+        cgb_vram_bank: false,
+        oam: [0u8; 288],
+        position_in_line: 0u8,
+        stat_interrupt_line: false,
+        window_y: 0u8,
+        frame_skip_state: 0u8,
+        oam_read_blocked: false,
+        vram_read_blocked: false,
+        oam_write_blocked: false,
+        vram_write_blocked: false,
+        current_line: 0u8,
+        ly_for_comparison: 0u16,
+        bg_fifo: gbrun.display.new_fifo(),
+        oam_fifo: gbrun.display.new_fifo(),
+        fetcher_y: 0u8,
+        cycles_for_line: 0u16,
+        current_tile: 0u8,
+        current_tile_attributes: 0u8,
+        current_tile_data: [0u8; 2],
+        fetcher_state: 0u8,
+        window_is_being_fetched: false,
+        wx_triggered: false,
+        visible_objs: [0u8; 10],
+        objects_x: [0u8; 10],
+        objects_y: [0u8; 10],
+        object_tile_data: [0u8; 2],
+        mode2_y_bus: 0u8,
+        mode2_x_bus: 0u8,
+        n_visible_objs: 0u8,
+        orig_n_visible_objs: 0u8,
+        oam_search_index: 0u8,
+        accessed_oam_row: 0u8,
+        mode_for_interrupt: 0u8,
+        lyc_interrupt_line: false,
+        cgb_palettes_blocked: false,
+        current_lcd_line: 0u8,
+        object_priority: 0u8,
+        oam_ppu_blocked: false,
+        vram_ppu_blocked: false,
+        cgb_palettes_ppu_blocked: false,
+        object_fetch_aborted: false,
+        during_object_fetch: false,
+        object_low_line_address: 0u16,
+        wy_triggered: false,
+        window_tile_x: 0u8,
+        lcd_x: 0u8,
+        is_odd_frame: false,
+        last_tile_data_address: 0u16,
+        last_tile_index_address: 0u16,
+        data_for_sel_glitch: 0u8,
+        delayed_glitch_hblank_interrupt: false,
+        frame_repeat_countdown: 0u32,
+        disable_window_pixel_insertion_glitch: false,
+        insert_bg_pixel: false,
+        cpu_vram_bus: 0u8,
+        frame_parity_ticks: 0u32,
+        last_tileset: false,
+        cgb_wx_glitch: false,
+        line_has_fractional_scrolling: false,
+        wy_check_modulo: 0u8,
+        wy_check_scheduled: false,
+        wy_just_checked: false,
+        wx_166_interrupt_glitch: false,
+    }
+}
+
+@derive(Copy)
+pub struct MbcState {
+    pub mbc_rom_bank: u16,
+    pub mbc_rom0_bank: u16,
+    pub mbc_ram_bank: u8,
+    pub mbc_ram_size: u32,
+    pub mbc_ram_enable: bool,
+    pub mbc1_bank_low: u8,
+    pub mbc1_bank_high: u8,
+    pub mbc1_mode: u8,
+    pub mbc2_rom_bank: u8,
+    pub mbc3_rom_bank: u8,
+    pub mbc3_ram_bank: u8,
+    pub mbc5_rom_bank_low: u8,
+    pub mbc5_rom_bank_high: u8,
+    pub mbc5_ram_bank: u8,
+    pub rumble_strength: u8,
+    pub cart_ir: bool,
+}
+
+pub fn new_mbc_state() -> MbcState {
+    MbcState {
+        mbc_rom_bank: 0u16,
+        mbc_rom0_bank: 0u16,
+        mbc_ram_bank: 0u8,
+        mbc_ram_size: 0u32,
+        mbc_ram_enable: false,
+        mbc1_bank_low: 0u8,
+        mbc1_bank_high: 0u8,
+        mbc1_mode: 0u8,
+        mbc2_rom_bank: 0u8,
+        mbc3_rom_bank: 0u8,
+        mbc3_ram_bank: 0u8,
+        mbc5_rom_bank_low: 0u8,
+        mbc5_rom_bank_high: 0u8,
+        mbc5_ram_bank: 0u8,
+        rumble_strength: 0u8,
+        cart_ir: false,
+    }
+}
+
+pub struct Gb {
+    pub s: State,
+    pub mbc: MbcState,
+
+    pub rom: Vec<u8>,
+    pub rom_size: u32,
+    pub cart: gbrun.mbc.CartType,
+    pub mbc1_wiring_mbc1m: bool,
+    pub is_mbc30: bool,
+    pub pending_cycles: u32,
+    pub ram: Vec<u8>,
+    pub vram: Vec<u8>,
+    pub mbc_ram: Vec<u8>,
+    pub screen: Vec<u32>,
+    pub background_palettes_rgb: [u32; 32],
+    pub object_palettes_rgb: [u32; 32],
+    pub keys: [bool; 8],
+    pub joyp_accessed: bool,
+    pub joypad_is_stable: bool,
+    pub inputs_changed: bool,
+    pub cycles_since_last_sync: u64,
+    pub clock_rate: u32,
+    pub data_bus_decay: u32,
+    pub apu_output: gbrun.apu.ApuOutput,
+    pub rgb_encode_set: bool,
+    pub boot_rom: [u8; 2304],
+    pub vblank_just_occured: bool,
+    pub cycles_since_run: u32,
+    pub wx_just_changed: bool,
+    pub tile_sel_glitch: bool,
+    pub disable_oam_corruption: bool,
+    pub in_dma_read: bool,
+    pub hdma_in_progress: bool,
+    pub returned_open_bus: bool,
+    pub addr_for_hdma_conflict: u16,
+    pub during_div_write: bool,
+
+    pub is_cgb: bool,
+    pub host: gbrun.host.Host,
+}
+
+@inline
+fn gb_random() -> u8 {
+    0u8
+}
+
+fn rounded_rom_size(size_in: u64) -> u64 {
+    let size: u64 = (size_in + 0x3FFFu64) & (~0x3FFFu64)
+    while (size & size.wrapping_sub(1u64)) != 0u64 {
+        size = size | (size >> 1u64)
+        size = size + 1u64
+    }
+    if size < 0x8000u64 {
+        size = 0x8000u64
+    }
+    size
+}
+
+pub fn new_gb(model: u32, move host: gbrun.host.Host) -> Gb {
+    let is_cgb: bool = (model & MODEL_FAMILY_MASK) == MODEL_CGB_FAMILY
+    let s: State = new_state()
+    s.model = model
+    let ram_len: u64 = if is_cgb { 0x1000u64 * 8u64 } else { 0x2000u64 }
+    let vram_len: u64 = if is_cgb { 0x2000u64 * 2u64 } else { 0x2000u64 }
+    s.ram_size = ram_len.to_u32()
+    s.vram_size = vram_len.to_u32()
+    let apu_out: gbrun.apu.ApuOutput = gbrun.apu.new_apu_output()
+    apu_out.max_cycles_per_sample = 0x400u32
+    let gb: Gb = Gb {
+        s: move s,
+        mbc: new_mbc_state(),
+        rom: Vec.new<u8>(),
+        rom_size: 0u32,
+        cart: gbrun.mbc.cart_def(0u8),
+        mbc1_wiring_mbc1m: false,
+        is_mbc30: false,
+        pending_cycles: 0u32,
+        ram: Vec.filled<u8>(ram_len, 0u8),
+        vram: Vec.filled<u8>(vram_len, 0u8),
+        mbc_ram: Vec.new<u8>(),
+        screen: Vec.filled<u32>(SCREEN_SIZE, 0u32),
+        background_palettes_rgb: [0u32; 32],
+        object_palettes_rgb: [0u32; 32],
+        keys: [false; 8],
+        joyp_accessed: false,
+        joypad_is_stable: false,
+        inputs_changed: false,
+        cycles_since_last_sync: 0u64,
+        clock_rate: 0u32,
+        data_bus_decay: 12u32,
+        apu_output: move apu_out,
+        rgb_encode_set: false,
+        boot_rom: [0u8; 2304],
+        vblank_just_occured: false,
+        cycles_since_run: 0u32,
+        wx_just_changed: false,
+        tile_sel_glitch: false,
+        disable_oam_corruption: false,
+        in_dma_read: false,
+        hdma_in_progress: false,
+        returned_open_bus: false,
+        addr_for_hdma_conflict: 0u16,
+        during_div_write: false,
+        is_cgb: is_cgb,
+        host: move host,
+    }
+    reset(mut gb)
+    gb
+}
+
+fn reset_ram(mut gb: Gb) {
+    let i: u64 = 0u64
+    let rsz: u64 = gb.s.ram_size.to_u64()
+    if gb.s.model == MODEL_CGB_E {
+        while i < rsz {
+            gb.ram[i] = gb_random()
+            i += 1u64
+        }
+    } else {
+        while i < rsz {
+            let v: u8 = gb_random()
+            if (i & 0x100u64) != 0u64 {
+                v = v & gb_random()
+            } else {
+                v = v | gb_random()
+            }
+            gb.ram[i] = v
+            i += 1u64
+        }
+    }
+
+    // HRAM
+    if gb.is_cgb {
+        for j in 0u64..127u64 {
+            gb.s.hram[j] = gb_random()
+        }
+    } else {
+        for j in 0u64..127u64 {
+            if (j & 1u64) != 0u64 {
+                gb.s.hram[j] = gb_random() | gb_random() | gb_random()
+            } else {
+                gb.s.hram[j] = gb_random() & gb_random() & gb_random()
+            }
+        }
+    }
+
+    // OAM
+    if !gb.is_cgb {
+        for j in 0u64..OAM_SIZE {
+            if (j & 2u64) != 0u64 {
+                gb.s.oam[j] = gb_random() & gb_random() & gb_random()
+            } else {
+                gb.s.oam[j] = gb_random() | gb_random() | gb_random()
+            }
+        }
+    }
+
+    // Wave RAM
+    if !gb.is_cgb {
+        for j in 0u64..(IO_WAV_END - IO_WAV_START) {
+            if (j & 1u64) != 0u64 {
+                gb.s.io[IO_WAV_START + j] = gb_random() & gb_random() & gb_random()
+            } else {
+                gb.s.io[IO_WAV_START + j] = gb_random() | gb_random() | gb_random()
+            }
+        }
+    }
+
+    if gb.is_cgb {
+        for j in 0u64..64u64 {
+            gb.s.oam[BG_PALETTES + j] = gb_random()
+            gb.s.oam[OBJ_PALETTES + j] = gb_random()
+        }
+        for j in 0u64..32u64 {
+            gbrun.display.palette_changed(mut gb, true, (j * 2u64).to_u8())
+            gbrun.display.palette_changed(mut gb, false, (j * 2u64).to_u8())
+        }
+    }
+
+    if !gb.cart.has_battery {
+        let mlen: u64 = gb.mbc_ram.len()
+        for j in 0u64..mlen {
+            gb.mbc_ram[j] = 0xFFu8
+        }
+    }
+}
+
+pub fn update_clock_rate(mut gb: Gb) {
+    gb.clock_rate = CPU_FREQUENCY
+    let rate: u32 = gb.apu_output.sample_rate
+    gbrun.apu.set_sample_rate(mut gb, rate)
+}
+
+pub fn reset(mut gb: Gb) {
+    let mbc_ram_size: u32 = gb.mbc.mbc_ram_size
+    let model: u32 = gb.s.model
+    update_clock_rate(mut gb)
+    gb.s = new_state()
+    gb.mbc = new_mbc_state()
+    gb.s.model = model
+
+    gbrun.mbc.reset_mbc(mut gb)
+
+    gb.s.cgb_ram_bank = 1u8
+    gb.s.io[IO_JOYP] = 0xCFu8
+    gb.mbc.mbc_ram_size = mbc_ram_size
+    if gb.is_cgb {
+        gb.s.ram_size = 0x1000u32 * 8u32
+        gb.s.vram_size = 0x2000u32 * 2u32
+        let vlen: u64 = gb.vram.len()
+        for j in 0u64..vlen {
+            gb.vram[j] = 0u8
+        }
+        gb.s.cgb_mode = true
+        gb.s.object_priority = OBJECT_PRIORITY_INDEX
+    } else {
+        gb.s.ram_size = 0x2000u32
+        gb.s.vram_size = 0x2000u32
+        let vlen: u64 = gb.vram.len()
+        for j in 0u64..vlen {
+            gb.vram[j] = 0u8
+        }
+        gb.s.object_priority = OBJECT_PRIORITY_X
+        gbrun.display.update_dmg_palette(mut gb)
+    }
+
+    gb.s.serial_mask = 0x80u8
+    gb.s.io[IO_SC] = 0x7Eu8
+    gb.s.accessed_oam_row = 0xFFu8
+    gb.s.dma_current_dest = 0xA1u8
+
+    gbrun.timing.set_internal_div_counter(mut gb, 8u16)
+    gb.s.is_odd_frame = gb.s.model > MODEL_CGB_E
+
+    reset_ram(mut gb)
+    let v: u8 = if gb.is_cgb { 0x00u8 } else { 0xFFu8 }
+    gb.s.io[IO_DMA] = v
+    gb.s.io[IO_OBP0] = v
+    gb.s.io[IO_OBP1] = v
+    gb.s.apu.apu_cycles_in_2mhz = true
+}
+
+pub fn load_boot_rom(mut gb: Gb, buffer: [u8]) {
+    let blen: u64 = buffer.len()
+    let size: u64 = if blen < 2304u64 { blen } else { 2304u64 }
+    for j in 0u64..2304u64 {
+        gb.boot_rom[j] = 0xFFu8
+    }
+    for j in 0u64..size {
+        gb.boot_rom[j] = buffer[j]
+    }
+}
+
+pub fn load_rom(mut gb: Gb, buffer: [u8]) -> Result<(), str> {
+    let blen: u64 = buffer.len()
+    let size: u64 = rounded_rom_size(blen)
+    gb.rom_size = size.to_u32()
+    gb.rom = Vec.filled<u8>(size, 0xFFu8)
+    for j in 0u64..blen {
+        gb.rom[j] = buffer[j]
+    }
+    gbrun.mbc.configure_cart(mut gb)
+}
+
+pub fn set_rgb_encode_callback(mut gb: Gb) {
+    gb.rgb_encode_set = true
+    if gb.is_cgb {
+        for i in 0u64..32u64 {
+            gbrun.display.palette_changed(mut gb, true, (i * 2u64).to_u8())
+            gbrun.display.palette_changed(mut gb, false, (i * 2u64).to_u8())
+        }
+    } else {
+        gbrun.display.update_dmg_palette(mut gb)
+    }
+}
+
+pub fn set_color_correction_mode_curves(mut gb: Gb) {
+    if gb.is_cgb {
+        for i in 0u64..32u64 {
+            gbrun.display.palette_changed(mut gb, true, (i * 2u64).to_u8())
+            gbrun.display.palette_changed(mut gb, false, (i * 2u64).to_u8())
+        }
+    } else {
+        gbrun.display.update_dmg_palette(mut gb)
+    }
+}
+
+pub fn run(mut gb: Gb) -> u32 {
+    gb.vblank_just_occured = false
+    gb.cycles_since_run = 0u32
+    gbrun.cpu.cpu_run(mut gb)
+    if (gb.s.io[IO_IF] & 0x10u8) == 0u8 && (gb.s.io[IO_JOYP] & 0x30u8) != 0x30u8 {
+        gb.joyp_accessed = true
+    }
+    gb.cycles_since_run
+}

@@ -1,0 +1,63 @@
+// pathchk [-p] PATH... (spec/full.md section 7): lexical checks only.
+import lib.diag
+import lib.opts
+
+fn portable(c: u8) -> bool {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '/'
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var posix = false
+  while (true) {
+    var c = opts.next(&mut o, args, "p")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'p') posix = true
+  }
+  if (args.len - o.index < 1) return diag.usageMsg("missing operand")
+  var nameMax: usize = posix ? 255 : 4095
+  var compMax: usize = posix ? 14 : 255
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len) {
+    var p: &[u8] = args[k]
+    k++
+    if (p.len == 0) {
+      diag.say("empty file name")
+      status = 1
+      continue
+    }
+    if (p.len > nameMax) {
+      diag.fileError(p, "name too long")
+      status = 1
+      continue
+    }
+    var longComp = false
+    var s: usize = 0
+    while (s <= p.len) {
+      var e = s
+      while (e < p.len && p[e] != '/') e++
+      if (e - s > compMax) longComp = true
+      s = e + 1
+    }
+    if (longComp) {
+      diag.fileError(p, "component too long")
+      status = 1
+      continue
+    }
+    if (posix) {
+      var bad = false
+      var i: usize = 0
+      while (i < p.len) {
+        if (!portable(p[i])) bad = true
+        i++
+      }
+      if (bad) {
+        diag.fileError(p, "nonportable character")
+        status = 1
+      }
+    }
+  }
+  return status
+}

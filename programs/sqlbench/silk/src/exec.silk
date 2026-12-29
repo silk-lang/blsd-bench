@@ -1,0 +1,732 @@
+// Statement execution (spec/m3.md sections 5.2 and 6): pull iterators over
+// the access paths with the transaction's write buffer merged in, hash join,
+// hash aggregation, sort, limit, INSERT, UPDATE and commit.
+import std.collections { ByteBuf, Vec, HashMap }
+import std.collections.slice
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import std.mem.ops { Ordering }
+import std.io
+import format { Row, tableCols }
+import btree { Tree, Cursor, scanStart, rangeStart, emptyCursor }
+import parser { Stmt, StmtKind, ItemKind, Op }
+import plan { Plan, PItem, PPred, Access, AccKind, SKey, KeyKind, planSelect, explainText, tableOf,
+  resolveCol, accessFor, colIndex, slotBase }
+import fail { Fail, fail, failAt }
+
+const OUT_BUF: usize = 65536
+
+const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+const FNV_PRIME: u64 = 0x100000001b3u64
+
+/// Buffered stdout: flushed whenever 64 KiB accumulate, like the other
+/// implementations. In hashing mode (the trace command, spec/m4.md section 2)
+/// a flush feeds the bytes to FNV-1a 64 and counts lines instead of writing.
+pub struct Out {
+  buf: ByteBuf,
+  hashing: bool,
+  pub h: u64,
+  pub lines: u64,
+}
+
+impl Out {
+  pub fn new(a: AllocRef) -> Out {
+    var b = match ByteBuf.withCapacity(a, OUT_BUF + 256) {
+      .Ok(x) => x,
+      .Err(_) => ByteBuf.new(a),
+    }
+    return { .buf = b, .hashing = false, .h = FNV_OFFSET, .lines = 0 }
+  }
+
+  pub fn newHashing(a: AllocRef) -> Out {
+    var o = Out.new(a)
+    o.hashing = true
+    return o
+  }
+
+  pub fn flush(self: &mut Self) {
+    if (self.buf.len() > 0) {
+      if (self.hashing) {
+        var d = self.buf.asBytes()
+        var h: u64 = self.h
+        var n: u64 = self.lines
+        for (var i: usize = 0; i < d.len; i++) {
+          h = (h ^ @cast<u64>(d[i])) * FNV_PRIME
+          if (d[i] == '\n') n++
+        }
+        self.h = h
+        self.lines = n
+      } else {
+        io.writeStdout(self.buf.asBytes())
+      }
+      self.buf.clear()
+    }
+  }
+
+  fn endLine(self: &mut Self) {
+    _ = self.buf.push('\n')
+    if (self.buf.len() >= OUT_BUF) self.flush()
+  }
+}
+
+/// Writes the first `cols` columns of r as one output line.
+pub fn emitCols(o: &mut Out, r: &Row, cols: usize) {
+  for (var i: usize = 0; i < cols; i++) {
+    if (i > 0) { _ = o.buf.push(',') }
+    _ = o.buf.pushI64(r.v[i])
+  }
+  o.endLine()
+}
+
+fn failed(r: Result<bool, AllocError>) -> bool {
+  return match r {
+    .Ok(_) => false,
+    .Err(_) => true,
+  }
+}
+
+fn oom(a: AllocRef) -> Fail {
+  return fail(a, 2, "io: out of memory")
+}
+
+// ------------------------------------------------------------ write buffer
+
+struct BufRow {
+  row: Row,
+  isNew: bool,
+}
+
+/// Per-table write buffer (spec/m3.md section 6.1): key to new full row,
+/// plus the keys not in the tree, kept sorted lazily.
+struct WriteBuf {
+  map: HashMap<i64, BufRow>,
+  newKeys: Vec<i64>,
+  sorted: bool,
+}
+
+fn newWriteBuf(a: AllocRef) -> WriteBuf {
+  return { .map = HashMap<i64, BufRow>.new(a), .newKeys = Vec<i64>.new(a), .sorted = true }
+}
+
+impl WriteBuf {
+  fn clear(self: &mut Self) {
+    self.map.clear()
+    self.newKeys.clear()
+    self.sorted = true
+  }
+
+  /// The sorted new keys; re-sorted only after a change.
+  fn sortedNew(self: &mut Self) -> &[i64] {
+    if (!self.sorted) {
+      slice.sort<i64>(self.newKeys.asMutSlice())
+      self.sorted = true
+    }
+    return self.newKeys.asSlice()
+  }
+}
+
+pub struct Engine {
+  a: AllocRef,
+  inTxn: bool,
+  cust: WriteBuf,
+  ord: WriteBuf,
+}
+
+pub fn newEngine(a: AllocRef) -> Engine {
+  return { .a = a, .inTxn = false, .cust = newWriteBuf(a), .ord = newWriteBuf(a) }
+}
+
+impl Engine {
+  fn wb(self: &mut Self, t: u32) -> &mut WriteBuf {
+    if (t == 0) return &mut self.cust
+    return &mut self.ord
+  }
+
+  /// Lookup through the write buffer (spec/m3.md section 6.1). `count`
+  /// adds a found row to rows_visited (constraint lookups do not).
+  fn lookup(self: &mut Self, tr: &mut Tree, t: u32, k: i64, out: &mut Row, count: bool) -> Result<bool, Fail> {
+    var key: i64 = k
+    var hit = false
+    match self.wb(t).map.get(&key) {
+      .Some(br) => {
+        *out = br.row
+        hit = true
+      },
+      .None => {},
+    }
+    if (!hit) hit = try tr.lookup(self.a, t, k, out)
+    if (hit && count) tr.pg.st.rowsVisited++
+    return .Ok(hit)
+  }
+
+  /// Buffers a row; `isNew` marks a key that is not in the tree.
+  fn put(self: &mut Self, t: u32, row: &Row, isNew: bool) -> Result<bool, Fail> {
+    var key: i64 = row.v[0]
+    var wasNew = isNew
+    var w = self.wb(t)
+    match w.map.get(&key) {
+      .Some(br) => { wasNew = br.isNew },
+      .None => {
+        if (isNew) {
+          if (failed(w.newKeys.push(key))) return .Err(oom(self.a))
+          w.sorted = false
+        }
+      },
+    }
+    match w.map.insert(key, { .row = *row, .isNew = wasNew }) {
+      .Ok(_) => {},
+      .Err(_) => { return .Err(oom(self.a)) },
+    }
+    return .Ok(true)
+  }
+}
+
+// ------------------------------------------------------------ access iterator
+
+/// Pull iterator over one access path, merged with the write buffer.
+struct AccIter {
+  table: u32,
+  acc: Access,
+  started: bool,
+  done: bool,
+  cur: Cursor,
+  merging: bool,
+  ni: usize,
+  pending: bool,
+  pend: Row,
+  treeDone: bool,
+}
+
+fn newIter(a: AllocRef, t: u32, acc: Access) -> AccIter {
+  return {
+    .table = t, .acc = acc, .started = false, .done = false, .cur = emptyCursor(a, t), .merging = false,
+    .ni = 0, .pending = false, .pend = { .v = {} }, .treeDone = false,
+  }
+}
+
+fn lowerBoundKeys(ks: &[i64], x: i64) -> usize {
+  var lo: usize = 0
+  var hi = ks.len
+  while (lo < hi) {
+    var mid = (lo + hi) / 2
+    if (ks[mid] < x) { lo = mid + 1 } else { hi = mid }
+  }
+  return lo
+}
+
+/// Next row of the access path into `row`; Ok(false) at the end.
+fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Result<bool, Fail> {
+  var a = e.a
+  var t = it.table
+  if (it.done) return .Ok(false)
+  if (!it.started) {
+    it.started = true
+    if (it.acc.kind == .Lookup) {
+      it.done = true
+      return e.lookup(tr, t, it.acc.lo, row, true)
+    }
+    if (it.acc.kind == .Scan) {
+      it.cur = try scanStart(a, tr, t)
+    } else {
+      it.cur = try rangeStart(a, tr, t, it.acc.lo, it.acc.hi)
+    }
+    var w = e.wb(t)
+    if (w.map.len() > 0) {
+      it.merging = true
+      it.ni = lowerBoundKeys(w.sortedNew(), it.acc.lo)
+    }
+  }
+  if (!it.merging) {
+    if (try it.cur.next(a, tr, row)) return .Ok(true)
+    it.done = true
+    return .Ok(false)
+  }
+  // Merge (spec/m3.md section 6.1): hold at most one pulled tree row.
+  if (!it.pending && !it.treeDone) {
+    if (try it.cur.next(a, tr, &mut it.pend)) {
+      it.pending = true
+    } else {
+      it.treeDone = true
+    }
+  }
+  var w = e.wb(t)
+  var nk: i64 = 0
+  var haveNew = false
+  {
+    var ks = w.newKeys.asSlice()
+    if (it.ni < ks.len && ks[it.ni] <= it.acc.hi) {
+      haveNew = true
+      nk = ks[it.ni]
+    }
+  }
+  if (!it.pending && !haveNew) {
+    it.done = true
+    return .Ok(false)
+  }
+  if (!it.pending || (haveNew && nk < it.pend.v[0])) {
+    it.ni++
+    match w.map.get(&nk) {
+      .Some(br) => { *row = br.row },
+      .None => { return .Err(fail(a, 2, "internal: buffered key missing")) },
+    }
+    tr.pg.st.rowsVisited++
+    return .Ok(true)
+  }
+  it.pending = false
+  var key: i64 = it.pend.v[0]
+  *row = it.pend
+  match w.map.get(&key) {
+    .Some(br) => { *row = br.row },
+    .None => {},
+  }
+  return .Ok(true)
+}
+
+/// Emits the rows of one access path of table t (the trace command's `L`
+/// and `R` operations): the same iterator and buffer merge as SQL.
+pub fn emitAccess(e: &mut Engine, tr: &mut Tree, t: u32, acc: Access, o: &mut Out) -> Result<bool, Fail> {
+  var it = newIter(e.a, t, acc)
+  var r: Row = { .v = {} }
+  var cols = tableCols(t)
+  while (try accNext(e, tr, &mut it, &mut r)) emitCols(o, &r, cols)
+  return .Ok(true)
+}
+
+fn matches(preds: &[PPred], r: &Row) -> bool {
+  for (var i: usize = 0; i < preds.len; i++) {
+    var p = preds[i]
+    var v = r.v[p.col]
+    var ok = match p.op {
+      .Eq => v == p.val,
+      .Ne => v != p.val,
+      .Lt => v < p.val,
+      .Le => v <= p.val,
+      .Gt => v > p.val,
+      .Ge => v >= p.val,
+    }
+    if (!ok) return false
+  }
+  return true
+}
+
+// ------------------------------------------------------------ SELECT
+
+/// A result row in slot layout (plan.silk): customers in slots 0-1, orders in 2-6.
+struct JRow {
+  v: [7]i64,
+}
+
+/// Hash aggregation key: the distinct group slots' values, unused fields 0.
+/// (std.hash.hashKey supports structs of integers but not arrays.)
+struct GKey {
+  k0: i64,
+  k1: i64,
+  k2: i64,
+  k3: i64,
+  k4: i64,
+  k5: i64,
+  k6: i64,
+}
+
+struct Group {
+  row: JRow,
+  cnt: i64,
+  base: usize,
+}
+
+// slice.sortBy takes a plain function pointer with no context argument, so
+// the comparators read the sort keys (and the aggregate values) from here.
+static _sortKeys: *const SKey = nullptr
+static _sortN: usize = 0
+static _sortAcc: *const i64 = nullptr
+
+fn cmpVal(x: i64, y: i64, desc: bool) -> Ordering {
+  if (x == y) return .Equal
+  if (x < y) return desc ? .Greater : .Less
+  return desc ? .Less : .Greater
+}
+
+fn cmpRows(x: &JRow, y: &JRow) -> Ordering {
+  for (var i: usize = 0; i < unsafe { _sortN }; i++) {  // One thread, and only setSortKeys writes it, before the sort.
+    var k = unsafe { *(_sortKeys + i) }
+    var c = cmpVal(x.v[k.idx], y.v[k.idx], k.desc)
+    if (c != .Equal) return c
+  }
+  return .Equal
+}
+
+fn cmpGroups(x: &Group, y: &Group) -> Ordering {
+  for (var i: usize = 0; i < unsafe { _sortN }; i++) {  // One thread, and only setSortKeys writes it, before the sort.
+    var k = unsafe { *(_sortKeys + i) }
+    var c: Ordering = .Equal
+    if (k.kind == .Col) {
+      c = cmpVal(x.row.v[k.idx], y.row.v[k.idx], k.desc)
+    } else {
+      var xv = unsafe { *(_sortAcc + (x.base + k.idx)) }
+      var yv = unsafe { *(_sortAcc + (y.base + k.idx)) }
+      c = cmpVal(xv, yv, k.desc)
+    }
+    if (c != .Equal) return c
+  }
+  return .Equal
+}
+
+fn setSortKeys(keys: &Vec<SKey>) {
+  var ks = keys.asSlice()
+  unsafe {
+    _sortKeys = ks.ptr
+    _sortN = ks.len
+  }
+}
+
+fn emitRow(items: &[PItem], o: &mut Out, r: &JRow) {
+  for (var i: usize = 0; i < items.len; i++) {
+    if (i > 0) { _ = o.buf.push(',') }
+    _ = o.buf.pushI64(r.v[items[i].slot])
+  }
+  o.endLine()
+}
+
+fn emitGroup(items: &[PItem], o: &mut Out, g: &Group, accs: &[i64]) {
+  for (var i: usize = 0; i < items.len; i++) {
+    if (i > 0) { _ = o.buf.push(',') }
+    var k = items[i].kind
+    if (k == .Col) {
+      _ = o.buf.pushI64(g.row.v[items[i].slot])
+    } else if (k == .Sum && g.cnt == 0) {
+      _ = o.buf.pushStr("NULL")
+    } else {
+      _ = o.buf.pushI64(accs[g.base + i])
+    }
+  }
+  o.endLine()
+}
+
+fn toJRow(t: u32, r: &Row, j: &mut JRow) {
+  var b = slotBase(t)
+  var n = tableCols(t)
+  for (var c: usize = 0; c < n; c++) j.v[b + c] = r.v[c]
+}
+
+fn keyOf(gd: &[usize], r: &JRow) -> GKey {
+  var k: [7]i64 = { 0, 0, 0, 0, 0, 0, 0 }
+  for (var i: usize = 0; i < gd.len; i++) k[i] = r.v[gd[i]]
+  return { .k0 = k[0], .k1 = k[1], .k2 = k[2], .k3 = k[3], .k4 = k[4], .k5 = k[5], .k6 = k[6] }
+}
+
+/// Pulls the next joined/filtered row of the driving side into j.
+fn driveNext(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &HashMap<i64, i64>,
+             j: &mut JRow) -> Result<bool, Fail> {
+  var r: Row = { .v = {} }
+  var filt = p.driveFilt.asSlice()
+  while (try accNext(e, tr, it, &mut r)) {
+    if (!matches(filt, &r)) continue
+    toJRow(p.driving, &r, j)
+    if (p.joined) {
+      var cid: i64 = r.v[1]
+      var found = false
+      match build.get(&cid) {
+        .Some(reg) => {
+          j.v[0] = cid
+          j.v[1] = *reg
+          found = true
+        },
+        .None => {},
+      }
+      if (!found) continue
+    }
+    return .Ok(true)
+  }
+  return .Ok(false)
+}
+
+fn newGroup(a: AllocRef, groups: &mut Vec<Group>, accs: &mut Vec<i64>, row: &JRow, n: usize) -> Result<usize, Fail> {
+  var gi = groups.len()
+  if (failed(groups.push({ .row = *row, .cnt = 0, .base = accs.len() }))) return .Err(oom(a))
+  for (var i: usize = 0; i < n; i++) {
+    if (failed(accs.push(0))) return .Err(oom(a))
+  }
+  return .Ok(gi)
+}
+
+fn runAggregate(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &HashMap<i64, i64>,
+                o: &mut Out) -> Result<bool, Fail> {
+  var a = e.a
+  var items = p.items.asSlice()
+  var n = items.len
+  var groups = Vec<Group>.new(a)
+  var accs = Vec<i64>.new(a)
+  var index = HashMap<GKey, usize>.new(a)
+  // Distinct group slots, in GROUP BY order, form the hash key.
+  var gdist = Vec<usize>.new(a)
+  var gsl = p.groupSlots.asSlice()
+  for (var i: usize = 0; i < gsl.len; i++) {
+    var dup = false
+    for (var j: usize = 0; j < i; j++) {
+      if (gsl[j] == gsl[i]) dup = true
+    }
+    if (!dup) {
+      if (failed(gdist.push(gsl[i]))) return .Err(oom(a))
+    }
+  }
+  var gd = gdist.asSlice()
+  var j: JRow = { .v = {} }
+  if (gd.len == 0) {
+    _ = try newGroup(a, &mut groups, &mut accs, &j, n)
+  }
+  while (try driveNext(e, tr, p, it, build, &mut j)) {
+    var gi: usize = 0
+    if (gd.len > 0) {
+      var key = keyOf(gd, &j)
+      var found = false
+      match index.get(&key) {
+        .Some(x) => {
+          gi = *x
+          found = true
+        },
+        .None => {},
+      }
+      if (!found) {
+        gi = try newGroup(a, &mut groups, &mut accs, &j, n)
+        match index.insert(key, gi) {
+          .Ok(_) => {},
+          .Err(_) => { return .Err(oom(a)) },
+        }
+      }
+    }
+    var g = &mut groups.asMutSlice()[gi]
+    g.cnt++
+    var ac = accs.asMutSlice()
+    for (var i: usize = 0; i < n; i++) {
+      var k = items[i].kind
+      if (k == .Sum) {
+        var s: i64 = 0
+        if (@addOverflow(ac[g.base + i], j.v[items[i].slot], &mut s)) {
+          return .Err(failAt(a, 1, "overflow at", @cast<u64>(items[i].off), "integer overflow in SUM"))
+        }
+        ac[g.base + i] = s
+      } else if (k == .Count) {
+        ac[g.base + i] = ac[g.base + i] + 1
+      }
+    }
+  }
+  var gs = groups.asMutSlice()
+  if (p.sortNeeded) {
+    setSortKeys(&p.keys)
+    unsafe { _sortAcc = accs.asSlice().ptr }
+    slice.sortBy<Group>(gs, cmpGroups)
+  }
+  var count = gs.len
+  if (p.hasLimit && @cast<u64>(p.limit) < @cast<u64>(count)) count = @cast<usize>(p.limit)
+  var ac = accs.asSlice()
+  for (var i: usize = 0; i < count; i++) emitGroup(items, o, &gs[i], ac)
+  return .Ok(true)
+}
+
+fn runSelect(e: &mut Engine, tr: &mut Tree, p: &Plan, o: &mut Out) -> Result<bool, Fail> {
+  var a = e.a
+  if (p.hasLimit && p.limit == 0) return .Ok(true)
+  var build = HashMap<i64, i64>.new(a)
+  if (p.joined) {
+    var bit = newIter(a, 0, p.build)
+    var bf = p.buildFilt.asSlice()
+    var r: Row = { .v = {} }
+    while (try accNext(e, tr, &mut bit, &mut r)) {
+      if (!matches(bf, &r)) continue
+      match build.insert(r.v[0], r.v[1]) {
+        .Ok(_) => {},
+        .Err(_) => { return .Err(oom(a)) },
+      }
+    }
+  }
+  var it = newIter(a, p.driving, p.drive)
+  if (p.aggregating) return runAggregate(e, tr, p, &mut it, &build, o)
+  var items = p.items.asSlice()
+  var j: JRow = { .v = {} }
+  if (!p.sortNeeded) {
+    var n: i64 = 0
+    while (try driveNext(e, tr, p, &mut it, &build, &mut j)) {
+      emitRow(items, o, &j)
+      n++
+      if (p.hasLimit && n >= p.limit) break
+    }
+    return .Ok(true)
+  }
+  var rows = Vec<JRow>.new(a)
+  while (try driveNext(e, tr, p, &mut it, &build, &mut j)) {
+    if (failed(rows.push(j))) return .Err(oom(a))
+  }
+  var rs = rows.asMutSlice()
+  setSortKeys(&p.keys)
+  slice.sortBy<JRow>(rs, cmpRows)
+  var count = rs.len
+  if (p.hasLimit && @cast<u64>(p.limit) < @cast<u64>(count)) count = @cast<usize>(p.limit)
+  for (var i: usize = 0; i < count; i++) emitRow(items, o, &rs[i])
+  return .Ok(true)
+}
+
+// ------------------------------------------------------------ INSERT, UPDATE, commit
+
+fn constraint(a: AllocRef, off: usize) -> Fail {
+  return failAt(a, 1, "constraint at", @cast<u64>(off), "constraint violated")
+}
+
+fn runInsert(e: &mut Engine, tr: &mut Tree, sql: str, s: &Stmt) -> Result<bool, Fail> {
+  var a = e.a
+  var t = try tableOf(a, sql, s.tabOff, s.tabLen)
+  var nc = tableCols(t)
+  var tps = s.tuples.asSlice()
+  for (var i: usize = 0; i < tps.len; i++) {
+    if (tps[i].n != nc) return .Err(failAt(a, 1, "semantic at", @cast<u64>(tps[i].off), "wrong number of values"))
+  }
+  var vals = s.vals.asSlice()
+  for (var i: usize = 0; i < tps.len; i++) {
+    var row: Row = { .v = {} }
+    for (var c: usize = 0; c < nc; c++) row.v[c] = vals[tps[i].start + c]
+    if (row.v[0] < 1) return .Err(constraint(a, tps[i].off))
+    var tmp: Row = { .v = {} }
+    if (t == 1 && !(try e.lookup(tr, 0, row.v[1], &mut tmp, false))) return .Err(constraint(a, tps[i].off))
+    if (try e.lookup(tr, t, row.v[0], &mut tmp, false)) return .Err(constraint(a, tps[i].off))
+    _ = try e.put(t, &row, true)
+  }
+  return .Ok(true)
+}
+
+struct SetCol {
+  col: usize,
+  val: i64,
+}
+
+fn runUpdate(e: &mut Engine, tr: &mut Tree, sql: str, s: &Stmt) -> Result<bool, Fail> {
+  var a = e.a
+  var t = try tableOf(a, sql, s.tabOff, s.tabLen)
+  var nc = tableCols(t)
+  var seen: [5]bool = { false, false, false, false, false }
+  var sets = Vec<SetCol>.new(a)
+  var scs = s.sets.asSlice()
+  for (var i: usize = 0; i < scs.len; i++) {
+    var ci = colIndex(sql, scs[i].off, scs[i].len, t)
+    if (ci == nc) return .Err(failAt(a, 1, "unknown_column at", @cast<u64>(scs[i].off), "no such column"))
+    if (ci == 0 || seen[ci]) return .Err(failAt(a, 1, "semantic at", @cast<u64>(scs[i].off), "invalid SET column"))
+    seen[ci] = true
+    if (failed(sets.push({ .col = ci, .val = scs[i].val }))) return .Err(oom(a))
+  }
+  var tabs: [1]u32 = { t }
+  var preds = s.preds.asSlice()
+  var slots = Vec<usize>.new(a)
+  for (var i: usize = 0; i < preds.len; i++) {
+    var sl = try resolveCol(a, sql, &preds[i].col, tabs[..])
+    if (failed(slots.push(sl))) return .Err(oom(a))
+  }
+  var filt = Vec<PPred>.new(a)
+  var acc = try accessFor(a, t, preds, slots.asSlice(), &mut filt)
+  // Collect all matching rows first, then compute and buffer the new rows.
+  var rows = Vec<Row>.new(a)
+  var it = newIter(a, t, acc)
+  var r: Row = { .v = {} }
+  var fs = filt.asSlice()
+  while (try accNext(e, tr, &mut it, &mut r)) {
+    if (!matches(fs, &r)) continue
+    if (failed(rows.push(r))) return .Err(oom(a))
+  }
+  var rs = rows.asSlice()
+  var ss = sets.asSlice()
+  for (var i: usize = 0; i < rs.len; i++) {
+    var nr = rs[i]
+    for (var k: usize = 0; k < ss.len; k++) nr.v[ss[k].col] = ss[k].val
+    if (t == 1 && nr.v[1] != rs[i].v[1]) {
+      var tmp: Row = { .v = {} }
+      if (!(try e.lookup(tr, 0, nr.v[1], &mut tmp, false))) return .Err(constraint(a, s.off))
+    }
+    _ = try e.put(t, &nr, false)
+  }
+  return .Ok(true)
+}
+
+/// Applies the buffer to the trees, customers then orders, each in ascending
+/// key order, then flushes (spec/m3.md section 6.4).
+fn commit(e: &mut Engine, tr: &mut Tree) -> Result<bool, Fail> {
+  var a = e.a
+  if (e.cust.map.len() == 0 && e.ord.map.len() == 0) return .Ok(true)
+  for (var t: u32 = 0; t < 2; t++) {
+    var w = e.wb(t)
+    var keys = Vec<i64>.new(a)
+    for (var i: usize = 0; i < w.map.slotCount(); i++) {
+      static if (Type.isRef<Type.of(w.map.slotKey(i))>()) {  // The library before its memory safety rules.
+        if (w.map.slotOccupied(i)) {
+          if (failed(keys.push(*w.map.slotKey(i)))) return .Err(oom(a))
+        }
+      } else {
+        if let .Some(k) = w.map.slotKey(i) {
+          if (failed(keys.push(*k))) return .Err(oom(a))
+        }
+      }
+    }
+    var ks = keys.asMutSlice()
+    slice.sort<i64>(ks)
+    for (var i: usize = 0; i < ks.len; i++) {
+      var k: i64 = ks[i]
+      var br: BufRow = { .row = { .v = {} }, .isNew = false }
+      match w.map.get(&k) {
+        .Some(b) => { br = *b },
+        .None => { return .Err(fail(a, 2, "internal: buffered key missing")) },
+      }
+      var ok = false
+      if (br.isNew) {
+        ok = try tr.insert(a, t, &br.row)
+      } else {
+        ok = try tr.updateInPlace(a, t, &br.row)
+      }
+      if (!ok) return .Err(fail(a, 2, "internal: commit does not match the tree"))
+    }
+  }
+  _ = try tr.pg.flush(a)
+  e.cust.clear()
+  e.ord.clear()
+  return .Ok(true)
+}
+
+fn txnError(a: AllocRef, off: usize) -> Fail {
+  return failAt(a, 1, "txn at", @cast<u64>(off), "invalid transaction state")
+}
+
+/// Runs the statements in order (spec/m3.md section 1). The first error
+/// stops the script; an open transaction is then simply dropped.
+pub fn runScript(e: &mut Engine, tr: &mut Tree, sql: str, stmts: &[Stmt], o: &mut Out) -> Result<bool, Fail> {
+  var a = e.a
+  for (var i: usize = 0; i < stmts.len; i++) {
+    var s = &stmts[i]
+    var k = s.kind
+    if (k == .Begin) {
+      if (e.inTxn) return .Err(txnError(a, s.off))
+      e.inTxn = true
+    } else if (k == .Commit) {
+      if (!e.inTxn) return .Err(txnError(a, s.off))
+      e.inTxn = false
+      _ = try commit(e, tr)
+    } else if (k == .Rollback) {
+      if (!e.inTxn) return .Err(txnError(a, s.off))
+      e.inTxn = false
+      e.cust.clear()
+      e.ord.clear()
+    } else if (k == .Select) {
+      var p = try planSelect(a, sql, s)
+      if (s.explain) {
+        explainText(&mut o.buf, &p)
+        if (o.buf.len() >= OUT_BUF) o.flush()
+      } else {
+        _ = try runSelect(e, tr, &p, o)
+      }
+    } else {
+      if (k == .Insert) {
+        _ = try runInsert(e, tr, sql, s)
+      } else {
+        _ = try runUpdate(e, tr, sql, s)
+      }
+      if (!e.inTxn) {
+        _ = try commit(e, tr)
+      }
+    }
+  }
+  return .Ok(true)
+}

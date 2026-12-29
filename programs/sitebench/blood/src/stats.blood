@@ -1,0 +1,50 @@
+namespace siteb.stats
+
+// Work counters (spec/m3.md section 6).
+
+@derive(Copy)
+pub struct Stats {
+    pub files_discovered: u64,
+    pub bytes_read: u64,
+    pub pages_parsed: u64,
+    pub pages_rendered: u64,
+    pub outputs_written: u64,
+    pub outputs_deleted: u64,
+    pub links_resolved: u64,
+    pub index_terms: u64,
+    pub terms_changed: u64,
+    pub cache_used: u64,
+    pub cache_bytes: u64,
+}
+
+pub fn empty() -> Stats {
+    Stats {
+        files_discovered: 0u64,
+        bytes_read: 0u64,
+        pages_parsed: 0u64,
+        pages_rendered: 0u64,
+        outputs_written: 0u64,
+        outputs_deleted: 0u64,
+        links_resolved: 0u64,
+        index_terms: 0u64,
+        terms_changed: 0u64,
+        cache_used: 0u64,
+        cache_bytes: 0u64,
+    }
+}
+
+pub fn Stats.to_bytes(s: Stats) -> Vec<u8> {
+    let b = Vec.with_capacity<u8>(256u64)
+    b.push_str("files_discovered "); b.push_u64(s.files_discovered); b.push_byte(10u8)
+    b.push_str("bytes_read "); b.push_u64(s.bytes_read); b.push_byte(10u8)
+    b.push_str("pages_parsed "); b.push_u64(s.pages_parsed); b.push_byte(10u8)
+    b.push_str("pages_rendered "); b.push_u64(s.pages_rendered); b.push_byte(10u8)
+    b.push_str("outputs_written "); b.push_u64(s.outputs_written); b.push_byte(10u8)
+    b.push_str("outputs_deleted "); b.push_u64(s.outputs_deleted); b.push_byte(10u8)
+    b.push_str("links_resolved "); b.push_u64(s.links_resolved); b.push_byte(10u8)
+    b.push_str("index_terms "); b.push_u64(s.index_terms); b.push_byte(10u8)
+    b.push_str("terms_changed "); b.push_u64(s.terms_changed); b.push_byte(10u8)
+    b.push_str("cache_used "); b.push_u64(s.cache_used); b.push_byte(10u8)
+    b.push_str("cache_bytes "); b.push_u64(s.cache_bytes); b.push_byte(10u8)
+    b
+}

@@ -1,0 +1,11 @@
+--- a/src/bin/sqlb.rs
++++ b/src/bin/sqlb.rs
+@@ -10,7 +10,7 @@ use std::io::Write;
+ use std::process::exit;
+ 
+ const USAGE: &str =
+-    "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | \
++    "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | \
+                      query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | \
+                      trace DB TRACE [LATFILE]";
+ 

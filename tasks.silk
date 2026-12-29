@@ -1,0 +1,37 @@
+// silk task bench [--full] [WORD]...   measure and write the report
+// silk task report [NEW [OLD]]         write the report again, or compare two runs
+// silk task doctor                     show which compilers are here
+import std.build
+import std.fs
+import std.io
+import std.proc { Command }
+
+/// The runner is an ordinary Silk program. Build it, then hand over.
+fn runner(ctx: &mut build.TaskCtx, mode: str) -> i32 {
+  _ = fs.mkdirAll(ctx.alloc, ".work")
+  var make = Command.new(ctx.alloc, ctx.silkExe)
+  var how: [6]str = { "--root", "runner", "-O2", "-o", ".work/bench", "runner/bench.silk" }
+  make.args(how[..])
+  if (match make.status() { .Ok(s) => !s.ok(), .Err(_) => true }) {
+    io.eprintln("the runner did not build")
+    return 1
+  }
+  var run = Command.new(ctx.alloc, ".work/bench")
+  run.arg(ctx.silkExe)
+  if (mode.len > 0) run.arg(mode)
+  run.args(ctx.args)
+  return match run.status() { .Ok(s) => s.ok() ? 0 : 1, .Err(_) => 1 }
+}
+
+fn bench(ctx: &mut build.TaskCtx) -> i32 { return runner(ctx, "") }
+fn report(ctx: &mut build.TaskCtx) -> i32 { return runner(ctx, "--report") }
+fn doctor(ctx: &mut build.TaskCtx) -> i32 { return runner(ctx, "--doctor") }
+
+fn configure(b: &mut build.Build) -> i32 {
+  _ = b.task("bench", "Measure and write the report: [--full] [program|language|compiler|dev|opt|build|run|edit]...", bench)
+  _ = b.task("report", "Write the report of the newest results: [NEW [OLD]]", report)
+  _ = b.task("doctor", "Show which compilers are here", doctor)
+  return 0
+}
+
+fn main(argc: i32, argv: **u8) -> i32 { return unsafe { build.runMain(argc, argv, configure) } }

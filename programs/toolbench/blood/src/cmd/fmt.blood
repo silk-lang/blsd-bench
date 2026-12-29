@@ -1,0 +1,93 @@
+// fmt [-w WIDTH] [FILE] (spec/standard.md)
+namespace toolb.cmd.fmt
+
+fn is_blank(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+fn flush_cur(mut cur: std.bytes.Bytes, has_cur: bool, mut o: toolb.shared.stream.Out) -> bool needs { std.os.Libc } {
+    if has_cur {
+        o.out(cur.view_of())
+        o.out_byte(10u8)
+        cur.clear()
+    }
+    false
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "w:", mut d) else { return 2 }
+    let width: u64 = 75u64
+    match p.value(119u8) {
+        .Some(v) => {
+            let .Some(w) = toolb.shared.numconv.parse_positive(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            width = w
+        },
+        .None => (),
+    }
+    let .Some(op) = p.single_input(mut d) else { return 2 }
+    let .Some(lr) = toolb.shared.lines.open(op.view_of(), mut d) else { return 2 }
+    let line = std.bytes.Bytes.new()
+    let cur = std.bytes.Bytes.new()
+    let has_cur = false
+    let indent = std.bytes.Bytes.new()
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                let c = toolb.shared.lines.content(line.view_of())
+                let all_blank = true
+                for i in 0..c.len() {
+                    if !is_blank(c[i]) {
+                        all_blank = false
+                        break
+                    }
+                }
+                if all_blank {
+                    has_cur = flush_cur(mut cur, has_cur, mut o)
+                    o.out_byte(10u8)
+                    continue
+                }
+                if !has_cur {
+                    indent.clear()
+                    let k: u64 = 0u64
+                    while k < c.len() && is_blank(c[k]) {
+                        indent.push_byte(c[k])
+                        k = k + 1u64
+                    }
+                }
+                let i: u64 = 0u64
+                while i < c.len() {
+                    while i < c.len() && is_blank(c[i]) {
+                        i = i + 1u64
+                    }
+                    if i >= c.len() { break }
+                    let ws = i
+                    while i < c.len() && !is_blank(c[i]) {
+                        i = i + 1u64
+                    }
+                    let word = c[ws..i]
+                    if has_cur && cur.len() + 1u64 + word.len() <= width {
+                        cur.push_byte(32u8)
+                        cur.push_bytes(word)
+                    } else {
+                        has_cur = flush_cur(mut cur, has_cur, mut o)
+                        cur.push_bytes(indent.view_of())
+                        cur.push_bytes(word)
+                        has_cur = true
+                    }
+                }
+            },
+        }
+    }
+    lr.close()
+    if status != 0 { return status }
+    let _ = flush_cur(mut cur, has_cur, mut o)
+    0
+}

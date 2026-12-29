@@ -1,80 +1,77 @@
-# blsd across Blood, Silk and Rust
+# Silk benchmarks
 
-Open [report.html](report.html) directly in a browser with JavaScript enabled. The report works offline and embeds all CSV and JSON files in [results](results). Switch profiles, backends, metrics and workloads using the controls.
+Build times, times after an edit, run times, memory use and program sizes of Silk and `silk cc`, next to Clang, FTLC, Rust, Zig, Go and Blood.
 
-## Downloads
+## Run them
 
-- [Source, benchmark scripts, raw results and offline HTML report](downloads/blsd-study.zip)
-- [All 12 tested Linux x86-64 executables and their checksums](downloads/blsd-linux-x86_64.zip)
-- [SHA-256 checksums for both archives](downloads/SHA256SUMS)
-
-The archives preserve the original benchmark snapshot at commit `789166f`. To view the interactive report, extract the study archive and open `blsd-study/report.html` in your browser.
-
-## Contents
-
-- [blood](blood) contains the original source, manifest and both upstream license files from [stolinski/blsd at 74ac3e258143ca48e1bbe8d625f668f3d75c143d](https://github.com/stolinski/blsd/tree/74ac3e258143ca48e1bbe8d625f668f3d75c143d).
-- [silk/main.silk](silk/main.silk) implements the CLI, configuration, reader, ordering, renderer and traversal. [silk/tables.silk](silk/tables.silk) holds immutable tables.
-- [rust](rust) is a dependency-free Cargo binary. Its CLI, scan and render modules share the same division of responsibilities. Both ports use the Linux x86-64 glibc ABI for directory and account access. The small C programs in [bench](bench) only measure executions.
-- [bench/build.py](bench/build.py) specifies every edit and compiler command. [bench/suite.py](bench/suite.py) builds fixtures and compares output. [bench/runtime.py](bench/runtime.py) measures elapsed time, RSS and throughput, profiles allocations separately and audits system calls. [bench/report.py](bench/report.py) generates the HTML.
-- [results/environment.json](results/environment.json) records versions, source digests, command arguments, relevant environment variables and host details. [results/channels.json](results/channels.json) records the release channels observed when the compilers were selected. The pins preserve this experiment as those channels move. The release manifests were rechecked at 00:19 UTC on 29 December 2026. The measured toolchains still matched the latest stable and nightly channels identified in [channels.json](results/channels.json).
-
-## Rebuild the report from saved samples
-
-Run from the repository root with Python 3.11 or later. No compiler, network access or third-party Python packages are needed.
+You need [Silk](https://github.com/silk-lang/silk). Nothing else is required: compilers that you don't have are left out.
 
 ~~~sh
-python3 bench/report.py
-python3 bench/verify.py
+silk task doctor     # which compilers are here, and how to get the others
+silk task bench      # measure everything, then write the report
 ~~~
 
-The optional UI smoke test needs Python Playwright and Chromium. Run it with `python3 bench/ui_test.py`.
+The report is one HTML file in `results/`. On a Mac it opens by itself.
 
-## Repeat the experiment
-
-Use a fresh copy to retain the supplied evidence. The full run overwrites measurements and the report. Use Linux x86-64 glibc with at least four available CPUs, a filesystem supporting symlinks, hard links and FIFOs, and room for 75,000 directory entries. This run used Debian 13 with a four-core quota and 16 GiB of RAM. The installer needs about 15 GiB free for toolchains and archives. Blood requires an x86-64-v3 capable host even though generated code requests a generic CPU.
-
-Have Python 3.11+, GCC, libc development headers, binutils, Git, strace, Bash, tar, zstd, curl, sha256sum and rustup on PATH. Allow strace for your own children. Installation downloads pinned public toolchains, verifies archive hashes and installs both Rust revisions using rustup. It does not change your default Rust toolchain. If matching tools are already on PATH, skip installation and set RUST_STABLE and RUST_NIGHTLY to your rustup names. These default to stable and nightly.
+A run with all compilers takes a while, most of it in the slower ones. Words choose what is measured:
 
 ~~~sh
-bash bench/install.sh
-bash bench/run.sh
+silk task bench silk                       # only Silk and silk cc
+silk task bench sqlbench raybench rust zig # two programs, two compilers
+silk task bench silk-direct opt build      # clean release builds with the Direct backend
+silk task bench --full                     # more samples, and every edit for every compiler
 ~~~
 
-The experiment runs serially and can take many minutes. Avoid other heavy work. No privileged cache flush or governor changes are attempted. Use an ordinary user and a fresh Cargo configuration. The harness creates .work with disposable inputs, snapshots, binaries and helper programs. Keep unrelated files out of that directory. To run stages separately after installation, source bench/env.sh, then follow bench/run.sh in order. Runtime depends on the final build outputs and passing parity checks. Run from a real path with no symlinks in the Blood package.
+| Kind | Words |
+| --- | --- |
+| Programs | `sqlbench` `raybench` `sitebench` `gbbench` `imagebench` `toolbench` `blsd` `self` |
+| Compilers | `silk-direct` `silk-llvm` `c-silkcc-direct` `c-silkcc-direct-one` `c-silkcc-llvm` `c-clang` `c-ftlc` `rust` `zig` `go` `blood` `blood-direct` |
+| Groups | `silk` (with `silk cc`), `c` |
+| Profiles | `dev` `opt` |
+| Parts | `build` `run` `edit` |
 
-## Run a port directly
-
-From the project root after installation, build the release versions as follows. The benchmark redirects caches to trial-specific directories. These manual commands use your current caches.
+Compare two runs, for example before and after a change to the compiler:
 
 ~~~sh
-source bench/env.sh
-mkdir -p .work
-(cd blood && BLOOD_CPU=generic BLOOD_JOBS=4 BLOOD_CC="$(command -v clang)" blood build blsd.main --release --opt 2 --lto off -o ../.work/blsd-blood)
-SILK_NO_LLVM_DAEMON=1 silk --backend=direct -O2 -fbounds-checks -L/lib/x86_64-linux-gnu -l:libc.so.6 -o .work/blsd-silk silk/main.silk
-cargo +"$RUST_STABLE" build --manifest-path rust/Cargo.toml --release --frozen --offline -j4
-.work/blsd-blood -la blood
-.work/blsd-silk -la blood
-rust/target/release/blsd -la blood
+silk task report results/NEW.jsonl results/OLD.jsonl
 ~~~
 
-Switch Silk to `--backend=llvm` to use LLVM. In a separate Cargo target directory run `RUSTFLAGS=-Zcodegen-backend=cranelift cargo +"$RUST_NIGHTLY" build --manifest-path rust/Cargo.toml --release --frozen --offline -j4` for Cranelift. The nightly LLVM control uses the same toolchain without that RUSTFLAGS setting.
+Compilers are taken from the `PATH`. To use another one, set `SILK`, `CLANG`, `FTLC`, `RUSTC` and `CARGO`, `ZIG`, `GO`, `BLOOD` or `NINJA` to its path. With `SILK_SOURCE` set to a checkout of the compiler, Silk also builds itself.
 
-## Review record and limitations
+## What is measured
 
-One author performed three review passes, each using a different check. The report includes their findings.
+| Program | What it is |
+| --- | --- |
+| `sqlbench` | a small SQL database |
+| `raybench` | a ray tracer |
+| `sitebench` | a static site generator |
+| `gbbench` | a Game Boy emulator |
+| `imagebench` | image operations, with plain and with vector code |
+| `toolbench` | 101 command line tools in one program |
+| `blsd` | an `ls` with icons, colours and trees (x86-64 Linux only) |
+| `self` | the Silk compiler building itself |
 
-1. Compare data flow and externally visible behavior. Both ports use lazy stat collection, a flat filename arena with per-row offsets, separate metadata columns, indirect sorting, cached account lookups, field-width passes, explicit traversal frames, bounded retention and buffered output. The release Blood binary is the oracle. Paths with control characters, a loop, symlinks, a FIFO, hard links, xattrs where supported, a Git repository and configuration files exercise behavior outside the timed suite.
-2. Check optimization settings, target CPUs and installed backends. Compare Blood and Silk with stable Rust for common LLVM. Use matching nightly Rust builds for the LLVM versus Cranelift pair. Native profiles keep different safety semantics. Rust retains safe indexing, Blood checks arithmetic overflow even in release, and Silk is passed -fbounds-checks but uses raw pointers at the FFI and storage boundaries. Blood uses an installed standard library store, Rust links prebuilt standard library code, and Silk uses explicit libc bindings. Emitted and offline stripped sizes are reported separately.
-3. Audit sampling, invalidation and measurement overhead. A snapshot alone caused Blood to redo work on unchanged files. Every restored baseline therefore gets an untimed rebuild and output probe. Each edit starts independently. The final cold build for each configuration is verified against the runtime binary digest. A native meter isolates the parent RSS. Standalone interposition passes report successful libc allocation calls and cumulative bytes requested. They cannot capture all allocator internals. Timing excludes probes, tracing, instrumentation and data generation.
+Each program is written in every language, under `programs/<name>/<language>`, and all of them have to give the same result.
 
-The fixed symlink-buffer edit changes an array length known at compile time. Public visibility changes are measured without an external consumer. A cold build clears local project artifacts but retains the operating-system file cache and installed compiler state. Release means the O2 profile with LTO off, including Rust incremental compilation. No-op times include driver startup. These are end-to-end project results.
+- **Clean build**: nothing is cached from the project. Compilers take turns, so a slow moment of the machine hits all of them. The first round is not counted, except for builds that take over five seconds.
+- **After an edit**: the program was built, one change is made, and the next build is timed. The changes are ordinary patches in `programs/<name>/edits`: a comment, a message, the body of a function, a parameter, a field, a constant, a new function or file, several files at once, a type error, and going back. The build has to succeed and the program has to change; a type error has to be reported. Compilers whose clean build takes over a second get the four most telling edits, and over ten seconds just one, unless `--full` is given.
+- **Run**: every program does the same work in shuffled rounds, on one processor on Linux. Every result is checked against a digest from an independent implementation, or between all programs where it depends on the machine.
+- **Memory** is the peak of the largest process of a build or run. **Size** is that of the program, as it is and stripped.
 
-The ports are Linux-focused and have known gaps. The YAML readers support common nested keys, lists and themes, with less complete escaping, inline mappings, diagnostics and prefix rules. Git and ignore handling differ for nested repositories, inherited excludes and advanced patterns. Silk uses a sparse ordered target list and simple status lookups. Rust uses hash maps. Some invalid argument encodings, date flags, UTF-8 errors, time-zone and file-race paths differ. The tests cover piped output and forced styling, without interactive PTY timing. Cache hits, loader mappings, account databases, filesystem layout and scheduling vary by host. Runtime command hashes can differ across machines because inode numbers, owners, paths and times are real. Each run compares all builds on the exact same fixtures.
+`dev` is `-O0 -g` or the debug profile, `opt` is `-O2` or the release profile. No compiler gets a profile of these programs, and all build for any processor of the architecture. [`runner/build.silk`](runner/build.silk) has every command.
 
-## Data format
+Times come from one machine and one moment. Run the comparison you care about again before you rely on a few percent.
 
-Wall times use nanoseconds, user and system CPU times use microseconds, RSS uses KiB and executable sizes use bytes. Throughput is emitted entries per second. Allocation data is a separate three-pass sample. Raw files contain individual observations without outlier removal. The HTML shows medians, ranges, sample standard deviations and relative ratios.
+## Files
 
-## Attribution
+- `tasks.silk` and `runner/`: the benchmark itself, in Silk
+- `programs/`: the programs, their edits and their inputs
+- `report/template.html`: the page
+- `results/`: one line of JSON per result
+- `studies/blsd/`: the earlier study of `blsd` across Blood, Silk and Rust, with its raw data and scripts
 
-Both ports adapt the upstream blsd code and tables under Apache-2.0. The icon mappings derive from lsd-rs/lsd at 84aee40. See [LICENSE](blood/LICENSE) and [LICENSE-lsd](blood/LICENSE-lsd). The added ports and benchmark tooling are also provided under Apache-2.0.
+## Licences and sources
+
+- `programs/blsd` is adapted from [stolinski/blsd at 74ac3e25](https://github.com/stolinski/blsd/tree/74ac3e258143ca48e1bbe8d625f668f3d75c143d) under Apache-2.0. Its icon tables derive from lsd-rs/lsd at 84aee40. See [LICENSE](programs/blsd/blood/LICENSE) and [LICENSE-lsd](programs/blsd/blood/LICENSE-lsd). The ports are under Apache-2.0 too.
+- `programs/gbbench` follows [SameBoy](https://github.com/LIJI32/SameBoy) 1.0.5, whose Expat licence is in [c/sameboy/LICENSE](programs/gbbench/c/sameboy/LICENSE). Its boot programs come from there. The test images [dmg-acid2](https://github.com/mattcurrie/dmg-acid2) and [cgb-acid2](https://github.com/mattcurrie/cgb-acid2) are under MIT; their licences are beside them.
+- The photo of `programs/imagebench` is a smaller crop of "Moraine Lake 17092005" by Gorgo, which the author has placed in the public domain (Wikimedia Commons).

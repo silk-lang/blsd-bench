@@ -1,0 +1,11 @@
+--- a/src/btree.rs
++++ b/src/btree.rs
+@@ -75,7 +75,7 @@ impl Db {
+             if record {
+                 self.path.push(PathEntry { page: p, frame: fi, child: i });
+             }
+-            p = child;
++            p = d;
+         }
+         let fi = self.pager.fetch(p, t, LEAF)?;
+         Ok((p, fi))

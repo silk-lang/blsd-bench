@@ -1,0 +1,235 @@
+namespace sqlb
+
+// Thin CLI over the sqlb library (spec/m2.md section 1, spec/m3.md section 1, spec/m4.md section 2).
+
+const USAGE: str = "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]"
+
+fn usage_err(msg: str) -> SqlbError {
+    let s: str = "usage: "
+    s.push(msg)
+    fail_err(2i32, move s)
+}
+
+fn table_arg(name: str) -> u64 fails { SqlbError } {
+    match table_id(name) {
+        Option.Some(t) => t,
+        Option.None => { fail usage_err("unknown table") }
+    }
+}
+
+fn key_arg(s: str) -> i64 fails { SqlbError } {
+    match parse_i64_str(s) {
+        Option.Some(v) => v,
+        Option.None => { fail usage_err("malformed key") }
+    }
+}
+
+fn write_stdout_bytes(bs: [u8]) needs { std.sys.Stdio } fails { SqlbError } {
+    try {
+        std.sys.Stdio.write_out(bs)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail fail_err(2i32, "io: cannot write stdout")
+        }
+    }
+}
+
+fn cmd_load(db_path: str, customers: str, orders: str) -> Stats needs { std.sys.Fs, std.os.Libc } fails { SqlbError } {
+    let db: Db = db_new(pager_create(db_path)?)
+    errdefer db.close()
+    let cdata: Vec<u8> = read_file_bytes(customers)?
+    insert_csv(mut db, CUSTOMERS, cdata)?
+    let odata: Vec<u8> = read_file_bytes(orders)?
+    insert_csv(mut db, ORDERS, odata)?
+    db.pager.flush()?
+    let s: Stats = db.pager.stats
+    db.close()
+    s
+}
+
+fn cmd_append(db_path: str, tbl: str, csv_path: str) -> Stats needs { std.sys.Fs, std.os.Libc } fails { SqlbError } {
+    let t: u64 = table_arg(tbl)?
+    let db: Db = db_new(pager_open(db_path, true)?)
+    errdefer db.close()
+    let data: Vec<u8> = read_file_bytes(csv_path)?
+    insert_csv(mut db, t, data)?
+    db.pager.flush()?
+    let s: Stats = db.pager.stats
+    db.close()
+    s
+}
+
+fn cmd_query(db_path: str, sql: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let stmts: Vec<Stmt> = parse_script(sql)?
+    let db: Db = db_new(pager_open(db_path, true)?)
+    let eng: Engine = engine_new(move db, out_stdout())
+    errdefer eng.db.close()
+    let run_ok: bool = true
+    let saved_err: SqlbError = fail_err(0i32, "")
+    try {
+        eng.exec(stmts)?
+    } catch {
+        SqlbError { code, msg } => {
+            run_ok = false
+            saved_err = fail_err(code, move msg)
+        }
+    }
+    let flush_ok: bool = true
+    let flush_err: SqlbError = fail_err(0i32, "")
+    try {
+        eng.out.finish()?
+    } catch {
+        SqlbError { code, msg } => {
+            flush_ok = false
+            flush_err = fail_err(code, move msg)
+        }
+    }
+    let s: Stats = eng.db.pager.stats
+    eng.db.close()
+    if !run_ok {
+        fail move saved_err
+    }
+    if !flush_ok {
+        fail move flush_err
+    }
+    s
+}
+
+fn cmd_get(db_path: str, tbl: str, key: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let t: u64 = table_arg(tbl)?
+    let k: i64 = key_arg(key)?
+    let db: Db = db_new(pager_open(db_path, false)?)
+    errdefer db.close()
+    let row: Row = zero_row()
+    let out: OutBuf = out_stdout()
+    if db.get(t, k, mut row)? {
+        out.put_row(row, table_cols(t))
+    }
+    out.finish()?
+    let s: Stats = db.pager.stats
+    db.close()
+    s
+}
+
+fn cmd_range(db_path: str, tbl: str, lo_s: str, hi_s: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let t: u64 = table_arg(tbl)?
+    let lo: i64 = key_arg(lo_s)?
+    let hi: i64 = key_arg(hi_s)?
+    let db: Db = db_new(pager_open(db_path, false)?)
+    errdefer db.close()
+    let out: OutBuf = out_stdout()
+    let c: Cursor = cursor_range(t, lo, hi)
+    let row: Row = zero_row()
+    let cols: u64 = table_cols(t)
+    while c.next(mut db, mut row)? {
+        out.put_row(row, cols)
+    }
+    out.finish()?
+    let s: Stats = db.pager.stats
+    db.close()
+    s
+}
+
+fn cmd_check(db_path: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let p: Pager = pager_open(db_path, false)?
+    errdefer p.close()
+    let res = check_db(p)?
+    let b = std.bytes.Bytes.new()
+    b.push_str("ok customers=")
+    b.push_u64(res.0)
+    b.push_str(" orders=")
+    b.push_u64(res.1)
+    b.push_str(" pages=")
+    b.push_u64(res.2)
+    b.push_byte(10u8)
+    write_stdout_bytes(b.view_of())?
+    let s: Stats = p.stats
+    p.close()
+    s
+}
+
+fn cmd_trace(db_path: str, trace_file: str, has_lat: bool, lat_file: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let text: Vec<u8> = read_file_bytes(trace_file)?
+    trace_check_text(text)?
+    let db: Db = db_new(pager_open(db_path, true)?)
+    let o: TraceOutcome = run_trace(move db, text, has_lat)?
+    if has_lat {
+        let lb = std.bytes.Bytes.with_capacity(o.lat.len() * 8u64)
+        let i: u64 = 0u64
+        while i < o.lat.len() {
+            lb.push_u64(o.lat[i])
+            lb.push_byte(10u8)
+            i = i + 1u64
+        }
+        try {
+            std.sys.Fs.write(lat_file, std.bytes.Bytes.into_vec(move lb))?
+        } catch {
+            std.sys.IoError { .. } => {
+                fail io_err("io: cannot write ", lat_file)
+            }
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("digest ")
+    b.push_hex(o.digest, 16u64, std.enc.Case.Lower)
+    b.push_str(" rows ")
+    b.push_u64(o.rows)
+    b.push_str(" ops ")
+    b.push_u64(o.ops)
+    b.push_byte(10u8)
+    write_stdout_bytes(b.view_of())?
+    let eb = std.bytes.Bytes.new()
+    eb.push_str("batch_ns ")
+    eb.push_u64(o.batch_ns)
+    let es: str = try { eb.to_str()? } catch { std.Malformed { .. } => "batch_ns 0" }
+    std.sys.Stdio.eprintln(es)
+    o.stats
+}
+
+fn dispatch(args: [str], start: u64) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let argc: u64 = args.len() - start
+    if argc < 1u64 {
+        fail fail_err(2i32, USAGE.clone())
+    }
+    let cmd: view str = args[start]
+    if cmd == "load" && argc == 4u64 {
+        cmd_load(args[start + 1u64], args[start + 2u64], args[start + 3u64])?
+    } else if cmd == "append" && argc == 4u64 {
+        cmd_append(args[start + 1u64], args[start + 2u64], args[start + 3u64])?
+    } else if cmd == "query" && argc == 3u64 {
+        cmd_query(args[start + 1u64], args[start + 2u64])?
+    } else if cmd == "get" && argc == 4u64 {
+        cmd_get(args[start + 1u64], args[start + 2u64], args[start + 3u64])?
+    } else if cmd == "range" && argc == 5u64 {
+        cmd_range(args[start + 1u64], args[start + 2u64], args[start + 3u64], args[start + 4u64])?
+    } else if cmd == "check" && argc == 2u64 {
+        cmd_check(args[start + 1u64])?
+    } else if cmd == "trace" && argc == 3u64 {
+        cmd_trace(args[start + 1u64], args[start + 2u64], false, "")?
+    } else if cmd == "trace" && argc == 4u64 {
+        cmd_trace(args[start + 1u64], args[start + 2u64], true, args[start + 3u64])?
+    } else {
+        fail fail_err(2i32, USAGE.clone())
+    }
+}
+
+pub fn main() {
+    provide { std.sys.Host, std.os.Libc } {
+        let args: Vec<str> = std.os.args()
+        let show_stats: bool = args.len() > 0u64 && args[0u64] == "--stats"
+        let start: u64 = if show_stats { 1u64 } else { 0u64 }
+        try {
+            let s: Stats = dispatch(args, start)?
+            if show_stats {
+                std.sys.Stdio.eprintln(stats_line(s))
+            }
+        } catch {
+            SqlbError { code, msg } => {
+                let line: str = "error: "
+                line.push(msg)
+                std.sys.Stdio.eprintln(line)
+                std.os.exit(code.to_u8())
+            }
+        }
+    }
+}

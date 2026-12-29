@@ -1,0 +1,11 @@
+--- a/src/sampling.rs
++++ b/src/sampling.rs
+@@ -21,7 +21,7 @@ pub fn rand_u64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+ 
+ #[inline]
+ pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+-    (rand_u64(seed, pixel, sample, dim) >> 11) as f64 * INV53
++    (rand_u64(seed, pixel as f64, sample, dim) >> 11) as f64 * INV53
+ }
+ 
+ #[cfg(test)]

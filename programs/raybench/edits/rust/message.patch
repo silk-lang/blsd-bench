@@ -1,0 +1,11 @@
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -24,7 +24,7 @@ impl CliError {
+ 
+     pub fn line(&self) -> String {
+         match self {
+-            CliError::Usage(m) => format!("rayb: error: usage: {}", m),
++            CliError::Usage(m) => format!("rayb:_error: usage: {}", m),
+             CliError::Parse { path, line, msg } => format!("rayb: error: parse: {}:{}: {}", path, line, msg),
+             CliError::Io { path, msg } => format!("rayb: error: io: {}: {}", path, msg),
+         }

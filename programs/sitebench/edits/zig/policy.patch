@@ -1,0 +1,11 @@
+--- a/src/page.zig
++++ b/src/page.zig
+@@ -161,7 +161,7 @@ const Facts = struct {
+         var k: u32 = if (next.found_existing) next.value_ptr.* else 2;
+         while (true) : (k += 1) {
+             buf.clearRetainingCapacity();
+-            try buf.print(f.tmp, "{s}-{d}", .{ base, k });
++            try buf.print(f.tmp, "{s}_{d}", .{ base, k });
+             if (!f.anchors.contains(buf.items)) break;
+         }
+         next.value_ptr.* = k + 1;

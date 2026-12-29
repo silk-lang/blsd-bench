@@ -1,0 +1,196 @@
+// csplit [-f PREFIX] [-n DIGITS] FILE PATTERN... (spec/standard.md)
+namespace toolb.cmd.csplit
+
+fn contains_bytes(hay: [u8], needle: [u8]) -> bool {
+    let nlen = needle.len()
+    if nlen == 0u64 { return true }
+    let hlen = hay.len()
+    if nlen > hlen { return false }
+    let first = needle[0u64]
+    let limit = hlen - nlen + 1u64
+    for i in 0..limit {
+        if hay[i] == first {
+            let ok = true
+            for j in 1..nlen {
+                if hay[i + j] != needle[j] {
+                    ok = false
+                    break
+                }
+            }
+            if ok { return true }
+        }
+    }
+    false
+}
+
+fn write_file(name: [u8], data: [u8], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc } {
+    let fd: i32 = -1
+    let open_err: i32 = 0
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(name)? } catch {
+            _ => {
+                open_err = std.os.ENOENT
+                let _ = toolb.shared.stream.fail_err(mut d, name, open_err)
+                return false
+            }
+        }
+        let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC
+        fd = try { std.os.Libc.open_cstr(c, flags, 438u32)? } catch {
+            e => {
+                open_err = e.code
+                -1
+            }
+        }
+    }
+    if fd < 0 {
+        let _ = toolb.shared.stream.fail_err(mut d, name, open_err)
+        return false
+    }
+    let wres = toolb.shared.stream.write_fd_all(fd, data)
+    let _ = try { std.os.close(std.os.from_raw(fd))? } catch { _ => () }
+    match wres {
+        .Ok(_) => true,
+        .Err(err) => {
+            let _ = toolb.shared.stream.fail_err(mut d, name, err)
+            false
+        },
+    }
+}
+
+fn unlink_quiet(name: [u8]) needs { std.os.Libc } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(name)? } catch { _ => { return } }
+        let _ = try { std.os.Libc.unlink_cstr(c)? } catch { _ => 0 }
+    }
+}
+
+fn emit_piece(prefix: [u8], digits: u64, data: [u8], spans: [(u64, u64)], from: u64, to: u64, mut created: Vec<std.bytes.Bytes>, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> bool needs { std.os.Libc } {
+    let num = std.bytes.Bytes.new()
+    num.push_u64(created.len())
+    let name = std.bytes.Bytes.with_capacity(prefix.len() + digits + num.len())
+    name.push_bytes(prefix)
+    if digits > num.len() {
+        for _i in 0..(digits - num.len()) {
+            name.push_byte(48u8)
+        }
+    }
+    name.push_bytes(num.view_of())
+    let byte_start: u64 = if from < to {
+        let (s, _e) = spans[from]
+        s
+    } else {
+        0u64
+    }
+    let byte_end: u64 = if from < to {
+        let (_s, e) = spans[to - 1u64]
+        e
+    } else {
+        0u64
+    }
+    let piece = data[byte_start..byte_end]
+    if !write_file(name.view_of(), piece, mut d) {
+        return false
+    }
+    created.push(move name)
+    o.out_u64(piece.len())
+    o.out_byte(10u8)
+    true
+}
+
+fn cleanup_and_err(created: [std.bytes.Bytes], pat: [u8], msg: [u8], mut d: toolb.shared.diag.Diag) -> i32 needs { std.os.Libc } {
+    for i in 0..created.len() {
+        unlink_quiet(created[i].view_of())
+    }
+    let full = std.bytes.Bytes.with_capacity(pat.len() + msg.len())
+    full.push_bytes(pat)
+    full.push_bytes(msg)
+    d.error(full.view_of())
+    2
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "f:n:", mut d) else { return 2 }
+    let default_prefix = std.bytes.Bytes.new()
+    default_prefix.push_str("xx")
+    let prefix: [u8] = match p.value(102u8) {
+        .Some(v) => v,
+        .None => default_prefix.view_of(),
+    }
+    let digits: u64 = 2u64
+    match p.value(110u8) {
+        .Some(v) => {
+            let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            digits = n
+        },
+        .None => (),
+    }
+    if p.operand_count() < 2u64 {
+        return d.usage("missing operand", "")
+    }
+    let pat_count = p.operand_count() - 1u64
+    // Validate all patterns first.
+    // kind: 0 = line, 1 = text
+    let pkinds: Vec<u8> = []
+    let plines: Vec<u64> = []
+    for i in 0..pat_count {
+        let text = p.operand(1u64 + i)
+        match toolb.shared.numconv.parse_positive(text) {
+            .Some(n) => {
+                pkinds.push(0u8)
+                plines.push(n)
+            },
+            .None => {
+                if text.len() >= 2u64 && text[0u64] == 47u8 && text[text.len() - 1u64] == 47u8 {
+                    pkinds.push(1u8)
+                    plines.push(0u64)
+                } else {
+                    return toolb.shared.opts.invalid_argument(mut d, text)
+                }
+            },
+        }
+    }
+    let .Some(data) = toolb.shared.stream.read_input(p.operand(0u64), mut d) else { return 2 }
+    let dv = data.view_of()
+    let spans = toolb.shared.lines.split_spans(dv)
+    let sv = spans.view_of()
+    let created: Vec<std.bytes.Bytes> = []
+    let at: u64 = 0u64
+    for i in 0..pat_count {
+        let text = p.operand(1u64 + i)
+        let end: u64 = 0u64
+        if pkinds[i] == 0u8 {
+            let t = plines[i] - 1u64
+            if t < at || t > sv.len() || (t == at && i > 0u64) {
+                return cleanup_and_err(created.view_of(), text, ": line number out of range", mut d)
+            }
+            end = t
+        } else {
+            let needle = text[1u64..text.len() - 1u64]
+            let from = if i == 0u64 { at } else { at + 1u64 }
+            let found = false
+            let pos = from
+            while pos < sv.len() {
+                let (ls, le) = sv[pos]
+                if contains_bytes(toolb.shared.lines.content(dv[ls..le]), needle) {
+                    found = true
+                    break
+                }
+                pos = pos + 1u64
+            }
+            if !found {
+                return cleanup_and_err(created.view_of(), text, ": match not found", mut d)
+            }
+            end = pos
+        }
+        if !emit_piece(prefix, digits, dv, sv, at, end, mut created, mut d, mut o) {
+            return 2
+        }
+        at = end
+    }
+    if !emit_piece(prefix, digits, dv, sv, at, sv.len(), mut created, mut d, mut o) {
+        return 2
+    }
+    0
+}

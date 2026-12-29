@@ -1,0 +1,40 @@
+// hex [-d] [FILE] (spec/small.md)
+namespace toolb.cmd.hex
+
+fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 11u8 || b == 12u8 || b == 13u8
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "d", mut d) else { return 2 }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(data) = toolb.shared.stream.read_input(operand.view_of(), mut d) else { return 2 }
+    let dv = data.view_of()
+    if p.has(100u8) {
+        let digits = std.bytes.Bytes.with_capacity(dv.len())
+        for i in 0..dv.len() {
+            let b = dv[i]
+            if !is_ascii_ws(b) {
+                digits.push_byte(b)
+            }
+        }
+        let .Some(decoded) = toolb.shared.codec.hex_decode(digits.view_of()) else {
+            return d.data_error(operand.view_of())
+        }
+        o.out(decoded.view_of())
+        return 0
+    }
+    let n = dv.len()
+    let i: u64 = 0u64
+    while i < n {
+        let end = i + 32u64
+        if end > n {
+            end = n
+        }
+        let encoded = toolb.shared.codec.hex_encode(dv[i..end])
+        o.out(encoded.view_of())
+        o.out_byte(10u8)
+        i = end
+    }
+    0
+}

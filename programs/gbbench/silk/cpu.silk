@@ -1,0 +1,1673 @@
+// sm83_cpu.c: the SM83 core with SameBoy's per-access timing and
+// register-write conflict handling (DMG-B and CGB-E maps).
+import state { GB, isCgb }
+import state { GB_MODEL_CGB_C, GB_MODEL_CGB_D, GB_MODEL_MGB }
+import state {
+  GB_REGISTER_AF, GB_REGISTER_BC, GB_REGISTER_DE, GB_REGISTER_HL, GB_REGISTER_SP, GB_REGISTER_PC
+}
+import state { GB_CARRY_FLAG, GB_HALF_CARRY_FLAG, GB_SUBTRACT_FLAG, GB_ZERO_FLAG }
+import state { GB_LCDC_BG_EN, GB_LCDC_OBJ_EN, GB_LCDC_TILE_SEL, GB_LCDC_WIN_ENABLE, GB_LCDC_ENABLE }
+import state { GB_IO_JOYP, GB_IO_IF, GB_IO_KEY1, GB_IO_LCDC, GB_IO_STAT, GB_IO_LYC, GB_IO_WY, GB_IO_WX }
+import state { GB_IO_SCX, GB_IO_SCY, GB_IO_BGP, GB_IO_OBP0, GB_IO_OBP1, GB_IO_NR10, GB_IO_DIV }
+import core {
+  advanceCycles, readMemory, writeMemory, displaySync, triggerOamBug, timingSync, dmaRun, hdmaRun
+}
+
+const AF: u32 = 0
+const BC: u32 = 1
+const DE: u32 = 2
+const HL: u32 = 3
+const SP: u32 = 4
+const PC: u32 = 5
+
+// conflict_t
+const GB_CONFLICT_READ_OLD: u8 = 0
+const GB_CONFLICT_READ_NEW: u8 = 1
+const GB_CONFLICT_WRITE_CPU: u8 = 2
+const GB_CONFLICT_STAT_CGB: u8 = 3
+const GB_CONFLICT_STAT_DMG: u8 = 4
+const GB_CONFLICT_PALETTE_DMG: u8 = 5
+const GB_CONFLICT_PALETTE_CGB: u8 = 6
+const GB_CONFLICT_DMG_LCDC: u8 = 7
+const GB_CONFLICT_SGB_LCDC: u8 = 8
+const GB_CONFLICT_WX_DMG: u8 = 9
+const GB_CONFLICT_LCDC_CGB: u8 = 10
+const GB_CONFLICT_LCDC_CGB_DOUBLE: u8 = 11
+const GB_CONFLICT_STAT_CGB_DOUBLE: u8 = 12
+const GB_CONFLICT_NR10_CGB_DOUBLE: u8 = 13
+const GB_CONFLICT_SCX_DMG_AND_CGB_DOUBLE: u8 = 14
+
+fn cgbConflict(reg: u32) -> u8 {
+  switch (reg) {
+    case GB_IO_LCDC: return GB_CONFLICT_LCDC_CGB
+    case GB_IO_IF: return GB_CONFLICT_WRITE_CPU
+    case GB_IO_LYC: return GB_CONFLICT_WRITE_CPU
+    case GB_IO_WY: return GB_CONFLICT_READ_OLD
+    case GB_IO_STAT: return GB_CONFLICT_STAT_CGB
+    case GB_IO_BGP: return GB_CONFLICT_PALETTE_CGB
+    case GB_IO_OBP0: return GB_CONFLICT_PALETTE_CGB
+    case GB_IO_OBP1: return GB_CONFLICT_PALETTE_CGB
+    case GB_IO_SCX: return GB_CONFLICT_READ_OLD
+    case GB_IO_WX: return GB_CONFLICT_WRITE_CPU
+    default: return GB_CONFLICT_READ_OLD
+  }
+}
+
+fn cgbDoubleConflict(reg: u32) -> u8 {
+  switch (reg) {
+    case GB_IO_LCDC: return GB_CONFLICT_LCDC_CGB_DOUBLE
+    case GB_IO_IF: return GB_CONFLICT_WRITE_CPU
+    case GB_IO_LYC: return GB_CONFLICT_READ_OLD
+    case GB_IO_WY: return GB_CONFLICT_READ_OLD
+    case GB_IO_STAT: return GB_CONFLICT_STAT_CGB_DOUBLE
+    case GB_IO_NR10: return GB_CONFLICT_NR10_CGB_DOUBLE
+    case GB_IO_SCX: return GB_CONFLICT_SCX_DMG_AND_CGB_DOUBLE
+    case GB_IO_WX: return GB_CONFLICT_READ_OLD
+    default: return GB_CONFLICT_READ_OLD
+  }
+}
+
+// Todo: verify on an MGB
+fn dmgConflict(reg: u32) -> u8 {
+  switch (reg) {
+    case GB_IO_IF: return GB_CONFLICT_WRITE_CPU
+    case GB_IO_LYC: return GB_CONFLICT_READ_OLD
+    case GB_IO_LCDC: return GB_CONFLICT_DMG_LCDC
+    case GB_IO_SCY: return GB_CONFLICT_READ_NEW
+    case GB_IO_STAT: return GB_CONFLICT_STAT_DMG
+    case GB_IO_BGP: return GB_CONFLICT_PALETTE_DMG
+    case GB_IO_OBP0: return GB_CONFLICT_PALETTE_DMG
+    case GB_IO_OBP1: return GB_CONFLICT_PALETTE_DMG
+    case GB_IO_WY: return GB_CONFLICT_READ_OLD
+    case GB_IO_WX: return GB_CONFLICT_WX_DMG
+    case GB_IO_SCX: return GB_CONFLICT_SCX_DMG_AND_CGB_DOUBLE
+    default: return GB_CONFLICT_READ_OLD
+  }
+}
+
+fn cycleRead(gb: &mut GB, addr: u16) -> u8 {
+  if (gb.u.pendingCycles) {
+    var pending: u8 = gb.u.pendingCycles
+    advanceCycles(gb, pending)
+  }
+  gb.addressBus = addr
+  var ret: u8 = readMemory(gb, addr)
+  gb.u.pendingCycles = 4
+  return ret
+}
+
+// cycle_read(gb, gb->pc++)
+fn cycleReadPc(gb: &mut GB) -> u8 {
+  var pc: u16 = gb.registers[PC]
+  gb.registers[PC] = pc + 1
+  return cycleRead(gb, pc)
+}
+
+// A special case for IF during ISR, returns the old value of IF.
+fn cycleWriteIf(gb: &mut GB, value: u8) -> u8 {
+  var pending: u8 = gb.u.pendingCycles
+  advanceCycles(gb, pending)
+  gb.addressBus = 0xFF00 + GB_IO_IF
+  var old: u8 = (gb.ioRegisters[GB_IO_IF])&0x1F
+  writeMemory(gb, 0xFF00 + GB_IO_IF, value)
+  gb.u.pendingCycles = 4
+  return old
+}
+
+fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
+  var conflict: u8 = GB_CONFLICT_READ_OLD
+  if ((addr & 0xFF80) == 0xFF00) {
+    if (isCgb(gb)) {
+      conflict = gb.cgbDoubleSpeed ? cgbDoubleConflict(addr & 0x7F) : cgbConflict(addr & 0x7F)
+    } else {
+      conflict = dmgConflict(addr & 0x7F)
+    }
+  }
+
+  var pending: u8 = gb.u.pendingCycles
+  switch (conflict) {
+    case GB_CONFLICT_READ_OLD:
+      advanceCycles(gb, pending)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 4
+      break
+
+    case GB_CONFLICT_READ_NEW:
+      advanceCycles(gb, pending - 1)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 5
+      break
+
+    case GB_CONFLICT_WRITE_CPU:
+      advanceCycles(gb, pending + 1)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 3
+      break
+
+    // The DMG STAT-write bug is basically the STAT register being read as FF for a single T-cycle
+    case GB_CONFLICT_STAT_DMG:
+      advanceCycles(gb, pending)
+      displaySync(gb)
+      // State 7 is the edge between HBlank and OAM mode, and it behaves a bit weird.
+      if (gb.displayState == 7 && (gb.ioRegisters[GB_IO_STAT] & 0x28) == 0x08) {
+        writeMemory(gb, addr, ~0x20)
+      } else {
+        writeMemory(gb, addr, 0xFF)
+      }
+      advanceCycles(gb, 1)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 3
+      break
+
+    case GB_CONFLICT_STAT_CGB: {
+      // Todo: Verify this with SCX adjustments
+      // The LYC bit behaves differently
+      var oldValue: u8 = gb.ioRegisters[GB_IO_STAT]
+      advanceCycles(gb, pending)
+      writeMemory(gb, addr, (oldValue & 0x40) | (value & ~0x40))
+      advanceCycles(gb, 1)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 3
+      break
+    }
+
+    case GB_CONFLICT_STAT_CGB_DOUBLE: {
+      var oldValue: u8 = gb.ioRegisters[GB_IO_STAT]
+      advanceCycles(gb, pending)
+      writeMemory(gb, addr, (value & ~8) | (oldValue & 8))
+      advanceCycles(gb, 1)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 3
+      break
+    }
+
+    // There is some "time travel" going on with these two values
+    case GB_CONFLICT_PALETTE_DMG: {
+      advanceCycles(gb, pending - 2)
+      var oldValue: u8 = readMemory(gb, addr)
+      writeMemory(gb, addr, value | oldValue)
+      advanceCycles(gb, 1)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 5
+      break
+    }
+
+    case GB_CONFLICT_PALETTE_CGB: {
+      if (gb.model >= GB_MODEL_CGB_D) {
+        advanceCycles(gb, pending - 2)
+        writeMemory(gb, addr, value)
+        gb.u.pendingCycles = 6
+      } else {
+        advanceCycles(gb, pending - 1)
+        writeMemory(gb, addr, value)
+        gb.u.pendingCycles = 5
+      }
+      break
+    }
+
+    case GB_CONFLICT_DMG_LCDC: {
+      // Similar to the palette registers, these interact directly with the LCD. Hacks ahead.
+      var oldValue: u8 = readMemory(gb, addr)
+      advanceCycles(gb, pending - 2)
+      displaySync(gb)
+      if (gb.model != GB_MODEL_MGB && gb.positionInLine == 0 && !(value & GB_LCDC_OBJ_EN)) {
+        oldValue &= ~GB_LCDC_OBJ_EN
+      } else if (gb.duringObjectFetch && !(value & GB_LCDC_OBJ_EN)) {
+        oldValue &= ~GB_LCDC_OBJ_EN
+      }
+
+      writeMemory(gb, addr, oldValue | (value & GB_LCDC_BG_EN))
+      advanceCycles(gb, 1)
+      writeMemory(gb, addr, value)
+      if ((oldValue & GB_LCDC_WIN_ENABLE) && !(value & GB_LCDC_WIN_ENABLE) && gb.windowIsBeingFetched) {
+        gb.disableWindowPixelInsertionGlitch = true
+      }
+      gb.u.pendingCycles = 5
+      break
+    }
+
+    case GB_CONFLICT_WX_DMG:
+      advanceCycles(gb, pending)
+      writeMemory(gb, addr, value)
+      gb.u.wxJustChanged = true
+      advanceCycles(gb, 1)
+      gb.u.wxJustChanged = false
+      gb.u.pendingCycles = 3
+      break
+
+    case GB_CONFLICT_LCDC_CGB: {
+      var old: u8 = gb.ioRegisters[GB_IO_LCDC]
+      if ((~value & old) & GB_LCDC_TILE_SEL) {
+        advanceCycles(gb, pending)
+        writeMemory(gb, addr, value)
+        gb.u.tileSelGlitch = true
+        advanceCycles(gb, 1)
+        gb.u.tileSelGlitch = false
+        gb.u.pendingCycles = 3
+      } else {
+        advanceCycles(gb, pending)
+        writeMemory(gb, addr, value)
+        gb.u.pendingCycles = 4
+      }
+      break
+    }
+
+    case GB_CONFLICT_LCDC_CGB_DOUBLE: {
+      var old: u8 = gb.ioRegisters[GB_IO_LCDC]
+      // TODO: Verify for CGB ≤ C for BG_EN and OBJ_EN.
+      advanceCycles(gb, pending - 2)
+      writeMemory(gb, addr, (value & ~(GB_LCDC_BG_EN | GB_LCDC_ENABLE)) | (old & (GB_LCDC_BG_EN | GB_LCDC_ENABLE)))
+      // TODO: This condition is different from single speed mode. Why? What about odd modes?
+      gb.u.tileSelGlitch = ((value ^ old) & GB_LCDC_TILE_SEL)
+      advanceCycles(gb, 2)
+      gb.u.tileSelGlitch = false
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 4
+      break
+    }
+
+    case GB_CONFLICT_SCX_DMG_AND_CGB_DOUBLE:
+      advanceCycles(gb, pending - 2)
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 6
+      break
+
+    case GB_CONFLICT_NR10_CGB_DOUBLE: {
+      advanceCycles(gb, pending - 1)
+      gb.u.apuOutput.squareSweepDisableStepping = gb.model <= GB_MODEL_CGB_C && (value & 7) == 0
+      advanceCycles(gb, 1)
+      gb.u.apuOutput.squareSweepDisableStepping = false
+      writeMemory(gb, addr, value)
+      gb.u.pendingCycles = 4
+      break
+    }
+  }
+  gb.addressBus = addr
+}
+
+fn cycleNoAccess(gb: &mut GB) {
+  gb.u.pendingCycles += 4
+}
+
+fn cycleOamBug(gb: &mut GB, registerId: u32) {
+  if (gb.u.pendingCycles) {
+    var pending: u8 = gb.u.pendingCycles
+    advanceCycles(gb, pending)
+  }
+  gb.addressBus = gb.registers[registerId]
+  var addr: u16 = gb.registers[registerId]
+  triggerOamBug(gb, addr) // Todo: test T-cycle timing
+  gb.u.pendingCycles = 4
+}
+
+fn flushPendingCycles(gb: &mut GB) {
+  if (gb.u.pendingCycles) {
+    var pending: u8 = gb.u.pendingCycles
+    advanceCycles(gb, pending)
+  }
+  gb.u.pendingCycles = 0
+}
+
+// cycle_write(gb, --gb->sp, value)
+fn pushByte(gb: &mut GB, value: u8) {
+  gb.registers[SP]--
+  var sp: u16 = gb.registers[SP]
+  cycleWrite(gb, sp, value)
+}
+
+// cycle_read(gb, gb->sp++)
+fn popByte(gb: &mut GB) -> u8 {
+  var sp: u16 = gb.registers[SP]
+  gb.registers[SP] = sp + 1
+  return cycleRead(gb, sp)
+}
+
+// Todo: test if multi-byte opcodes trigger the OAM bug correctly
+fn ill(gb: &mut GB, opcode: u8) {
+  gb.interruptEnable = 0
+  gb.halted = true
+}
+
+fn nop(gb: &mut GB, opcode: u8) {
+}
+
+fn enterStopMode(gb: &mut GB) {
+  writeMemory(gb, 0xFF00 + GB_IO_DIV, 0)
+  if (!gb.ime) { // TODO: I don't trust this if,
+    gb.divCycles = -4 // Emulate the CPU-side DIV-reset signal being held
+  }
+  gb.stopped = true
+  gb.allowHdmaOnWake = (gb.ioRegisters[GB_IO_STAT] & 3)
+  gb.oamPpuBlocked = !gb.oamReadBlocked
+  gb.vramPpuBlocked = !gb.vramReadBlocked
+  gb.cgbPalettesPpuBlocked = !gb.cgbPalettesBlocked
+}
+
+fn leaveStopMode(gb: &mut GB) {
+  gb.stopped = false
+  if (gb.hdmaOnHblank && (gb.ioRegisters[GB_IO_STAT] & 3) == 0 && gb.allowHdmaOnWake) {
+    gb.hdmaOn = true
+  }
+  // TODO: verify this
+  gb.dmaCycles = 4
+  dmaRun(gb)
+  gb.oamPpuBlocked = false
+  gb.vramPpuBlocked = false
+  gb.cgbPalettesPpuBlocked = false
+}
+
+// TODO: Speed switch timing needs far more tests. Double to single is wrong to avoid odd mode.
+fn stop(gb: &mut GB, opcode: u8) {
+  flushPendingCycles(gb)
+  var pc: u16 = gb.registers[PC]
+  readMemory(gb, pc) // Timing is completely unverified, and only affects STOP triggering the OAM bug
+  if ((gb.ioRegisters[GB_IO_JOYP] & 0x30) != 0x30) {
+    gb.u.joypAccessed = true
+  }
+  var exitByJoyp: bool = ((gb.ioRegisters[GB_IO_JOYP] & 0xF) != 0xF)
+  var speedSwitch: bool = (gb.ioRegisters[GB_IO_KEY1] & 0x1) && !exitByJoyp
+  var immediateExit: bool = speedSwitch || exitByJoyp
+  var interruptPending: bool = (gb.interruptEnable & gb.ioRegisters[GB_IO_IF] & 0x1F)
+  // When entering with IF&IE, the 2nd byte of STOP is actually executed
+  if (!exitByJoyp) {
+    if (!immediateExit) {
+      dmaRun(gb)
+    }
+    enterStopMode(gb)
+  }
+
+  if (!interruptPending) {
+    cycleReadPc(gb)
+  }
+
+  // Todo: speed switching takes 2 extra T-cycles (so 2 PPU ticks in single->double and 1 PPU tick in double->single)
+  if (speedSwitch) {
+    flushPendingCycles(gb)
+
+    if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE) && gb.cgbDoubleSpeed) {
+      // ROM triggered a PPU odd mode, which is currently not supported. Reverting to even-mode.
+      if (gb.doubleSpeedAlignment & 7) {
+        gb.speedSwitchFreeze = 2
+      }
+    }
+    if (gb.cgbDoubleSpeed) {
+      gb.cgbDoubleSpeed = false
+    } else {
+      gb.speedSwitchCountdown = 6
+      gb.speedSwitchFreeze = 1
+    }
+
+    if (!interruptPending) {
+      gb.speedSwitchHaltCountdown = 0x20008
+      gb.speedSwitchFreeze = 5
+    }
+
+    gb.ioRegisters[GB_IO_KEY1] = 0
+  }
+
+  if (immediateExit) {
+    leaveStopMode(gb)
+    if (!interruptPending) {
+      dmaRun(gb)
+      gb.halted = true
+      gb.justHalted = true
+      gb.allowHdmaOnWake = (gb.ioRegisters[GB_IO_STAT] & 3)
+    } else {
+      gb.speedSwitchHaltCountdown = 0
+    }
+  }
+}
+
+fn ldRrD16(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  var value: u16 = cycleReadPc(gb)
+  value |= cycleReadPc(gb) << 8
+  gb.registers[registerId] = value
+}
+
+fn ldDrrA(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  var addr: u16 = gb.registers[registerId]
+  var a: u8 = gb.registers[AF] >> 8
+  cycleWrite(gb, addr, a)
+}
+
+fn incRr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  cycleOamBug(gb, registerId)
+  gb.registers[registerId]++
+}
+
+fn incHr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = ((opcode >> 4) + 1) & 0x03
+  gb.registers[registerId] += 0x100
+  gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
+
+  if ((gb.registers[registerId] & 0x0F00) == 0) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((gb.registers[registerId] & 0xFF00) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn decHr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = ((opcode >> 4) + 1) & 0x03
+  gb.registers[registerId] -= 0x100
+  gb.registers[AF] &= ~(GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
+  gb.registers[AF] |= GB_SUBTRACT_FLAG
+
+  if ((gb.registers[registerId] & 0x0F00) == 0xF00) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((gb.registers[registerId] & 0xFF00) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn ldHrD8(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = ((opcode >> 4) + 1) & 0x03
+  gb.registers[registerId] &= 0xFF
+  var v: u8 = cycleReadPc(gb)
+  gb.registers[registerId] |= v << 8
+}
+
+fn rlca(gb: &mut GB, opcode: u8) {
+  var carry: bool = (gb.registers[AF] & 0x8000) != 0
+
+  gb.registers[AF] = (gb.registers[AF] & 0xFF00) << 1
+  if (carry) {
+    gb.registers[AF] |= GB_CARRY_FLAG | 0x0100
+  }
+}
+
+fn rla(gb: &mut GB, opcode: u8) {
+  var bit7: bool = (gb.registers[AF] & 0x8000) != 0
+  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+
+  gb.registers[AF] = (gb.registers[AF] & 0xFF00) << 1
+  if (carry) {
+    gb.registers[AF] |= 0x0100
+  }
+  if (bit7) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn ldDa16Sp(gb: &mut GB, opcode: u8) {
+  // Todo: Verify order is correct
+  var addr: u16 = cycleReadPc(gb)
+  addr |= cycleReadPc(gb) << 8
+  var sp: u16 = gb.registers[SP]
+  cycleWrite(gb, addr, sp & 0xFF)
+  cycleWrite(gb, addr + 1, sp >> 8)
+}
+
+fn addHlRr(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  cycleNoAccess(gb)
+  var registerId: u8 = (opcode >> 4) + 1
+  var rr: u16 = gb.registers[registerId]
+  gb.registers[HL] = hl + rr
+  gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_CARRY_FLAG | GB_HALF_CARRY_FLAG)
+
+  // The meaning of the Half Carry flag is really hard to track -_-
+  if (((hl & 0xFFF) + (rr & 0xFFF)) & 0x1000) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((@cast<u32>(hl) + @cast<u32>(rr)) & 0x10000) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn ldADrr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  gb.registers[AF] &= 0xFF
+  var addr: u16 = gb.registers[registerId]
+  var v: u8 = cycleRead(gb, addr)
+  gb.registers[AF] |= v << 8
+}
+
+fn decRr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  cycleOamBug(gb, registerId)
+  gb.registers[registerId]--
+}
+
+fn incLr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  var value: u8 = (gb.registers[registerId] & 0xFF) + 1
+  gb.registers[registerId] = (gb.registers[registerId] & 0xFF00) | value
+
+  gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
+
+  if ((gb.registers[registerId] & 0x0F) == 0) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((gb.registers[registerId] & 0xFF) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn decLr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  var value: u8 = (gb.registers[registerId] & 0xFF) - 1
+  gb.registers[registerId] = (gb.registers[registerId] & 0xFF00) | value
+
+  gb.registers[AF] &= ~(GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
+  gb.registers[AF] |= GB_SUBTRACT_FLAG
+
+  if ((gb.registers[registerId] & 0x0F) == 0xF) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((gb.registers[registerId] & 0xFF) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn ldLrD8(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = (opcode >> 4) + 1
+  gb.registers[registerId] &= 0xFF00
+  var v: u8 = cycleReadPc(gb)
+  gb.registers[registerId] |= v
+}
+
+fn rrca(gb: &mut GB, opcode: u8) {
+  var carry: bool = (gb.registers[AF] & 0x100) != 0
+
+  gb.registers[AF] = (gb.registers[AF] >> 1) & 0xFF00
+  if (carry) {
+    gb.registers[AF] |= GB_CARRY_FLAG | 0x8000
+  }
+}
+
+fn rra(gb: &mut GB, opcode: u8) {
+  var bit1: bool = (gb.registers[AF] & 0x0100) != 0
+  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+
+  gb.registers[AF] = (gb.registers[AF] >> 1) & 0xFF00
+  if (carry) {
+    gb.registers[AF] |= 0x8000
+  }
+  if (bit1) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn jrR8(gb: &mut GB, opcode: u8) {
+  var offset: i8 = @cast<i8>(cycleReadPc(gb))
+  cycleOamBug(gb, GB_REGISTER_PC)
+  gb.registers[PC] += offset
+}
+
+fn conditionCode(gb: &GB, opcode: u8) -> bool {
+  switch ((opcode >> 3) & 0x3) {
+    case 0:
+      return !(gb.registers[AF] & GB_ZERO_FLAG)
+    case 1:
+      return (gb.registers[AF] & GB_ZERO_FLAG)
+    case 2:
+      return !(gb.registers[AF] & GB_CARRY_FLAG)
+    case 3:
+      return (gb.registers[AF] & GB_CARRY_FLAG)
+  }
+  return false
+}
+
+fn jrCcR8(gb: &mut GB, opcode: u8) {
+  var offset: i8 = cycleReadPc(gb)
+
+  if (conditionCode(gb, opcode)) {
+    gb.registers[PC] += offset
+    cycleOamBug(gb, GB_REGISTER_PC)
+  }
+}
+
+fn daa(gb: &mut GB, opcode: u8) {
+  var result: i16 = gb.registers[AF] >> 8
+
+  gb.registers[AF] &= ~(0xFF00 | GB_ZERO_FLAG)
+
+  if (gb.registers[AF] & GB_SUBTRACT_FLAG) {
+    if (gb.registers[AF] & GB_HALF_CARRY_FLAG) {
+      result = (result - 0x06) & 0xFF
+    }
+
+    if (gb.registers[AF] & GB_CARRY_FLAG) {
+      result -= 0x60
+    }
+  } else {
+    if ((gb.registers[AF] & GB_HALF_CARRY_FLAG) || (result & 0x0F) > 0x09) {
+      result += 0x06
+    }
+
+    if ((gb.registers[AF] & GB_CARRY_FLAG) || result > 0x9F) {
+      result += 0x60
+    }
+  }
+
+  if ((result & 0xFF) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+
+  if ((result & 0x100) == 0x100) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+
+  gb.registers[AF] &= ~GB_HALF_CARRY_FLAG
+  gb.registers[AF] |= result << 8
+}
+
+fn cpl(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] ^= 0xFF00
+  gb.registers[AF] |= GB_HALF_CARRY_FLAG | GB_SUBTRACT_FLAG
+}
+
+fn scf(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] |= GB_CARRY_FLAG
+  gb.registers[AF] &= ~(GB_HALF_CARRY_FLAG | GB_SUBTRACT_FLAG)
+}
+
+fn ccf(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] ^= GB_CARRY_FLAG
+  gb.registers[AF] &= ~(GB_HALF_CARRY_FLAG | GB_SUBTRACT_FLAG)
+}
+
+fn ldDhliA(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  gb.registers[HL] = hl + 1
+  var a: u8 = gb.registers[AF] >> 8
+  cycleWrite(gb, hl, a)
+}
+
+fn ldDhldA(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  gb.registers[HL] = hl - 1
+  var a: u8 = gb.registers[AF] >> 8
+  cycleWrite(gb, hl, a)
+}
+
+fn ldADhli(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] &= 0xFF
+  var hl: u16 = gb.registers[HL]
+  gb.registers[HL] = hl + 1
+  var v: u8 = cycleRead(gb, hl)
+  gb.registers[AF] |= v << 8
+}
+
+fn ldADhld(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] &= 0xFF
+  var hl: u16 = gb.registers[HL]
+  gb.registers[HL] = hl - 1
+  var v: u8 = cycleRead(gb, hl)
+  gb.registers[AF] |= v << 8
+}
+
+fn incDhl(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  var value: u8 = cycleRead(gb, hl) + 1
+  hl = gb.registers[HL]
+  cycleWrite(gb, hl, value)
+
+  gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
+  if ((value & 0x0F) == 0) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((value & 0xFF) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn decDhl(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  var value: u8 = cycleRead(gb, hl) - 1
+  hl = gb.registers[HL]
+  cycleWrite(gb, hl, value)
+
+  gb.registers[AF] &= ~(GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
+  gb.registers[AF] |= GB_SUBTRACT_FLAG
+  if ((value & 0x0F) == 0x0F) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((value & 0xFF) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn ldDhlD8(gb: &mut GB, opcode: u8) {
+  var data: u8 = cycleReadPc(gb)
+  var hl: u16 = gb.registers[HL]
+  cycleWrite(gb, hl, data)
+}
+
+fn getSrcValue(gb: &mut GB, opcode: u8) -> u8 {
+  var srcRegisterId: u8 = ((opcode >> 1) + 1) & 3
+  var srcLow: u8 = opcode & 1
+  if (srcRegisterId == GB_REGISTER_AF) {
+    if (srcLow) {
+      return gb.registers[AF] >> 8
+    }
+    var hl: u16 = gb.registers[HL]
+    return cycleRead(gb, hl)
+  }
+  if (srcLow) {
+    return gb.registers[srcRegisterId] & 0xFF
+  }
+  return gb.registers[srcRegisterId] >> 8
+}
+
+fn setSrcValue(gb: &mut GB, opcode: u8, value: u8) {
+  var srcRegisterId: u8 = ((opcode >> 1) + 1) & 3
+  var srcLow: u8 = opcode & 1
+
+  if (srcRegisterId == GB_REGISTER_AF) {
+    if (srcLow) {
+      gb.registers[AF] &= 0xFF
+      gb.registers[AF] |= value << 8
+    } else {
+      var hl: u16 = gb.registers[HL]
+      cycleWrite(gb, hl, value)
+    }
+  } else {
+    if (srcLow) {
+      gb.registers[srcRegisterId] &= 0xFF00
+      gb.registers[srcRegisterId] |= value
+    } else {
+      gb.registers[srcRegisterId] &= 0xFF
+      gb.registers[srcRegisterId] |= value << 8
+    }
+  }
+}
+
+// The byte registers of the C union (little-endian): index 0..7 = b, c, d, e,
+// h, l, (unused: [hl]), a.
+fn reg8(gb: &GB, r: u8) -> u8 {
+  switch (r) {
+    case 0: return gb.registers[BC] >> 8
+    case 1: return gb.registers[BC]
+    case 2: return gb.registers[DE] >> 8
+    case 3: return gb.registers[DE]
+    case 4: return gb.registers[HL] >> 8
+    case 5: return gb.registers[HL]
+    default: return gb.registers[AF] >> 8
+  }
+}
+
+fn setReg8(gb: &mut GB, r: u8, v: u8) {
+  switch (r) {
+    case 0: gb.registers[BC] = (gb.registers[BC] & 0xFF) | (v << 8)
+      break
+    case 1: gb.registers[BC] = (gb.registers[BC] & 0xFF00) | v
+      break
+    case 2: gb.registers[DE] = (gb.registers[DE] & 0xFF) | (v << 8)
+      break
+    case 3: gb.registers[DE] = (gb.registers[DE] & 0xFF00) | v
+      break
+    case 4: gb.registers[HL] = (gb.registers[HL] & 0xFF) | (v << 8)
+      break
+    case 5: gb.registers[HL] = (gb.registers[HL] & 0xFF00) | v
+      break
+    default: gb.registers[AF] = (gb.registers[AF] & 0xFF) | (v << 8)
+    break
+  }
+}
+
+// LD_X_Y(x, y): gb->x = gb->y
+fn ldXY(gb: &mut GB, opcode: u8) {
+  var v: u8 = reg8(gb, opcode & 7)
+  setReg8(gb, (opcode >> 3) & 7, v)
+}
+
+// LD_X_DHL(x): gb->x = cycle_read(gb, gb->hl)
+fn ldXDhl(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  var v: u8 = cycleRead(gb, hl)
+  setReg8(gb, (opcode >> 3) & 7, v)
+}
+
+// LD_DHL_Y(y): cycle_write(gb, gb->hl, gb->y)
+fn ldDhlY(gb: &mut GB, opcode: u8) {
+  var hl: u16 = gb.registers[HL]
+  var v: u8 = reg8(gb, opcode & 7)
+  cycleWrite(gb, hl, v)
+}
+
+fn addAValue(gb: &mut GB, value: u8) {
+  var a: u8 = gb.registers[AF] >> 8
+  gb.registers[AF] = (a + value) << 8
+  if (@cast<u8>(a + value) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+  if ((a & 0xF) + (value & 0xF) > 0x0F) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+  if ((@cast<u32>(a)) + (@cast<u32>(value)) > 0xFF) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn adcAValue(gb: &mut GB, value: u8, d8: bool) {
+  var a: u8 = gb.registers[AF] >> 8
+  var carry: u8 = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  gb.registers[AF] = (a + value + carry) << 8
+  if (d8) {
+    // adc_a_d8 tests the whole of af
+    if (gb.registers[AF] == 0) {
+      gb.registers[AF] |= GB_ZERO_FLAG
+    }
+  } else {
+    if (@cast<u8>(a + value + carry) == 0) {
+      gb.registers[AF] |= GB_ZERO_FLAG
+    }
+  }
+  if ((a & 0xF) + (value & 0xF) + carry > 0x0F) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+  if ((@cast<u32>(a)) + (@cast<u32>(value)) + carry > 0xFF) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn subAValue(gb: &mut GB, value: u8) {
+  var a: u8 = gb.registers[AF] >> 8
+  gb.registers[AF] = ((a - value) << 8) | GB_SUBTRACT_FLAG
+  if (a == value) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+  if ((a & 0xF) < (value & 0xF)) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+  if (a < value) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn sbcAValue(gb: &mut GB, value: u8, d8: bool) {
+  var a: u8 = gb.registers[AF] >> 8
+  var carry: u8 = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  if (d8) {
+    gb.registers[AF] = ((a - value - carry) << 8) | GB_SUBTRACT_FLAG
+  } else {
+    gb.registers[AF] = ((@cast<u8>(a - value - carry)) << 8) | GB_SUBTRACT_FLAG
+  }
+
+  if (@cast<u8>(a - value - carry) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+  if ((a & 0xF) < (value & 0xF) + carry) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+  if ((@cast<u32>(a)) - (@cast<u32>(value)) - carry > 0xFF) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn andAValue(gb: &mut GB, value: u8) {
+  var a: u8 = gb.registers[AF] >> 8
+  gb.registers[AF] = ((a & value) << 8) | GB_HALF_CARRY_FLAG
+  if ((a & value) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn xorAValue(gb: &mut GB, value: u8) {
+  var a: u8 = gb.registers[AF] >> 8
+  gb.registers[AF] = (a ^ value) << 8
+  if ((a ^ value) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn orAValue(gb: &mut GB, value: u8) {
+  var a: u8 = gb.registers[AF] >> 8
+  gb.registers[AF] = (a | value) << 8
+  if ((a | value) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn cpAValue(gb: &mut GB, value: u8) {
+  var a: u8 = gb.registers[AF] >> 8
+  gb.registers[AF] &= 0xFF00
+  gb.registers[AF] |= GB_SUBTRACT_FLAG
+  if (a == value) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+  if ((a & 0xF) < (value & 0xF)) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+  if (a < value) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn addAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  addAValue(gb, v)
+}
+fn adcAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  adcAValue(gb, v, false)
+}
+fn subAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  subAValue(gb, v)
+}
+fn sbcAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  sbcAValue(gb, v, false)
+}
+fn andAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  andAValue(gb, v)
+}
+fn xorAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  xorAValue(gb, v)
+}
+fn orAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  orAValue(gb, v)
+}
+fn cpAR(gb: &mut GB, opcode: u8) {
+  var v: u8 = getSrcValue(gb, opcode)
+  cpAValue(gb, v)
+}
+
+fn addAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  addAValue(gb, v)
+}
+fn adcAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  adcAValue(gb, v, true)
+}
+fn subAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  subAValue(gb, v)
+}
+fn sbcAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  sbcAValue(gb, v, true)
+}
+fn andAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  andAValue(gb, v)
+}
+fn xorAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  xorAValue(gb, v)
+}
+fn orAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  orAValue(gb, v)
+}
+fn cpAD8(gb: &mut GB, opcode: u8) {
+  var v: u8 = cycleReadPc(gb)
+  cpAValue(gb, v)
+}
+
+fn halt(gb: &mut GB, opcode: u8) {
+  var pc: u16 = gb.registers[PC]
+  cycleRead(gb, pc)
+  gb.u.pendingCycles = 0
+
+  // Despite what some online documentations say, the HALT bug also happens on a CGB, in both CGB and DMG modes.
+  if (((gb.interruptEnable & gb.ioRegisters[GB_IO_IF] & 0x1F) != 0)) {
+    if (gb.ime) {
+      gb.halted = false
+      gb.registers[PC]--
+    } else {
+      gb.halted = false
+      gb.haltBug = true
+    }
+  } else {
+    gb.halted = true
+    gb.allowHdmaOnWake = (gb.ioRegisters[GB_IO_STAT] & 3)
+  }
+  gb.justHalted = true
+}
+
+fn popRr(gb: &mut GB, opcode: u8) {
+  var registerId: u8 = ((opcode >> 4) + 1) & 3
+  var lo: u8 = popByte(gb)
+  gb.registers[registerId] = lo
+  var hi: u8 = popByte(gb)
+  gb.registers[registerId] |= hi << 8
+  gb.registers[AF] &= 0xFFF0 // Make sure we don't set impossible flags on F! See Blargg's PUSH AF test.
+}
+
+fn jpCcA16(gb: &mut GB, opcode: u8) {
+  var addr: u16 = cycleReadPc(gb)
+  addr |= (cycleReadPc(gb) << 8)
+  if (conditionCode(gb, opcode)) {
+    cycleNoAccess(gb)
+    gb.registers[PC] = addr
+  }
+}
+
+fn jpA16(gb: &mut GB, opcode: u8) {
+  var pc: u16 = gb.registers[PC]
+  var addr: u16 = cycleRead(gb, pc)
+  pc = gb.registers[PC]
+  addr |= (cycleRead(gb, pc + 1) << 8)
+  cycleNoAccess(gb)
+  gb.registers[PC] = addr
+}
+
+fn callCcA16(gb: &mut GB, opcode: u8) {
+  var addr: u16 = cycleReadPc(gb)
+  addr |= (cycleReadPc(gb) << 8)
+  if (conditionCode(gb, opcode)) {
+    cycleOamBug(gb, GB_REGISTER_SP)
+    {
+      var pushed: u8 = gb.registers[PC] >> 8
+      pushByte(gb, pushed)
+    }
+    {
+      var pushed: u8 = gb.registers[PC] & 0xFF
+      pushByte(gb, pushed)
+    }
+    gb.registers[PC] = addr
+  }
+}
+
+fn pushRr(gb: &mut GB, opcode: u8) {
+  cycleOamBug(gb, GB_REGISTER_SP)
+  var registerId: u8 = ((opcode >> 4) + 1) & 3
+  {
+    var pushed: u8 = (gb.registers[registerId]) >> 8
+    pushByte(gb, pushed)
+  }
+  {
+    var pushed: u8 = (gb.registers[registerId])&0xFF
+    pushByte(gb, pushed)
+  }
+}
+
+fn rst(gb: &mut GB, opcode: u8) {
+  cycleOamBug(gb, GB_REGISTER_SP)
+  {
+    var pushed: u8 = gb.registers[PC] >> 8
+    pushByte(gb, pushed)
+  }
+  {
+    var pushed: u8 = gb.registers[PC] & 0xFF
+    pushByte(gb, pushed)
+  }
+  gb.registers[PC] = opcode ^ 0xC7
+}
+
+fn ret(gb: &mut GB, opcode: u8) {
+  var lo: u8 = popByte(gb)
+  gb.registers[PC] = lo
+  var hi: u8 = popByte(gb)
+  gb.registers[PC] |= hi << 8
+  cycleNoAccess(gb)
+}
+
+fn reti(gb: &mut GB, opcode: u8) {
+  ret(gb, opcode)
+  gb.ime = true
+}
+
+fn retCc(gb: &mut GB, opcode: u8) {
+  if (conditionCode(gb, opcode)) {
+    cycleNoAccess(gb)
+    ret(gb, opcode)
+  } else {
+    cycleNoAccess(gb)
+  }
+}
+
+fn callA16(gb: &mut GB, opcode: u8) {
+  var addr: u16 = cycleReadPc(gb)
+  addr |= (cycleReadPc(gb) << 8)
+  cycleOamBug(gb, GB_REGISTER_SP)
+  {
+    var pushed: u8 = gb.registers[PC] >> 8
+    pushByte(gb, pushed)
+  }
+  {
+    var pushed: u8 = gb.registers[PC] & 0xFF
+    pushByte(gb, pushed)
+  }
+  gb.registers[PC] = addr
+}
+
+fn ldDa8A(gb: &mut GB, opcode: u8) {
+  var temp: u8 = cycleReadPc(gb)
+  var a: u8 = gb.registers[AF] >> 8
+  cycleWrite(gb, 0xFF00 + temp, a)
+}
+
+fn ldADa8(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] &= 0xFF
+  var temp: u8 = cycleReadPc(gb)
+  var v: u8 = cycleRead(gb, 0xFF00 + temp)
+  gb.registers[AF] |= v << 8
+}
+
+fn ldDcA(gb: &mut GB, opcode: u8) {
+  var addr: u16 = 0xFF00 + (gb.registers[BC] & 0xFF)
+  var a: u8 = gb.registers[AF] >> 8
+  cycleWrite(gb, addr, a)
+}
+
+fn ldADc(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] &= 0xFF
+  var addr: u16 = 0xFF00 + (gb.registers[BC] & 0xFF)
+  var v: u8 = cycleRead(gb, addr)
+  gb.registers[AF] |= v << 8
+}
+
+fn addSpR8(gb: &mut GB, opcode: u8) {
+  var sp: u16 = gb.registers[SP]
+  var offset: i16 = @cast<i8>(cycleReadPc(gb))
+  cycleNoAccess(gb)
+  cycleNoAccess(gb)
+  gb.registers[SP] += offset
+
+  gb.registers[AF] &= 0xFF00
+
+  // A new instruction, a new meaning for Half Carry!
+  if ((sp & 0xF) + (offset & 0xF) > 0xF) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((sp & 0xFF) + (offset & 0xFF) > 0xFF) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn jpHl(gb: &mut GB, opcode: u8) {
+  gb.registers[PC] = gb.registers[HL]
+}
+
+fn ldDa16A(gb: &mut GB, opcode: u8) {
+  var addr: u16 = cycleReadPc(gb)
+  addr |= cycleReadPc(gb) << 8
+  var a: u8 = gb.registers[AF] >> 8
+  cycleWrite(gb, addr, a)
+}
+
+fn ldADa16(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] &= 0xFF
+  var addr: u16 = cycleReadPc(gb)
+  addr |= cycleReadPc(gb) << 8
+  var v: u8 = cycleRead(gb, addr)
+  gb.registers[AF] |= v << 8
+}
+
+fn di(gb: &mut GB, opcode: u8) {
+  // DI is NOT delayed, not even on a CGB.
+  gb.ime = false
+}
+
+fn ei(gb: &mut GB, opcode: u8) {
+  // ei is actually "disable interrupts for one instruction, then enable them".
+  if (!gb.ime && !gb.imeToggle) {
+    gb.imeToggle = true
+  }
+}
+
+fn ldHlSpR8(gb: &mut GB, opcode: u8) {
+  gb.registers[AF] &= 0xFF00
+  var offset: i16 = @cast<i8>(cycleReadPc(gb))
+  cycleNoAccess(gb)
+  gb.registers[HL] = gb.registers[SP] + offset
+
+  if ((gb.registers[SP] & 0xF) + (offset & 0xF) > 0xF) {
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+  }
+
+  if ((gb.registers[SP] & 0xFF) + (offset & 0xFF) > 0xFF) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+}
+
+fn ldSpHl(gb: &mut GB, opcode: u8) {
+  gb.registers[SP] = gb.registers[HL]
+  cycleOamBug(gb, GB_REGISTER_HL)
+}
+
+fn rlcR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var carry: bool = (value & 0x80) != 0
+  gb.registers[AF] &= 0xFF00
+  setSrcValue(gb, opcode, (value << 1) | carry)
+  if (carry) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  if (value == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn rrcR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var carry: bool = (value & 0x01) != 0
+  gb.registers[AF] &= 0xFF00
+  value = (value >> 1) | (carry << 7)
+  setSrcValue(gb, opcode, value)
+  if (carry) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  if (value == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn rlR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  var bit7: bool = (value & 0x80) != 0
+
+  gb.registers[AF] &= 0xFF00
+  value = (value << 1) | carry
+  setSrcValue(gb, opcode, value)
+  if (bit7) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  if (value == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn rrR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  var bit1: bool = (value & 0x1) != 0
+
+  gb.registers[AF] &= 0xFF00
+  value = (value >> 1) | (carry << 7)
+  setSrcValue(gb, opcode, value)
+  if (bit1) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  if (value == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn slaR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var carry: bool = (value & 0x80) != 0
+  gb.registers[AF] &= 0xFF00
+  setSrcValue(gb, opcode, (value << 1))
+  if (carry) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  if ((value & 0x7F) == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn sraR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var bit7: u8 = value & 0x80
+  gb.registers[AF] &= 0xFF00
+  if (value & 1) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  value = (value >> 1) | bit7
+  setSrcValue(gb, opcode, value)
+  if (value == 0) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn srlR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  gb.registers[AF] &= 0xFF00
+  setSrcValue(gb, opcode, (value >> 1))
+  if (value & 1) {
+    gb.registers[AF] |= GB_CARRY_FLAG
+  }
+  if (!(value >> 1)) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn swapR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  gb.registers[AF] &= 0xFF00
+  setSrcValue(gb, opcode, (value >> 4) | (value << 4))
+  if (!value) {
+    gb.registers[AF] |= GB_ZERO_FLAG
+  }
+}
+
+fn bitR(gb: &mut GB, opcode: u8) {
+  var value: u8 = getSrcValue(gb, opcode)
+  var bit: u8 = 1 << ((opcode >> 3) & 7)
+  if ((opcode & 0xC0) == 0x40) { // Bit
+    gb.registers[AF] &= 0xFF00 | GB_CARRY_FLAG
+    gb.registers[AF] |= GB_HALF_CARRY_FLAG
+    if (!(bit & value)) {
+      gb.registers[AF] |= GB_ZERO_FLAG
+    }
+  } else if ((opcode & 0xC0) == 0x80) { // res
+    setSrcValue(gb, opcode, value & ~bit)
+  } else if ((opcode & 0xC0) == 0xC0) { // set
+    setSrcValue(gb, opcode, value | bit)
+  }
+}
+
+fn cbPrefix(gb: &mut GB, opcodeIn: u8) {
+  var opcode: u8 = cycleReadPc(gb)
+  switch (opcode >> 3) {
+    case 0: rlcR(gb, opcode)
+      break
+    case 1: rrcR(gb, opcode)
+      break
+    case 2: rlR(gb, opcode)
+      break
+    case 3: rrR(gb, opcode)
+      break
+    case 4: slaR(gb, opcode)
+      break
+    case 5: sraR(gb, opcode)
+      break
+    case 6: swapR(gb, opcode)
+      break
+    case 7: srlR(gb, opcode)
+      break
+    default: bitR(gb, opcode)
+    break
+  }
+}
+
+// opcodes[256]
+fn execute(gb: &mut GB, opcode: u8) {
+  switch (opcode) {
+    case 0x00: nop(gb, opcode)
+      return
+    case 0x01: case 0x11: case 0x21: case 0x31: ldRrD16(gb, opcode)
+      return
+    case 0x02: case 0x12: ldDrrA(gb, opcode)
+      return
+    case 0x03: case 0x13: case 0x23: case 0x33: incRr(gb, opcode)
+      return
+    case 0x04: case 0x14: case 0x24: case 0x3C: incHr(gb, opcode)
+      return
+    case 0x05: case 0x15: case 0x25: case 0x3D: decHr(gb, opcode)
+      return
+    case 0x06: case 0x16: case 0x26: case 0x3E: ldHrD8(gb, opcode)
+      return
+    case 0x07: rlca(gb, opcode)
+      return
+    case 0x08: ldDa16Sp(gb, opcode)
+      return
+    case 0x09: case 0x19: case 0x29: case 0x39: addHlRr(gb, opcode)
+      return
+    case 0x0A: case 0x1A: ldADrr(gb, opcode)
+      return
+    case 0x0B: case 0x1B: case 0x2B: case 0x3B: decRr(gb, opcode)
+      return
+    case 0x0C: case 0x1C: case 0x2C: incLr(gb, opcode)
+      return
+    case 0x0D: case 0x1D: case 0x2D: decLr(gb, opcode)
+      return
+    case 0x0E: case 0x1E: case 0x2E: ldLrD8(gb, opcode)
+      return
+    case 0x0F: rrca(gb, opcode)
+      return
+    case 0x10: stop(gb, opcode)
+      return
+    case 0x17: rla(gb, opcode)
+      return
+    case 0x18: jrR8(gb, opcode)
+      return
+    case 0x1F: rra(gb, opcode)
+      return
+    case 0x20: case 0x28: case 0x30: case 0x38: jrCcR8(gb, opcode)
+      return
+    case 0x22: ldDhliA(gb, opcode)
+      return
+    case 0x27: daa(gb, opcode)
+      return
+    case 0x2A: ldADhli(gb, opcode)
+      return
+    case 0x2F: cpl(gb, opcode)
+      return
+    case 0x32: ldDhldA(gb, opcode)
+      return
+    case 0x34: incDhl(gb, opcode)
+      return
+    case 0x35: decDhl(gb, opcode)
+      return
+    case 0x36: ldDhlD8(gb, opcode)
+      return
+    case 0x37: scf(gb, opcode)
+      return
+    case 0x3A: ldADhld(gb, opcode)
+      return
+    case 0x3F: ccf(gb, opcode)
+      return
+
+    // ld_b_b (debugger hook only) and the ld x,x opcodes are nops.
+    case 0x40: case 0x49: case 0x52: case 0x5B: case 0x64: case 0x6D: case 0x7F: nop(gb, opcode)
+      return
+    case 0x46: case 0x4E: case 0x56: case 0x5E: case 0x66: case 0x6E: case 0x7E: ldXDhl(gb, opcode)
+      return
+    case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x77: ldDhlY(gb, opcode)
+      return
+    case 0x76: halt(gb, opcode)
+      return
+
+    case 0xC0: case 0xC8: case 0xD0: case 0xD8: retCc(gb, opcode)
+      return
+    case 0xC1: case 0xD1: case 0xE1: case 0xF1: popRr(gb, opcode)
+      return
+    case 0xC2: case 0xCA: case 0xD2: case 0xDA: jpCcA16(gb, opcode)
+      return
+    case 0xC3: jpA16(gb, opcode)
+      return
+    case 0xC4: case 0xCC: case 0xD4: case 0xDC: callCcA16(gb, opcode)
+      return
+    case 0xC5: case 0xD5: case 0xE5: case 0xF5: pushRr(gb, opcode)
+      return
+    case 0xC6: addAD8(gb, opcode)
+      return
+    case 0xC7: case 0xCF: case 0xD7: case 0xDF: case 0xE7: case 0xEF: case 0xF7: case 0xFF: rst(gb, opcode)
+      return
+    case 0xC9: ret(gb, opcode)
+      return
+    case 0xCB: cbPrefix(gb, opcode)
+      return
+    case 0xCD: callA16(gb, opcode)
+      return
+    case 0xCE: adcAD8(gb, opcode)
+      return
+    case 0xD6: subAD8(gb, opcode)
+      return
+    case 0xD9: reti(gb, opcode)
+      return
+    case 0xDE: sbcAD8(gb, opcode)
+      return
+    case 0xE0: ldDa8A(gb, opcode)
+      return
+    case 0xE2: ldDcA(gb, opcode)
+      return
+    case 0xE6: andAD8(gb, opcode)
+      return
+    case 0xE8: addSpR8(gb, opcode)
+      return
+    case 0xE9: jpHl(gb, opcode)
+      return
+    case 0xEA: ldDa16A(gb, opcode)
+      return
+    case 0xEE: xorAD8(gb, opcode)
+      return
+    case 0xF0: ldADa8(gb, opcode)
+      return
+    case 0xF2: ldADc(gb, opcode)
+      return
+    case 0xF3: di(gb, opcode)
+      return
+    case 0xF6: orAD8(gb, opcode)
+      return
+    case 0xF8: ldHlSpR8(gb, opcode)
+      return
+    case 0xF9: ldSpHl(gb, opcode)
+      return
+    case 0xFA: ldADa16(gb, opcode)
+      return
+    case 0xFB: ei(gb, opcode)
+      return
+    case 0xFE: cpAD8(gb, opcode)
+      return
+    case 0xD3: case 0xDB: case 0xDD: case 0xE3: case 0xE4: case 0xEB: case 0xEC: case 0xED: case 0xF4: case 0xFC: case 0xFD:
+      ill(gb, opcode)
+      return
+  }
+  if (opcode >= 0x40 && opcode < 0x80) {
+    ldXY(gb, opcode)
+    return
+  }
+  switch (opcode >> 3) {
+    case 0x10: addAR(gb, opcode)
+      return
+    case 0x11: adcAR(gb, opcode)
+      return
+    case 0x12: subAR(gb, opcode)
+      return
+    case 0x13: sbcAR(gb, opcode)
+      return
+    case 0x14: andAR(gb, opcode)
+      return
+    case 0x15: xorAR(gb, opcode)
+      return
+    case 0x16: orAR(gb, opcode)
+      return
+    default: cpAR(gb, opcode)
+    return
+  }
+}
+
+pub fn cpuRun(gb: &mut GB) {
+  if (gb.stopped) {
+    timingSync(gb)
+    advanceCycles(gb, 4)
+    if ((gb.ioRegisters[GB_IO_JOYP] & 0x30) != 0x30) {
+      gb.u.joypAccessed = true
+    }
+    if ((gb.ioRegisters[GB_IO_JOYP] & 0xF) != 0xF) {
+      leaveStopMode(gb)
+      advanceCycles(gb, 8)
+    }
+    return
+  }
+
+  if ((gb.interruptEnable & 0x10) && (gb.ime || gb.halted)) {
+    timingSync(gb)
+  }
+
+  if (gb.halted && !isCgb(gb) && !gb.justHalted) {
+    advanceCycles(gb, 2)
+  }
+
+  var interruptQueue: u8 = gb.interruptEnable & gb.ioRegisters[GB_IO_IF] & 0x1F
+
+  if (gb.halted) {
+    var haltCycles: u8 = (isCgb(gb) || gb.justHalted) ? 4 : 2
+    advanceCycles(gb, haltCycles)
+  }
+  gb.justHalted = false
+
+  var effectiveIme: bool = gb.ime
+  if (gb.imeToggle) {
+    gb.ime = !gb.ime
+    gb.imeToggle = false
+  }
+
+  // Wake up from HALT mode without calling interrupt code.
+  if (gb.halted && !effectiveIme && interruptQueue) {
+    gb.halted = false
+    if (gb.hdmaOnHblank && (gb.ioRegisters[GB_IO_STAT] & 3) == 0 && gb.allowHdmaOnWake) {
+      gb.hdmaOn = true
+    }
+    gb.dmaCycles = 4
+    dmaRun(gb)
+    gb.speedSwitchHaltCountdown = 0
+  }
+
+  // Call interrupt
+  else if (effectiveIme && interruptQueue) {
+    gb.halted = false
+    if (gb.hdmaOnHblank && (gb.ioRegisters[GB_IO_STAT] & 3) == 0 && gb.allowHdmaOnWake) {
+      gb.hdmaOn = true
+    }
+    // TODO: verify the timing!
+    gb.dmaCycles = 4
+    dmaRun(gb)
+    gb.speedSwitchHaltCountdown = 0
+    cycleReadPc(gb)
+    cycleOamBug(gb, GB_REGISTER_PC)
+    gb.registers[PC]--
+    var sp: u16 = gb.registers[SP]
+    triggerOamBug(gb, sp) // Todo: test T-cycle timing
+    cycleNoAccess(gb)
+
+    {
+      var pushed: u8 = (gb.registers[PC]) >> 8
+      pushByte(gb, pushed)
+    }
+    interruptQueue = gb.interruptEnable
+
+    if (gb.registers[SP] == GB_IO_IF + 0xFF00 + 1) {
+      gb.registers[SP]--
+      var pcLow: u8 = (gb.registers[PC])&0xFF
+      interruptQueue &= cycleWriteIf(gb, pcLow)
+    } else {
+      {
+        var pushed: u8 = (gb.registers[PC])&0xFF
+        pushByte(gb, pushed)
+      }
+      interruptQueue &= (gb.ioRegisters[GB_IO_IF])&0x1F
+    }
+
+    if (interruptQueue) {
+      var interruptBit: u8 = 0
+      while (!(interruptQueue & 1)) {
+        interruptQueue >>= 1
+        interruptBit++
+      }
+      gb.u.pendingCycles -= 2
+      flushPendingCycles(gb)
+      gb.u.pendingCycles = 2
+      gb.ioRegisters[GB_IO_IF] &= ~(1 << interruptBit)
+      gb.registers[PC] = interruptBit * 8 + 0x40
+    } else {
+      gb.registers[PC] = 0
+    }
+    gb.ime = false
+  }
+  // Run mode
+  else if (!gb.halted) {
+    var opcode: u8 = cycleReadPc(gb)
+    if (gb.hdmaOn) {
+      hdmaRun(gb)
+    }
+    if (gb.u.hasExecutionCallback) {
+      var cb = gb.u.executionCallback
+      var pc: u16 = gb.registers[PC] - 1
+      cb(gb, pc, opcode)
+    }
+    if (gb.haltBug) {
+      gb.registers[PC]--
+      gb.haltBug = false
+    }
+    execute(gb, opcode)
+  }
+
+  flushPendingCycles(gb)
+}

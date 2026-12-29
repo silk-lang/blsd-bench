@@ -1,0 +1,166 @@
+// Portable kernels (spec/m2.md section 2): ordinary loops over checked slices, one worker.
+import view { ImgView, ImgViewMut, AxisTap, row, rowMut }
+
+// Luma coefficients shared by the portable and vector kernels (spec/m1.md).
+pub const GRAY_R: u32 = 77
+pub const GRAY_G: u32 = 150
+pub const GRAY_B: u32 = 29
+
+pub fn luma(r: u8, g: u8, b: u8) -> u32 {
+  return (GRAY_R * @cast<u32>(r) + GRAY_G * @cast<u32>(g) + GRAY_B * @cast<u32>(b) + 128) >> 8
+}
+
+pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+  for (var y: usize = 0; y < src.height; y++) {
+    var s = row(src, y)
+    var d = rowMut(dst, y)
+    for (var x: usize = 0; x < src.width; x++) {
+      var p = 4 * x
+      var v = @cast<u8>(luma(s[p], s[p + 1], s[p + 2]))
+      d[p] = v
+      d[p + 1] = v
+      d[p + 2] = v
+      d[p + 3] = s[p + 3]
+    }
+  }
+}
+
+pub fn composite(bg: &ImgView, fg: &ImgView, dst: &mut ImgViewMut) {
+  for (var y: usize = 0; y < bg.height; y++) {
+    var b = row(bg, y)
+    var f = row(fg, y)
+    var d = rowMut(dst, y)
+    for (var x: usize = 0; x < bg.width; x++) {
+      var p = 4 * x
+      var a = @cast<u32>(f[p + 3])
+      var na = 255 - a
+      d[p] = @cast<u8>((@cast<u32>(f[p]) * a + @cast<u32>(b[p]) * na + 127) / 255)
+      d[p + 1] = @cast<u8>((@cast<u32>(f[p + 1]) * a + @cast<u32>(b[p + 1]) * na + 127) / 255)
+      d[p + 2] = @cast<u8>((@cast<u32>(f[p + 2]) * a + @cast<u32>(b[p + 2]) * na + 127) / 255)
+      d[p + 3] = 255
+    }
+  }
+}
+
+pub fn clampIndex(v: i64, n: usize) -> usize {
+  if (v < 0) return 0
+  if (v >= @cast<i64>(n)) return n - 1
+  return @cast<usize>(v)
+}
+
+/// tmp: width*height*4 unsigned 16-bit horizontal sums, contiguous.
+pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+  var w = src.width
+  var h = src.height
+  for (var y: usize = 0; y < h; y++) {
+    var s = row(src, y)
+    var base = y * w * 4
+    for (var x: usize = 0; x < w; x++) {
+      var xi = @cast<i64>(x)
+      var x0 = 4 * clampIndex(xi - 2, w)
+      var x1 = 4 * clampIndex(xi - 1, w)
+      var x3 = 4 * clampIndex(xi + 1, w)
+      var x4 = 4 * clampIndex(xi + 2, w)
+      var p = 4 * x
+      for (var c: usize = 0; c < 4; c++) {
+        tmp[base + p + c] = @cast<u16>(@cast<u32>(s[x0 + c]) + 4 * @cast<u32>(s[x1 + c]) + 6 * @cast<u32>(s[p + c])
+          + 4 * @cast<u32>(s[x3 + c]) + @cast<u32>(s[x4 + c]))
+      }
+    }
+  }
+  var n = w * 4
+  for (var y: usize = 0; y < h; y++) {
+    var yi = @cast<i64>(y)
+    var r0 = clampIndex(yi - 2, h) * n
+    var r1 = clampIndex(yi - 1, h) * n
+    var r2 = y * n
+    var r3 = clampIndex(yi + 1, h) * n
+    var r4 = clampIndex(yi + 2, h) * n
+    var d = rowMut(dst, y)
+    for (var i: usize = 0; i < n; i++) {
+      var s = @cast<u32>(tmp[r0 + i]) + 4 * @cast<u32>(tmp[r1 + i]) + 6 * @cast<u32>(tmp[r2 + i])
+        + 4 * @cast<u32>(tmp[r3 + i]) + @cast<u32>(tmp[r4 + i])
+      d[i] = @cast<u8>((s + 128) >> 8)
+    }
+  }
+}
+
+pub fn histogram(src: &ImgView, counts: &mut [256]u32) {
+  for (var i: usize = 0; i < 256; i++) counts[i] = 0
+  for (var y: usize = 0; y < src.height; y++) {
+    var s = row(src, y)
+    for (var x: usize = 0; x < src.width; x++) {
+      var p = 4 * x
+      counts[luma(s[p], s[p + 1], s[p + 2])] += 1
+    }
+  }
+}
+
+pub fn copy(src: &ImgView, dst: &mut ImgViewMut) {
+  for (var y: usize = 0; y < src.height; y++) {
+    var s = row(src, y)
+    var d = rowMut(dst, y)
+    for (var i: usize = 0; i < s.len; i++) d[i] = s[i]
+  }
+}
+
+fn floorDiv(a: i64, b: i64) -> i64 {
+  var q = a / b
+  if (a % b != 0 && ((a < 0) != (b < 0))) q -= 1
+  return q
+}
+
+pub fn resizeTable(s: usize, d: usize, t: &mut [AxisTap]) {
+  var si = @cast<i64>(s)
+  var di = @cast<i64>(d)
+  var hi = (si - 1) * 256
+  for (var i: usize = 0; i < d; i++) {
+    var q = floorDiv(((2 * @cast<i64>(i) + 1) * si - di) * 256, 2 * di)
+    if (q < 0) q = 0
+    if (q > hi) q = hi
+    var p0 = @cast<u32>(q / 256)
+    var p1 = @cast<usize>(p0) + 1 < s ? p0 + 1 : @cast<u32>(s - 1)
+    var w1 = @cast<u32>(q % 256)
+    t[i] = { .p0 = p0, .p1 = p1, .w0 = 256 - w1, .w1 = w1 }
+  }
+}
+
+pub fn resize(src: &ImgView, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ImgViewMut) {
+  var dh = dst.height
+  var dw = dst.width
+  for (var y: usize = 0; y < dh; y++) {
+    var ty = yt[y]
+    var s0 = row(src, @cast<usize>(ty.p0))
+    var s1 = row(src, @cast<usize>(ty.p1))
+    var d = rowMut(dst, y)
+    for (var x: usize = 0; x < dw; x++) {
+      var tx = xt[x]
+      var a = 4 * @cast<usize>(tx.p0)
+      var b = 4 * @cast<usize>(tx.p1)
+      var w00 = ty.w0 * tx.w0
+      var w01 = ty.w0 * tx.w1
+      var w10 = ty.w1 * tx.w0
+      var w11 = ty.w1 * tx.w1
+      for (var c: usize = 0; c < 4; c++) {
+        var sum = w00 * @cast<u32>(s0[a + c]) + w01 * @cast<u32>(s0[b + c]) + w10 * @cast<u32>(s1[a + c])
+          + w11 * @cast<u32>(s1[b + c])
+        d[4 * x + c] = @cast<u8>((sum + 32768) >> 16)
+      }
+    }
+  }
+}
+
+pub fn transpose(src: &ImgView, dst: &mut ImgViewMut) {
+  for (var y: usize = 0; y < src.height; y++) {
+    var s = row(src, y)
+    for (var x: usize = 0; x < src.width; x++) {
+      var d = rowMut(dst, x)
+      var p = 4 * x
+      var q = 4 * y
+      d[q] = s[p]
+      d[q + 1] = s[p + 1]
+      d[q + 2] = s[p + 2]
+      d[q + 3] = s[p + 3]
+    }
+  }
+}

@@ -1,0 +1,31 @@
+--- /dev/null
++++ b/checksum.silk
+@@ -0,0 +1,8 @@
++/// FNV-1a of the bytes, to compare two images without their files.
++pub fn checksum(data: &[u8]) -> u64 {
++  var h: u64 = 0xcbf29ce484222325u64
++  for (var i: usize = 0; i < data.len; i++) {
++    h = (h ^ @cast<u64>(data[i])) * 0x100000001b3u64
++  }
++  return h
++}
+--- a/cli.silk
++++ b/cli.silk
+@@ -10,6 +10,7 @@ import scene { Scene, parseScene }
+ import render { render, RenderStats, newRenderStats }
+ import intersect { Counters, newCounters, makeGeometry, closestBrute }
+ import bvh { buildBvh, summary, newTracer, closestBvh }
++import checksum { checksum }
+ import rayio { checkRays, rayOrigin, rayDirection, newHits, pushHit }
+ 
+ pub struct Options<'a> {
+@@ -262,6 +263,9 @@ fn cmdRender(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
+       _ = m.push(' ')
+       _ = m.pushU64(st.tiles[w])
+     }
++    var header = img.len() - @cast<usize>(sc.width) * @cast<usize>(sc.height) * 3
++    _ = m.pushStr("\nchecksum ")
++    _ = m.pushU64(checksum(img.asBytes()[header..img.len()]))
+     io.eprintln(m.asStr())
+   }
+   if (o.timings) timingsLine(a, &tm)

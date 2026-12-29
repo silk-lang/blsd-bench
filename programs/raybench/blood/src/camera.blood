@@ -1,0 +1,42 @@
+// Pinhole camera and primary rays (spec m1.2).
+namespace rayb.camera
+
+@derive(Copy)
+pub struct Camera {
+    eye: rayb.vecmath.Vec3
+    u: rayb.vecmath.Vec3
+    v: rayb.vecmath.Vec3
+    w: rayb.vecmath.Vec3
+    h: f64
+    width: f64
+    height: f64
+    aspect: f64
+}
+
+pub fn Camera.new(sc: rayb.scene.Scene) -> Camera {
+    let cam = sc.camera
+    let w = rayb.vecmath.normalize(rayb.vecmath.sub(cam.eye, cam.look))
+    let u = rayb.vecmath.normalize(rayb.vecmath.cross(cam.up, w))
+    let v = rayb.vecmath.cross(w, u)
+    let h = rayb.vecmath.tan_half_fov(cam.fov)
+    let width = sc.width.to_f64()
+    let height = sc.height.to_f64()
+    let aspect = width / height
+    Camera { eye: cam.eye, u, v, w, h, width, height, aspect }
+}
+
+/// Primary ray through pixel (i, j) at subpixel offset (sx, sy).
+@inline
+pub fn Camera.ray(cam: Camera, i: u32, j: u32, sx: f64, sy: f64) -> (rayb.vecmath.Vec3, rayb.vecmath.Vec3) {
+    let px = (((2.0 * (i.to_f64() + sx)) / cam.width) - 1.0) * cam.h * cam.aspect
+    let py = (1.0 - ((2.0 * (j.to_f64() + sy)) / cam.height)) * cam.h
+    let u = cam.u
+    let v = cam.v
+    let w = cam.w
+    let d = rayb.vecmath.v3(
+        (u.x * px + v.x * py) - w.x,
+        (u.y * px + v.y * py) - w.y,
+        (u.z * px + v.z * py) - w.z,
+    )
+    (cam.eye, rayb.vecmath.normalize(d))
+}

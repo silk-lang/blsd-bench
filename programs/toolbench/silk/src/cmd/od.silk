@@ -1,0 +1,181 @@
+// od [-A RADIX] [-t TYPE] [FILE] (spec/standard.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+  if (a.len != b.len) return false
+  var i: usize = 0
+  while (i < a.len) {
+    if (a[i] != b[i]) return false
+    i = i + 1
+  }
+  return true
+}
+
+/// Address in radix r ('o', 'd', 'x'; 'n' prints nothing).
+fn address(out: &mut ByteBuf, r: u8, off: usize) {
+  var v = @cast<u64>(off)
+  if (r == 'o') numconv.pushRadix(out, v, 8, 7, false)
+  if (r == 'd') numconv.pushRadix(out, v, 10, 7, false)
+  if (r == 'x') numconv.pushRadix(out, v, 16, 6, false)
+}
+
+fn escape(c: u8) -> u8 {
+  if (c == 0) return '0'
+  if (c == 7) return 'a'
+  if (c == 8) return 'b'
+  if (c == 9) return 't'
+  if (c == 10) return 'n'
+  if (c == 11) return 'v'
+  if (c == 12) return 'f'
+  if (c == 13) return 'r'
+  return 0
+}
+
+fn padded(out: &mut ByteBuf, v: u64, base: u64, width: usize, zero: bool) {
+  var tmp: [24]u8 = {}
+  var n: usize = 0
+  var x = v
+  while (true) {
+    tmp[n] = @cast<u8>('0' + @cast<u8>(x % base))
+    n = n + 1
+    x = x / base
+    if (x == 0) break
+  }
+  _ = tmp
+  _ = out.push(' ')
+  if (zero) {
+    numconv.pushRadix(out, v, base, width, false)
+    return
+  }
+  var i = n
+  while (i < width) {
+    _ = out.push(' ')
+    i = i + 1
+  }
+  numconv.pushRadix(out, v, base, 0, false)
+}
+
+/// The fields of one line of units.
+fn render(out: &mut ByteBuf, chunk: &[u8], t: &[u8]) {
+  if (t.len == 2 && t[1] == '2') {
+    var i: usize = 0
+    while (i < chunk.len) {
+      var lo = @cast<u64>(chunk[i])
+      var hi: u64 = i + 1 < chunk.len ? @cast<u64>(chunk[i + 1]) : 0
+      var v = lo | (hi << 8)
+      if (t[0] == 'o') padded(out, v, 8, 6, true)
+      if (t[0] == 'x') {
+        _ = out.push(' ')
+        numconv.pushRadix(out, v, 16, 4, false)
+      }
+      if (t[0] == 'u') padded(out, v, 10, 5, false)
+      i = i + 2
+    }
+    return
+  }
+  var i: usize = 0
+  while (i < chunk.len) {
+    var c = chunk[i]
+    var v = @cast<u64>(c)
+    if (t[0] == 'o') padded(out, v, 8, 3, true)
+    if (t[0] == 'x') {
+      _ = out.push(' ')
+      numconv.pushRadix(out, v, 16, 2, false)
+    }
+    if (t[0] == 'u') padded(out, v, 10, 3, false)
+    if (t[0] == 'd') {
+      if (c >= 128) {
+        var m = 256 - v
+        var digits: usize = m >= 100 ? 3 : (m >= 10 ? 2 : 1)
+        var k = digits + 1
+        _ = out.push(' ')
+        while (k < 4) {
+          _ = out.push(' ')
+          k = k + 1
+        }
+        _ = out.push('-')
+        numconv.pushRadix(out, m, 10, 0, false)
+      } else {
+        padded(out, v, 10, 4, false)
+      }
+    }
+    if (t[0] == 'c') {
+      var e = escape(c)
+      if (e != 0) {
+        _ = out.pushStr("  \\")
+        _ = out.push(e)
+      } else if (c >= 0x20 && c <= 0x7e) {
+        _ = out.pushStr("   ")
+        _ = out.push(c)
+      } else {
+        padded(out, v, 8, 3, true)
+      }
+    }
+    i = i + 1
+  }
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var radix: &'static [u8] = "o"
+  var typ: &'static [u8] = "o2"
+  while (true) {
+    var c = opts.next(&mut o, args, "A:t:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'A') radix = o.arg
+    if (c == 't') typ = o.arg
+  }
+  if (radix.len != 1 || (radix[0] != 'o' && radix[0] != 'd' && radix[0] != 'x' && radix[0] != 'n')) {
+    return diag.usage("invalid argument: ", radix)
+  }
+  var okType = typ == "o1" || typ == "x1" || typ == "u1" || typ == "d1" || typ == "c" || typ == "o2" || typ == "x2" || typ == "u2"
+  if (!okType) return diag.usage("invalid argument: ", typ)
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var buf = ByteBuf.new(al)
+  if (!stream.readOrReport(op, &mut buf)) return 2
+  var d = buf.asBytes()
+  var r = radix[0]
+  var line = ByteBuf.new(al)
+  var prevStart: usize = 0
+  var havePrev = false
+  var starred = false
+  var off: usize = 0
+  while (off < d.len) {
+    var end = d.len - off > 16 ? off + 16 : d.len
+    var chunk = d[off..end]
+    if (havePrev && chunk.len == 16 && same(chunk, d[prevStart..prevStart + 16])) {
+      if (!starred) {
+        stream.write("*\n")
+        starred = true
+      }
+      off = end
+      continue
+    }
+    starred = false
+    havePrev = chunk.len == 16
+    prevStart = off
+    line.clear()
+    address(&mut line, r, off)
+    render(&mut line, chunk, typ)
+    _ = line.push('\n')
+    stream.write(line.asBytes())
+    off = end
+  }
+  if (r != 'n') {
+    line.clear()
+    address(&mut line, r, d.len)
+    _ = line.push('\n')
+    stream.write(line.asBytes())
+  }
+  return 0
+}

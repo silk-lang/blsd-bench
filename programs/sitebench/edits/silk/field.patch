@@ -1,0 +1,42 @@
+--- a/src/blocks.silk
++++ b/src/blocks.silk
+@@ -30,6 +30,8 @@ pub struct Node {
+   pub inl: usize,
+   /// Heading: index of its final slug in the page's slug list.
+   pub slug: usize,
++  /// Heading: 1-based source line in the page file.
++  pub line: usize,
+   pub firstChild: usize,
+   pub lastChild: usize,
+   pub nextSibling: usize,
+@@ -68,7 +70,7 @@ pub struct Doc {
+ fn newNode(kind: Kind) -> Node {
+   return {
+     .kind = kind, .level = 0, .ordered = false, .start = 0, .segFirst = 0, .segCount = 0,
+-    .lang = span(0, 0), .inl = NONE, .slug = NONE,
++    .lang = span(0, 0), .inl = NONE, .slug = NONE, .line = 0,
+     .firstChild = NONE, .lastChild = NONE, .nextSibling = NONE,
+   }
+ }
+@@ -213,6 +215,10 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
+     if (lvl > 0) {
+       var nd = newNode(.Heading)
+       nd.level = @cast<u8>(lvl)
++      nd.line = 1
++      for (var k: usize = 0; k < ln.start; k++) {
++        if (data[k] == '\n') nd.line++
++      }
+       nd.segFirst = doc.segs.len()
+       nd.segCount = 1
+       _ = doc.segs.push(trim(data, span(ln.start + lvl, ln.end)))
+--- a/src/render.silk
++++ b/src/render.silk
+@@ -21,6 +21,8 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+     pushLevel(&mut out.html, nd.level)
+     _ = out.html.pushStr(" id=\"")
+     _ = out.html.pushBytes(p.slugs.asSlice()[nd.slug].asBytes())
++    _ = out.html.pushStr("\" data-line=\"")
++    _ = out.html.pushU64(@cast<u64>(nd.line))
+     _ = out.html.pushStr("\">")
+     renderInline(doc, nd.inl, out)
+     _ = out.html.pushStr("</h")

@@ -1,0 +1,11 @@
+--- a/src/escape.zig
++++ b/src/escape.zig
+@@ -23,7 +23,7 @@ fn escaped(gpa: std.mem.Allocator, out: *Buf, s: []const u8, apos: bool) error{O
+             '<' => "&lt;",
+             '>' => "&gt;",
+             '"' => "&quot;",
+-            '\'' => if (apos) "&apos;" else continue,
++            '\'' => if (apos) "&apos;" else "&#39;",
+             else => continue,
+         };
+         try out.appendSlice(gpa, s[run..i]);

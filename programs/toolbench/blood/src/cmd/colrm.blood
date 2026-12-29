@@ -1,0 +1,58 @@
+// colrm [START [END]] (spec/full.md)
+namespace toolb.cmd.colrm
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(0u64, 2u64, mut d) {
+        return 2
+    }
+    let has_start = p.operand_count() >= 1u64
+    let start: u64 = 0u64
+    if has_start {
+        let s0 = p.operand(0u64)
+        let .Some(v) = toolb.shared.numconv.parse_count(s0) else { return toolb.shared.opts.invalid_number(mut d, s0) }
+        if v == 0u64 {
+            return toolb.shared.opts.invalid_argument(mut d, s0)
+        }
+        start = v
+    }
+    let has_end = p.operand_count() >= 2u64
+    let end: u64 = 0u64
+    if has_end {
+        let s1 = p.operand(1u64)
+        let .Some(v) = toolb.shared.numconv.parse_count(s1) else { return toolb.shared.opts.invalid_number(mut d, s1) }
+        if v == 0u64 || v < start {
+            return toolb.shared.opts.invalid_argument(mut d, s1)
+        }
+        end = v
+    }
+    let .Some(lr) = toolb.shared.lines.open("-", mut d) else { return 2 }
+    let line = std.bytes.Bytes.new()
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                let lv: [u8] = line.view_of()
+                if !has_start {
+                    o.out(lv)
+                    continue
+                }
+                let body = toolb.shared.lines.content(lv)
+                let len = body.len()
+                let from = if start - 1u64 < len { start - 1u64 } else { len }
+                let to = if has_end && end < len { end } else { len }
+                let after = if to > from { to } else { from }
+                o.out(body[0u64..from])
+                o.out(body[after..len])
+                o.out(lv[len..lv.len()])
+            },
+        }
+    }
+    lr.close()
+    status
+}

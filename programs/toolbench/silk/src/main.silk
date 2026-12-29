@@ -1,0 +1,101 @@
+// toolb dispatcher (spec/m1.md 1.2): multi-call or argv[0] name.
+import std.env
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.stream
+import registry
+
+fn usage() -> i32 {
+  diag.plain("usage: toolb NAME [ARG]...")
+  return 2
+}
+
+fn notFound(name: str<'static>) -> i32 {
+  diag.setCommand(name)
+  diag.say("command not found")
+  return 127
+}
+
+fn bytesLess(a: &[u8], b: &[u8]) -> i32 {
+  var n = a.len < b.len ? a.len : b.len
+  var i: usize = 0
+  while (i < n) {
+    if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1
+    i = i + 1
+  }
+  if (a.len == b.len) return 0
+  return a.len < b.len ? -1 : 1
+}
+
+/// Index of name in the sorted registry, or registry.COUNT.
+fn find(name: &[u8]) -> usize {
+  var lo: usize = 0
+  var hi: usize = registry.COUNT
+  while (lo < hi) {
+    var mid = lo + (hi - lo) / 2
+    var c = bytesLess(name, registry.name(mid))
+    if (c == 0) return mid
+    if (c < 0) {
+      hi = mid
+    } else {
+      lo = mid + 1
+    }
+  }
+  return registry.COUNT
+}
+
+fn run(i: usize, args: &[str<'static>]) -> i32 {
+  diag.setCommand(registry.name(i))
+  var status = registry.call(i, args)
+  stream.flush()
+  return status
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  // Sound: argc and argv are the unchanged parameters of main.
+  var args = match unsafe { env.argsFromMain(a, argc, argv) } {
+    .Ok(v) => v,
+    .Err(_) => { return 2 },
+  }
+  var av = args.asSlice()
+  var arg0: str<'static> = av.len > 0 ? av[0] : "toolb"
+  var start: usize = 0
+  var k: usize = 0
+  while (k < arg0.len) {
+    if (arg0[k] == '/') start = k + 1
+    k = k + 1
+  }
+  var prog = arg0[start..arg0.len]
+  if (prog != "toolb") {
+    var i = find(prog)
+    if (i == registry.COUNT) return notFound(prog)
+    return run(i, av)
+  }
+  if (av.len < 2) return usage()
+  var cmd = av[1]
+  if (cmd == "--list") {
+    if (av.len != 2) return usage()
+    var j: usize = 0
+    while (j < registry.COUNT) {
+      stream.write(registry.name(j))
+      stream.byte('\n')
+      j = j + 1
+    }
+    stream.flush()
+    return 0
+  }
+  if (cmd == "--help") {
+    if (av.len != 3) return usage()
+    var i = find(av[2])
+    if (i == registry.COUNT) return notFound(av[2])
+    stream.write(registry.help(i))
+    stream.flush()
+    return 0
+  }
+  if (cmd.len > 0 && cmd[0] == '-') return usage()
+  var i = find(cmd)
+  if (i == registry.COUNT) return notFound(cmd)
+  return run(i, av[1..av.len])
+}

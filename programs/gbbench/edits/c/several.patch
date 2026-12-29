@@ -1,0 +1,97 @@
+--- a/gbrun.c
++++ b/gbrun.c
+@@ -153,7 +153,7 @@ static double now_ms(void)
+ 
+ static void usage(void)
+ {
+-    fprintf(stderr, "usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n");
++    fprintf(stderr, "usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n");
+     exit(2);
+ }
+ 
+--- a/sameboy/Core/gb.c
++++ b/sameboy/Core/gb.c
+@@ -1765,7 +1765,7 @@ static void GB_reset_internal(GB_gameboy_t *gb, bool quick)
+         }
+     }
+     
+-    GB_set_internal_div_counter(gb, 8);
++    GB_set_internal_div_counter(gb, 8, false);
+     /* TODO: AGS-101 is inverted in comparison to AGS-001 and AGB */
+     gb->is_odd_frame = gb->model > GB_MODEL_CGB_E;
+ 
+--- a/sameboy/Core/memory.c
++++ b/sameboy/Core/memory.c
+@@ -668,7 +668,7 @@ static uint8_t read_high_memory(GB_gameboy_t *gb, uint16_t addr)
+                 return gb->io_registers[addr & 0xFF];
+             case GB_IO_TIMA:
+                 if (gb->tima_reload_state == GB_TIMA_RELOADING) {
+-                    return 0;
++                    return gb->io_registers[GB_IO_TMA];
+                 }
+                 return gb->io_registers[GB_IO_TIMA];
+             case GB_IO_DIV:
+@@ -1582,7 +1582,7 @@ static void write_high_memory(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
+ 
+             case GB_IO_DIV:
+                 gb->during_div_write = true;
+-                GB_set_internal_div_counter(gb, 0);
++                GB_set_internal_div_counter(gb, 0, false);
+                 gb->during_div_write = false;
+                 /* Reset the div state machine */
+                 gb->div_state = 0;
+--- a/sameboy/Core/timing.c
++++ b/sameboy/Core/timing.c
+@@ -268,7 +268,8 @@ void GB_serial_master_edge(GB_gameboy_t *gb)
+ }
+ 
+ 
+-void GB_set_internal_div_counter(GB_gameboy_t *gb, uint16_t value)
++/* With clock_apu, the frame sequencer of the APU sees the edges too. */
++void GB_set_internal_div_counter(GB_gameboy_t *gb, uint16_t value, bool clock_apu)
+ {
+     /* TIMA increases when a specific high-bit becomes a low-bit. */
+     uint16_t triggers = gb->div_counter & ~value;
+@@ -281,7 +282,7 @@ void GB_set_internal_div_counter(GB_gameboy_t *gb, uint16_t value)
+     }
+     
+     /* TODO: Can switching to double speed mode trigger an event? */
+-    uint16_t apu_bit = gb->cgb_double_speed? 0x2000 : 0x1000;
++    uint16_t apu_bit = !clock_apu? 0 : gb->cgb_double_speed? 0x2000 : 0x1000;
+     if (unlikely(triggers & apu_bit)) {
+         GB_apu_div_event(gb);
+     }
+@@ -312,7 +313,7 @@ static void timers_run(GB_gameboy_t *gb, uint8_t cycles)
+     GB_SLEEP(gb, div, 1, 3);
+     while (true) {
+         advance_tima_state_machine(gb);
+-        GB_set_internal_div_counter(gb, gb->div_counter + 4);
++        GB_set_internal_div_counter(gb, gb->div_counter + 4, true);
+         gb->apu.apu_cycles += 1 << !gb->cgb_double_speed;
+         gb->apu_output.sample_cycles += (gb->apu_output.sample_rate << !gb->cgb_double_speed) << 1;
+         GB_SLEEP(gb, div, 2, 4);
+@@ -576,7 +577,12 @@ void GB_emulate_timer_glitch(GB_gameboy_t *gb, uint8_t old_tac, uint8_t new_tac)
+     /* The bit used for overflow testing must have been 1 */
+     if (gb->div_counter & old_clocks) {
+         /* And now either the timer must be disabled, or the new bit used for overflow testing be 0. */
+-        if (!(new_tac & 4) || !(gb->div_counter & new_clocks)) {
++        bool falls = !(new_tac & 4) || !(gb->div_counter & new_clocks);
++        if (GB_is_cgb(gb)) {
++            /* A CGB only reacts to a new clock select, not to the timer being switched off. */
++            falls = (new_tac & 4) && !(gb->div_counter & new_clocks);
++        }
++        if (falls) {
+             increase_tima(gb);
+         }
+     }
+--- a/sameboy/Core/timing.h
++++ b/sameboy/Core/timing.h
+@@ -18,7 +18,7 @@ internal void GB_advance_cycles(GB_gameboy_t *gb, uint8_t cycles);
+ internal void GB_emulate_timer_glitch(GB_gameboy_t *gb, uint8_t old_tac, uint8_t new_tac);
+ internal bool GB_timing_sync_turbo(GB_gameboy_t *gb); /* Returns true if should skip frame */
+ internal void GB_timing_sync(GB_gameboy_t *gb);
+-internal void GB_set_internal_div_counter(GB_gameboy_t *gb, uint16_t value);
++internal void GB_set_internal_div_counter(GB_gameboy_t *gb, uint16_t value, bool clock_apu);
+ internal void GB_serial_master_edge(GB_gameboy_t *gb);
+ internal void GB_rtc_set_time(GB_gameboy_t *gb, uint64_t time);
+ 

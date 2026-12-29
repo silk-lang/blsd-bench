@@ -1,0 +1,52 @@
+--- a/src/gb.zig
++++ b/src/gb.zig
+@@ -446,7 +446,7 @@ pub fn reset(gb: *GB) void {
+     gb.accessed_oam_row = 0xFF;
+     gb.dma_current_dest = 0xA1;
+ 
+-    timing.setInternalDivCounter(gb, 8);
++    timing.setInternalDivCounter(gb, 8, false);
+     gb.is_odd_frame = gb.model > MODEL_CGB_E;
+ 
+     resetRam(gb);
+--- a/src/memory.zig
++++ b/src/memory.zig
+@@ -691,7 +691,7 @@ fn writeHighMemory(gb: *GB, addr: u16, value_in: u8) void {
+             },
+             gbm.IO_DIV => {
+                 gb.during_div_write = true;
+-                timing.setInternalDivCounter(gb, 0);
++                timing.setInternalDivCounter(gb, 0, false);
+                 gb.during_div_write = false;
+                 gb.div_state = 0;
+                 gb.div_cycles = 0;
+--- a/src/timing.zig
++++ b/src/timing.zig
+@@ -108,7 +108,8 @@ pub fn serialMasterEdge(gb: *GB) void {
+     }
+ }
+ 
+-pub fn setInternalDivCounter(gb: *GB, value: u16) void {
++/// With clock_apu, the frame sequencer of the APU sees the edges too.
++pub fn setInternalDivCounter(gb: *GB, value: u16, clock_apu: bool) void {
+     // TIMA increases when a specific high-bit becomes a low-bit.
+     const triggers: u16 = gb.div_counter & ~value;
+     if ((gb.io_registers[gbm.IO_TAC] & 4) != 0 and (triggers & TAC_TRIGGER_BITS[gb.io_registers[gbm.IO_TAC] & 3]) != 0) {
+@@ -119,7 +120,7 @@ pub fn setInternalDivCounter(gb: *GB, value: u16) void {
+         serialMasterEdge(gb);
+     }
+ 
+-    const apu_bit: u16 = if (gb.cgb_double_speed) 0x2000 else 0x1000;
++    const apu_bit: u16 = if (!clock_apu) 0 else if (gb.cgb_double_speed) 0x2000 else 0x1000;
+     if ((triggers & apu_bit) != 0) {
+         apu.divEvent(gb);
+     } else {
+@@ -157,7 +158,7 @@ fn timersRun(gb: *GB, cycles: u8) void {
+         },
+         100 => {
+             advanceTimaStateMachine(gb);
+-            setInternalDivCounter(gb, gb.div_counter +% 4);
++            setInternalDivCounter(gb, gb.div_counter +% 4, true);
+             gb.apu.apu_cycles +%= @as(u16, 1) << notDoubleSpeed(gb);
+             gb.apu_output.sample_cycles +%= (gb.apu_output.sample_rate << notDoubleSpeed(gb)) << 1;
+             // GB_SLEEP(gb, div, 2, 4)

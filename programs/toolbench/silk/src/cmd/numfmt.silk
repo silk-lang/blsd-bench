@@ -1,0 +1,320 @@
+// numfmt [-f UNIT] [-t UNIT] [NUMBER]... (spec/full.md section 6). Values
+// are exact: a big integer numerator over 10^decimals.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+const LIMBS: usize = 8
+
+struct Big {
+  d: [8]u64,
+}
+
+fn big(v: u64) -> Big {
+  var b: Big = { .d = {} }
+  b.d[0] = v & 0xFFFFFFFF
+  b.d[1] = v >> 32
+  return b
+}
+
+fn mulSmall(x: &mut Big, m: u64) {
+  var carry: u64 = 0
+  var i: usize = 0
+  while (i < LIMBS) {
+    var t = x.d[i] * m + carry
+    x.d[i] = t & 0xFFFFFFFF
+    carry = t >> 32
+    i++
+  }
+}
+
+fn addSmall(x: &mut Big, v: u64) {
+  var carry = v
+  var i: usize = 0
+  while (i < LIMBS && carry != 0) {
+    var t = x.d[i] + carry
+    x.d[i] = t & 0xFFFFFFFF
+    carry = t >> 32
+    i++
+  }
+}
+
+/// x = ceil(x / m)
+fn divCeil(x: &mut Big, m: u64) {
+  var rem: u64 = 0
+  var i = LIMBS
+  while (i > 0) {
+    i--
+    var cur = (rem << 32) | x.d[i]
+    x.d[i] = cur / m
+    rem = cur % m
+  }
+  if (rem != 0) addSmall(x, 1)
+}
+
+fn cmp(x: &Big, y: &Big) -> i32 {
+  var i = LIMBS
+  while (i > 0) {
+    i--
+    if (x.d[i] < y.d[i]) return -1
+    if (x.d[i] > y.d[i]) return 1
+  }
+  return 0
+}
+
+fn low(x: &Big) -> u64 {
+  return x.d[0] | (x.d[1] << 32)
+}
+
+fn isZero(x: &Big) -> bool {
+  var i: usize = 0
+  while (i < LIMBS) {
+    if (x.d[i] != 0) return false
+    i++
+  }
+  return true
+}
+
+/// Unit code: 0 none, 1 si, 2 iec, 3 iec-i; -1 unknown.
+fn unitOf(s: &[u8]) -> i32 {
+  if (s == "none") return 0
+  if (s == "si") return 1
+  if (s == "iec") return 2
+  if (s == "iec-i") return 3
+  return -1
+}
+
+fn baseOf(u: i32) -> u64 {
+  return u == 1 ? 1000 : 1024
+}
+
+const LETTERS: str<'static> = "KMGTPE"
+
+/// The power (1..6) of suffix s in unit u, or 0.
+fn suffixPower(u: i32, s: &[u8]) -> u64 {
+  var k: usize = 0
+  while (k < 6) {
+    if (u == 3) {
+      if (s.len == 2 && s[0] == LETTERS[k] && s[1] == 'i') return @cast<u64>(k + 1)
+    } else if (s.len == 1 && s[0] == LETTERS[k]) {
+      return @cast<u64>(k + 1)
+    }
+    k++
+  }
+  return 0
+}
+
+fn isDigit(c: u8) -> bool {
+  return c >= '0' && c <= '9'
+}
+
+/// Parses w; false when invalid. x / 10^dec is the absolute value.
+fn parse(w: &[u8], fromUnit: i32, x: &mut Big, dec: &mut u64, neg: &mut bool) -> bool {
+  var i: usize = 0
+  *neg = false
+  if (i < w.len && w[i] == '-') {
+    *neg = true
+    i++
+  }
+  var s = i
+  while (i < w.len && isDigit(w[i])) i++
+  if (i - s < 1 || i - s > 18) return false
+  var v: u64 = 0
+  var k = s
+  while (k < i) {
+    v = v * 10 + @cast<u64>(w[k] - '0')
+    k++
+  }
+  *x = big(v)
+  *dec = 0
+  if (i < w.len && w[i] == '.') {
+    i++
+    var fs = i
+    while (i < w.len && isDigit(w[i])) i++
+    if (i - fs < 1 || i - fs > 9) return false
+    k = fs
+    while (k < i) {
+      mulSmall(x, 10)
+      addSmall(x, @cast<u64>(w[k] - '0'))
+      k++
+    }
+    *dec = @cast<u64>(i - fs)
+  }
+  var ss = i
+  while (i < w.len && ((w[i] >= 'A' && w[i] <= 'Z') || (w[i] >= 'a' && w[i] <= 'z'))) i++
+  if (i != w.len) return false
+  if (ss < i) {
+    if (fromUnit == 0) return false
+    var p = suffixPower(fromUnit, w[ss..i])
+    if (p == 0) return false
+    var b = baseOf(fromUnit)
+    var k2: u64 = 0
+    while (k2 < p) {
+      mulSmall(x, b)
+      k2++
+    }
+  }
+  return true
+}
+
+/// Appends x in decimal.
+fn pushBig(out: &mut ByteBuf, x: &Big) {
+  var y = *x
+  var digits: [64]u8 = {}
+  var n: usize = 0
+  while (true) {
+    var rem: u64 = 0
+    var i = LIMBS
+    while (i > 0) {
+      i--
+      var cur = (rem << 32) | y.d[i]
+      y.d[i] = cur / 10
+      rem = cur % 10
+    }
+    digits[n] = @cast<u8>('0' + @cast<u8>(rem))
+    n++
+    if (isZero(&y)) break
+  }
+  while (n > 0) {
+    n--
+    _ = out.push(digits[n])
+  }
+}
+
+fn ceilBig(x: &Big, dec: u64) -> Big {
+  var y = *x
+  var k: u64 = 0
+  while (k < dec) {
+    divCeil(&mut y, 10)
+    k++
+  }
+  return y
+}
+
+fn ceilDiv(x: &Big, dec: u64, base: u64, p: u64) -> u64 {
+  var y = *x
+  var k: u64 = 0
+  while (k < dec) {
+    divCeil(&mut y, 10)
+    k++
+  }
+  k = 0
+  while (k < p) {
+    divCeil(&mut y, base)
+    k++
+  }
+  return low(&y)
+}
+
+/// x >= base^p * 10^dec * mult
+fn atLeast(x: &Big, dec: u64, base: u64, p: u64, mult: u64) -> bool {
+  var t = big(mult)
+  var k: u64 = 0
+  while (k < dec) {
+    mulSmall(&mut t, 10)
+    k++
+  }
+  k = 0
+  while (k < p) {
+    mulSmall(&mut t, base)
+    k++
+  }
+  return cmp(x, &t) >= 0
+}
+
+fn format(out: &mut ByteBuf, x: &Big, dec: u64, neg: bool, toUnit: i32) {
+  if (neg && !isZero(x)) _ = out.push('-')
+  if (toUnit == 0) {
+    var y = ceilBig(x, dec)
+    pushBig(out, &y)
+    return
+  }
+  var base = baseOf(toUnit)
+  if (!atLeast(x, dec, base, 1, 1)) {
+    numconv.pushRadix(out, ceilDiv(x, dec, 1, 0), 10, 0, false)
+    return
+  }
+  var p: u64 = 1
+  while (p < 6 && atLeast(x, dec, base, p + 1, 1)) p++
+  if (!atLeast(x, dec, base, p, 10)) {
+    var y = *x
+    mulSmall(&mut y, 10)
+    var t = ceilDiv(&y, dec, base, p)
+    if (t >= 100) {
+      _ = out.pushStr("10")
+    } else {
+      numconv.pushRadix(out, t / 10, 10, 0, false)
+      _ = out.push('.')
+      numconv.pushRadix(out, t % 10, 10, 0, false)
+    }
+  } else {
+    var c = ceilDiv(x, dec, base, p)
+    if (c >= base && p < 6) {
+      p++
+      _ = out.pushStr("1.0")
+    } else {
+      numconv.pushRadix(out, c, 10, 0, false)
+    }
+  }
+  _ = out.push(LETTERS[@cast<usize>(p - 1)])
+  if (toUnit == 3) _ = out.push('i')
+}
+
+fn one(w: &[u8], from: i32, to: i32, line: &mut ByteBuf) -> bool {
+  var x = big(0)
+  var dec: u64 = 0
+  var neg = false
+  if (!parse(w, from, &mut x, &mut dec, &mut neg)) {
+    stream.flush()
+    _ = diag.usage("invalid number: ", w)
+    return false
+  }
+  line.clear()
+  format(line, &x, dec, neg, to)
+  _ = line.push('\n')
+  stream.write(line.asBytes())
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var fArg: &'static [u8] = "none"
+  var tArg: &'static [u8] = "none"
+  while (true) {
+    var c = opts.next(&mut o, args, "f:t:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'f') fArg = o.arg
+    if (c == 't') tArg = o.arg
+  }
+  var from = unitOf(fArg)
+  if (from < 0) return diag.usage("invalid argument: ", fArg)
+  var to = unitOf(tArg)
+  if (to < 0) return diag.usage("invalid argument: ", tArg)
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var line = ByteBuf.new(a)
+  if (args.len > o.index) {
+    var k = o.index
+    while (k < args.len) {
+      if (!one(args[k], from, to, &mut line)) return 2
+      k++
+    }
+    return 0
+  }
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport("-", &mut data)) return 2
+  var d = data.asBytes()
+  var pos: usize = 0
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var w = lines.chomp(d[pos..e])
+    pos = e
+    if (!one(w, from, to, &mut line)) return 2
+  }
+  return 0
+}

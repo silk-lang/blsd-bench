@@ -1,0 +1,45 @@
+// What is measured: the programs, the compilers and how each compiler is called.
+
+pub struct Program {
+  pub name: str<'static>,
+  pub exe: str<'static>,      // The name of the program that Cargo, Go, Zig and Blood build.
+  pub debug: bool,            // Whether its debug builds run too.
+}
+
+pub const PROGRAMS: [8]Program = {
+  { .name = "sqlbench", .exe = "sqlb", .debug = true },
+  { .name = "raybench", .exe = "rayb", .debug = true },
+  { .name = "sitebench", .exe = "siteb", .debug = true },
+  { .name = "gbbench", .exe = "gbrun", .debug = true },
+  { .name = "imagebench", .exe = "imgb", .debug = true },
+  { .name = "toolbench", .exe = "toolb", .debug = false },
+  { .name = "blsd", .exe = "blsd", .debug = false },
+  { .name = "self", .exe = "silk", .debug = false },  // The Silk compiler builds itself.
+}
+
+pub struct Compiler {
+  pub name: str<'static>,
+  pub lang: str<'static>,
+  pub tool: str<'static>,
+}
+
+pub const COMPILERS: [12]Compiler = {
+  { .name = "silk-direct", .lang = "silk", .tool = "silk" },
+  { .name = "silk-llvm", .lang = "silk", .tool = "silk" },
+  { .name = "c-silkcc-direct", .lang = "c", .tool = "silk" },      // One command per file, run by ninja.
+  { .name = "c-silkcc-direct-one", .lang = "c", .tool = "silk" },  // All C files in one command, as FTLC gets them.
+  { .name = "c-silkcc-llvm", .lang = "c", .tool = "silk" },
+  { .name = "c-clang", .lang = "c", .tool = "clang" },
+  { .name = "c-ftlc", .lang = "c", .tool = "ftlc" },
+  { .name = "rust", .lang = "rust", .tool = "rustc" },
+  { .name = "zig", .lang = "zig", .tool = "zig" },
+  { .name = "go", .lang = "go", .tool = "go" },
+  { .name = "blood", .lang = "blood", .tool = "blood" },
+  { .name = "blood-direct", .lang = "blood", .tool = "blood" },    // Its own backend: debug builds, x86-64 only.
+}
+
+/// The edits, the most telling first. Slow compilers get only the first SLOW_EDITS of them unless --full is given.
+pub const EDITS: [12]str<'static> = {
+  "message", "body", "api", "error", "comment", "policy", "function", "field", "file", "several", "undo", "fix"
+}
+pub const SLOW_EDITS: usize = 4

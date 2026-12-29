@@ -1,0 +1,55 @@
+// colrm [START [END]] (spec/full.md section 7).
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var n = args.len - o.index
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var start: i64 = 0
+  var end: i64 = -1
+  if (n > 0) {
+    start = numconv.parseCount(args[o.index])
+    if (start < 0) return diag.usage("invalid number: ", args[o.index])
+    if (start == 0) return diag.usage("invalid argument: ", args[o.index])
+  }
+  if (n > 1) {
+    end = numconv.parseCount(args[o.index + 1])
+    if (end < 0) return diag.usage("invalid number: ", args[o.index + 1])
+    if (end == 0 || end < start) return diag.usage("invalid argument: ", args[o.index + 1])
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport("-", &mut data)) return 2
+  var d = data.asBytes()
+  if (n == 0) {
+    stream.write(d)
+    return 0
+  }
+  var pos: usize = 0
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var line = d[pos..e]
+    pos = e
+    var c = lines.chomp(line)
+    var s = @cast<usize>(start - 1)
+    stream.write(c[0..(s < c.len ? s : c.len)])
+    if (end >= 0) {
+      var ee = @cast<usize>(end)
+      if (ee < c.len) stream.write(c[ee..c.len])
+    }
+    if (c.len < line.len) stream.byte('\n')
+  }
+  return 0
+}

@@ -1,0 +1,10 @@
+--- a/render.rs
++++ b/render.rs
+@@ -241,6 +241,7 @@ fn icon<'a>(t: &'a Theme, r: Entry, n: &str, unicode: bool) -> &'a str {
+     }
+     FANCY[id]
+ }
++// Append a file type suffix.
+ fn indicator(r: Entry, style: &str) -> &'static str {
+     if style == "none" {
+         return "";

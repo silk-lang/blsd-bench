@@ -1,0 +1,101 @@
+// ln [-s] [-f] TARGET... [DEST] (spec/full.md section 2).
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+/// Destination rules (spec/full.md section 1): fills srcs/dsts; false after
+/// a diagnostic (status 2).
+fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<ByteBuf>, dsts: &mut Vec<ByteBuf>) -> bool {
+  var n = args.len - first
+  if (n < 2) {
+    _ = diag.usageMsg("missing operand")
+    return false
+  }
+  var dest: &[u8] = args[args.len - 1]
+  if (fsx.isDirPath(dest)) {
+    var k = first
+    while (k < args.len - 1) {
+      var s = ByteBuf.new(a)
+      _ = s.pushBytes(args[k])
+      var d = ByteBuf.new(a)
+      fsx.child(dest, fsx.lastComponent(args[k]), &mut d)
+      _ = srcs.push(s)
+      _ = dsts.push(d)
+      k++
+    }
+    return true
+  }
+  if (n > 2) {
+    diag.fileError(dest, "Not a directory")
+    return false
+  }
+  var s = ByteBuf.new(a)
+  _ = s.pushBytes(args[first])
+  var d = ByteBuf.new(a)
+  _ = d.pushBytes(dest)
+  _ = srcs.push(s)
+  _ = dsts.push(d)
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var sym = false
+  var force = false
+  while (true) {
+    var c = opts.next(&mut o, args, "sf")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 's') sym = true
+    if (c == 'f') force = true
+  }
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var srcs = Vec<ByteBuf>.new(a)
+  var dsts = Vec<ByteBuf>.new(a)
+  if (n == 1) {
+    var s = ByteBuf.new(a)
+    _ = s.pushBytes(args[o.index])
+    var d = ByteBuf.new(a)
+    _ = d.pushBytes(fsx.lastComponent(args[o.index]))
+    _ = srcs.push(s)
+    _ = dsts.push(d)
+  } else if (!destPairs(a, args, o.index, &mut srcs, &mut dsts)) {
+    return 2
+  }
+  var failed = false
+  var i: usize = 0
+  while (i < srcs.len()) {
+    var t = srcs.asSlice()[i].asBytes()
+    var d = dsts.asSlice()[i].asBytes()
+    i++
+    if (force) {
+      var st = fsx.emptyStat()
+      if (fsx.lstat(d, &mut st) == 0) {
+        if (fsx.isDir(st.mode)) {
+          diag.fileError(d, diag.reason(fsx.EISDIR))
+          failed = true
+          continue
+        }
+        var r = fsx.unlink(d)
+        if (r != 0) {
+          diag.fileError(d, diag.reason(r))
+          failed = true
+          continue
+        }
+      }
+    }
+    var r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
+    if (r != 0) {
+      diag.fileError(sym || r == fsx.EEXIST ? d : t, diag.reason(r))
+      failed = true
+    }
+  }
+  return failed ? 2 : 0
+}

@@ -1,0 +1,40 @@
+--- a/cmd/gbrun/main.go
++++ b/cmd/gbrun/main.go
+@@ -291,6 +291,7 @@ func main() {
+ 	fmt.Fprintf(out, "audio %d %016x\n", audioCount, audioHash)
+ 	af, bc, de, hl, sp, pc := machine.Registers()
+ 	fmt.Fprintf(out, "cpu af=%04x bc=%04x de=%04x hl=%04x sp=%04x pc=%04x\n", af, bc, de, hl, sp, pc)
++	fmt.Fprintf(out, "interrupts %d\n", machine.InterruptsTaken())
+ 	if traceFile != nil {
+ 		traceOut.Flush()
+ 		traceFile.Close()
+--- a/internal/gb/cpu.go
++++ b/internal/gb/cpu.go
+@@ -1289,6 +1289,7 @@ func (gb *GB) cpuRun() {
+ 			gb.pendingCycles = 2
+ 			gb.io[ioIF] &^= 1 << interruptBit
+ 			gb.regs[regPC] = uint16(interruptBit)*8 + 0x40
++			gb.interruptsTaken++
+ 		} else {
+ 			gb.regs[regPC] = 0
+ 		}
+--- a/internal/gb/gb.go
++++ b/internal/gb/gb.go
+@@ -199,6 +199,7 @@ type unsaved struct {
+ 	turboDontSkip     bool
+ 	bootRom           [0x900]uint8
+ 	vblankJustOccured bool
++	interruptsTaken   uint32 // How many interrupts were taken since power-on
+ 	cyclesSinceRun    uint32
+ 	clockMultiplier   float64
+ 
+@@ -616,6 +617,9 @@ func (gb *GB) Registers() (af, bc, de, hl, sp, pc uint16) {
+ 	return gb.regs[regAF], gb.regs[regBC], gb.regs[regDE], gb.regs[regHL], gb.regs[regSP], gb.regs[regPC]
+ }
+ 
++// InterruptsTaken returns how many interrupts were taken since power-on.
++func (gb *GB) InterruptsTaken() uint32 { return gb.interruptsTaken }
++
+ // LY returns io_registers[GB_IO_LY].
+ func (gb *GB) LY() uint8 { return gb.io[ioLY] }
+ 

@@ -1,0 +1,63 @@
+// sum [-r | -s] [FILE]... (spec/full.md section 4): BSD or System V sums.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.digest
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var bsd = false
+  var sysv = false
+  while (true) {
+    var c = opts.next(&mut o, args, "rs")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'r') bsd = true
+    if (c == 's') sysv = true
+  }
+  if (bsd && sysv) return diag.usageMsg("conflicting options")
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(al)
+  var line = ByteBuf.new(al)
+  var nops = args.len - o.index
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len || (nops == 0 && k == o.index)) {
+    var op: &[u8] = nops == 0 ? "-" : args[k]
+    k = k + 1
+    data.clear()
+    if (!stream.readOrReport(op, &mut data)) {
+      status = 2
+      continue
+    }
+    var d = data.asBytes()
+    var size = @cast<u64>(d.len)
+    line.clear()
+    if (sysv) {
+      var v = digest.sysvNew()
+      digest.sysvUpdate(&mut v, d)
+      numconv.pushRadix(&mut line, @cast<u64>(digest.sysvFinish(&v)), 10, 0, false)
+      _ = line.push(' ')
+      numconv.pushRadix(&mut line, (size + 511) / 512, 10, 0, false)
+    } else {
+      var b = digest.bsdNew()
+      digest.bsdUpdate(&mut b, d)
+      numconv.pushRadix(&mut line, @cast<u64>(b.sum), 10, 5, false)
+      _ = line.push(' ')
+      var blocks = ByteBuf.new(al)
+      numconv.pushRadix(&mut blocks, (size + 1023) / 1024, 10, 0, false)
+      numconv.pushPadded(&mut line, blocks.asBytes(), 5, false, ' ')
+    }
+    if (nops > 0) {
+      _ = line.push(' ')
+      _ = line.pushBytes(op)
+    }
+    _ = line.push('\n')
+    stream.write(line.asBytes())
+  }
+  return status
+}

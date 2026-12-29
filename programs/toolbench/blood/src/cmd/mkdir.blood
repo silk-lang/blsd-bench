@@ -1,0 +1,74 @@
+// mkdir [-p] [-m MODE] DIR... (spec/full.md 2)
+namespace toolb.cmd.mkdir
+
+fn has_non_slash_from(s: [u8], start: u64) -> bool {
+    for j in start..s.len() {
+        if s[j] != 47u8 {
+            return true
+        }
+    }
+    false
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "pm:", mut d) else { return 2 }
+    let mode: Option<toolb.shared.fsx.Mode> = match p.value(109u8) {
+        .Some(ms) => {
+            let .Some(m) = toolb.shared.fsx.parse_mode(ms, mut d) else { return 2 }
+            Option.Some(move m)
+        },
+        .None => Option.None,
+    }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let parents = p.has(112u8)
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let dir = p.operand(idx)
+        let parent_failed = false
+        if parents {
+            let i: u64 = 1u64
+            while i < dir.len() {
+                if dir[i] == 47u8 && dir[i - 1u64] != 47u8 && has_non_slash_from(dir, i) {
+                    match toolb.shared.fsx.make_dir(dir[0u64..i], 511u32) {
+                        .Ok(()) => (),
+                        .Err(e) => {
+                            if e != std.os.EEXIST {
+                                d.file_error(dir, toolb.shared.diag.reason(e))
+                                status = 2
+                                parent_failed = true
+                                break
+                            }
+                        },
+                    }
+                }
+                i = i + 1u64
+            }
+        }
+        if parent_failed {
+            continue
+        }
+        match toolb.shared.fsx.make_dir(dir, 511u32) {
+            .Ok(()) => (),
+            .Err(e) => {
+                if !(parents && e == std.os.EEXIST && toolb.shared.fsx.is_dir(dir)) {
+                    d.file_error(dir, toolb.shared.diag.reason(e))
+                    status = 2
+                }
+                continue
+            },
+        }
+        if mode is .Some(m) {
+            match toolb.shared.fsx.chmod(dir, m.apply(511u32, true)) {
+                .Ok(()) => (),
+                .Err(e) => {
+                    d.file_error(dir, toolb.shared.diag.reason(e))
+                    status = 2
+                },
+            }
+        }
+    }
+    status
+}

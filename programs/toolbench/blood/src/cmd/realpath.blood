@@ -1,0 +1,24 @@
+// realpath PATH... (spec/standard.md)
+namespace toolb.cmd.realpath
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let n = p.operand_count()
+    if n == 0u64 {
+        return d.usage("missing operand", "")
+    }
+    let status = 0
+    for i in 0..n {
+        let op = p.operand(i)
+        match toolb.shared.fsx.real_path(op) {
+            .Ok(path) => {
+                o.out(path.view_of())
+                o.out_byte(10u8)
+            },
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, op, err)
+            },
+        }
+    }
+    status
+}

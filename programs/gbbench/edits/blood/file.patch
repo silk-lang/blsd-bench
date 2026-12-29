@@ -1,0 +1,29 @@
+--- /dev/null
++++ b/src/header.blood
+@@ -0,0 +1,16 @@
++namespace gbrun.header
++
++// The boot ROM refuses a cartridge whose header checksum is wrong.
++@overflow(wrap)
++pub fn header_ok(rom: [u8]) -> bool {
++    if rom.len() < 0x150u64 {
++        return false
++    }
++    let sum: u8 = 0u8
++    let i: u64 = 0x134u64
++    while i < 0x14Du64 {
++        sum = sum - rom[i] - 1u8
++        i += 1u64
++    }
++    sum == rom[0x14Du64]
++}
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -302,6 +302,7 @@ pub fn main() -> () {
+         }
+ 
+         gb.host.out.push_str("gbrun 1\n")
++        gb.host.out.push_str(if gbrun.header.header_ok(rom.view_of()) { "header ok\n" } else { "header bad\n" })
+         let t1: u64 = std.perf.now_ns()
+         let cycles: u64 = 0u64
+         let event_next: u64 = 0u64

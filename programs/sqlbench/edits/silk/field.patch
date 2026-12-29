@@ -1,0 +1,25 @@
+--- a/src/btree.silk
++++ b/src/btree.silk
+@@ -60,12 +60,20 @@ fn lowerBound(d: &[u8], b: usize, rb: usize, n: usize, x: i64) -> usize {
+   return lo
+ }
+ 
++/// Stored position of column c: orders rows keep status (4) and day (2) swapped,
++/// stored as id, customer_id, status, amount_cents, day.
++fn storedCol(cols: usize, c: usize) -> usize {
++  if (cols == 5 && c == 2) return 4
++  if (cols == 5 && c == 4) return 2
++  return c
++}
++
+ fn readRow(d: &[u8], off: usize, cols: usize, row: &mut Row) {
+-  for (var c: usize = 0; c < cols; c++) row.v[c] = readI64Le(d, off + 8 * c)
++  for (var c: usize = 0; c < cols; c++) row.v[c] = readI64Le(d, off + 8 * storedCol(cols, c))
+ }
+ 
+ fn writeRow(d: &mut [u8], off: usize, cols: usize, row: &Row) {
+-  for (var c: usize = 0; c < cols; c++) writeI64Le(d, off + 8 * c, row.v[c])
++  for (var c: usize = 0; c < cols; c++) writeI64Le(d, off + 8 * storedCol(cols, c), row.v[c])
+ }
+ 
+ impl Tree {

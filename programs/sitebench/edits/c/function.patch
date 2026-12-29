@@ -1,0 +1,25 @@
+--- a/src/render.c
++++ b/src/render.c
+@@ -78,6 +78,13 @@ static void render_list(emitter *em, const sb_block *b) {
+     sb_buf_str(out, b->ordered ? "</ol>" : "</ul>");
+ }
+ 
++/* The language of a code block under the name that syntax highlighters use for it. */
++static void render_lang(sb_buf *out, sb_slice lang) {
++    if (sb_slice_eq(lang, "console")) sb_buf_str(out, "shell-session");
++    else if (sb_slice_eq(lang, "sh")) sb_buf_str(out, "bash");
++    else sb_escape_text(out, lang);
++}
++
+ static void render_block(emitter *em, const sb_block *b) {
+     sb_buf *out = em->out;
+     switch (b->kind) {
+@@ -103,7 +110,7 @@ static void render_block(emitter *em, const sb_block *b) {
+         sb_buf_str(out, "<pre><code");
+         if (b->lang.len) {
+             sb_buf_str(out, " class=\"language-");
+-            sb_escape_text(out, b->lang);
++            render_lang(out, b->lang);
+             sb_buf_byte(out, '"');
+         }
+         sb_buf_byte(out, '>');

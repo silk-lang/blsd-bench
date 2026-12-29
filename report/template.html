@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silk benchmarks</title>
+<style>
+:root{color-scheme:light;--text:#142f38;--muted:#526970;--rule:#dfe7e7;--teal:#026c59;--tint:#d9f4e9;--base:#fff;--faint:#f4f8f8;--hover:#edf5f4}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text);background:var(--base);font:14px/1.45 system-ui,sans-serif}
+main,header{width:min(1280px,94%);margin:auto}
+header{display:flex;align-items:center;gap:12px;padding:26px 0 16px}
+.logo{color:var(--teal);width:32px;flex-shrink:0}
+h1{font-size:23px;letter-spacing:-.7px;margin:0;line-height:1.2}
+.stamp{color:var(--muted);font-size:13px;margin:3px 0 0}
+.tools{margin-left:auto;display:flex;align-items:center;gap:10px}
+button,select{cursor:pointer;background:var(--base);color:inherit;border:1px solid #cad7d8;border-radius:7px;min-height:36px;font:inherit;font-weight:500;padding:6px 12px}
+select{max-width:100%;padding-right:8px}
+button:hover,select:hover{background:var(--hover)}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+.tools button{font-size:13px;display:flex;gap:6px;align-items:center}
+.tools svg{width:16px;height:16px}
+nav{display:flex;gap:28px;border-bottom:1px solid var(--rule)}
+nav button{font-size:16px;padding:13px 0;background:none;color:var(--muted);border:0;border-bottom:3px solid transparent;border-radius:0;font-weight:600}
+nav button[aria-pressed=true]{border-color:var(--teal);color:var(--teal)}
+nav button:hover{background:none;color:var(--teal)}
+.filters,.guide{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.filters{padding:21px 0 16px}
+label{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:7px}
+label select{color:var(--text);font-size:14px}
+.segment{margin-left:auto;display:inline-flex;padding:3px;background:var(--faint);border-radius:8px;border:1px solid var(--rule)}
+.segment button{border:1px solid transparent;border-radius:5px;color:var(--muted);min-height:30px;font-size:13px;padding:4px 12px;background:none}
+.segment button[aria-pressed=true]{background:var(--base);color:var(--text);border-color:#cddada;box-shadow:0 1px 2px #1231;font-weight:600}
+.guide{font-size:13px;gap:7px;color:var(--muted);margin:0 0 12px}
+.legend{margin-left:auto;display:flex;align-items:center;gap:7px}
+#marked:not([hidden]){display:flex;align-items:center;gap:7px}
+.swatch{width:12px;height:12px;background:var(--tint);display:inline-block;border-radius:3px}
+#results{border:1px solid var(--rule);border-radius:10px;overflow:auto;max-height:calc(100dvh - 76px)}
+table{width:100%;font-size:14px;border-spacing:0;border-collapse:separate;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:0;text-align:right;border-bottom:1px solid var(--rule)}
+th{font-weight:550}
+th:first-child{text-align:left;position:sticky;left:0;z-index:1;min-width:212px;background:var(--base);padding:10px 15px}
+thead th,thead th:first-child{position:sticky;top:0;z-index:3;background:var(--faint);font-size:13px;padding:13px 14px;color:#425b63}
+thead th:first-child{z-index:4}
+:is(thead th,td).rival{border-left:1px solid var(--rule)}
+th span{display:inline-block;color:var(--muted);font-size:12px;font-weight:400}
+th .mode{float:right;padding:2px 0 0 16px}
+td small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+th small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+td button{font-weight:400;text-align:right;display:block;padding:9px 14px;width:100%;font-variant-numeric:tabular-nums;min-width:83px;min-height:41px;border:0;border-radius:0;background:transparent}
+td.best{background:var(--tint)}
+td.best button{background:var(--tint);font-weight:650;color:#005746}
+td.best button:hover{background:#b8ebd9}
+tr:hover :is(th,td){background:var(--faint)}
+td.empty{padding:0 14px;color:#819498}
+tr.group th{position:sticky;top:45px;z-index:2;padding:8px 15px;background:#edf3f3;text-align:left;font-size:13px;color:#35515a}
+tr.group strong{position:sticky;left:15px}
+.hint{display:none;margin-left:auto}
+tr.group span{margin-left:10px}
+tbody:last-child tr:last-child>*{border-bottom:0}
+table+table{border-top:1px solid var(--rule)}
+td.control button{color:var(--muted)}
+footer{padding:14px 0 32px;color:var(--muted);font-size:13px}
+footer p{margin:4px 0}
+dialog{color:var(--text);border:1px solid var(--rule);border-radius:14px;width:min(510px,94%);padding:24px;max-height:85dvh}
+dialog::backdrop{background:#0b283d52}
+dialog h2{margin:0;font-size:21px}
+dialog h3{margin:18px 0 6px;font-size:15px}
+dialog p{margin:6px 0 12px;color:var(--muted);overflow-wrap:anywhere}
+dialog .close{float:right;font-size:20px;line-height:1;padding:5px 10px}
+dl{margin:14px 0;font-variant-numeric:tabular-nums}
+dl div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule)}
+dd{margin:0;font-weight:600;text-align:right}
+details{margin-top:12px}
+summary{cursor:pointer;font-weight:550;color:var(--teal)}
+[hidden]{display:none!important}
+@media(max-width:900px){
+ .filters{gap:10px}.segment{margin-left:0}label{flex-direction:column;align-items:flex-start;gap:3px}
+ .filters{align-items:flex-end}.stamp{font-size:12px}th:first-child{border-right:1px solid var(--rule)}
+ th .mode{display:block;float:none;padding:0}
+}
+@media(max-width:640px){
+ main,header{width:93%}header{flex-wrap:wrap;padding:16px 0 4px;gap:8px}
+ h1{font-size:20px}.stamp{font-size:11px}.logo{width:26px}
+ .tools{width:100%;gap:16px;margin:0}.tools button{padding:0;color:var(--teal);border:0;min-height:34px}
+ nav{gap:20px}nav button{font-size:15px;padding:10px 0}
+ .filters{padding:14px 0;gap:10px}label{flex:1;min-width:0}select{width:100%;font-size:16px!important;min-height:42px}
+ .segment{width:100%}.segment button{flex:1;min-height:38px;padding:5px 3px}
+ .guide{font-size:12px;gap:4px}.hint{display:inline}.legend{margin-left:0;width:100%}
+ table{font-size:13px}th:first-child,thead th:first-child{min-width:130px;max-width:140px;padding:9px 10px;white-space:normal}
+ thead th{padding:12px 8px}td button{min-width:81px;padding:10px 8px;min-height:46px}
+ tr.group span{display:none}tr.group th{top:43px;padding:8px}tr.group strong{left:10px}
+ th span,th small{font-size:11px}footer{font-size:12px}
+}
+</style>
+</head>
+<body>
+<header>
+<svg class="logo" aria-hidden="true" viewBox="0 0 32 32" fill="currentColor"><path d="M0 4h8l8 17L24 4h8L20 29h-8Z"/><path d="M12 4h8l-4 9Z" opacity=".5"/></svg>
+<div><h1>Silk benchmarks</h1><p id="stamp" class="stamp"></p></div>
+<div class="tools"><button id="info">How to read</button><button id="download">Export CSV</button></div>
+</header>
+<main>
+<nav aria-label="Reports"><button data-tab="compile">Compile time</button><button data-tab="runtime">Runtime</button><button data-tab="behind">Where Silk is behind</button></nav>
+<div class="filters">
+<label>Program<select id="program"></select></label>
+<label>Show<select id="measure"><option value="ms">Time</option><option value="kib">Peak memory</option><option value="bytes">Program size</option><option value="stripped">Stripped size</option></select></label>
+<label id="kindFilter">Edit<select id="kind"></select></label>
+<label>Profile<select id="mode"><option value="">All profiles</option><option value="opt">Release</option><option value="dev">Debug</option></select></label>
+<div class="segment" id="step" role="group" aria-label="Build type"><button data-step="clean">Clean</button><button data-step="unchanged">Unchanged</button><button data-step="edit">After edit</button></div>
+</div>
+<div class="guide"><span id="summary" aria-live="polite"></span><span class="legend"><i class="swatch"></i><span>Best in row</span></span></div>
+<section id="results" aria-label="Comparison"></section>
+<footer id="foot"></footer>
+<dialog id="detail" aria-labelledby="heading"><button class="close" aria-label="Close">×</button><h2 id="heading"></h2><div id="body"></div></dialog>
+</main>
+<script>
+'use strict'
+const records=/*RECORDS*/
+const older=/*OLDER*/
+const $=id=>document.getElementById(id)
+const programs={sqlbench:'SQLbench',raybench:'Raybench',sitebench:'Sitebench',gbbench:'Game Boy',imagebench:'Imagebench',toolbench:'Toolbench',blsd:'ls',self:'Silk compiler'}
+const about={sqlbench:'a small SQL database',raybench:'a ray tracer',sitebench:'a static site generator',gbbench:'a Game Boy emulator',imagebench:'image operations',toolbench:'101 command line tools in one program',blsd:'an ls with icons and trees',self:'the compiler builds itself'}
+const compilers={'silk-direct':['Silk','Direct'],'silk-llvm':['Silk','LLVM'],'c-silkcc-direct-one':['silk cc','Direct, one command'],'c-silkcc-direct':['silk cc','Direct, ninja'],'c-silkcc-llvm':['silk cc','LLVM, ninja'],'c-ftlc':['FTLC','C, one command'],'c-clang':['Clang','C, ninja'],rust:['Rust','LLVM'],zig:['Zig',''],go:['Go',''],blood:['Blood','LLVM'],'blood-direct':['Blood','Direct']}
+const edits={message:'Text of a message',body:'Body of a function',api:'Parameter of a function',error:'Type error',comment:'Comment',policy:'A constant',function:'New function',field:'New field',file:'New file',several:'Several files',undo:'Edit taken back',fix:'Type error fixed'}
+const ours=c=>c.includes('silk')
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+const median=v=>{const s=[...v].sort((a,b)=>a-b),n=s.length;return n?(s[(n-1)>>1]+s[n>>1])/2:NaN}
+
+// One entry per number on the page: where it stands, and the samples behind it.
+function read(list){
+  const all=new Map
+  const put=(cell,step,row,o)=>{const[p,c,m]=cell.split('/');all.set([p,step,row,m,c].join('|'),{p,c,m,step,row,...o})}
+  for(const r of list){
+    if(r.kind=='build'){put(r.cell,'clean','',{ms:r.ms,kib:r.kib});put(r.cell,'unchanged','',{ms:r.unchanged})}
+    if(r.kind=='edit')put(r.cell,'edit',r.edit,{ms:r.ms,kib:r.kib})
+    if(r.kind=='run')put(r.cell,'run',r.case,{ms:r.ms,kib:r.kib,wall:r.wall})
+    if(r.kind=='size'){const[p,c,m]=r.cell.split('/'),e=all.get([p,'clean','',m,c].join('|'));if(e){e.bytes=r.bytes;e.stripped=r.stripped}}
+  }
+  return all
+}
+const now=read(records),before=read(older),machine=records.find(r=>r.kind=='machine')||{}
+const value=(e,m)=>!e||e[m]==null?NaN:m=='ms'?median(e.ms):e[m]
+const digits=v=>v<10?2:v<100?1:0
+function show(v,m){
+  if(m=='ms')return v>=10000?(v/1000).toFixed(1)+' s':v.toFixed(digits(v))+' ms'
+  const mb=m=='kib'?v/1024:v/1048576
+  return mb.toFixed(digits(mb))+' MB'
+}
+const state={tab:'compile',program:'',measure:'ms',kind:'',mode:'',step:'clean'}
+function fromHash(){for(const x of location.hash.slice(1).split('&')){const[k,v]=x.split('=');if(k in state&&v!=null)state[k]=decodeURIComponent(v)}
+  if(!['compile','runtime','behind'].includes(state.tab))state.tab='compile'
+  if(!['clean','unchanged','edit'].includes(state.step))state.step='clean'
+  if(!['ms','kib','bytes','stripped'].includes(state.measure))state.measure='ms'}
+const has=(step,p)=>[...now.values()].some(e=>e.step==step&&(!p||e.p==p))
+
+/// Rows of one table: every combination of program, step, row and profile, with an entry per compiler.
+function rows(steps,measure){
+  const out=new Map
+  for(const e of now.values()){
+    if(!steps.includes(e.step)||state.program&&e.p!=state.program||state.mode&&e.m!=state.mode)continue
+    if(e.step=='edit'&&state.kind&&e.row!=state.kind)continue
+    if(!(value(e,measure)>=0))continue
+    const k=[e.p,e.step,e.row,e.m].join('|')
+    if(!out.has(k))out.set(k,{key:k,p:e.p,step:e.step,row:e.row,m:e.m,cells:{}})
+    out.get(k).cells[e.c]=e
+  }
+  // Go has one kind of build. It stands with the release builds.
+  const order=Object.keys(programs),kinds=Object.keys(edits),steps2=['clean','unchanged','edit','run'],seen=[...out.values()].map(r=>r.row)
+  return[...out.values()].sort((a,b)=>order.indexOf(a.p)-order.indexOf(b.p)||steps2.indexOf(a.step)-steps2.indexOf(b.step)||(a.step=='edit'?kinds.indexOf(a.row)-kinds.indexOf(b.row):seen.indexOf(a.row)-seen.indexOf(b.row))||(a.m<b.m?1:-1))
+}
+const best=(cells,m,test)=>Math.min(...Object.values(cells).filter(e=>test(e.c)).map(e=>value(e,m)))
+const profile=m=>m=='opt'?'Release':'Debug'
+const label=r=>r.step=='edit'?edits[r.row]||r.row:r.step=='run'?r.row:r.step=='clean'?'Clean build':'Nothing changed'
+
+function table(list,m){
+  const cols=Object.keys(compilers).filter(c=>list.some(r=>r.cells[c]))
+  const t=el('table'),head=t.createTHead().insertRow()
+  head.append(el('th',''))
+  cols.forEach((c,i)=>{const th=el('th',compilers[c][0],i&&!ours(c)&&ours(cols[i-1])?'rival':'');th.append(el('small',compilers[c][1]||'\u00a0'));head.append(th)})
+  let body,last
+  for(const r of list){
+    if(r.p!=last){body=t.createTBody();const g=body.insertRow();g.className='group';const th=el('th');th.colSpan=cols.length+1;th.append(el('strong',programs[r.p]||r.p),el('span',about[r.p]||''));g.append(th);last=r.p}
+    const tr=body.insertRow(),th=el('th',label(r));if(!state.mode)th.append(el('span',profile(r.m),'mode'));tr.append(th)
+    const low=Object.keys(r.cells).length>1?best(r.cells,m,()=>true):NaN
+    cols.forEach((c,i)=>{
+      const e=r.cells[c],td=tr.insertCell()
+      if(i&&!ours(c)&&ours(cols[i-1]))td.classList.add('rival')
+      if(!e){td.classList.add('empty');td.textContent='–';return}
+      const v=value(e,m),b=el('button',show(v,m)),o=value(before.get(r.key+'|'+c),m)
+      if(v==low)td.classList.add('best')
+      if(o>0&&v>0){const d=(v/o-1)*100;b.append(el('small',Math.abs(d)<.5?'same':(d>0?'+':'−')+Math.abs(d).toFixed(0)+' %'))}
+      b.onclick=()=>detail(r,e,m);td.append(b)
+    })
+  }
+  return t
+}
+function detail(r,e,m){
+  $('heading').textContent=compilers[e.c].filter(Boolean).join(' · ')
+  const d=el('dl'),line=(a,b)=>{const x=el('div');x.append(el('dt',a),el('dd',b));d.append(x)}
+  line('Program',programs[r.p]||r.p);line(r.step=='run'?'Work':'Build',label(r));line('Profile',profile(r.m))
+  line('Median time',show(median(e.ms),'ms'));line('Range',show(Math.min(...e.ms),'ms')+' to '+show(Math.max(...e.ms),'ms'));line('Samples',e.ms.map(v=>v.toFixed(2)).join(', '))
+  if(e.wall)line('Whole command',show(median(e.wall),'ms'))
+  if(e.kib)line('Peak memory',show(e.kib,'kib'))
+  if(e.bytes)line('Program size',show(e.bytes,'bytes'))
+  if(e.stripped)line('Stripped size',show(e.stripped,'stripped'))
+  const o=before.get(r.key+'|'+e.c);if(o)line('Before',show(value(o,m),m))
+  $('body').replaceChildren(d);$('detail').showModal()
+}
+/// Rows where another compiler does better than every one of ours.
+function behind(){
+  const out=[]
+  for(const m of['ms','kib'])for(const r of rows(['clean','edit','run'],m)){
+    const us=best(r.cells,m,ours),them=best(r.cells,m,c=>!ours(c))
+    if(us>them)out.push({r,m,us,them,who:Object.values(r.cells).find(e=>!ours(e.c)&&value(e,m)==them).c,ratio:us/them})
+  }
+  return out.sort((a,b)=>b.ratio-a.ratio)
+}
+function draw(){
+  $('program').replaceChildren(new Option('All programs',''),...Object.keys(programs).filter(p=>has(state.tab=='runtime'?'run':'clean',p)||has('edit',p)).map(p=>new Option(programs[p],p)))
+  if(![...$('program').options].some(o=>o.value==state.program))state.program=''
+  if(state.tab!='compile'||state.step!='clean')if(state.measure=='bytes'||state.measure=='stripped')state.measure='ms'
+  if(state.step=='unchanged'&&state.tab=='compile')state.measure='ms'
+  for(const o of $('measure').options)o.hidden=(o.value=='bytes'||o.value=='stripped')&&!(state.tab=='compile'&&state.step=='clean')
+  for(const k of['program','measure','kind','mode'])$(k).value=state[k]
+  document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab==state.tab))
+  document.querySelectorAll('[data-step]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.step==state.step))
+  $('step').hidden=state.tab!='compile';$('kindFilter').hidden=state.tab!='compile'||state.step!='edit';$('measure').parentNode.hidden=state.tab=='behind'
+  document.querySelector('.legend').hidden=state.tab=='behind'
+  const box=$('results')
+  if(state.tab=='behind'){
+    const list=behind(),t=el('table'),h=t.createTHead().insertRow()
+    for(const x of['','Best Silk','Best other','','Silk needs'])h.append(el('th',x))
+    const b=t.createTBody()
+    for(const x of list){const tr=b.insertRow(),th=el('th',(programs[x.r.p]||x.r.p)+': '+label(x.r));th.append(el('span',profile(x.r.m)+(x.m=='kib'?', memory':''),'mode'));tr.append(th)
+      for(const v of[show(x.us,x.m),show(x.them,x.m),compilers[x.who].filter(Boolean).join(' '),x.ratio.toFixed(2)+'×']){const td=tr.insertCell();td.textContent=v;td.style.padding='9px 14px'}}
+    box.replaceChildren(t);$('summary').textContent=list.length+' rows where another compiler does better than each of ours.'
+  }else{
+    const list=rows([state.tab=='runtime'?'run':state.step],state.measure)
+    box.replaceChildren(list.length?table(list,state.measure):el('p','Nothing was measured here.','hint'))
+    const both=list.filter(r=>isFinite(best(r.cells,state.measure,ours))&&isFinite(best(r.cells,state.measure,c=>!ours(c))))
+    const won=both.filter(r=>best(r.cells,state.measure,ours)<=best(r.cells,state.measure,c=>!ours(c)))
+    $('summary').textContent=both.length?`Silk or silk cc is best in ${won.length} of ${both.length} rows with other compilers.`:''
+  }
+  history.replaceState(null,'','#'+Object.entries(state).filter(([,v])=>v).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&'))
+}
+$('kind').append(new Option('All edits',''),...Object.keys(edits).map(k=>new Option(edits[k],k)))
+for(const k of['program','measure','kind','mode'])$(k).onchange=e=>{state[k]=e.target.value;draw()}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;draw()})
+document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{state.step=b.dataset.step;draw()})
+document.querySelector('.close').onclick=()=>$('detail').close()
+$('detail').onclick=e=>{if(e.target==$('detail'))$('detail').close()}
+$('stamp').textContent=[(machine.id||'').replace(/T(..)(..)(..)$/,' $1:$2 UTC'),machine.cpu,machine.cores&&machine.cores+' processors',machine.system].filter(Boolean).join(' · ')
+$('info').onclick=()=>{
+  const b=[]
+  const add=t=>b.push(el('p',t))
+  add('All numbers are medians of one run on one machine. Smaller is better. Select a number to see its samples.')
+  add('Clean builds start without any cache of the project. Compilers take turns, so a slow moment of the machine hits all of them. Go may keep its compiled standard library, as the others have theirs.')
+  add('After edit: the program was built, one change was made, and the next build is timed. The program has to change, and a type error has to be reported.')
+  add('Release is -O2 or the release profile, Debug is -O0 -g or the debug profile. Go has one kind of build, shown with Release.')
+  add('The result of every timed run is checked. Imagebench times the image operation without reading and writing the files.')
+  const d=el('dl');for(const k of['silk','clang','ftlc','rust','zig','go','blood','ninja'])if(machine[k]){const x=el('div');x.append(el('dt',k),el('dd',machine[k]));d.append(x)}
+  $('heading').textContent='How to read this';$('body').replaceChildren(...b,d);$('detail').showModal()
+}
+$('download').onclick=()=>{
+  const lines=[['program','compiler','profile','step','row','median_ms','samples_ms','peak_kib','bytes','stripped_bytes'].join()]
+  for(const e of now.values())lines.push([e.p,e.c,e.m,e.step,'"'+e.row+'"',median(e.ms).toFixed(3),'"'+e.ms.join(' ')+'"',e.kib??'',e.bytes??'',e.stripped??''].join())
+  const a=el('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/csv'}));a.download='silk-benchmarks-'+(machine.id||'')+'.csv';a.click()
+}
+{ // What is missing, and why.
+  const gone=records.filter(r=>r.kind=='failed'||r.kind=='skipped'),why=new Map
+  for(const r of gone){const t=r.kind=='failed'?`${r.cell} failed: ${r.why.slice(0,200)}`:`${compilers[r.compiler].filter(Boolean).join(' ')}: ${r.why}`;if(!why.has(t))why.set(t,[]);if(r.program)why.get(t).push(programs[r.program])}
+  for(const[t,p]of why)$('foot').append(el('p',t+(p.length&&p.length<Object.keys(programs).length-1?' ('+p.join(', ')+')':'')))
+}
+window.addEventListener('hashchange',()=>{fromHash();draw()})
+fromHash();draw()
+</script>
+</body>
+</html>

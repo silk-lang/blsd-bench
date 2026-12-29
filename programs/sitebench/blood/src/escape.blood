@@ -1,0 +1,81 @@
+namespace siteb.escape
+
+// Output escaping: HTML text/attributes, XML (sitemap), and JSON strings.
+
+fn escape_with(mut out: Vec<u8>, text: [u8], apos: bool) {
+    let last: u64 = 0u64
+    let n = text.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = text[i]
+        if b == 38u8 {
+            if i > last { out.push_bytes(text[last..i]) }
+            out.push_str("&amp;")
+            last = i + 1u64
+        } else if b == 60u8 {
+            if i > last { out.push_bytes(text[last..i]) }
+            out.push_str("&lt;")
+            last = i + 1u64
+        } else if b == 62u8 {
+            if i > last { out.push_bytes(text[last..i]) }
+            out.push_str("&gt;")
+            last = i + 1u64
+        } else if b == 34u8 {
+            if i > last { out.push_bytes(text[last..i]) }
+            out.push_str("&quot;")
+            last = i + 1u64
+        } else if b == 39u8 && apos {
+            if i > last { out.push_bytes(text[last..i]) }
+            out.push_str("&apos;")
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if n > last {
+        out.push_bytes(text[last..n])
+    }
+}
+
+/// Append `text` with `& < > "` escaped (text and attribute values).
+pub fn escape_into(mut out: Vec<u8>, text: [u8]) {
+    escape_with(mut out, text, false)
+}
+
+/// Sitemap locations: the text rule plus `'` as `&apos;`.
+pub fn xml_escape_into(mut out: Vec<u8>, text: [u8]) {
+    escape_with(mut out, text, true)
+}
+
+pub fn escape(text: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(text.len())
+    escape_into(mut out, text)
+    out
+}
+
+fn hex_digit(v: u8) -> u8 {
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+/// Append a JSON string literal: `"` and `\` backslash-escaped, bytes below
+/// 0x20 as `\u00xx`, everything else copied.
+pub fn json_string_into(mut out: Vec<u8>, text: [u8]) {
+    out.push_byte(34u8)
+    let n = text.len()
+    let i: u64 = 0u64
+    while i < n {
+        let c = text[i]
+        if c == 34u8 {
+            out.push_str("\\\"")
+        } else if c == 92u8 {
+            out.push_str("\\\\")
+        } else if c < 32u8 {
+            out.push_str("\\u00")
+            out.push_byte(hex_digit(c >> 4u8))
+            out.push_byte(hex_digit(c & 15u8))
+        } else {
+            out.push_byte(c)
+        }
+        i = i + 1u64
+    }
+    out.push_byte(34u8)
+}

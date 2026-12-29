@@ -1,0 +1,1544 @@
+// SM83 CPU core (sm83_cpu.c).
+namespace gbrun.cpu
+
+@derive(Copy, Eq)
+enum Conflict {
+    ReadOld,
+    ReadNew,
+    WriteCpu,
+    StatCgb,
+    StatDmg,
+    PaletteDmg,
+    PaletteCgb,
+    DmgLcdc,
+    WxDmg,
+    LcdcCgb,
+    LcdcCgbDouble,
+    StatCgbDouble,
+    Nr10CgbDouble,
+    ScxDmgAndCgbDouble,
+}
+
+@inline
+fn conflict_for(gb: gbrun.gb.Gb, reg: u16) -> Conflict {
+    if gb.is_cgb {
+        if gb.s.cgb_double_speed {
+            match reg {
+                0x40u16 => .LcdcCgbDouble,
+                0x0Fu16 => .WriteCpu,
+                0x41u16 => .StatCgbDouble,
+                0x10u16 => .Nr10CgbDouble,
+                0x43u16 => .ScxDmgAndCgbDouble,
+                _ => .ReadOld,
+            }
+        } else {
+            match reg {
+                0x40u16 => .LcdcCgb,
+                0x0Fu16 | 0x45u16 | 0x4Bu16 => .WriteCpu,
+                0x41u16 => .StatCgb,
+                0x47u16 | 0x48u16 | 0x49u16 => .PaletteCgb,
+                _ => .ReadOld,
+            }
+        }
+    } else {
+        match reg {
+            0x0Fu16 => .WriteCpu,
+            0x40u16 => .DmgLcdc,
+            0x42u16 => .ReadNew,
+            0x41u16 => .StatDmg,
+            0x47u16 | 0x48u16 | 0x49u16 => .PaletteDmg,
+            0x4Bu16 => .WxDmg,
+            0x43u16 => .ScxDmgAndCgbDouble,
+            _ => .ReadOld,
+        }
+    }
+}
+
+@inline
+fn hi(gb: gbrun.gb.Gb, r: u64) -> u8 {
+    (gb.s.regs[r] >> 8u16).to_u8()
+}
+
+@inline
+fn lo(gb: gbrun.gb.Gb, r: u64) -> u8 {
+    gb.s.regs[r].to_u8()
+}
+
+@inline
+fn set_hi(mut gb: gbrun.gb.Gb, r: u64, v: u8) {
+    gb.s.regs[r] = (gb.s.regs[r] & 0xFFu16) | (v.to_u16() << 8u16)
+}
+
+@inline
+fn set_lo(mut gb: gbrun.gb.Gb, r: u64, v: u8) {
+    gb.s.regs[r] = (gb.s.regs[r] & 0xFF00u16) | v.to_u16()
+}
+
+@inline
+fn cycle_read(mut gb: gbrun.gb.Gb, addr: u16) -> u8 {
+    if gb.pending_cycles != 0u32 {
+        gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+    }
+    gb.s.address_bus = addr
+    let ret: u8 = gbrun.memory.read_memory(mut gb, addr)
+    gb.pending_cycles = 4u32
+    ret
+}
+
+fn cycle_write_if(mut gb: gbrun.gb.Gb, value: u8) -> u8 {
+    gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+    gb.s.address_bus = 0xFF0Fu16
+    let old: u8 = gb.s.io[gbrun.gb.IO_IF] & 0x1Fu8
+    gbrun.memory.write_memory(mut gb, 0xFF0Fu16, value)
+    gb.pending_cycles = 4u32
+    old
+}
+
+@overflow(wrap)
+fn cycle_write(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    let conflict: Conflict = if (addr & 0xFF80u16) == 0xFF00u16 {
+        conflict_for(gb, addr & 0x7Fu16)
+    } else {
+        Conflict.ReadOld
+    }
+    match conflict {
+        .ReadOld => {
+            gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 4u32
+        }
+        .ReadNew => {
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 1u32).to_u8())
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 5u32
+        }
+        .WriteCpu => {
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles + 1u32).to_u8())
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 3u32
+        }
+        .StatDmg => {
+            gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+            gbrun.display.display_sync(mut gb)
+            if gb.s.display_state == 7i32 && (gb.s.io[gbrun.gb.IO_STAT] & 0x28u8) == 0x08u8 {
+                gbrun.memory.write_memory(mut gb, addr, ~0x20u8)
+            } else {
+                gbrun.memory.write_memory(mut gb, addr, 0xFFu8)
+            }
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 3u32
+        }
+        .StatCgb => {
+            let old_value: u8 = gb.s.io[gbrun.gb.IO_STAT]
+            gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+            gbrun.memory.write_memory(mut gb, addr, (old_value & 0x40u8) | (value & (~0x40u8)))
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 3u32
+        }
+        .StatCgbDouble => {
+            let old_value: u8 = gb.s.io[gbrun.gb.IO_STAT]
+            gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+            gbrun.memory.write_memory(mut gb, addr, (value & (~8u8)) | (old_value & 8u8))
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 3u32
+        }
+        .PaletteDmg => {
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 2u32).to_u8())
+            let old_value: u8 = gbrun.memory.read_memory(mut gb, addr)
+            gbrun.memory.write_memory(mut gb, addr, value | old_value)
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 5u32
+        }
+        .PaletteCgb => {
+            if gb.s.model >= gbrun.gb.MODEL_CGB_D {
+                gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 2u32).to_u8())
+                gbrun.memory.write_memory(mut gb, addr, value)
+                gb.pending_cycles = 6u32
+            } else {
+                gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 1u32).to_u8())
+                gbrun.memory.write_memory(mut gb, addr, value)
+                gb.pending_cycles = 5u32
+            }
+        }
+        .DmgLcdc => {
+            let old_value: u8 = gbrun.memory.read_memory(mut gb, addr)
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 2u32).to_u8())
+            gbrun.display.display_sync(mut gb)
+            if gb.s.position_in_line == 0u8 && (value & gbrun.gb.LCDC_OBJ_EN) == 0u8 {
+                old_value = old_value & (~gbrun.gb.LCDC_OBJ_EN)
+            } else if gb.s.during_object_fetch && (value & gbrun.gb.LCDC_OBJ_EN) == 0u8 {
+                old_value = old_value & (~gbrun.gb.LCDC_OBJ_EN)
+            }
+            gbrun.memory.write_memory(mut gb, addr, old_value | (value & gbrun.gb.LCDC_BG_EN))
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gbrun.memory.write_memory(mut gb, addr, value)
+            if (old_value & gbrun.gb.LCDC_WIN_ENABLE) != 0u8
+                && (value & gbrun.gb.LCDC_WIN_ENABLE) == 0u8
+                && gb.s.window_is_being_fetched
+            {
+                gb.s.disable_window_pixel_insertion_glitch = true
+            }
+            gb.pending_cycles = 5u32
+        }
+        .WxDmg => {
+            gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.wx_just_changed = true
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gb.wx_just_changed = false
+            gb.pending_cycles = 3u32
+        }
+        .LcdcCgb => {
+            let old: u8 = gb.s.io[gbrun.gb.IO_LCDC]
+            if (((~value) & old) & gbrun.gb.LCDC_TILE_SEL) != 0u8 {
+                gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+                gbrun.memory.write_memory(mut gb, addr, value)
+                gb.tile_sel_glitch = true
+                gbrun.timing.advance_cycles(mut gb, 1u8)
+                gb.tile_sel_glitch = false
+                gb.pending_cycles = 3u32
+            } else {
+                gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+                gbrun.memory.write_memory(mut gb, addr, value)
+                gb.pending_cycles = 4u32
+            }
+        }
+        .LcdcCgbDouble => {
+            let old: u8 = gb.s.io[gbrun.gb.IO_LCDC]
+            let mask: u8 = gbrun.gb.LCDC_BG_EN | gbrun.gb.LCDC_ENABLE
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 2u32).to_u8())
+            gbrun.memory.write_memory(mut gb, addr, (value & (~mask)) | (old & mask))
+            gb.tile_sel_glitch = ((value ^ old) & gbrun.gb.LCDC_TILE_SEL) != 0u8
+            gbrun.timing.advance_cycles(mut gb, 2u8)
+            gb.tile_sel_glitch = false
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 4u32
+        }
+        .ScxDmgAndCgbDouble => {
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 2u32).to_u8())
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 6u32
+        }
+        .Nr10CgbDouble => {
+            gbrun.timing.advance_cycles(mut gb, (gb.pending_cycles - 1u32).to_u8())
+            gb.apu_output.square_sweep_disable_stepping = gb.s.model <= gbrun.gb.MODEL_CGB_C && (value & 7u8) == 0u8
+            gbrun.timing.advance_cycles(mut gb, 1u8)
+            gb.apu_output.square_sweep_disable_stepping = false
+            gbrun.memory.write_memory(mut gb, addr, value)
+            gb.pending_cycles = 4u32
+        }
+    }
+    gb.s.address_bus = addr
+}
+
+@inline
+@overflow(wrap)
+fn cycle_no_access(mut gb: gbrun.gb.Gb) {
+    gb.pending_cycles = gb.pending_cycles + 4u32
+}
+
+@inline
+fn cycle_oam_bug(mut gb: gbrun.gb.Gb, register_id: u64) {
+    if gb.pending_cycles != 0u32 {
+        gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+    }
+    let addr: u16 = gb.s.regs[register_id]
+    gb.s.address_bus = addr
+    gbrun.memory.trigger_oam_bug(mut gb, addr)
+    gb.pending_cycles = 4u32
+}
+
+@inline
+fn flush_pending_cycles(mut gb: gbrun.gb.Gb) {
+    if gb.pending_cycles != 0u32 {
+        gbrun.timing.advance_cycles(mut gb, gb.pending_cycles.to_u8())
+    }
+    gb.pending_cycles = 0u32
+}
+
+@inline
+@overflow(wrap)
+fn pc_inc(mut gb: gbrun.gb.Gb) -> u16 {
+    let pc: u16 = gb.s.regs[gbrun.gb.REG_PC]
+    gb.s.regs[gbrun.gb.REG_PC] = pc + 1u16
+    pc
+}
+
+@inline
+fn read_pc(mut gb: gbrun.gb.Gb) -> u8 {
+    let pc: u16 = pc_inc(mut gb)
+    cycle_read(mut gb, pc)
+}
+
+@inline
+@overflow(wrap)
+fn sp_dec(mut gb: gbrun.gb.Gb) -> u16 {
+    let sp: u16 = gb.s.regs[gbrun.gb.REG_SP] - 1u16
+    gb.s.regs[gbrun.gb.REG_SP] = sp
+    sp
+}
+
+@inline
+@overflow(wrap)
+fn sp_inc(mut gb: gbrun.gb.Gb) -> u16 {
+    let sp: u16 = gb.s.regs[gbrun.gb.REG_SP]
+    gb.s.regs[gbrun.gb.REG_SP] = sp + 1u16
+    sp
+}
+
+@inline
+fn reg_a(gb: gbrun.gb.Gb) -> u8 {
+    (gb.s.regs[gbrun.gb.REG_AF] >> 8u16).to_u8()
+}
+
+@inline
+fn reg_hl(gb: gbrun.gb.Gb) -> u16 {
+    gb.s.regs[gbrun.gb.REG_HL]
+}
+
+fn ill(mut gb: gbrun.gb.Gb) {
+    gb.s.interrupt_enable = 0u8
+    gb.s.halted = true
+}
+
+fn enter_stop_mode(mut gb: gbrun.gb.Gb) {
+    gbrun.memory.write_memory(mut gb, 0xFF04u16, 0u8)
+    if !gb.s.ime {
+        gb.s.div_cycles = -4i32
+    }
+    gb.s.stopped = true
+    gb.s.allow_hdma_on_wake = (gb.s.io[gbrun.gb.IO_STAT] & 3u8) != 0u8
+    gb.s.oam_ppu_blocked = !gb.s.oam_read_blocked
+    gb.s.vram_ppu_blocked = !gb.s.vram_read_blocked
+    gb.s.cgb_palettes_ppu_blocked = !gb.s.cgb_palettes_blocked
+}
+
+fn leave_stop_mode(mut gb: gbrun.gb.Gb) {
+    gb.s.stopped = false
+    if gb.s.hdma_on_hblank && (gb.s.io[gbrun.gb.IO_STAT] & 3u8) == 0u8 && gb.s.allow_hdma_on_wake {
+        gb.s.hdma_on = true
+    }
+    gb.s.dma_cycles = 4u16
+    gbrun.memory.dma_run(mut gb)
+    gb.s.oam_ppu_blocked = false
+    gb.s.vram_ppu_blocked = false
+    gb.s.cgb_palettes_ppu_blocked = false
+}
+
+fn op_stop(mut gb: gbrun.gb.Gb) {
+    flush_pending_cycles(mut gb)
+    let pc: u16 = gb.s.regs[gbrun.gb.REG_PC]
+    let _ = gbrun.memory.read_memory(mut gb, pc)
+    if (gb.s.io[gbrun.gb.IO_JOYP] & 0x30u8) != 0x30u8 {
+        gb.joyp_accessed = true
+    }
+    let exit_by_joyp: bool = (gb.s.io[gbrun.gb.IO_JOYP] & 0xFu8) != 0xFu8
+    let speed_switch: bool = (gb.s.io[gbrun.gb.IO_KEY1] & 0x1u8) != 0u8 && !exit_by_joyp
+    let immediate_exit: bool = speed_switch || exit_by_joyp
+    let interrupt_pending: bool = (gb.s.interrupt_enable & gb.s.io[gbrun.gb.IO_IF] & 0x1Fu8) != 0u8
+    if !exit_by_joyp {
+        if !immediate_exit {
+            gbrun.memory.dma_run(mut gb)
+        }
+        enter_stop_mode(mut gb)
+    }
+    if !interrupt_pending {
+        let _ = read_pc(mut gb)
+    }
+    if speed_switch {
+        flush_pending_cycles(mut gb)
+        if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) != 0u8 && gb.s.cgb_double_speed {
+            if (gb.s.double_speed_alignment & 7u8) != 0u8 {
+                gb.s.speed_switch_freeze = 2u8
+            }
+        }
+        if gb.s.cgb_double_speed {
+            gb.s.cgb_double_speed = false
+        } else {
+            gb.s.speed_switch_countdown = 6u8
+            gb.s.speed_switch_freeze = 1u8
+        }
+        if !interrupt_pending {
+            gb.s.speed_switch_halt_countdown = 0x20008i32
+            gb.s.speed_switch_freeze = 5u8
+        }
+        gb.s.io[gbrun.gb.IO_KEY1] = 0u8
+    }
+    if immediate_exit {
+        leave_stop_mode(mut gb)
+        if !interrupt_pending {
+            gbrun.memory.dma_run(mut gb)
+            gb.s.halted = true
+            gb.s.just_halted = true
+            gb.s.allow_hdma_on_wake = (gb.s.io[gbrun.gb.IO_STAT] & 3u8) != 0u8
+        } else {
+            gb.s.speed_switch_halt_countdown = 0i32
+        }
+    }
+}
+
+fn ld_rr_d16(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let val: u16 = read_pc(mut gb).to_u16()
+    val = val | (read_pc(mut gb).to_u16() << 8u16)
+    gb.s.regs[rid] = val
+}
+
+fn ld_drr_a(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let a: u8 = reg_a(gb)
+    cycle_write(mut gb, gb.s.regs[rid], a)
+}
+
+@overflow(wrap)
+fn inc_rr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    cycle_oam_bug(mut gb, rid)
+    gb.s.regs[rid] = gb.s.regs[rid] + 1u16
+}
+
+@overflow(wrap)
+fn inc_hr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = (((opcode >> 4u8) + 1u8) & 0x03u8).to_u64()
+    gb.s.regs[rid] = gb.s.regs[rid] + 0x100u16
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.SUBTRACT_FLAG | gbrun.gb.ZERO_FLAG | gbrun.gb.HALF_CARRY_FLAG))
+    if (gb.s.regs[rid] & 0x0F00u16) == 0u16 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if (gb.s.regs[rid] & 0xFF00u16) == 0u16 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@overflow(wrap)
+fn dec_hr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = (((opcode >> 4u8) + 1u8) & 0x03u8).to_u64()
+    gb.s.regs[rid] = gb.s.regs[rid] - 0x100u16
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.ZERO_FLAG | gbrun.gb.HALF_CARRY_FLAG))) | gbrun.gb.SUBTRACT_FLAG
+    if (gb.s.regs[rid] & 0x0F00u16) == 0xF00u16 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if (gb.s.regs[rid] & 0xFF00u16) == 0u16 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn ld_hr_d8(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = (((opcode >> 4u8) + 1u8) & 0x03u8).to_u64()
+    let v: u16 = read_pc(mut gb).to_u16()
+    gb.s.regs[rid] = (gb.s.regs[rid] & 0xFFu16) | (v << 8u16)
+}
+
+fn rlca(mut gb: gbrun.gb.Gb) {
+    let carry: bool = (gb.s.regs[gbrun.gb.REG_AF] & 0x8000u16) != 0u16
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16) << 1u16
+    if carry {
+        af = af | gbrun.gb.CARRY_FLAG | 0x0100u16
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn rla(mut gb: gbrun.gb.Gb) {
+    let bit7: bool = (gb.s.regs[gbrun.gb.REG_AF] & 0x8000u16) != 0u16
+    let carry: bool = (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16) << 1u16
+    if carry {
+        af = af | 0x0100u16
+    }
+    if bit7 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@overflow(wrap)
+fn ld_da16_sp(mut gb: gbrun.gb.Gb) {
+    let addr: u16 = read_pc(mut gb).to_u16()
+    addr = addr | (read_pc(mut gb).to_u16() << 8u16)
+    let sp: u16 = gb.s.regs[gbrun.gb.REG_SP]
+    cycle_write(mut gb, addr, sp.to_u8())
+    cycle_write(mut gb, addr + 1u16, (sp >> 8u16).to_u8())
+}
+
+@overflow(wrap)
+fn add_hl_rr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let hl: u16 = gb.s.regs[gbrun.gb.REG_HL]
+    cycle_no_access(mut gb)
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let rr: u16 = gb.s.regs[rid]
+    gb.s.regs[gbrun.gb.REG_HL] = hl + rr
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.SUBTRACT_FLAG | gbrun.gb.CARRY_FLAG | gbrun.gb.HALF_CARRY_FLAG))
+    if (((hl & 0xFFFu16) + (rr & 0xFFFu16)) & 0x1000u16) != 0u16 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if ((hl.to_u32() + rr.to_u32()) & 0x10000u32) != 0u32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn ld_a_drr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let v: u16 = cycle_read(mut gb, gb.s.regs[rid]).to_u16()
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (v << 8u16)
+}
+
+@overflow(wrap)
+fn dec_rr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    cycle_oam_bug(mut gb, rid)
+    gb.s.regs[rid] = gb.s.regs[rid] - 1u16
+}
+
+@overflow(wrap)
+fn inc_lr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let value: u8 = gb.s.regs[rid].to_u8() + 1u8
+    gb.s.regs[rid] = (gb.s.regs[rid] & 0xFF00u16) | value.to_u16()
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.SUBTRACT_FLAG | gbrun.gb.ZERO_FLAG | gbrun.gb.HALF_CARRY_FLAG))
+    if (value & 0x0Fu8) == 0u8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@overflow(wrap)
+fn dec_lr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let value: u8 = gb.s.regs[rid].to_u8() - 1u8
+    gb.s.regs[rid] = (gb.s.regs[rid] & 0xFF00u16) | value.to_u16()
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.ZERO_FLAG | gbrun.gb.HALF_CARRY_FLAG))) | gbrun.gb.SUBTRACT_FLAG
+    if (value & 0x0Fu8) == 0xFu8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn ld_lr_d8(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = ((opcode >> 4u8) + 1u8).to_u64()
+    let v: u16 = read_pc(mut gb).to_u16()
+    gb.s.regs[rid] = (gb.s.regs[rid] & 0xFF00u16) | v
+}
+
+fn rrca(mut gb: gbrun.gb.Gb) {
+    let carry: bool = (gb.s.regs[gbrun.gb.REG_AF] & 0x100u16) != 0u16
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] >> 1u16) & 0xFF00u16
+    if carry {
+        af = af | gbrun.gb.CARRY_FLAG | 0x8000u16
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn rra(mut gb: gbrun.gb.Gb) {
+    let bit1: bool = (gb.s.regs[gbrun.gb.REG_AF] & 0x0100u16) != 0u16
+    let carry: bool = (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] >> 1u16) & 0xFF00u16
+    if carry {
+        af = af | 0x8000u16
+    }
+    if bit1 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@overflow(wrap)
+fn jr_r8(mut gb: gbrun.gb.Gb) {
+    let offset: i8 = read_pc(mut gb).to_i8()
+    cycle_oam_bug(mut gb, gbrun.gb.REG_PC)
+    gb.s.regs[gbrun.gb.REG_PC] = gb.s.regs[gbrun.gb.REG_PC] + offset.to_i16().to_u16()
+}
+
+@inline
+fn condition_code(gb: gbrun.gb.Gb, opcode: u8) -> bool {
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF]
+    match (opcode >> 3u8) & 0x3u8 {
+        0u8 => (af & gbrun.gb.ZERO_FLAG) == 0u16,
+        1u8 => (af & gbrun.gb.ZERO_FLAG) != 0u16,
+        2u8 => (af & gbrun.gb.CARRY_FLAG) == 0u16,
+        _ => (af & gbrun.gb.CARRY_FLAG) != 0u16,
+    }
+}
+
+@overflow(wrap)
+fn jr_cc_r8(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let offset: i8 = read_pc(mut gb).to_i8()
+    if condition_code(gb, opcode) {
+        gb.s.regs[gbrun.gb.REG_PC] = gb.s.regs[gbrun.gb.REG_PC] + offset.to_i16().to_u16()
+        cycle_oam_bug(mut gb, gbrun.gb.REG_PC)
+    }
+}
+
+@overflow(wrap)
+fn daa(mut gb: gbrun.gb.Gb) {
+    let result: i16 = (gb.s.regs[gbrun.gb.REG_AF] >> 8u16).to_i16()
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & (~(0xFF00u16 | gbrun.gb.ZERO_FLAG))
+    if (af & gbrun.gb.SUBTRACT_FLAG) != 0u16 {
+        if (af & gbrun.gb.HALF_CARRY_FLAG) != 0u16 {
+            result = (result - 0x06i16) & 0xFFi16
+        }
+        if (af & gbrun.gb.CARRY_FLAG) != 0u16 {
+            result = result - 0x60i16
+        }
+    } else {
+        if (af & gbrun.gb.HALF_CARRY_FLAG) != 0u16 || (result & 0x0Fi16) > 0x09i16 {
+            result = result + 0x06i16
+        }
+        if (af & gbrun.gb.CARRY_FLAG) != 0u16 || result > 0x9Fi16 {
+            result = result + 0x60i16
+        }
+    }
+    if (result & 0xFFi16) == 0i16 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (result & 0x100i16) == 0x100i16 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    af = af & (~gbrun.gb.HALF_CARRY_FLAG)
+    af = af | (result.to_u16() << 8u16)
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn cpl(mut gb: gbrun.gb.Gb) {
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] ^ 0xFF00u16) | gbrun.gb.HALF_CARRY_FLAG | gbrun.gb.SUBTRACT_FLAG
+}
+
+fn scf(mut gb: gbrun.gb.Gb) {
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] | gbrun.gb.CARRY_FLAG) & (~(gbrun.gb.HALF_CARRY_FLAG | gbrun.gb.SUBTRACT_FLAG))
+}
+
+fn ccf(mut gb: gbrun.gb.Gb) {
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] ^ gbrun.gb.CARRY_FLAG) & (~(gbrun.gb.HALF_CARRY_FLAG | gbrun.gb.SUBTRACT_FLAG))
+}
+
+@overflow(wrap)
+fn ld_dhli_a(mut gb: gbrun.gb.Gb) {
+    let hl: u16 = gb.s.regs[gbrun.gb.REG_HL]
+    gb.s.regs[gbrun.gb.REG_HL] = hl + 1u16
+    cycle_write(mut gb, hl, reg_a(gb))
+}
+
+@overflow(wrap)
+fn ld_dhld_a(mut gb: gbrun.gb.Gb) {
+    let hl: u16 = gb.s.regs[gbrun.gb.REG_HL]
+    gb.s.regs[gbrun.gb.REG_HL] = hl - 1u16
+    cycle_write(mut gb, hl, reg_a(gb))
+}
+
+@overflow(wrap)
+fn ld_a_dhli(mut gb: gbrun.gb.Gb) {
+    let hl: u16 = gb.s.regs[gbrun.gb.REG_HL]
+    gb.s.regs[gbrun.gb.REG_HL] = hl + 1u16
+    let v: u16 = cycle_read(mut gb, hl).to_u16()
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (v << 8u16)
+}
+
+@overflow(wrap)
+fn ld_a_dhld(mut gb: gbrun.gb.Gb) {
+    let hl: u16 = gb.s.regs[gbrun.gb.REG_HL]
+    gb.s.regs[gbrun.gb.REG_HL] = hl - 1u16
+    let v: u16 = cycle_read(mut gb, hl).to_u16()
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (v << 8u16)
+}
+
+@overflow(wrap)
+fn inc_dhl(mut gb: gbrun.gb.Gb) {
+    let hl: u16 = reg_hl(gb)
+    let value: u8 = cycle_read(mut gb, hl) + 1u8
+    cycle_write(mut gb, hl, value)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.SUBTRACT_FLAG | gbrun.gb.ZERO_FLAG | gbrun.gb.HALF_CARRY_FLAG))
+    if (value & 0x0Fu8) == 0u8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@overflow(wrap)
+fn dec_dhl(mut gb: gbrun.gb.Gb) {
+    let hl: u16 = reg_hl(gb)
+    let value: u8 = cycle_read(mut gb, hl) - 1u8
+    cycle_write(mut gb, hl, value)
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & (~(gbrun.gb.ZERO_FLAG | gbrun.gb.HALF_CARRY_FLAG))) | gbrun.gb.SUBTRACT_FLAG
+    if (value & 0x0Fu8) == 0x0Fu8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn ld_dhl_d8(mut gb: gbrun.gb.Gb) {
+    let data: u8 = read_pc(mut gb)
+    cycle_write(mut gb, reg_hl(gb), data)
+}
+
+@inline
+@overflow(wrap)
+fn get_src_value(mut gb: gbrun.gb.Gb, opcode: u8) -> u8 {
+    let rid: u64 = (((opcode >> 1u8) + 1u8) & 3u8).to_u64()
+    let src_low: bool = (opcode & 1u8) != 0u8
+    if rid == gbrun.gb.REG_AF {
+        if src_low {
+            return reg_a(gb)
+        }
+        return cycle_read(mut gb, reg_hl(gb))
+    }
+    if src_low {
+        return gb.s.regs[rid].to_u8()
+    }
+    (gb.s.regs[rid] >> 8u16).to_u8()
+}
+
+@inline
+@overflow(wrap)
+fn set_src_value(mut gb: gbrun.gb.Gb, opcode: u8, value: u8) {
+    let rid: u64 = (((opcode >> 1u8) + 1u8) & 3u8).to_u64()
+    let src_low: bool = (opcode & 1u8) != 0u8
+    if rid == gbrun.gb.REG_AF {
+        if src_low {
+            gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (value.to_u16() << 8u16)
+        } else {
+            cycle_write(mut gb, reg_hl(gb), value)
+        }
+    } else if src_low {
+        gb.s.regs[rid] = (gb.s.regs[rid] & 0xFF00u16) | value.to_u16()
+    } else {
+        gb.s.regs[rid] = (gb.s.regs[rid] & 0xFFu16) | (value.to_u16() << 8u16)
+    }
+}
+
+@inline
+@overflow(wrap)
+fn alu_add(mut gb: gbrun.gb.Gb, value: u8) {
+    let a: u8 = reg_a(gb)
+    let r: u8 = a + value
+    let af: u16 = r.to_u16() << 8u16
+    if r == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (a & 0xFu8) + (value & 0xFu8) > 0x0Fu8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if a.to_u32() + value.to_u32() > 0xFFu32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+// adc_a_r: zero flag from the truncated 8-bit result.
+@inline
+@overflow(wrap)
+fn adc_a_r(mut gb: gbrun.gb.Gb, value: u8) {
+    let a: u8 = reg_a(gb)
+    let carry: u8 = if (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16 { 1u8 } else { 0u8 }
+    let sum: u32 = a.to_u32() + value.to_u32() + carry.to_u32()
+    let af: u16 = (sum << 8u32).to_u16()
+    if (a + value + carry) == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (a & 0xFu8) + (value & 0xFu8) + carry > 0x0Fu8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if sum > 0xFFu32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+// adc_a_d8: zero flag from `af == 0` (the 16-bit value).
+@inline
+@overflow(wrap)
+fn adc_a_d8(mut gb: gbrun.gb.Gb, value: u8) {
+    let a: u8 = reg_a(gb)
+    let carry: u8 = if (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16 { 1u8 } else { 0u8 }
+    let sum: u32 = a.to_u32() + value.to_u32() + carry.to_u32()
+    let af: u16 = (sum << 8u32).to_u16()
+    if af == 0u16 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (a & 0xFu8) + (value & 0xFu8) + carry > 0x0Fu8 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if sum > 0xFFu32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@inline
+@overflow(wrap)
+fn alu_sub(mut gb: gbrun.gb.Gb, value: u8) {
+    let a: u8 = reg_a(gb)
+    let af: u16 = ((a - value).to_u16() << 8u16) | gbrun.gb.SUBTRACT_FLAG
+    if a == value {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (a & 0xFu8) < (value & 0xFu8) {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if a < value {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@inline
+@overflow(wrap)
+fn alu_sbc(mut gb: gbrun.gb.Gb, value: u8) {
+    let a: u8 = reg_a(gb)
+    let carry: u8 = if (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16 { 1u8 } else { 0u8 }
+    let r: u8 = a - value - carry
+    let af: u16 = (r.to_u16() << 8u16) | gbrun.gb.SUBTRACT_FLAG
+    if r == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (a & 0xFu8) < (value & 0xFu8) + carry {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if (a.to_u32() - value.to_u32() - carry.to_u32()) > 0xFFu32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@inline
+fn alu_and(mut gb: gbrun.gb.Gb, value: u8) {
+    let r: u8 = reg_a(gb) & value
+    let af: u16 = (r.to_u16() << 8u16) | gbrun.gb.HALF_CARRY_FLAG
+    if r == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@inline
+fn alu_xor(mut gb: gbrun.gb.Gb, value: u8) {
+    let r: u8 = reg_a(gb) ^ value
+    let af: u16 = r.to_u16() << 8u16
+    if r == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@inline
+fn alu_or(mut gb: gbrun.gb.Gb, value: u8) {
+    let r: u8 = reg_a(gb) | value
+    let af: u16 = r.to_u16() << 8u16
+    if r == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@inline
+fn alu_cp(mut gb: gbrun.gb.Gb, value: u8) {
+    let a: u8 = reg_a(gb)
+    let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16) | gbrun.gb.SUBTRACT_FLAG
+    if a == value {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    if (a & 0xFu8) < (value & 0xFu8) {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if a < value {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+@overflow(wrap)
+fn op_halt(mut gb: gbrun.gb.Gb) {
+    let pc: u16 = gb.s.regs[gbrun.gb.REG_PC]
+    let _ = cycle_read(mut gb, pc)
+    gb.pending_cycles = 0u32
+    if (gb.s.interrupt_enable & gb.s.io[gbrun.gb.IO_IF] & 0x1Fu8) != 0u8 {
+        if gb.s.ime {
+            gb.s.halted = false
+            gb.s.regs[gbrun.gb.REG_PC] = gb.s.regs[gbrun.gb.REG_PC] - 1u16
+        } else {
+            gb.s.halted = false
+            gb.s.halt_bug = true
+        }
+    } else {
+        gb.s.halted = true
+        gb.s.allow_hdma_on_wake = (gb.s.io[gbrun.gb.IO_STAT] & 3u8) != 0u8
+    }
+    gb.s.just_halted = true
+}
+
+fn pop_rr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let rid: u64 = (((opcode >> 4u8) + 1u8) & 3u8).to_u64()
+    let sp0: u16 = sp_inc(mut gb)
+    let l: u16 = cycle_read(mut gb, sp0).to_u16()
+    let sp1: u16 = sp_inc(mut gb)
+    let h: u16 = cycle_read(mut gb, sp1).to_u16()
+    gb.s.regs[rid] = l | (h << 8u16)
+    gb.s.regs[gbrun.gb.REG_AF] = gb.s.regs[gbrun.gb.REG_AF] & 0xFFF0u16
+}
+
+fn jp_cc_a16(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let addr: u16 = read_pc(mut gb).to_u16()
+    addr = addr | (read_pc(mut gb).to_u16() << 8u16)
+    if condition_code(gb, opcode) {
+        cycle_no_access(mut gb)
+        gb.s.regs[gbrun.gb.REG_PC] = addr
+    }
+}
+
+@overflow(wrap)
+fn jp_a16(mut gb: gbrun.gb.Gb) {
+    let pc: u16 = gb.s.regs[gbrun.gb.REG_PC]
+    let addr: u16 = cycle_read(mut gb, pc).to_u16()
+    addr = addr | (cycle_read(mut gb, pc + 1u16).to_u16() << 8u16)
+    cycle_no_access(mut gb)
+    gb.s.regs[gbrun.gb.REG_PC] = addr
+}
+
+fn push_pc(mut gb: gbrun.gb.Gb) {
+    let pc: u16 = gb.s.regs[gbrun.gb.REG_PC]
+    let sp0: u16 = sp_dec(mut gb)
+    cycle_write(mut gb, sp0, (pc >> 8u16).to_u8())
+    let pc2: u16 = gb.s.regs[gbrun.gb.REG_PC]
+    let sp1: u16 = sp_dec(mut gb)
+    cycle_write(mut gb, sp1, pc2.to_u8())
+}
+
+fn call_cc_a16(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let addr: u16 = read_pc(mut gb).to_u16()
+    addr = addr | (read_pc(mut gb).to_u16() << 8u16)
+    if condition_code(gb, opcode) {
+        cycle_oam_bug(mut gb, gbrun.gb.REG_SP)
+        push_pc(mut gb)
+        gb.s.regs[gbrun.gb.REG_PC] = addr
+    }
+}
+
+fn push_rr(mut gb: gbrun.gb.Gb, opcode: u8) {
+    cycle_oam_bug(mut gb, gbrun.gb.REG_SP)
+    let rid: u64 = (((opcode >> 4u8) + 1u8) & 3u8).to_u64()
+    let sp0: u16 = sp_dec(mut gb)
+    cycle_write(mut gb, sp0, (gb.s.regs[rid] >> 8u16).to_u8())
+    let sp1: u16 = sp_dec(mut gb)
+    cycle_write(mut gb, sp1, gb.s.regs[rid].to_u8())
+}
+
+fn op_rst(mut gb: gbrun.gb.Gb, opcode: u8) {
+    cycle_oam_bug(mut gb, gbrun.gb.REG_SP)
+    push_pc(mut gb)
+    gb.s.regs[gbrun.gb.REG_PC] = (opcode ^ 0xC7u8).to_u16()
+}
+
+fn op_ret(mut gb: gbrun.gb.Gb) {
+    let sp0: u16 = sp_inc(mut gb)
+    let l: u16 = cycle_read(mut gb, sp0).to_u16()
+    let sp1: u16 = sp_inc(mut gb)
+    let h: u16 = cycle_read(mut gb, sp1).to_u16()
+    gb.s.regs[gbrun.gb.REG_PC] = l | (h << 8u16)
+    cycle_no_access(mut gb)
+}
+
+fn op_reti(mut gb: gbrun.gb.Gb) {
+    op_ret(mut gb)
+    gb.s.ime = true
+}
+
+fn ret_cc(mut gb: gbrun.gb.Gb, opcode: u8) {
+    if condition_code(gb, opcode) {
+        cycle_no_access(mut gb)
+        op_ret(mut gb)
+    } else {
+        cycle_no_access(mut gb)
+    }
+}
+
+fn call_a16(mut gb: gbrun.gb.Gb) {
+    let addr: u16 = read_pc(mut gb).to_u16()
+    addr = addr | (read_pc(mut gb).to_u16() << 8u16)
+    cycle_oam_bug(mut gb, gbrun.gb.REG_SP)
+    push_pc(mut gb)
+    gb.s.regs[gbrun.gb.REG_PC] = addr
+}
+
+fn ld_da8_a(mut gb: gbrun.gb.Gb) {
+    let temp: u8 = read_pc(mut gb)
+    cycle_write(mut gb, 0xFF00u16 + temp.to_u16(), reg_a(gb))
+}
+
+fn ld_a_da8(mut gb: gbrun.gb.Gb) {
+    let temp: u8 = read_pc(mut gb)
+    let v: u16 = cycle_read(mut gb, 0xFF00u16 + temp.to_u16()).to_u16()
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (v << 8u16)
+}
+
+fn ld_dc_a(mut gb: gbrun.gb.Gb) {
+    cycle_write(mut gb, 0xFF00u16 + (gb.s.regs[gbrun.gb.REG_BC] & 0xFFu16), reg_a(gb))
+}
+
+fn ld_a_dc(mut gb: gbrun.gb.Gb) {
+    let v: u16 = cycle_read(mut gb, 0xFF00u16 + (gb.s.regs[gbrun.gb.REG_BC] & 0xFFu16)).to_u16()
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (v << 8u16)
+}
+
+@overflow(wrap)
+fn add_sp_r8(mut gb: gbrun.gb.Gb) {
+    let sp: u16 = gb.s.regs[gbrun.gb.REG_SP]
+    let offset: i16 = read_pc(mut gb).to_i8().to_i16()
+    cycle_no_access(mut gb)
+    cycle_no_access(mut gb)
+    gb.s.regs[gbrun.gb.REG_SP] = sp + offset.to_u16()
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if ((sp & 0xFu16).to_i32() + (offset & 0xFi16).to_i32()) > 0xFi32 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if ((sp & 0xFFu16).to_i32() + (offset & 0xFFi16).to_i32()) > 0xFFi32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn jp_hl(mut gb: gbrun.gb.Gb) {
+    gb.s.regs[gbrun.gb.REG_PC] = gb.s.regs[gbrun.gb.REG_HL]
+}
+
+fn ld_da16_a(mut gb: gbrun.gb.Gb) {
+    let addr: u16 = read_pc(mut gb).to_u16()
+    addr = addr | (read_pc(mut gb).to_u16() << 8u16)
+    cycle_write(mut gb, addr, reg_a(gb))
+}
+
+fn ld_a_da16(mut gb: gbrun.gb.Gb) {
+    let addr: u16 = read_pc(mut gb).to_u16()
+    addr = addr | (read_pc(mut gb).to_u16() << 8u16)
+    let v: u16 = cycle_read(mut gb, addr).to_u16()
+    gb.s.regs[gbrun.gb.REG_AF] = (gb.s.regs[gbrun.gb.REG_AF] & 0xFFu16) | (v << 8u16)
+}
+
+fn op_di(mut gb: gbrun.gb.Gb) {
+    gb.s.ime = false
+}
+
+fn op_ei(mut gb: gbrun.gb.Gb) {
+    if !gb.s.ime && !gb.s.ime_toggle {
+        gb.s.ime_toggle = true
+    }
+}
+
+@overflow(wrap)
+fn ld_hl_sp_r8(mut gb: gbrun.gb.Gb) {
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    let offset: i16 = read_pc(mut gb).to_i8().to_i16()
+    cycle_no_access(mut gb)
+    let sp: u16 = gb.s.regs[gbrun.gb.REG_SP]
+    gb.s.regs[gbrun.gb.REG_HL] = sp + offset.to_u16()
+    if ((sp & 0xFu16).to_i32() + (offset & 0xFi16).to_i32()) > 0xFi32 {
+        af = af | gbrun.gb.HALF_CARRY_FLAG
+    }
+    if ((sp & 0xFFu16).to_i32() + (offset & 0xFFi16).to_i32()) > 0xFFi32 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn ld_sp_hl(mut gb: gbrun.gb.Gb) {
+    gb.s.regs[gbrun.gb.REG_SP] = gb.s.regs[gbrun.gb.REG_HL]
+    cycle_oam_bug(mut gb, gbrun.gb.REG_HL)
+}
+
+fn rlc_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let carry: bool = (value & 0x80u8) != 0u8
+    let cbit: u8 = if carry { 1u8 } else { 0u8 }
+    set_src_value(mut gb, opcode, (value << 1u8) | cbit)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if carry {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn rrc_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let carry: bool = (value & 0x01u8) != 0u8
+    let cbit: u8 = if carry { 0x80u8 } else { 0u8 }
+    value = (value >> 1u8) | cbit
+    set_src_value(mut gb, opcode, value)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if carry {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn rl_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let carry: u8 = if (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16 { 1u8 } else { 0u8 }
+    let bit7: bool = (value & 0x80u8) != 0u8
+    value = (value << 1u8) | carry
+    set_src_value(mut gb, opcode, value)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if bit7 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn rr_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let carry: u8 = if (gb.s.regs[gbrun.gb.REG_AF] & gbrun.gb.CARRY_FLAG) != 0u16 { 0x80u8 } else { 0u8 }
+    let bit1: bool = (value & 0x1u8) != 0u8
+    value = (value >> 1u8) | carry
+    set_src_value(mut gb, opcode, value)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if bit1 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn sla_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let carry: bool = (value & 0x80u8) != 0u8
+    set_src_value(mut gb, opcode, value << 1u8)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if carry {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if (value & 0x7Fu8) == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn sra_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let bit7: u8 = value & 0x80u8
+    let carry: bool = (value & 1u8) != 0u8
+    value = (value >> 1u8) | bit7
+    set_src_value(mut gb, opcode, value)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if carry {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn srl_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    set_src_value(mut gb, opcode, value >> 1u8)
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if (value & 1u8) != 0u8 {
+        af = af | gbrun.gb.CARRY_FLAG
+    }
+    if (value >> 1u8) == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn swap_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    set_src_value(mut gb, opcode, (value >> 4u8) | (value << 4u8))
+    let af: u16 = gb.s.regs[gbrun.gb.REG_AF] & 0xFF00u16
+    if value == 0u8 {
+        af = af | gbrun.gb.ZERO_FLAG
+    }
+    gb.s.regs[gbrun.gb.REG_AF] = af
+}
+
+fn bit_r(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let value: u8 = get_src_value(mut gb, opcode)
+    let bit: u8 = 1u8 << ((opcode >> 3u8) & 7u8)
+    if (opcode & 0xC0u8) == 0x40u8 {
+        let af: u16 = (gb.s.regs[gbrun.gb.REG_AF] & (0xFF00u16 | gbrun.gb.CARRY_FLAG)) | gbrun.gb.HALF_CARRY_FLAG
+        if (bit & value) == 0u8 {
+            af = af | gbrun.gb.ZERO_FLAG
+        }
+        gb.s.regs[gbrun.gb.REG_AF] = af
+    } else if (opcode & 0xC0u8) == 0x80u8 {
+        set_src_value(mut gb, opcode, value & (~bit))
+    } else if (opcode & 0xC0u8) == 0xC0u8 {
+        set_src_value(mut gb, opcode, value | bit)
+    }
+}
+
+fn cb_prefix(mut gb: gbrun.gb.Gb) {
+    let opcode: u8 = read_pc(mut gb)
+    match opcode >> 3u8 {
+        0u8 => rlc_r(mut gb, opcode),
+        1u8 => rrc_r(mut gb, opcode),
+        2u8 => rl_r(mut gb, opcode),
+        3u8 => rr_r(mut gb, opcode),
+        4u8 => sla_r(mut gb, opcode),
+        5u8 => sra_r(mut gb, opcode),
+        6u8 => swap_r(mut gb, opcode),
+        7u8 => srl_r(mut gb, opcode),
+        _ => bit_r(mut gb, opcode),
+    }
+}
+
+@inline
+fn execute(mut gb: gbrun.gb.Gb, opcode: u8) {
+    let bc: u64 = gbrun.gb.REG_BC
+    let de: u64 = gbrun.gb.REG_DE
+    let hl: u64 = gbrun.gb.REG_HL
+    let af: u64 = gbrun.gb.REG_AF
+    match opcode {
+        0x00u8 => (),
+        0x01u8 | 0x11u8 | 0x21u8 | 0x31u8 => ld_rr_d16(mut gb, opcode),
+        0x02u8 | 0x12u8 => ld_drr_a(mut gb, opcode),
+        0x03u8 | 0x13u8 | 0x23u8 | 0x33u8 => inc_rr(mut gb, opcode),
+        0x04u8 | 0x14u8 | 0x24u8 | 0x3Cu8 => inc_hr(mut gb, opcode),
+        0x05u8 | 0x15u8 | 0x25u8 | 0x3Du8 => dec_hr(mut gb, opcode),
+        0x06u8 | 0x16u8 | 0x26u8 | 0x3Eu8 => ld_hr_d8(mut gb, opcode),
+        0x07u8 => rlca(mut gb),
+        0x08u8 => ld_da16_sp(mut gb),
+        0x09u8 | 0x19u8 | 0x29u8 | 0x39u8 => add_hl_rr(mut gb, opcode),
+        0x0Au8 | 0x1Au8 => ld_a_drr(mut gb, opcode),
+        0x0Bu8 | 0x1Bu8 | 0x2Bu8 | 0x3Bu8 => dec_rr(mut gb, opcode),
+        0x0Cu8 | 0x1Cu8 | 0x2Cu8 => inc_lr(mut gb, opcode),
+        0x0Du8 | 0x1Du8 | 0x2Du8 => dec_lr(mut gb, opcode),
+        0x0Eu8 | 0x1Eu8 | 0x2Eu8 => ld_lr_d8(mut gb, opcode),
+        0x0Fu8 => rrca(mut gb),
+        0x10u8 => op_stop(mut gb),
+        0x17u8 => rla(mut gb),
+        0x18u8 => jr_r8(mut gb),
+        0x1Fu8 => rra(mut gb),
+        0x20u8 | 0x28u8 | 0x30u8 | 0x38u8 => jr_cc_r8(mut gb, opcode),
+        0x22u8 => ld_dhli_a(mut gb),
+        0x27u8 => daa(mut gb),
+        0x2Au8 => ld_a_dhli(mut gb),
+        0x2Fu8 => cpl(mut gb),
+        0x32u8 => ld_dhld_a(mut gb),
+        0x34u8 => inc_dhl(mut gb),
+        0x35u8 => dec_dhl(mut gb),
+        0x36u8 => ld_dhl_d8(mut gb),
+        0x37u8 => scf(mut gb),
+        0x3Au8 => ld_a_dhld(mut gb),
+        0x3Fu8 => ccf(mut gb),
+
+        // 4X
+        0x40u8 => (),
+        0x41u8 => set_hi(mut gb, bc, lo(gb, bc)),
+        0x42u8 => set_hi(mut gb, bc, hi(gb, de)),
+        0x43u8 => set_hi(mut gb, bc, lo(gb, de)),
+        0x44u8 => set_hi(mut gb, bc, hi(gb, hl)),
+        0x45u8 => set_hi(mut gb, bc, lo(gb, hl)),
+        0x46u8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_hi(mut gb, bc, v)
+        }
+        0x47u8 => set_hi(mut gb, bc, hi(gb, af)),
+        0x48u8 => set_lo(mut gb, bc, hi(gb, bc)),
+        0x49u8 => (),
+        0x4Au8 => set_lo(mut gb, bc, hi(gb, de)),
+        0x4Bu8 => set_lo(mut gb, bc, lo(gb, de)),
+        0x4Cu8 => set_lo(mut gb, bc, hi(gb, hl)),
+        0x4Du8 => set_lo(mut gb, bc, lo(gb, hl)),
+        0x4Eu8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_lo(mut gb, bc, v)
+        }
+        0x4Fu8 => set_lo(mut gb, bc, hi(gb, af)),
+
+        // 5X
+        0x50u8 => set_hi(mut gb, de, hi(gb, bc)),
+        0x51u8 => set_hi(mut gb, de, lo(gb, bc)),
+        0x52u8 => (),
+        0x53u8 => set_hi(mut gb, de, lo(gb, de)),
+        0x54u8 => set_hi(mut gb, de, hi(gb, hl)),
+        0x55u8 => set_hi(mut gb, de, lo(gb, hl)),
+        0x56u8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_hi(mut gb, de, v)
+        }
+        0x57u8 => set_hi(mut gb, de, hi(gb, af)),
+        0x58u8 => set_lo(mut gb, de, hi(gb, bc)),
+        0x59u8 => set_lo(mut gb, de, lo(gb, bc)),
+        0x5Au8 => set_lo(mut gb, de, hi(gb, de)),
+        0x5Bu8 => (),
+        0x5Cu8 => set_lo(mut gb, de, hi(gb, hl)),
+        0x5Du8 => set_lo(mut gb, de, lo(gb, hl)),
+        0x5Eu8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_lo(mut gb, de, v)
+        }
+        0x5Fu8 => set_lo(mut gb, de, hi(gb, af)),
+
+        // 6X
+        0x60u8 => set_hi(mut gb, hl, hi(gb, bc)),
+        0x61u8 => set_hi(mut gb, hl, lo(gb, bc)),
+        0x62u8 => set_hi(mut gb, hl, hi(gb, de)),
+        0x63u8 => set_hi(mut gb, hl, lo(gb, de)),
+        0x64u8 => (),
+        0x65u8 => set_hi(mut gb, hl, lo(gb, hl)),
+        0x66u8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_hi(mut gb, hl, v)
+        }
+        0x67u8 => set_hi(mut gb, hl, hi(gb, af)),
+        0x68u8 => set_lo(mut gb, hl, hi(gb, bc)),
+        0x69u8 => set_lo(mut gb, hl, lo(gb, bc)),
+        0x6Au8 => set_lo(mut gb, hl, hi(gb, de)),
+        0x6Bu8 => set_lo(mut gb, hl, lo(gb, de)),
+        0x6Cu8 => set_lo(mut gb, hl, hi(gb, hl)),
+        0x6Du8 => (),
+        0x6Eu8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_lo(mut gb, hl, v)
+        }
+        0x6Fu8 => set_lo(mut gb, hl, hi(gb, af)),
+
+        // 7X
+        0x70u8 => cycle_write(mut gb, reg_hl(gb), hi(gb, bc)),
+        0x71u8 => cycle_write(mut gb, reg_hl(gb), lo(gb, bc)),
+        0x72u8 => cycle_write(mut gb, reg_hl(gb), hi(gb, de)),
+        0x73u8 => cycle_write(mut gb, reg_hl(gb), lo(gb, de)),
+        0x74u8 => cycle_write(mut gb, reg_hl(gb), hi(gb, hl)),
+        0x75u8 => cycle_write(mut gb, reg_hl(gb), lo(gb, hl)),
+        0x76u8 => op_halt(mut gb),
+        0x77u8 => cycle_write(mut gb, reg_hl(gb), hi(gb, af)),
+        0x78u8 => set_hi(mut gb, af, hi(gb, bc)),
+        0x79u8 => set_hi(mut gb, af, lo(gb, bc)),
+        0x7Au8 => set_hi(mut gb, af, hi(gb, de)),
+        0x7Bu8 => set_hi(mut gb, af, lo(gb, de)),
+        0x7Cu8 => set_hi(mut gb, af, hi(gb, hl)),
+        0x7Du8 => set_hi(mut gb, af, lo(gb, hl)),
+        0x7Eu8 => {
+            let v: u8 = cycle_read(mut gb, reg_hl(gb))
+            set_hi(mut gb, af, v)
+        }
+        0x7Fu8 => (),
+
+        0x80u8 | 0x81u8 | 0x82u8 | 0x83u8 | 0x84u8 | 0x85u8 | 0x86u8 | 0x87u8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_add(mut gb, v)
+        }
+        0x88u8 | 0x89u8 | 0x8Au8 | 0x8Bu8 | 0x8Cu8 | 0x8Du8 | 0x8Eu8 | 0x8Fu8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            adc_a_r(mut gb, v)
+        }
+        0x90u8 | 0x91u8 | 0x92u8 | 0x93u8 | 0x94u8 | 0x95u8 | 0x96u8 | 0x97u8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_sub(mut gb, v)
+        }
+        0x98u8 | 0x99u8 | 0x9Au8 | 0x9Bu8 | 0x9Cu8 | 0x9Du8 | 0x9Eu8 | 0x9Fu8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_sbc(mut gb, v)
+        }
+        0xA0u8 | 0xA1u8 | 0xA2u8 | 0xA3u8 | 0xA4u8 | 0xA5u8 | 0xA6u8 | 0xA7u8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_and(mut gb, v)
+        }
+        0xA8u8 | 0xA9u8 | 0xAAu8 | 0xABu8 | 0xACu8 | 0xADu8 | 0xAEu8 | 0xAFu8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_xor(mut gb, v)
+        }
+        0xB0u8 | 0xB1u8 | 0xB2u8 | 0xB3u8 | 0xB4u8 | 0xB5u8 | 0xB6u8 | 0xB7u8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_or(mut gb, v)
+        }
+        0xB8u8 | 0xB9u8 | 0xBAu8 | 0xBBu8 | 0xBCu8 | 0xBDu8 | 0xBEu8 | 0xBFu8 => {
+            let v: u8 = get_src_value(mut gb, opcode)
+            alu_cp(mut gb, v)
+        }
+
+        0xC0u8 | 0xC8u8 | 0xD0u8 | 0xD8u8 => ret_cc(mut gb, opcode),
+        0xC1u8 | 0xD1u8 | 0xE1u8 | 0xF1u8 => pop_rr(mut gb, opcode),
+        0xC2u8 | 0xCAu8 | 0xD2u8 | 0xDAu8 => jp_cc_a16(mut gb, opcode),
+        0xC3u8 => jp_a16(mut gb),
+        0xC4u8 | 0xCCu8 | 0xD4u8 | 0xDCu8 => call_cc_a16(mut gb, opcode),
+        0xC5u8 | 0xD5u8 | 0xE5u8 | 0xF5u8 => push_rr(mut gb, opcode),
+        0xC6u8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_add(mut gb, v)
+        }
+        0xC7u8 | 0xCFu8 | 0xD7u8 | 0xDFu8 | 0xE7u8 | 0xEFu8 | 0xF7u8 | 0xFFu8 => op_rst(mut gb, opcode),
+        0xC9u8 => op_ret(mut gb),
+        0xCBu8 => cb_prefix(mut gb),
+        0xCDu8 => call_a16(mut gb),
+        0xCEu8 => {
+            let v: u8 = read_pc(mut gb)
+            adc_a_d8(mut gb, v)
+        }
+        0xD6u8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_sub(mut gb, v)
+        }
+        0xD9u8 => op_reti(mut gb),
+        0xDEu8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_sbc(mut gb, v)
+        }
+        0xE0u8 => ld_da8_a(mut gb),
+        0xE2u8 => ld_dc_a(mut gb),
+        0xE6u8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_and(mut gb, v)
+        }
+        0xE8u8 => add_sp_r8(mut gb),
+        0xE9u8 => jp_hl(mut gb),
+        0xEAu8 => ld_da16_a(mut gb),
+        0xEEu8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_xor(mut gb, v)
+        }
+        0xF0u8 => ld_a_da8(mut gb),
+        0xF2u8 => ld_a_dc(mut gb),
+        0xF3u8 => op_di(mut gb),
+        0xF6u8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_or(mut gb, v)
+        }
+        0xF8u8 => ld_hl_sp_r8(mut gb),
+        0xF9u8 => ld_sp_hl(mut gb),
+        0xFAu8 => ld_a_da16(mut gb),
+        0xFBu8 => op_ei(mut gb),
+        0xFEu8 => {
+            let v: u8 = read_pc(mut gb)
+            alu_cp(mut gb, v)
+        }
+        _ => ill(mut gb),
+    }
+}
+
+// GB_cpu_run
+@overflow(wrap)
+pub fn cpu_run(mut gb: gbrun.gb.Gb) {
+    if gb.s.stopped {
+        gbrun.timing.timing_sync(mut gb)
+        gbrun.timing.advance_cycles(mut gb, 4u8)
+        if (gb.s.io[gbrun.gb.IO_JOYP] & 0x30u8) != 0x30u8 {
+            gb.joyp_accessed = true
+        }
+        if (gb.s.io[gbrun.gb.IO_JOYP] & 0xFu8) != 0xFu8 {
+            leave_stop_mode(mut gb)
+            gbrun.timing.advance_cycles(mut gb, 8u8)
+        }
+        return
+    }
+
+    if (gb.s.interrupt_enable & 0x10u8) != 0u8 && (gb.s.ime || gb.s.halted) {
+        gbrun.timing.timing_sync(mut gb)
+    }
+
+    if gb.s.halted && !gb.is_cgb && !gb.s.just_halted {
+        gbrun.timing.advance_cycles(mut gb, 2u8)
+    }
+
+    let interrupt_queue: u8 = gb.s.interrupt_enable & gb.s.io[gbrun.gb.IO_IF] & 0x1Fu8
+
+    if gb.s.halted {
+        gbrun.timing.advance_cycles(mut gb, if gb.is_cgb || gb.s.just_halted { 4u8 } else { 2u8 })
+    }
+    gb.s.just_halted = false
+
+    let effective_ime: bool = gb.s.ime
+    if gb.s.ime_toggle {
+        gb.s.ime = !gb.s.ime
+        gb.s.ime_toggle = false
+    }
+
+    if gb.s.halted && !effective_ime && interrupt_queue != 0u8 {
+        gb.s.halted = false
+        if gb.s.hdma_on_hblank && (gb.s.io[gbrun.gb.IO_STAT] & 3u8) == 0u8 && gb.s.allow_hdma_on_wake {
+            gb.s.hdma_on = true
+        }
+        gb.s.dma_cycles = 4u16
+        gbrun.memory.dma_run(mut gb)
+        gb.s.speed_switch_halt_countdown = 0i32
+    } else if effective_ime && interrupt_queue != 0u8 {
+        gb.s.halted = false
+        if gb.s.hdma_on_hblank && (gb.s.io[gbrun.gb.IO_STAT] & 3u8) == 0u8 && gb.s.allow_hdma_on_wake {
+            gb.s.hdma_on = true
+        }
+        gb.s.dma_cycles = 4u16
+        gbrun.memory.dma_run(mut gb)
+        gb.s.speed_switch_halt_countdown = 0i32
+
+        let _ = read_pc(mut gb)
+        cycle_oam_bug(mut gb, gbrun.gb.REG_PC)
+        gb.s.regs[gbrun.gb.REG_PC] = gb.s.regs[gbrun.gb.REG_PC] - 1u16
+        gbrun.memory.trigger_oam_bug(mut gb, gb.s.regs[gbrun.gb.REG_SP])
+        cycle_no_access(mut gb)
+
+        let pc: u16 = gb.s.regs[gbrun.gb.REG_PC]
+        let sp0: u16 = sp_dec(mut gb)
+        cycle_write(mut gb, sp0, (pc >> 8u16).to_u8())
+        interrupt_queue = gb.s.interrupt_enable
+
+        if gb.s.regs[gbrun.gb.REG_SP] == 0xFF10u16 {
+            gb.s.regs[gbrun.gb.REG_SP] = gb.s.regs[gbrun.gb.REG_SP] - 1u16
+            let pc2: u16 = gb.s.regs[gbrun.gb.REG_PC]
+            interrupt_queue = interrupt_queue & cycle_write_if(mut gb, pc2.to_u8())
+        } else {
+            let pc2: u16 = gb.s.regs[gbrun.gb.REG_PC]
+            let sp1: u16 = sp_dec(mut gb)
+            cycle_write(mut gb, sp1, pc2.to_u8())
+            interrupt_queue = interrupt_queue & (gb.s.io[gbrun.gb.IO_IF] & 0x1Fu8)
+        }
+
+        if interrupt_queue != 0u8 {
+            let interrupt_bit: u8 = 0u8
+            while (interrupt_queue & 1u8) == 0u8 {
+                interrupt_queue = interrupt_queue >> 1u8
+                interrupt_bit = interrupt_bit + 1u8
+            }
+            gb.pending_cycles = gb.pending_cycles - 2u32
+            flush_pending_cycles(mut gb)
+            gb.pending_cycles = 2u32
+            gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] & (~(1u8 << interrupt_bit))
+            gb.s.regs[gbrun.gb.REG_PC] = interrupt_bit.to_u16() * 8u16 + 0x40u16
+        } else {
+            gb.s.regs[gbrun.gb.REG_PC] = 0u16
+        }
+        gb.s.ime = false
+    } else if !gb.s.halted {
+        let opcode: u8 = read_pc(mut gb)
+        if gb.s.hdma_on {
+            gbrun.memory.hdma_run(mut gb)
+        }
+        if gb.host.trace_enabled {
+            let pc: u16 = gb.s.regs[gbrun.gb.REG_PC] - 1u16
+            gbrun.host.trace_instruction(mut gb, pc, opcode)
+        }
+        if gb.s.halt_bug {
+            gb.s.regs[gbrun.gb.REG_PC] = gb.s.regs[gbrun.gb.REG_PC] - 1u16
+            gb.s.halt_bug = false
+        }
+        execute(mut gb, opcode)
+    }
+
+    flush_pending_cycles(mut gb)
+}

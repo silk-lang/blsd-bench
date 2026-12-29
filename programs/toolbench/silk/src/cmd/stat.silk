@@ -1,0 +1,73 @@
+// stat [-L] [-c FORMAT] PATH... (spec/standard.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var follow = false
+  var format: &'static [u8] = "%n %F %a %s"
+  while (true) {
+    var c = opts.next(&mut o, args, "Lc:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'L') follow = true
+    if (c == 'c') format = o.arg
+  }
+  if (o.index >= args.len) return diag.usageMsg("missing operand")
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var line = ByteBuf.new(al)
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len) {
+    var op = args[k]
+    k = k + 1
+    var st = fsx.emptyStat()
+    var err = follow ? fsx.stat(op, &mut st) : fsx.lstat(op, &mut st)
+    if (err != 0) {
+      diag.fileError(op, diag.reason(err))
+      status = 2
+      continue
+    }
+    line.clear()
+    var i: usize = 0
+    while (i < format.len) {
+      var c = format[i]
+      if (c != '%' || i + 1 >= format.len) {
+        _ = line.push(c)
+        i = i + 1
+        continue
+      }
+      var d = format[i + 1]
+      i = i + 2
+      if (d == 'n') {
+        _ = line.pushBytes(op)
+      } else if (d == 'F') {
+        _ = line.pushStr(fsx.typeName(st.mode))
+      } else if (d == 's') {
+        numconv.pushInt(&mut line, st.size)
+      } else if (d == 'a') {
+        numconv.pushRadix(&mut line, @cast<u64>(st.mode & 0o7777), 8, 0, false)
+      } else if (d == 'A') {
+        fsx.modeString(st.mode, &mut line)
+      } else if (d == 'Y') {
+        numconv.pushInt(&mut line, st.mtime)
+      } else if (d == 'h') {
+        numconv.pushRadix(&mut line, st.nlink, 10, 0, false)
+      } else if (d == '%') {
+        _ = line.push('%')
+      } else {
+        _ = line.push('%')
+        _ = line.push(d)
+      }
+    }
+    _ = line.push('\n')
+    stream.write(line.asBytes())
+  }
+  return status
+}

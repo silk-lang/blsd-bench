@@ -1,0 +1,26 @@
+--- a/sqlb/csv.go
++++ b/sqlb/csv.go
+@@ -50,6 +50,12 @@ func ParseKey(s string) (int64, bool) {
+ 	return v, ok && pos == len(d)
+ }
+ 
++// atBlankLine reports whether an empty line starts at pos. Exports often end
++// with one.
++func atBlankLine(d []byte, pos int) bool {
++	return pos < len(d) && d[pos] == '\n'
++}
++
+ // InsertCSV inserts the rows of a CSV file into table in file order,
+ // checking each row as in spec/m2.md section 2.
+ func (db *DB) InsertCSV(table int, path string) error {
+@@ -67,6 +73,10 @@ func (db *DB) InsertCSV(table int, path string) error {
+ 	var row Row
+ 	for pos < len(d) {
+ 		line++
++		if atBlankLine(d, pos) {
++			pos++
++			continue
++		}
+ 		for c := 0; c < cols; c++ {
+ 			end := byte(',')
+ 			if c == cols-1 {

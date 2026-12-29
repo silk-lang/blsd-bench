@@ -1,0 +1,77 @@
+// printenv [NAME]... (spec/full.md section 3).
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import std.os.env as os_env
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn nameLen(e: &[u8]) -> usize {
+  var i: usize = 0
+  while (i < e.len && e[i] != '=') i++
+  return i
+}
+
+fn find(entries: &[ByteBuf], name: &[u8]) -> usize {
+  var i: usize = 0
+  while (i < entries.len) {
+    var e = entries[i].asBytes()
+    if (e[0..nameLen(e)] == name) return i
+    i++
+  }
+  return entries.len
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var entries = Vec<ByteBuf>.new(al)
+  var envp = unsafe { os_env.environPtr() }
+  if (envp != nullptr) {
+    var k: usize = 0
+    while (true) {
+      var p = unsafe { *(envp + k) }
+      if (p == nullptr) break
+      var b = ByteBuf.new(al)
+      var q: usize = 0
+      while (unsafe { *(p + q) } != 0) {
+        _ = b.push(unsafe { *(p + q) })
+        q++
+      }
+      var bs = b.asBytes()
+      var nl = nameLen(bs)
+      if (nl < bs.len && find(entries.asSlice(), bs[0..nl]) == entries.len()) _ = entries.push(b)
+      k++
+    }
+  }
+  var es = entries.asSlice()
+  if (args.len == o.index) {
+    var i: usize = 0
+    while (i < es.len) {
+      stream.write(es[i].asBytes())
+      stream.byte('\n')
+      i++
+    }
+    return 0
+  }
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len) {
+    var j = find(es, args[k])
+    k++
+    if (j == es.len) {
+      status = 1
+      continue
+    }
+    var e = es[j].asBytes()
+    stream.write(e[nameLen(e) + 1..e.len])
+    stream.byte('\n')
+  }
+  return status
+}

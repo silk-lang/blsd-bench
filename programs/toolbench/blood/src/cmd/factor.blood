@@ -1,0 +1,219 @@
+// factor [NUMBER]... (spec/full.md)
+namespace toolb.cmd.factor
+
+fn add_mod(a: u64, b: u64, m: u64) -> u64 {
+    if a >= m - b {
+        a - (m - b)
+    } else {
+        a + b
+    }
+}
+
+fn mul_mod(a: u64, b: u64, m: u64) -> u64 {
+    let r: u64 = 0u64
+    let x = a % m
+    let y = b % m
+    while y > 0u64 {
+        if (y & 1u64) == 1u64 {
+            r = add_mod(r, x, m)
+        }
+        x = add_mod(x, x, m)
+        y = y >> 1u64
+    }
+    r
+}
+
+fn pow_mod(a_in: u64, e_in: u64, m: u64) -> u64 {
+    let r: u64 = 1u64
+    let a = a_in % m
+    let e = e_in
+    while e > 0u64 {
+        if (e & 1u64) == 1u64 {
+            r = mul_mod(r, a, m)
+        }
+        a = mul_mod(a, a, m)
+        e = e >> 1u64
+    }
+    r
+}
+
+fn is_prime(n: u64) -> bool {
+    if n < 2u64 {
+        return false
+    }
+    let bases: Vec<u64> = [2u64, 3u64, 5u64, 7u64, 11u64, 13u64, 17u64, 19u64, 23u64, 29u64, 31u64, 37u64]
+    for i in 0..bases.len() {
+        let p = bases[i]
+        if (n % p) == 0u64 {
+            return n == p
+        }
+    }
+    let d = n - 1u64
+    let s: u64 = 0u64
+    while (d & 1u64) == 0u64 {
+        d = d >> 1u64
+        s = s + 1u64
+    }
+    for i in 0..bases.len() {
+        let x = pow_mod(bases[i], d, n)
+        if x == 1u64 || x == n - 1u64 {
+            continue
+        }
+        let witness = true
+        for _ in 1..s {
+            x = mul_mod(x, x, n)
+            if x == n - 1u64 {
+                witness = false
+                break
+            }
+        }
+        if witness {
+            return false
+        }
+    }
+    true
+}
+
+fn gcd(a_in: u64, b_in: u64) -> u64 {
+    let a = a_in
+    let b = b_in
+    while b != 0u64 {
+        let t = a % b
+        a = b
+        b = t
+    }
+    a
+}
+
+fn abs_diff(a: u64, b: u64) -> u64 {
+    if a >= b { a - b } else { b - a }
+}
+
+fn rho_step(x: u64, c: u64, n: u64) -> u64 {
+    add_mod(mul_mod(x, x, n), c % n, n)
+}
+
+fn rho(n: u64) -> u64 {
+    let c: u64 = 1u64
+    loop {
+        let x: u64 = 2u64
+        let y: u64 = 2u64
+        let dd: u64 = 1u64
+        while dd == 1u64 {
+            x = rho_step(x, c, n)
+            y = rho_step(rho_step(y, c, n), c, n)
+            dd = gcd(abs_diff(x, y), n)
+        }
+        if dd != n {
+            return dd
+        }
+        c = c + 1u64
+    }
+}
+
+fn sort_u64(mut v: Vec<u64>) {
+    let n = v.len()
+    if n < 2u64 {
+        return
+    }
+    let gap = n / 2u64
+    while gap > 0u64 {
+        for i in gap..n {
+            let tmp = v[i]
+            let j = i
+            while j >= gap && v[j - gap] > tmp {
+                v[j] = v[j - gap]
+                j = j - gap
+            }
+            v[j] = tmp
+        }
+        gap = gap / 2u64
+    }
+}
+
+fn factor_one(n_in: u64, mut out: Vec<u64>) {
+    let n = n_in
+    if n < 2u64 {
+        return
+    }
+    let small: Vec<u64> = [2u64, 3u64, 5u64, 7u64, 11u64, 13u64]
+    for i in 0..small.len() {
+        let p = small[i]
+        while n > 1u64 && (n % p) == 0u64 {
+            out.push(p)
+            n = n / p
+        }
+    }
+    let stack: Vec<u64> = []
+    stack.push(n)
+    while stack.len() > 0u64 {
+        let m = stack.pop() ?? 1u64
+        if m == 1u64 {
+            continue
+        }
+        if is_prime(m) {
+            out.push(m)
+        } else {
+            let dd = rho(m)
+            stack.push(dd)
+            stack.push(m / dd)
+        }
+    }
+    sort_u64(mut out)
+}
+
+fn emit_factor(word: [u8], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> bool needs { std.os.Libc } {
+    let .Some(n) = toolb.shared.numconv.parse_count(word) else {
+        let _ = toolb.shared.opts.invalid_number(mut d, word)
+        return false
+    }
+    let fs: Vec<u64> = []
+    factor_one(n, mut fs)
+    let line = std.bytes.Bytes.new()
+    line.push_u64(n)
+    line.push_byte(58u8)
+    for i in 0..fs.len() {
+        line.push_byte(32u8)
+        line.push_u64(fs[i])
+    }
+    line.push_byte(10u8)
+    o.out(line.view_of())
+    true
+}
+
+fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 11u8 || b == 12u8 || b == 13u8
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let ok = true
+    if p.operand_count() == 0u64 {
+        let .Some(data_b) = toolb.shared.stream.read_input("-", mut d) else { return 2 }
+        let data: [u8] = data_b.view_of()
+        let i: u64 = 0u64
+        let n = data.len()
+        while i < n {
+            while i < n && is_ws(data[i]) {
+                i = i + 1u64
+            }
+            if i >= n {
+                break
+            }
+            let s = i
+            while i < n && !is_ws(data[i]) {
+                i = i + 1u64
+            }
+            if !emit_factor(data[s..i], mut d, mut o) {
+                ok = false
+            }
+        }
+    } else {
+        for i in 0..p.operand_count() {
+            if !emit_factor(p.operand(i), mut d, mut o) {
+                ok = false
+            }
+        }
+    }
+    if ok { 0 } else { 2 }
+}

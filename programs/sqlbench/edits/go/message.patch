@@ -1,0 +1,11 @@
+--- a/cmd/sqlb/main.go
++++ b/cmd/sqlb/main.go
+@@ -125,7 +125,7 @@ func trace(path, tracePath, latPath string) (*sqlb.Stats, error) {
+ 
+ func run(args []string) (*sqlb.Stats, error) {
+ 	if len(args) == 0 {
+-		return nil, usageErr("missing command")
++		return nil, usageErr("missing_command")
+ 	}
+ 	cmd, a := args[0], args[1:]
+ 	switch {

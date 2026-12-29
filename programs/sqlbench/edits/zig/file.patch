@@ -1,0 +1,32 @@
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -138,7 +138,9 @@ pub fn main(init: std.process.Init) !void {
+         while (ok(io, &d, it.next(&d))) |r| sqlb.exec.emitValues(&o, r[0..t.cols()]);
+     } else if (std.mem.eql(u8, cmd, "check") and args.len == 2) {
+         const r = ok(io, &d, sqlb.check.check(gpa, io, args[1], &d));
+-        w.print("ok customers={d} orders={d} pages={d}\n", .{ r.customers, r.orders, r.pages }) catch {
++        w.print("ok customers={d} orders={d} pages={d} kib={d}\n", .{
++            r.customers, r.orders, r.pages, sqlb.units.pagesKib(r.pages),
++        }) catch {
+             o.failed = true;
+         };
+         w.flush() catch {
+--- a/src/root.zig
++++ b/src/root.zig
+@@ -11,6 +11,7 @@ pub const parser = @import("parser.zig");
+ pub const plan = @import("plan.zig");
+ pub const trace = @import("trace.zig");
+ pub const txn = @import("txn.zig");
++pub const units = @import("units.zig");
+ 
+ const std = @import("std");
+ 
+--- /dev/null
++++ b/src/units.zig
+@@ -0,0 +1,6 @@
++const format = @import("format.zig");
++
++/// The size of so many pages in KiB.
++pub fn pagesKib(pages: u64) u64 {
++    return pages * (format.page_size / 1024);
++}

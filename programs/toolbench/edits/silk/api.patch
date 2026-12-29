@@ -1,0 +1,1625 @@
+--- a/src/cmd/ar.silk
++++ b/src/cmd/ar.silk
+@@ -98,7 +98,7 @@ fn write(a: AllocRef, archiveName: &[u8], members: &Vec<Member>) -> bool {
+     fsx.close(fd)
+   }
+   if (err != 0) {
+-    diag.fileError(archiveName, diag.reason(err))
++    diag.fileError(archiveName, 1, diag.reason(err))
+     return false
+   }
+   return true
+@@ -144,12 +144,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     data.clear()
+     _ = data.pushStr(MAGIC)
+   } else if (r != 0) {
+-    diag.fileError(archiveName, diag.reason(r))
++    diag.fileError(archiveName, diag.lineAfter(data.asBytes()), diag.reason(r))
+     return 2
+   }
+   var members = Vec<Member>.new(a)
+   if (!parse(a, data.asBytes(), &mut members)) {
+-    diag.dataError(archiveName)
++    diag.dataError(archiveName, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   var failed = false
+@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       while (s > 0 && f[s - 1] != '/') s--
+       var mname = f[s..f.len]
+       if (mname.len > 15) {
+-        diag.fileError(f, "name too long")
++        diag.fileError(f, 1, "name too long")
+         failed = true
+         continue
+       }
+       var body = ByteBuf.new(a)
+       r = stream.readFile(f, &mut body)
+       if (r != 0) {
+-        diag.fileError(f, diag.reason(r))
++        diag.fileError(f, diag.lineAfter(body.asBytes()), diag.reason(r))
+         failed = true
+         continue
+       }
+@@ -212,7 +212,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+         j++
+       }
+       if (!found) {
+-        diag.fileError(nm, "not found")
++        diag.fileError(nm, 1, "not found")
+         failed = true
+       }
+     }
+@@ -234,7 +234,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+         j++
+       }
+       if (!hit) {
+-        diag.fileError(args[k], "not found")
++        diag.fileError(args[k], 1, "not found")
+         failed = true
+       }
+       k++
+@@ -272,7 +272,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+         fsx.close(fd)
+       }
+       if (err != 0) {
+-        diag.fileError(name, diag.reason(err))
++        diag.fileError(name, 1, diag.reason(err))
+         failed = true
+         continue
+       }
+--- a/src/cmd/b2sum.silk
++++ b/src/cmd/b2sum.silk
+@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+     if (esc) stream.byte('\\')
+     writeName(nm)
+     if (err != 0) {
+-      diag.fileError(nm, diag.reason(err))
++      diag.fileError(nm, diag.lineAfter(data.asBytes()), diag.reason(err))
+       stream.write(": FAILED open or read\n")
+       unread = unread + 1
+       continue
+--- a/src/cmd/base32.silk
++++ b/src/cmd/base32.silk
+@@ -45,7 +45,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       i = i + 1
+     }
+     if (!codec.base32Decode(chars.asBytes(), &mut out)) {
+-      diag.dataError(op)
++      diag.dataError(op, diag.lineAfter(data.asBytes()))
+       return 2
+     }
+     stream.write(out.asBytes())
+--- a/src/cmd/base64.silk
++++ b/src/cmd/base64.silk
+@@ -45,7 +45,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       i = i + 1
+     }
+     if (!codec.base64Decode(chars.asBytes(), &mut out)) {
+-      diag.dataError(op)
++      diag.dataError(op, diag.lineAfter(data.asBytes()))
+       return 2
+     }
+     stream.write(out.asBytes())
+--- a/src/cmd/cat.silk
++++ b/src/cmd/cat.silk
+@@ -6,19 +6,21 @@ import lib.stream
+ fn copyOne(op: &[u8]) -> i32 {
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var buf: [65536]u8 = {}
+   var status: i32 = 0
++  var lf: u64 = 0
+   while (true) {
+     var r = stream.read(fd, buf[0..65536])
+     if (r < 0) {
+-      diag.fileError(op, diag.reason(stream.errno()))
++      diag.fileError(op, 1 + lf, diag.reason(stream.errno()))
+       status = 2
+       break
+     }
+     if (r == 0) break
++    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
+     stream.write(buf[0..@cast<usize>(r)])
+   }
+   stream.closeInput(fd)
+--- a/src/cmd/chmod.silk
++++ b/src/cmd/chmod.silk
+@@ -10,7 +10,7 @@ import lib.stream
+ fn one(path: &[u8], st: &fsx.Stat, mode: &[u8], failed: &mut bool) {
+   var r = fsx.chmod(path, fsx.applyMode(mode, st.mode & 0o7777, fsx.isDir(st.mode)))
+   if (r != 0) {
+-    diag.fileError(path, diag.reason(r))
++    diag.fileError(path, 1, diag.reason(r))
+     *failed = true
+   }
+ }
+@@ -19,7 +19,7 @@ fn below(a: AllocRef, path: &[u8], mode: &[u8], failed: &mut bool) {
+   var names = Vec<ByteBuf>.new(a)
+   var r = fsx.listDir(a, path, &mut names)
+   if (r != 0) {
+-    diag.fileError(path, diag.reason(r))
++    diag.fileError(path, 1, diag.reason(r))
+     *failed = true
+     return
+   }
+@@ -31,7 +31,7 @@ fn below(a: AllocRef, path: &[u8], mode: &[u8], failed: &mut bool) {
+     var st = fsx.emptyStat()
+     r = fsx.lstat(c.asBytes(), &mut st)
+     if (r != 0) {
+-      diag.fileError(c.asBytes(), diag.reason(r))
++      diag.fileError(c.asBytes(), 1, diag.reason(r))
+       *failed = true
+       continue
+     }
+@@ -63,7 +63,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var st = fsx.emptyStat()
+     var r = fsx.stat(p, &mut st)
+     if (r != 0) {
+-      diag.fileError(p, diag.reason(r))
++      diag.fileError(p, 1, diag.reason(r))
+       failed = true
+       continue
+     }
+--- a/src/cmd/cksum.silk
++++ b/src/cmd/cksum.silk
+@@ -8,19 +8,21 @@ import lib.stream
+ fn sumOne(op: &[u8], named: bool) -> bool {
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return false
+   }
+   var ck = digest.cksumNew()
+   var buf: [65536]u8 = {}
++  var lf: u64 = 0
+   while (true) {
+     var r = stream.read(fd, buf[0..65536])
+     if (r < 0) {
+-      diag.fileError(op, diag.reason(stream.errno()))
++      diag.fileError(op, 1 + lf, diag.reason(stream.errno()))
+       stream.closeInput(fd)
+       return false
+     }
+     if (r == 0) break
++    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
+     digest.cksumUpdate(&mut ck, buf[0..@cast<usize>(r)])
+   }
+   stream.closeInput(fd)
+--- a/src/cmd/cp.silk
++++ b/src/cmd/cp.silk
+@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<By
+     return true
+   }
+   if (n > 2) {
+-    diag.fileError(dest, "Not a directory")
++    diag.fileError(dest, 1, "Not a directory")
+     return false
+   }
+   var s = ByteBuf.new(a)
+--- a/src/cmd/cpio.silk
++++ b/src/cmd/cpio.silk
+@@ -67,7 +67,7 @@ fn create(a: AllocRef, verbose: bool) -> i32 {
+       }
+     }
+     if (r != 0) {
+-      diag.fileError(name, diag.reason(r))
++      diag.fileError(name, diag.lineAfter(body.asBytes()), diag.reason(r))
+       failed = true
+       continue
+     }
+@@ -171,13 +171,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     if (ft == fsx.S_IFLNK) kind = archive.KIND_LINK
+     if (kind == 0) continue
+     if (archive.unsafeName(name)) {
+-      diag.fileError(name, "unsafe path")
++      diag.fileError(name, 1, "unsafe path")
+       failed = true
+       continue
+     }
+     var r = archive.extract(a, name, kind, fmode, mtime, body, body, parents, &mut dirs)
+     if (r != 0) {
+-      diag.fileError(name, diag.reason(r))
++      diag.fileError(name, 1, diag.reason(r))
+       failed = true
+       continue
+     }
+@@ -185,7 +185,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   }
+   archive.finishDirs(&dirs)
+   if (bad) {
+-    diag.dataError("-")
++    diag.dataError("-", diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   return failed ? 2 : 0
+--- a/src/cmd/csplit.silk
++++ b/src/cmd/csplit.silk
+@@ -117,11 +117,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var piece = d[x[cur]..x[to]]
+     var fd = stream.openOutput(name.asBytes(), false)
+     if (fd < 0) {
+-      diag.fileError(name.asBytes(), diag.reason(stream.errno()))
++      diag.fileError(name.asBytes(), 1, diag.reason(stream.errno()))
+       return 2
+     }
+     if (!stream.writeFd(fd, piece)) {
+-      diag.fileError(name.asBytes(), diag.reason(stream.errno()))
++      diag.fileError(name.asBytes(), 1, diag.reason(stream.errno()))
+       stream.closeInput(fd)
+       return 2
+     }
+--- a/src/cmd/cut.silk
++++ b/src/cmd/cut.silk
+@@ -173,7 +173,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var r = lines.open(a, fd)
+@@ -182,7 +182,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/dd.silk
++++ b/src/cmd/dd.silk
+@@ -29,8 +29,8 @@ fn eq(s: &[u8], t: str) -> bool {
+   return s == t
+ }
+ 
+-fn fail(name: &[u8], err: i32) -> i32 {
+-  diag.fileError(name, diag.reason(err))
++fn fail(name: &[u8], line: u64, err: i32) -> i32 {
++  diag.fileError(name, line, diag.reason(err))
+   return 2
+ }
+ 
+@@ -109,22 +109,22 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var ifd: i32 = 0
+   if (haveIf) {
+     ifd = fsx.openPath(iname, fsx.O_RDONLY, 0, &mut err)
+-    if (ifd < 0) return fail(iname, err)
++    if (ifd < 0) return fail(iname, 1, err)
+   }
+   var ofd: i32 = 1
+   if (haveOf) {
+     ofd = fsx.openPath(oname, fsx.O_WRONLY | fsx.O_CREAT, 0o666, &mut err)
+-    if (ofd < 0) return fail(oname, err)
++    if (ofd < 0) return fail(oname, 1, err)
+   }
+   var off: i64 = 0
+-  if (@mulOverflow(seek, bs, &mut off)) return fail(oname, fsx.EIO)
++  if (@mulOverflow(seek, bs, &mut off)) return fail(oname, 1, fsx.EIO)
+   if (off != 0) {
+     err = fsx.seekCur(ofd, off)
+-    if (err != 0) return fail(oname, err)
++    if (err != 0) return fail(oname, 1, err)
+   }
+   if (haveOf && !notrunc) {
+     err = fsx.fdTruncate(ofd, off)
+-    if (err != 0) return fail(oname, err)
++    if (err != 0) return fail(oname, 1, err)
+   }
+   var sys = SystemAllocator.new()
+   var a = sys.syncAllocRef().asAllocRef()
+@@ -139,11 +139,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     left = @cast<u64>(hiBits)
+   }
+   var ubs = @cast<u64>(bs)
++  var ilf: u64 = 0
+   while (left > 0) {
+     var want = left < ubs ? left : ubs
+     var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(want)])
+-    if (r < 0) return fail(iname, stream.errno())
++    if (r < 0) return fail(iname, 1 + ilf, stream.errno())
+     if (r == 0) break
++    ilf = ilf + diag.countLf(buf.asBytes()[0..@cast<usize>(r)])
+     left = left - @cast<u64>(r)
+   }
+   var full: u64 = 0
+@@ -151,8 +153,9 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var total: u64 = 0
+   while (count < 0 || @cast<i64>(full + part) < count) {
+     var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(bs)])
+-    if (r < 0) return fail(iname, stream.errno())
++    if (r < 0) return fail(iname, 1 + ilf, stream.errno())
+     if (r == 0) break
++    ilf = ilf + diag.countLf(buf.asBytes()[0..@cast<usize>(r)])
+     var n = @cast<usize>(r)
+     if (r == bs) {
+       full++
+@@ -172,7 +175,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     err = fsx.writeAll(ofd, b[0..n])
+     if (err != 0) {
+       if (err == 32) return 141
+-      return fail(oname, err)
++      return fail(oname, 1, err)
+     }
+     total = total + @cast<u64>(n)
+   }
+--- a/src/cmd/du.silk
++++ b/src/cmd/du.silk
+@@ -31,7 +31,7 @@ fn walk(al: AllocRef, w: &mut Walk, path: &[u8], st: &fsx.Stat, top: bool) -> i6
+   var names = Vec<ByteBuf>.new(al)
+   var err = fsx.listDir(al, path, &mut names)
+   if (err != 0) {
+-    diag.fileError(path, diag.reason(err))
++    diag.fileError(path, 1, diag.reason(err))
+     w.status = 2
+   } else {
+     var ns = names.asSlice()
+--- a/src/cmd/expand.silk
++++ b/src/cmd/expand.silk
+@@ -26,19 +26,21 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var buf: [65536]u8 = {}
+   var col: u64 = 0
++  var lf: u64 = 0
+   while (true) {
+     var r = stream.read(fd, buf[0..65536])
+     if (r < 0) {
+-      diag.fileError(op, diag.reason(stream.errno()))
++      diag.fileError(op, 1 + lf, diag.reason(stream.errno()))
+       stream.closeInput(fd)
+       return 2
+     }
+     if (r == 0) break
++    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
+     var m = @cast<usize>(r)
+     var i: usize = 0
+     while (i < m) {
+--- a/src/cmd/find.silk
++++ b/src/cmd/find.silk
+@@ -125,7 +125,7 @@ fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth
+     var names = Vec<ByteBuf>.new(al)
+     var err = fsx.listDir(al, path, &mut names)
+     if (err != 0) {
+-      diag.fileError(path, diag.reason(err))
++      diag.fileError(path, 1, diag.reason(err))
+       return 2
+     }
+     var ns = names.asSlice()
+--- a/src/cmd/fold.silk
++++ b/src/cmd/fold.silk
+@@ -32,7 +32,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var sys = SystemAllocator.new()
+@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/grep.silk
++++ b/src/cmd/grep.silk
+@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 1 ? args[o.index + 1] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var sys = SystemAllocator.new()
+@@ -54,7 +54,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/gunzip.silk
++++ b/src/cmd/gunzip.silk
+@@ -105,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     k++
+     var dash = isDash(op)
+     if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
+-      diag.fileError(op, "unknown suffix")
++      diag.fileError(op, 1, "unknown suffix")
+       failed = true
+       continue
+     }
+@@ -121,14 +121,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       stream.closeInput(fd)
+     }
+     if (err != 0) {
+-      diag.fileError(op, diag.reason(err))
++      diag.fileError(op, diag.lineAfter(data.asBytes()), diag.reason(err))
+       failed = true
+       continue
+     }
+     result.clear()
+     if (decompress) {
+       if (!gunzipData(a, data.asBytes(), &mut result)) {
+-        diag.dataError(op)
++        diag.dataError(op, diag.lineAfter(data.asBytes()))
+         failed = true
+         continue
+       }
+@@ -149,7 +149,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var t = target.asBytes()
+     var ts = fsx.emptyStat()
+     if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
+-      diag.fileError(t, "File exists")
++      diag.fileError(t, 1, "File exists")
+       failed = true
+       continue
+     }
+@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
+     }
+     if (werr != 0) {
+-      diag.fileError(t, diag.reason(werr))
++      diag.fileError(t, 1, diag.reason(werr))
+       failed = true
+       continue
+     }
+     if (!kFlag) {
+       var uerr = fsx.unlink(op)
+       if (uerr != 0) {
+-        diag.fileError(op, diag.reason(uerr))
++        diag.fileError(op, 1, diag.reason(uerr))
+         failed = true
+       }
+     }
+--- a/src/cmd/gzip.silk
++++ b/src/cmd/gzip.silk
+@@ -105,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     k++
+     var dash = isDash(op)
+     if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
+-      diag.fileError(op, "unknown suffix")
++      diag.fileError(op, 1, "unknown suffix")
+       failed = true
+       continue
+     }
+@@ -121,14 +121,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       stream.closeInput(fd)
+     }
+     if (err != 0) {
+-      diag.fileError(op, diag.reason(err))
++      diag.fileError(op, diag.lineAfter(data.asBytes()), diag.reason(err))
+       failed = true
+       continue
+     }
+     result.clear()
+     if (decompress) {
+       if (!gunzipData(a, data.asBytes(), &mut result)) {
+-        diag.dataError(op)
++        diag.dataError(op, diag.lineAfter(data.asBytes()))
+         failed = true
+         continue
+       }
+@@ -149,7 +149,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var t = target.asBytes()
+     var ts = fsx.emptyStat()
+     if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
+-      diag.fileError(t, "File exists")
++      diag.fileError(t, 1, "File exists")
+       failed = true
+       continue
+     }
+@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
+     }
+     if (werr != 0) {
+-      diag.fileError(t, diag.reason(werr))
++      diag.fileError(t, 1, diag.reason(werr))
+       failed = true
+       continue
+     }
+     if (!kFlag) {
+       var uerr = fsx.unlink(op)
+       if (uerr != 0) {
+-        diag.fileError(op, diag.reason(uerr))
++        diag.fileError(op, 1, diag.reason(uerr))
+         failed = true
+       }
+     }
+--- a/src/cmd/head.silk
++++ b/src/cmd/head.silk
+@@ -21,7 +21,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var status: i32 = 0
+@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     while (k < count) {
+       var got = lines.next(&mut r)
+       if (got < 0) {
+-        diag.fileError(op, diag.reason(r.err))
++        diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+         status = 2
+         break
+       }
+--- a/src/cmd/hex.silk
++++ b/src/cmd/hex.silk
+@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       i = i + 1
+     }
+     if (!codec.hexDecode(digits.asBytes(), &mut out)) {
+-      diag.dataError(op)
++      diag.dataError(op, diag.lineAfter(data.asBytes()))
+       return 2
+     }
+     stream.write(out.asBytes())
+--- a/src/cmd/iconv.silk
++++ b/src/cmd/iconv.silk
+@@ -220,12 +220,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   if (!stream.readOrReport(op, &mut data)) return 2
+   var cps = Vec<u32>.new(a)
+   if (!decode(from, data.asBytes(), &mut cps)) {
+-    diag.dataError(op)
++    diag.dataError(op, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   var out = ByteBuf.new(a)
+   if (!encode(to, cps.asSlice(), &mut out)) {
+-    diag.fileError(op, "cannot convert")
++    diag.fileError(op, diag.lineAfter(data.asBytes()), "cannot convert")
+     return 2
+   }
+   stream.write(out.asBytes())
+--- a/src/cmd/link.silk
++++ b/src/cmd/link.silk
+@@ -16,7 +16,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+   var r = fsx.link(args[o.index], args[o.index + 1])
+   if (r != 0) {
+-    diag.fileError(r == fsx.EEXIST ? args[o.index + 1] : args[o.index], diag.reason(r))
++    diag.fileError(r == fsx.EEXIST ? args[o.index + 1] : args[o.index], 1, diag.reason(r))
+     return 2
+   }
+   return 0
+--- a/src/cmd/ln.silk
++++ b/src/cmd/ln.silk
+@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<By
+     return true
+   }
+   if (n > 2) {
+-    diag.fileError(dest, "Not a directory")
++    diag.fileError(dest, 1, "Not a directory")
+     return false
+   }
+   var s = ByteBuf.new(a)
+@@ -79,13 +79,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       var st = fsx.emptyStat()
+       if (fsx.lstat(d, &mut st) == 0) {
+         if (fsx.isDir(st.mode)) {
+-          diag.fileError(d, diag.reason(fsx.EISDIR))
++          diag.fileError(d, 1, diag.reason(fsx.EISDIR))
+           failed = true
+           continue
+         }
+         var r = fsx.unlink(d)
+         if (r != 0) {
+-          diag.fileError(d, diag.reason(r))
++          diag.fileError(d, 1, diag.reason(r))
+           failed = true
+           continue
+         }
+@@ -93,7 +93,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     }
+     var r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
+     if (r != 0) {
+-      diag.fileError(sym || r == fsx.EEXIST ? d : t, diag.reason(r))
++      diag.fileError(sym || r == fsx.EEXIST ? d : t, 1, diag.reason(r))
+       failed = true
+     }
+   }
+--- a/src/cmd/ls.silk
++++ b/src/cmd/ls.silk
+@@ -94,7 +94,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var names = Vec<ByteBuf>.new(al)
+     var err = fsx.listDir(al, d, &mut names)
+     if (err != 0) {
+-      diag.fileError(d, diag.reason(err))
++      diag.fileError(d, 1, diag.reason(err))
+       status = 2
+       continue
+     }
+--- a/src/cmd/md5sum.silk
++++ b/src/cmd/md5sum.silk
+@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+     if (esc) stream.byte('\\')
+     writeName(nm)
+     if (err != 0) {
+-      diag.fileError(nm, diag.reason(err))
++      diag.fileError(nm, diag.lineAfter(data.asBytes()), diag.reason(err))
+       stream.write(": FAILED open or read\n")
+       unread = unread + 1
+       continue
+--- a/src/cmd/mkdir.silk
++++ b/src/cmd/mkdir.silk
+@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+           if (j < d.len) {
+             var r = fsx.mkdir(d[0..i], 0o777)
+             if (r != 0 && r != fsx.EEXIST) {
+-              diag.fileError(d, diag.reason(r))
++              diag.fileError(d, 1, diag.reason(r))
+               failed = true
+               bad = true
+               break
+@@ -50,14 +50,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var r = fsx.mkdir(d, 0o777)
+     if (r != 0) {
+       if (parents && r == fsx.EEXIST && fsx.isDirPath(d)) continue
+-      diag.fileError(d, diag.reason(r))
++      diag.fileError(d, 1, diag.reason(r))
+       failed = true
+       continue
+     }
+     if (haveM) {
+       r = fsx.chmod(d, fsx.applyMode(mArg, 0o777, true))
+       if (r != 0) {
+-        diag.fileError(d, diag.reason(r))
++        diag.fileError(d, 1, diag.reason(r))
+         failed = true
+       }
+     }
+--- a/src/cmd/mkfifo.silk
++++ b/src/cmd/mkfifo.silk
+@@ -26,14 +26,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     k++
+     var r = fsx.mkfifoAt(n, 0o666)
+     if (r != 0) {
+-      diag.fileError(n, diag.reason(r))
++      diag.fileError(n, 1, diag.reason(r))
+       failed = true
+       continue
+     }
+     if (haveM) {
+       r = fsx.chmod(n, fsx.applyMode(mArg, 0o666, false))
+       if (r != 0) {
+-        diag.fileError(n, diag.reason(r))
++        diag.fileError(n, 1, diag.reason(r))
+         failed = true
+       }
+     }
+--- a/src/cmd/mv.silk
++++ b/src/cmd/mv.silk
+@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<By
+     return true
+   }
+   if (n > 2) {
+-    diag.fileError(dest, "Not a directory")
++    diag.fileError(dest, 1, "Not a directory")
+     return false
+   }
+   var s = ByteBuf.new(a)
+@@ -63,7 +63,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var r = fsx.rename(src, dst)
+     if (r == 0) continue
+     if (r != fsx.EXDEV) {
+-      diag.fileError(src, diag.reason(r))
++      diag.fileError(src, 1, diag.reason(r))
+       failed = true
+       continue
+     }
+@@ -77,7 +77,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       } else {
+         r = fsx.unlink(src)
+         if (r != 0) {
+-          diag.fileError(src, diag.reason(r))
++          diag.fileError(src, 1, diag.reason(r))
+           cf = true
+         }
+       }
+--- a/src/cmd/nl.silk
++++ b/src/cmd/nl.silk
+@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var sys = SystemAllocator.new()
+@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/paste.silk
++++ b/src/cmd/paste.silk
+@@ -89,7 +89,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   while (i < os.len) {
+     var fd = stream.openInput(os[i])
+     if (fd < 0) {
+-      diag.fileError(os[i], diag.reason(stream.errno()))
++      diag.fileError(os[i], 1, diag.reason(stream.errno()))
+       failed = true
+     }
+     _ = fds.push(fd)
+@@ -109,7 +109,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   while (i < os.len) {
+     var b = ByteBuf.new(a)
+     if (stream.readAll(fs[i], &mut b) < 0) {
+-      diag.fileError(os[i], diag.reason(stream.errno()))
++      diag.fileError(os[i], diag.lineAfter(b.asBytes()), diag.reason(stream.errno()))
+       return 2
+     }
+     stream.closeInput(fs[i])
+--- a/src/cmd/patch.silk
++++ b/src/cmd/patch.silk
+@@ -234,7 +234,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   lines.index(d, &mut ls)
+   var sections = Vec<Section>.new(a)
+   if (!parse(a, d, &ls, &mut sections)) {
+-    diag.dataError(pop)
++    diag.dataError(pop, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   var failed = false
+@@ -256,7 +256,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var text = Vec<ByteBuf>.new(a)
+     if (r != 0) {
+       if (!(r == fsx.ENOENT && oldN == "/dev/null")) {
+-        diag.fileError(target, diag.reason(r))
++        diag.fileError(target, diag.lineAfter(content.asBytes()), diag.reason(r))
+         missing = true
+         continue
+       }
+@@ -355,7 +355,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     if (newN == "/dev/null" && content.len() == 0) {
+       r = fsx.unlink(target)
+       if (r != 0) {
+-        diag.fileError(target, diag.reason(r))
++        diag.fileError(target, 1, diag.reason(r))
+         missing = true
+       }
+     } else {
+@@ -366,7 +366,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+         fsx.close(fd)
+       }
+       if (err != 0) {
+-        diag.fileError(target, diag.reason(err))
++        diag.fileError(target, 1, diag.reason(err))
+         missing = true
+       }
+     }
+--- a/src/cmd/pathchk.silk
++++ b/src/cmd/pathchk.silk
+@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       continue
+     }
+     if (p.len > nameMax) {
+-      diag.fileError(p, "name too long")
++      diag.fileError(p, 1, "name too long")
+       status = 1
+       continue
+     }
+@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       s = e + 1
+     }
+     if (longComp) {
+-      diag.fileError(p, "component too long")
++      diag.fileError(p, 1, "component too long")
+       status = 1
+       continue
+     }
+@@ -54,7 +54,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+         i++
+       }
+       if (bad) {
+-        diag.fileError(p, "nonportable character")
++        diag.fileError(p, 1, "nonportable character")
+         status = 1
+       }
+     }
+--- a/src/cmd/realpath.silk
++++ b/src/cmd/realpath.silk
+@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       }
+     }
+     if (err != 0) {
+-      diag.fileError(op, diag.reason(err))
++      diag.fileError(op, 1, diag.reason(err))
+       status = 2
+       continue
+     }
+--- a/src/cmd/rev.silk
++++ b/src/cmd/rev.silk
+@@ -13,7 +13,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var sys = SystemAllocator.new()
+@@ -23,7 +23,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/rm.silk
++++ b/src/cmd/rm.silk
+@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       }
+       var lc = fsx.lastComponent(p)
+       if (allSlash || lc == "." || lc == "..") {
+-        diag.fileError(p, "refusing to remove")
++        diag.fileError(p, 1, "refusing to remove")
+         failed = true
+         continue
+       }
+@@ -42,14 +42,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var r = fsx.lstat(p, &mut st)
+     if (r != 0) {
+       if (!(force && r == fsx.ENOENT)) {
+-        diag.fileError(p, diag.reason(r))
++        diag.fileError(p, 1, diag.reason(r))
+         failed = true
+       }
+       continue
+     }
+     if (fsx.isDir(st.mode)) {
+       if (!rec) {
+-        diag.fileError(p, diag.reason(fsx.EISDIR))
++        diag.fileError(p, 1, diag.reason(fsx.EISDIR))
+         failed = true
+         continue
+       }
+@@ -58,7 +58,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     }
+     r = fsx.unlink(p)
+     if (r != 0) {
+-      diag.fileError(p, diag.reason(r))
++      diag.fileError(p, 1, diag.reason(r))
+       failed = true
+     }
+   }
+--- a/src/cmd/rmdir.silk
++++ b/src/cmd/rmdir.silk
+@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     if (!parents) {
+       var r = fsx.rmdir(d)
+       if (r != 0) {
+-        diag.fileError(d, diag.reason(r))
++        diag.fileError(d, 1, diag.reason(r))
+         failed = true
+       }
+       continue
+@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     while (true) {
+       var r = fsx.rmdir(path)
+       if (r != 0) {
+-        diag.fileError(path, diag.reason(r))
++        diag.fileError(path, 1, diag.reason(r))
+         failed = true
+         break
+       }
+--- a/src/cmd/sha1sum.silk
++++ b/src/cmd/sha1sum.silk
+@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+     if (esc) stream.byte('\\')
+     writeName(nm)
+     if (err != 0) {
+-      diag.fileError(nm, diag.reason(err))
++      diag.fileError(nm, diag.lineAfter(data.asBytes()), diag.reason(err))
+       stream.write(": FAILED open or read\n")
+       unread = unread + 1
+       continue
+--- a/src/cmd/sha256sum.silk
++++ b/src/cmd/sha256sum.silk
+@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+     if (esc) stream.byte('\\')
+     writeName(nm)
+     if (err != 0) {
+-      diag.fileError(nm, diag.reason(err))
++      diag.fileError(nm, diag.lineAfter(data.asBytes()), diag.reason(err))
+       stream.write(": FAILED open or read\n")
+       unread = unread + 1
+       continue
+--- a/src/cmd/sha512sum.silk
++++ b/src/cmd/sha512sum.silk
+@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+     if (esc) stream.byte('\\')
+     writeName(nm)
+     if (err != 0) {
+-      diag.fileError(nm, diag.reason(err))
++      diag.fileError(nm, diag.lineAfter(data.asBytes()), diag.reason(err))
+       stream.write(": FAILED open or read\n")
+       unread = unread + 1
+       continue
+--- a/src/cmd/split.silk
++++ b/src/cmd/split.silk
+@@ -12,11 +12,11 @@ import lib.stream
+ fn writeFile(name: &[u8], data: &[u8]) -> bool {
+   var fd = stream.openOutput(name, false)
+   if (fd < 0) {
+-    diag.fileError(name, diag.reason(stream.errno()))
++    diag.fileError(name, 1, diag.reason(stream.errno()))
+     return false
+   }
+   if (!stream.writeFd(fd, data)) {
+-    diag.fileError(name, diag.reason(stream.errno()))
++    diag.fileError(name, 1, diag.reason(stream.errno()))
+     stream.closeInput(fd)
+     return false
+   }
+--- a/src/cmd/stat.silk
++++ b/src/cmd/stat.silk
+@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var st = fsx.emptyStat()
+     var err = follow ? fsx.stat(op, &mut st) : fsx.lstat(op, &mut st)
+     if (err != 0) {
+-      diag.fileError(op, diag.reason(err))
++      diag.fileError(op, 1, diag.reason(err))
+       status = 2
+       continue
+     }
+--- a/src/cmd/tail.silk
++++ b/src/cmd/tail.silk
+@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   if (count == 0) {
+@@ -40,7 +40,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   while (true) {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       status = 2
+       break
+     }
+--- a/src/cmd/tar.silk
++++ b/src/cmd/tar.silk
+@@ -27,7 +27,7 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+   var st = fsx.emptyStat()
+   var r = fsx.lstat(path, &mut st)
+   if (r != 0) {
+-    diag.fileError(path, diag.reason(r))
++    diag.fileError(path, 1, diag.reason(r))
+     c.failed = true
+     return
+   }
+@@ -43,24 +43,24 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+     typ = '2'
+     r = fsx.readLink(path, &mut link)
+     if (r != 0) {
+-      diag.fileError(path, diag.reason(r))
++      diag.fileError(path, 1, diag.reason(r))
+       c.failed = true
+       return
+     }
+   } else if (fsx.isReg(st.mode)) {
+     r = stream.readFile(path, &mut body)
+     if (r != 0) {
+-      diag.fileError(path, diag.reason(r))
++      diag.fileError(path, diag.lineAfter(body.asBytes()), diag.reason(r))
+       c.failed = true
+       return
+     }
+   } else {
+-    diag.fileError(path, diag.reason(fsx.EIO))
++    diag.fileError(path, 1, diag.reason(fsx.EIO))
+     c.failed = true
+     return
+   }
+   if (!archive.tarHeader(&mut c.out, name.asBytes(), st.mode & 0o7777, @cast<u64>(body.len()), st.mtime, typ, link.asBytes())) {
+-    diag.fileError(path, "name too long")
++    diag.fileError(path, 1, "name too long")
+     c.failed = true
+   } else {
+     _ = c.out.pushBytes(body.asBytes())
+@@ -71,7 +71,7 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+     var names = Vec<ByteBuf>.new(a)
+     r = fsx.listDir(a, path, &mut names)
+     if (r != 0) {
+-      diag.fileError(path, diag.reason(r))
++      diag.fileError(path, 1, diag.reason(r))
+       c.failed = true
+       return
+     }
+@@ -92,7 +92,7 @@ fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str
+     var err: i32 = 0
+     fd = fsx.create(archiveName, 0o666, &mut err)
+     if (fd < 0) {
+-      diag.fileError(archiveName, diag.reason(err))
++      diag.fileError(archiveName, 1, diag.reason(err))
+       return 2
+     }
+   }
+@@ -112,7 +112,7 @@ fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str
+     var r = fsx.writeAll(fd, c.out.asBytes())
+     fsx.close(fd)
+     if (r != 0) {
+-      diag.fileError(archiveName, diag.reason(r))
++      diag.fileError(archiveName, 1, diag.reason(r))
+       return 2
+     }
+   }
+@@ -267,13 +267,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       continue
+     }
+     if (archive.unsafeName(name)) {
+-      diag.fileError(name, "unsafe path")
++      diag.fileError(name, 1, "unsafe path")
+       failed = true
+       continue
+     }
+     var r = archive.extract(a, name, kind, @cast<u32>(mode), mtime, body, link, true, &mut dirs)
+     if (r != 0) {
+-      diag.fileError(name, diag.reason(r))
++      diag.fileError(name, 1, diag.reason(r))
+       failed = true
+       continue
+     }
+@@ -281,13 +281,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   }
+   archive.finishDirs(&dirs)
+   if (bad) {
+-    diag.dataError(archiveName)
++    diag.dataError(archiveName, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   var k: usize = 0
+   while (k < nops) {
+     if (!matched.asSlice()[k]) {
+-      diag.fileError(args[o.index + k], "not found")
++      diag.fileError(args[o.index + k], 1, "not found")
+       failed = true
+     }
+     k++
+--- a/src/cmd/tee.silk
++++ b/src/cmd/tee.silk
+@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   while (k < args.len) {
+     var fd = stream.openOutput(args[k], append)
+     if (fd < 0) {
+-      diag.fileError(args[k], diag.reason(stream.errno()))
++      diag.fileError(args[k], 1, diag.reason(stream.errno()))
+       status = 2
+     } else {
+       _ = fds.push(fd)
+@@ -31,14 +31,16 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   }
+   var fs = fds.asSlice()
+   var buf: [65536]u8 = {}
++  var lf: u64 = 0
+   while (true) {
+     var r = stream.read(0, buf[0..65536])
+     if (r < 0) {
+-      diag.fileError("-", diag.reason(stream.errno()))
++      diag.fileError("-", 1 + lf, diag.reason(stream.errno()))
+       status = 2
+       break
+     }
+     if (r == 0) break
++    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
+     var chunk = buf[0..@cast<usize>(r)]
+     stream.write(chunk)
+     var i: usize = 0
+--- a/src/cmd/touch.silk
++++ b/src/cmd/touch.silk
+@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       }
+     }
+     if (r != 0) {
+-      diag.fileError(f, diag.reason(r))
++      diag.fileError(f, 1, diag.reason(r))
+       failed = true
+     }
+   }
+--- a/src/cmd/tr.silk
++++ b/src/cmd/tr.silk
+@@ -150,13 +150,15 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   }
+   var buf: [65536]u8 = {}
+   var last: i32 = -1
++  var lf: u64 = 0
+   while (true) {
+     var r = stream.read(0, buf[0..65536])
+     if (r < 0) {
+-      diag.fileError("-", diag.reason(stream.errno()))
++      diag.fileError("-", 1 + lf, diag.reason(stream.errno()))
+       return 2
+     }
+     if (r == 0) break
++    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
+     var m = @cast<usize>(r)
+     i = 0
+     while (i < m) {
+--- a/src/cmd/truncate.silk
++++ b/src/cmd/truncate.silk
+@@ -53,7 +53,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var err: i32 = 0
+     var fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
+     if (fd < 0) {
+-      diag.fileError(f, diag.reason(err))
++      diag.fileError(f, 1, diag.reason(err))
+       failed = true
+       continue
+     }
+@@ -71,7 +71,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     }
+     fsx.close(fd)
+     if (r != 0) {
+-      diag.fileError(f, diag.reason(r))
++      diag.fileError(f, 1, diag.reason(r))
+       failed = true
+     }
+   }
+--- a/src/cmd/tsort.silk
++++ b/src/cmd/tsort.silk
+@@ -77,6 +77,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var data = ByteBuf.new(a)
+   if (!stream.readOrReport(op, &mut data)) return 2
+   var d = data.asBytes()
++  var lfLine = diag.lineAfter(d)
+   // tokens as node ids
+   var starts = Vec<usize>.new(a)
+   var ends = Vec<usize>.new(a)
+@@ -114,7 +115,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   }
+   var tk = toks.asSlice()
+   if (tk.len % 2 != 0) {
+-    diag.dataError(op)
++    diag.dataError(op, lfLine)
+     return 2
+   }
+   var nn = starts.len()
+@@ -173,7 +174,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     } else {
+       while (pv[scan]) scan++
+       v = scan
+-      diag.fileError(op, "input contains a loop")
++      diag.fileError(op, lfLine, "input contains a loop")
+       status = 1
+     }
+     pv[v] = true
+--- a/src/cmd/unexpand.silk
++++ b/src/cmd/unexpand.silk
+@@ -69,7 +69,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var sys = SystemAllocator.new()
+@@ -79,7 +79,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/uniq.silk
++++ b/src/cmd/uniq.silk
+@@ -35,7 +35,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var sys = SystemAllocator.new()
+@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var got = lines.next(&mut r)
+     if (got < 0) {
+       stream.closeInput(fd)
+-      diag.fileError(op, diag.reason(r.err))
++      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
+       return 2
+     }
+     if (got == 0) break
+--- a/src/cmd/unlink.silk
++++ b/src/cmd/unlink.silk
+@@ -16,7 +16,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+   var r = fsx.unlink(args[o.index])
+   if (r != 0) {
+-    diag.fileError(args[o.index], diag.reason(r))
++    diag.fileError(args[o.index], 1, diag.reason(r))
+     return 2
+   }
+   return 0
+--- a/src/cmd/unvis.silk
++++ b/src/cmd/unvis.silk
+@@ -34,7 +34,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       continue
+     }
+     if (i + 1 >= d.len) {
+-      diag.dataError(op)
++      diag.dataError(op, diag.lineAfter(data.asBytes()))
+       return 2
+     }
+     var c = d[i + 1]
+@@ -55,7 +55,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       i = i + 4
+       continue
+     }
+-    diag.dataError(op)
++    diag.dataError(op, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   stream.write(out.asBytes())
+--- a/src/cmd/uudecode.silk
++++ b/src/cmd/uudecode.silk
+@@ -59,7 +59,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     }
+   }
+   if (!found) {
+-    diag.dataError(op)
++    diag.dataError(op, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   var out = ByteBuf.new(a)
+@@ -76,7 +76,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var cnt = @cast<usize>((line[0] - 32) & 63)
+     var need = (cnt + 2) / 3 * 4
+     if (line.len - 1 < need) {
+-      diag.dataError(op)
++      diag.dataError(op, diag.lineAfter(data.asBytes()))
+       return 2
+     }
+     var got: usize = 0
+@@ -94,7 +94,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     }
+   }
+   if (!ended || (!haveO && archive.unsafeName(name))) {
+-    diag.dataError(op)
++    diag.dataError(op, diag.lineAfter(data.asBytes()))
+     return 2
+   }
+   if (haveO && target == "-") {
+@@ -110,7 +110,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     fsx.close(fd)
+   }
+   if (err != 0) {
+-    diag.fileError(path, diag.reason(err))
++    diag.fileError(path, 1, diag.reason(err))
+     return 2
+   }
+   return 0
+--- a/src/cmd/uuencode.silk
++++ b/src/cmd/uuencode.silk
+@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   if (n == 2 && !(first.len == 1 && first[0] == '-')) {
+     var fd = stream.openInput(first)
+     if (fd < 0) {
+-      diag.fileError(first, diag.reason(stream.errno()))
++      diag.fileError(first, 1, diag.reason(stream.errno()))
+       return 2
+     }
+     var st = fsx.emptyStat()
+@@ -37,7 +37,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     if (err == 0 && stream.readAll(fd, &mut data) < 0) err = stream.errno()
+     stream.closeInput(fd)
+     if (err != 0) {
+-      diag.fileError(first, diag.reason(err))
++      diag.fileError(first, diag.lineAfter(data.asBytes()), diag.reason(err))
+       return 2
+     }
+     mode = st.mode & 0o777
+--- a/src/cmd/wc.silk
++++ b/src/cmd/wc.silk
+@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var op: &[u8] = n > 0 ? args[o.index] : "-"
+   var fd = stream.openInput(op)
+   if (fd < 0) {
+-    diag.fileError(op, diag.reason(stream.errno()))
++    diag.fileError(op, 1, diag.reason(stream.errno()))
+     return 2
+   }
+   var lines: u64 = 0
+@@ -41,7 +41,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   while (true) {
+     var r = stream.read(fd, buf[0..65536])
+     if (r < 0) {
+-      diag.fileError(op, diag.reason(stream.errno()))
++      diag.fileError(op, 1 + lines, diag.reason(stream.errno()))
+       stream.closeInput(fd)
+       return 2
+     }
+--- a/src/cmd/xxd.silk
++++ b/src/cmd/xxd.silk
+@@ -62,7 +62,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+         i++
+       }
+       if (digits.len() % 2 != 0 || !isHexDigits(digits.asBytes())) {
+-        diag.dataError(op)
++        diag.dataError(op, diag.lineAfter(data.asBytes()))
+         return 2
+       }
+       _ = codec.hexDecode(digits.asBytes(), &mut out)
+@@ -99,7 +99,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+           j++
+         }
+         if (digits.len() % 2 != 0 || !isHexDigits(digits.asBytes())) {
+-          diag.dataError(op)
++          diag.dataError(op, diag.lineAfter(data.asBytes()))
+           return 2
+         }
+         _ = codec.hexDecode(digits.asBytes(), &mut out)
+--- a/src/cmd/zcat.silk
++++ b/src/cmd/zcat.silk
+@@ -105,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     k++
+     var dash = isDash(op)
+     if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
+-      diag.fileError(op, "unknown suffix")
++      diag.fileError(op, 1, "unknown suffix")
+       failed = true
+       continue
+     }
+@@ -121,14 +121,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       stream.closeInput(fd)
+     }
+     if (err != 0) {
+-      diag.fileError(op, diag.reason(err))
++      diag.fileError(op, diag.lineAfter(data.asBytes()), diag.reason(err))
+       failed = true
+       continue
+     }
+     result.clear()
+     if (decompress) {
+       if (!gunzipData(a, data.asBytes(), &mut result)) {
+-        diag.dataError(op)
++        diag.dataError(op, diag.lineAfter(data.asBytes()))
+         failed = true
+         continue
+       }
+@@ -149,7 +149,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+     var t = target.asBytes()
+     var ts = fsx.emptyStat()
+     if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
+-      diag.fileError(t, "File exists")
++      diag.fileError(t, 1, "File exists")
+       failed = true
+       continue
+     }
+@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+       if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
+     }
+     if (werr != 0) {
+-      diag.fileError(t, diag.reason(werr))
++      diag.fileError(t, 1, diag.reason(werr))
+       failed = true
+       continue
+     }
+     if (!kFlag) {
+       var uerr = fsx.unlink(op)
+       if (uerr != 0) {
+-        diag.fileError(op, diag.reason(uerr))
++        diag.fileError(op, 1, diag.reason(uerr))
+         failed = true
+       }
+     }
+--- a/src/lib/archive.silk
++++ b/src/lib/archive.silk
+@@ -179,7 +179,7 @@ pub fn finishDirs(dirs: &Vec<Dir>) {
+ pub fn enterDir(d: &[u8]) -> bool {
+   var r = fsx.changeDir(d)
+   if (r != 0) {
+-    diag.fileError(d, diag.reason(r))
++    diag.fileError(d, 1, diag.reason(r))
+     return false
+   }
+   return true
+--- a/src/lib/diag.silk
++++ b/src/lib/diag.silk
+@@ -62,20 +62,51 @@ pub fn usageMsg(msg: str) -> i32 {
+   return usage(msg, "")
+ }
+ 
+-/// "toolb: CMD: OPERAND: REASON"
+-pub fn fileError(operand: &[u8], why: str) {
++/// "toolb: CMD: OPERAND:LINE: REASON"; line is 1 + the number of LF bytes
++/// consumed from the operand before the failure (1 for open failures).
++pub fn fileError(operand: &[u8], line: u64, why: str) {
+   var sys = SystemAllocator.new()
+   var al = sys.syncAllocRef().asAllocRef()
+   var tail = ByteBuf.new(al)
+   _ = tail.pushBytes(operand)
++  _ = tail.push(':')
++  var digits: [24]u8 = {}
++  var n: usize = 0
++  var v = line
++  while (true) {
++    digits[n] = @cast<u8>('0' + @cast<u8>(v % 10))
++    n = n + 1
++    v = v / 10
++    if (v == 0) break
++  }
++  while (n > 0) {
++    n = n - 1
++    _ = tail.push(digits[n])
++  }
+   _ = tail.pushStr(": ")
+   _ = tail.pushStr(why)
+   emit(command(), ": ", tail.asBytes(), "")
+ }
+ 
+-/// Data error (spec/small.md 1): "toolb: CMD: OPERAND: invalid input"
+-pub fn dataError(operand: &[u8]) {
+-  fileError(operand, "invalid input")
++/// Data error (spec/small.md 1): "toolb: CMD: OPERAND:LINE: invalid input"
++pub fn dataError(operand: &[u8], line: u64) {
++  fileError(operand, line, "invalid input")
++}
++
++/// The number of LF bytes in data.
++pub fn countLf(data: &[u8]) -> u64 {
++  var n: u64 = 0
++  var i: usize = 0
++  while (i < data.len) {
++    if (data[i] == '\n') n = n + 1
++    i = i + 1
++  }
++  return n
++}
++
++/// The LINE of a failure after data was consumed from an operand.
++pub fn lineAfter(data: &[u8]) -> u64 {
++  return 1 + countLf(data)
+ }
+ 
+ /// Fixed REASON text for an errno value (Linux numbering).
+--- a/src/lib/fsx.silk
++++ b/src/lib/fsx.silk
+@@ -133,7 +133,7 @@ pub fn stat(path: &[u8], out: &mut Stat) -> i32 {
+ pub fn lstatOrReport(path: &[u8], out: &mut Stat) -> bool {
+   var err = lstat(path, out)
+   if (err != 0) {
+-    diag.fileError(path, diag.reason(err))
++    diag.fileError(path, 1, diag.reason(err))
+     return false
+   }
+   return true
+@@ -686,11 +686,16 @@ pub fn realPathLoose(path: &[u8], out: &mut ByteBuf) {
+ 
+ // ---------------------------------------------------------------- copy, remove
+ 
+-fn report(path: &[u8], err: i32, failed: &mut bool) {
+-  diag.fileError(path, diag.reason(err))
++/// report for a failure after line - 1 LF bytes were read from path.
++fn reportAt(path: &[u8], line: u64, err: i32, failed: &mut bool) {
++  diag.fileError(path, line, diag.reason(err))
+   *failed = true
+ }
+ 
++fn report(path: &[u8], err: i32, failed: &mut bool) {
++  reportAt(path, 1, err, failed)
++}
++
+ /// Removes directory path and everything below it (not following links).
+ /// Diagnostics as rm -r; failed is set when one is printed. False when
+ /// anything was left.
+@@ -783,7 +788,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, fai
+     realPathLoose(src, &mut rs)
+     realPathLoose(dst, &mut rd)
+     if (rd.asBytes() == rs.asBytes() || startsWithDir(rd.asBytes(), rs.asBytes())) {
+-      diag.fileError(src, "cannot copy a directory into itself")
++      diag.fileError(src, 1, "cannot copy a directory into itself")
+       *failed = true
+       return
+     }
+@@ -813,7 +818,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, fai
+   if (isReg(st.mode)) {
+     var ds = emptyStat()
+     if (stat(dst, &mut ds) == 0 && ds.dev == st.dev && ds.ino == st.ino) {
+-      diag.fileError(src, "same file")
++      diag.fileError(src, 1, "same file")
+       *failed = true
+       return
+     }
+@@ -826,7 +831,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, fai
+     r = readAllFd(fd, &mut data)
+     close(fd)
+     if (r != 0) {
+-      report(src, r, failed)
++      reportAt(src, diag.lineAfter(data.asBytes()), r, failed)
+       return
+     }
+     fd = create(dst, 0o666, &mut r)
+--- a/src/lib/lines.silk
++++ b/src/lib/lines.silk
+@@ -13,12 +13,13 @@ pub struct Lines {
+   lineEnd: usize,
+   eof: bool,
+   pub err: i32,
++  lf: u64,
+ }
+ 
+ pub fn open(a: AllocRef, fd: i32) -> Lines {
+   var b = ByteBuf.new(a)
+   _ = b.pushRepeated(0, 65536)
+-  return { .fd = fd, .buf = b, .start = 0, .end = 0, .lineStart = 0, .lineEnd = 0, .eof = false, .err = 0 }
++  return { .fd = fd, .buf = b, .start = 0, .end = 0, .lineStart = 0, .lineEnd = 0, .eof = false, .err = 0, .lf = 0 }
+ }
+ 
+ /// The current line (valid until the next call of next).
+@@ -38,6 +39,7 @@ pub fn next(r: &mut Lines) -> i32 {
+       r.lineStart = r.start
+       r.lineEnd = i + 1
+       r.start = i + 1
++      r.lf = r.lf + 1
+       return 1
+     }
+     if (r.eof) {
+@@ -75,6 +77,12 @@ pub fn next(r: &mut Lines) -> i32 {
+   return 0
+ }
+ 
++/// 1 + the number of LF bytes read so far: the LINE of a file diagnostic
++/// for a read error (every LF read was in a line already returned).
++pub fn lineNo(r: &Lines) -> u64 {
++  return 1 + r.lf
++}
++
+ /// The content of a line: the line without its LF.
+ pub fn chomp(l: &[u8]) -> &[u8] {
+   if (l.len > 0 && l[l.len - 1] == '\n') return l[0..l.len - 1]
+--- a/src/lib/stream.silk
++++ b/src/lib/stream.silk
+@@ -195,9 +195,11 @@ pub fn readFile(operand: &[u8], out: &mut ByteBuf) -> i32 {
+ 
+ /// readFile, reporting a failure with the file diagnostic; false then.
+ pub fn readOrReport(operand: &[u8], out: &mut ByteBuf) -> bool {
++  var start = out.len()
+   var err = readFile(operand, out)
+   if (err != 0) {
+-    diag.fileError(operand, diag.reason(err))
++    var total = out.len()
++    diag.fileError(operand, diag.lineAfter(out.asBytes()[start..total]), diag.reason(err))
+     return false
+   }
+   return true

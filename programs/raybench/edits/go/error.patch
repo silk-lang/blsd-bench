@@ -1,0 +1,9 @@
+--- a/internal/sampling/sampling.go
++++ b/internal/sampling/sampling.go
+@@ -18,5 +18,5 @@ func RandU64(seed, pixel, sample, dim uint64) uint64 {
+ 
+ // Rand01 maps RandU64 to [0, 1) with 53 bits.
+ func Rand01(seed, pixel, sample, dim uint64) float64 {
+-	return float64(RandU64(seed, pixel, sample, dim)>>11) * (1.0 / 9007199254740992.0)
++	return float64(RandU64(seed, float64(pixel), sample, dim)>>11) * (1.0 / 9007199254740992.0)
+ }

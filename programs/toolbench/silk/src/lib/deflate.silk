@@ -1,0 +1,384 @@
+// RFC 1951 inflate (stored, fixed and dynamic blocks, with zlib's checks)
+// and the fixed-Huffman LZ77 compressor of spec/full.md section 8.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+
+const LEN_BASE: [29]u16 = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 }
+const LEN_EXTRA: [29]u8 = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }
+const DIST_BASE: [30]u16 = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 }
+const DIST_EXTRA: [30]u8 = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 }
+const CL_ORDER: [19]u8 = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 }
+
+// ---------------------------------------------------------------- inflate
+
+struct Bits {
+  pos: usize,
+  acc: u64,
+  nbits: u32,
+}
+
+/// Ensures n (<= 32) bits are buffered; false at the end of the input.
+fn need(b: &mut Bits, data: &[u8], n: u32) -> bool {
+  while (b.nbits < n) {
+    if (b.pos >= data.len) return false
+    b.acc = b.acc | (@cast<u64>(data[b.pos]) << @cast<u64>(b.nbits))
+    b.pos++
+    b.nbits = b.nbits + 8
+  }
+  return true
+}
+
+fn take(b: &mut Bits, n: u32) -> u32 {
+  var v = @cast<u32>(b.acc & ((@cast<u64>(1) << @cast<u64>(n)) - 1))
+  b.acc = b.acc >> @cast<u64>(n)
+  b.nbits = b.nbits - n
+  return v
+}
+
+/// Buffers as many bits as available, up to n.
+fn fill(b: &mut Bits, data: &[u8], n: u32) {
+  while (b.nbits < n && b.pos < data.len) {
+    b.acc = b.acc | (@cast<u64>(data[b.pos]) << @cast<u64>(b.nbits))
+    b.pos++
+    b.nbits = b.nbits + 8
+  }
+}
+
+/// A decoding table indexed by the next `bits` input bits (LSB first):
+/// entries (symbol << 4) | length, 0 for an invalid code.
+struct Huff {
+  table: Vec<u16>,
+  bits: u32,
+}
+
+fn reverse(code: u32, len: u32) -> u32 {
+  var r: u32 = 0
+  var c = code
+  var i: u32 = 0
+  while (i < len) {
+    r = (r << 1) | (c & 1)
+    c = c >> 1
+    i++
+  }
+  return r
+}
+
+/// Builds h from code lengths; false for an over-subscribed set, or an
+/// incomplete one unless it is a single one-bit code outside the code
+/// length alphabet (zlib's rule; all-zero lengths are accepted).
+fn build(h: &mut Huff, lens: &[u8], codeLengths: bool) -> bool {
+  var count: [16]u32 = {}
+  var i: usize = 0
+  while (i < lens.len) {
+    count[@cast<usize>(lens[i])]++
+    i++
+  }
+  var maxLen: u32 = 15
+  while (maxLen >= 1 && count[@cast<usize>(maxLen)] == 0) maxLen--
+  h.table.clear()
+  if (maxLen == 0) {
+    h.bits = 1
+    _ = h.table.pushRepeated(0, 2)
+    return true
+  }
+  var left: i32 = 1
+  var l: usize = 1
+  while (l <= 15) {
+    left = left * 2 - @cast<i32>(count[l])
+    if (left < 0) return false
+    l++
+  }
+  if (left > 0 && (codeLengths || maxLen != 1)) return false
+  var next: [16]u32 = {}
+  var code: u32 = 0
+  l = 1
+  while (l <= 15) {
+    next[l] = code
+    code = (code + count[l]) << 1
+    l++
+  }
+  h.bits = maxLen
+  var size: usize = @cast<usize>(1) << @cast<usize>(maxLen)
+  _ = h.table.pushRepeated(0, size)
+  var t = h.table.asMutSlice()
+  var s: usize = 0
+  while (s < lens.len) {
+    var ln = @cast<u32>(lens[s])
+    if (ln > 0) {
+      var r = reverse(next[@cast<usize>(ln)], ln)
+      next[@cast<usize>(ln)]++
+      var e = @cast<u16>((s << 4) | @cast<usize>(ln))
+      var step: usize = @cast<usize>(1) << @cast<usize>(ln)
+      var k = @cast<usize>(r)
+      while (k < size) {
+        t[k] = e
+        k = k + step
+      }
+    }
+    s++
+  }
+  return true
+}
+
+/// The next symbol, or -1 for an invalid code or the end of the input.
+fn decodeSym(b: &mut Bits, data: &[u8], h: &Huff) -> i32 {
+  fill(b, data, h.bits)
+  var mask = (@cast<u64>(1) << @cast<u64>(h.bits)) - 1
+  var e = h.table.asSlice()[@cast<usize>(b.acc & mask)]
+  var ln = @cast<u32>(e & 15)
+  if (ln == 0 || ln > b.nbits) return -1
+  _ = take(b, ln)
+  return @cast<i32>(e >> 4)
+}
+
+fn codes(b: &mut Bits, data: &[u8], out: &mut ByteBuf, lit: &Huff, dist: &Huff, start: usize) -> bool {
+  while (true) {
+    var sym = decodeSym(b, data, lit)
+    if (sym < 0) return false
+    if (sym < 256) {
+      _ = out.push(@cast<u8>(sym))
+      continue
+    }
+    if (sym == 256) return true
+    var k = @cast<usize>(sym - 257)
+    if (k >= 29) return false
+    var eb = @cast<u32>(LEN_EXTRA[k])
+    if (!need(b, data, eb)) return false
+    var length = @cast<usize>(LEN_BASE[k]) + @cast<usize>(take(b, eb))
+    var ds = decodeSym(b, data, dist)
+    if (ds < 0 || ds >= 30) return false
+    var db = @cast<u32>(DIST_EXTRA[@cast<usize>(ds)])
+    if (!need(b, data, db)) return false
+    var d = @cast<usize>(DIST_BASE[@cast<usize>(ds)]) + @cast<usize>(take(b, db))
+    if (d > out.len() - start) return false
+    var from = out.len() - d
+    if (d >= length) {
+      _ = out.reserve(length)
+      var j: usize = 0
+      while (j < length) {
+        var c = out.asBytes()[from + j]
+        _ = out.push(c)
+        j++
+      }
+    } else {
+      var j: usize = 0
+      while (j < length) {
+        var c = out.asBytes()[from + j]
+        _ = out.push(c)
+        j++
+      }
+    }
+  }
+  return false
+}
+
+/// Inflates the raw deflate stream that starts at data[*pos], appending to
+/// out; on success *pos is the offset just after the stream's last byte.
+pub fn inflate(a: AllocRef, data: &[u8], pos: &mut usize, out: &mut ByteBuf) -> bool {
+  var b: Bits = { .pos = *pos, .acc = 0, .nbits = 0 }
+  var start = out.len()
+  var lit: Huff = { .table = Vec<u16>.new(a), .bits = 0 }
+  var dist: Huff = { .table = Vec<u16>.new(a), .bits = 0 }
+  var cl: Huff = { .table = Vec<u16>.new(a), .bits = 0 }
+  var lens: [320]u8 = {}
+  while (true) {
+    if (!need(&mut b, data, 3)) return false
+    var last = take(&mut b, 1)
+    var kind = take(&mut b, 2)
+    if (kind == 0) {
+      _ = take(&mut b, b.nbits % 8)
+      if (!need(&mut b, data, 32)) return false
+      var ln = take(&mut b, 16)
+      var nl = take(&mut b, 16)
+      if ((ln ^ 0xFFFF) != nl) return false
+      // whole bytes still buffered come first
+      var n = @cast<usize>(ln)
+      while (n > 0 && b.nbits >= 8) {
+        _ = out.push(@cast<u8>(take(&mut b, 8)))
+        n--
+      }
+      if (b.pos + n > data.len) return false
+      _ = out.pushBytes(data[b.pos..b.pos + n])
+      b.pos = b.pos + n
+    } else if (kind == 1) {
+      var i: usize = 0
+      while (i < 288) {
+        lens[i] = i < 144 ? 8 : (i < 256 ? 9 : (i < 280 ? 7 : 8))
+        i++
+      }
+      _ = build(&mut lit, lens[0..288], false)
+      i = 0
+      while (i < 32) {
+        lens[i] = 5
+        i++
+      }
+      _ = build(&mut dist, lens[0..32], false)
+      if (!codes(&mut b, data, out, &lit, &dist, start)) return false
+    } else if (kind == 2) {
+      if (!need(&mut b, data, 14)) return false
+      var nlen = @cast<usize>(take(&mut b, 5)) + 257
+      var ndist = @cast<usize>(take(&mut b, 5)) + 1
+      var ncode = @cast<usize>(take(&mut b, 4)) + 4
+      if (nlen > 286 || ndist > 30) return false
+      var cll: [19]u8 = {}
+      var i: usize = 0
+      while (i < ncode) {
+        if (!need(&mut b, data, 3)) return false
+        cll[@cast<usize>(CL_ORDER[i])] = @cast<u8>(take(&mut b, 3))
+        i++
+      }
+      if (!build(&mut cl, cll[0..19], true)) return false
+      var total = nlen + ndist
+      i = 0
+      while (i < total) {
+        var sym = decodeSym(&mut b, data, &cl)
+        if (sym < 0) return false
+        if (sym < 16) {
+          lens[i] = @cast<u8>(sym)
+          i++
+          continue
+        }
+        var rep: usize = 0
+        var val: u8 = 0
+        if (sym == 16) {
+          if (i == 0) return false
+          val = lens[i - 1]
+          if (!need(&mut b, data, 2)) return false
+          rep = 3 + @cast<usize>(take(&mut b, 2))
+        } else if (sym == 17) {
+          if (!need(&mut b, data, 3)) return false
+          rep = 3 + @cast<usize>(take(&mut b, 3))
+        } else {
+          if (!need(&mut b, data, 7)) return false
+          rep = 11 + @cast<usize>(take(&mut b, 7))
+        }
+        if (i + rep > total) return false
+        while (rep > 0) {
+          lens[i] = val
+          i++
+          rep--
+        }
+      }
+      if (lens[256] == 0) return false
+      if (!build(&mut lit, lens[0..nlen], false)) return false
+      if (!build(&mut dist, lens[nlen..total], false)) return false
+      if (!codes(&mut b, data, out, &lit, &dist, start)) return false
+    } else {
+      return false
+    }
+    if (last == 1) break
+  }
+  *pos = b.pos - @cast<usize>(b.nbits / 8)
+  return true
+}
+
+// ---------------------------------------------------------------- compressor
+
+struct Writer {
+  acc: u64,
+  nbits: u32,
+}
+
+fn bits(w: &mut Writer, out: &mut ByteBuf, value: u32, count: u32) {
+  w.acc = w.acc | (@cast<u64>(value) << @cast<u64>(w.nbits))
+  w.nbits = w.nbits + count
+  while (w.nbits >= 8) {
+    _ = out.push(@cast<u8>(w.acc & 0xFF))
+    w.acc = w.acc >> 8
+    w.nbits = w.nbits - 8
+  }
+}
+
+fn code(w: &mut Writer, out: &mut ByteBuf, c: u32, len: u32) {
+  bits(w, out, reverse(c, len), len)
+}
+
+fn fixedLit(w: &mut Writer, out: &mut ByteBuf, v: u32) {
+  if (v < 144) {
+    code(w, out, 0x30 + v, 8)
+  } else if (v < 256) {
+    code(w, out, 0x190 + v - 144, 9)
+  } else if (v < 280) {
+    code(w, out, v - 256, 7)
+  } else {
+    code(w, out, 0xC0 + v - 280, 8)
+  }
+}
+
+const HASH_BITS: usize = 16
+
+fn key(d: &[u8], p: usize) -> usize {
+  var k = (@cast<u32>(d[p]) << 16) | (@cast<u32>(d[p + 1]) << 8) | @cast<u32>(d[p + 2])
+  return @cast<usize>((k * @cast<u32>(2654435761)) >> @cast<u32>(32 - HASH_BITS))
+}
+
+/// Appends the deflate stream of data: one final fixed-Huffman block with
+/// the LZ77 sequence of spec/full.md section 8.
+pub fn compressFixed(a: AllocRef, data: &[u8], out: &mut ByteBuf) {
+  var n = data.len
+  var head = Vec<i64>.new(a)
+  _ = head.pushRepeated(-1, @cast<usize>(1) << HASH_BITS)
+  var prev = Vec<i64>.new(a)
+  _ = prev.pushRepeated(-1, n)
+  var hd = head.asMutSlice()
+  var pv = prev.asMutSlice()
+  var w: Writer = { .acc = 0, .nbits = 0 }
+  bits(&mut w, out, 1, 1)
+  bits(&mut w, out, 1, 2)
+  var i: usize = 0
+  while (i < n) {
+    var best: usize = 0
+    var dist: usize = 0
+    if (n - i >= 3) {
+      var maxlen: usize = n - i < 258 ? n - i : 258
+      var seen: usize = 0
+      var j = hd[key(data, i)]
+      while (j >= 0) {
+        var ju = @cast<usize>(j)
+        if (i - ju > 32768 || seen == 128) break
+        if (data[ju] == data[i] && data[ju + 1] == data[i + 1] && data[ju + 2] == data[i + 2]) {
+          seen++
+          if (best == 0 || data[ju + best] == data[i + best]) {
+            var l: usize = 3
+            while (l < maxlen && data[ju + l] == data[i + l]) l++
+            if (l > best) {
+              best = l
+              dist = i - ju
+              if (best == maxlen) break
+            }
+          }
+        }
+        j = pv[ju]
+      }
+    }
+    if (best >= 3) {
+      var k: usize = 0
+      while (k + 1 < 29 && @cast<usize>(LEN_BASE[k + 1]) <= best) k++
+      fixedLit(&mut w, out, @cast<u32>(257 + k))
+      bits(&mut w, out, @cast<u32>(best - @cast<usize>(LEN_BASE[k])), @cast<u32>(LEN_EXTRA[k]))
+      var d: usize = 0
+      while (d + 1 < 30 && @cast<usize>(DIST_BASE[d + 1]) <= dist) d++
+      code(&mut w, out, @cast<u32>(d), 5)
+      bits(&mut w, out, @cast<u32>(dist - @cast<usize>(DIST_BASE[d])), @cast<u32>(DIST_EXTRA[d]))
+      var e = i + best
+      while (i < e) {
+        if (i + 3 <= n) {
+          var h = key(data, i)
+          pv[i] = hd[h]
+          hd[h] = @cast<i64>(i)
+        }
+        i++
+      }
+    } else {
+      fixedLit(&mut w, out, @cast<u32>(data[i]))
+      if (i + 3 <= n) {
+        var h = key(data, i)
+        pv[i] = hd[h]
+        hd[h] = @cast<i64>(i)
+      }
+      i++
+    }
+  }
+  fixedLit(&mut w, out, 256)
+  if (w.nbits > 0) _ = out.push(@cast<u8>(w.acc & 0xFF))
+}

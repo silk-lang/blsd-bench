@@ -1,0 +1,155 @@
+// ls [-a] [-l] [-d] [PATH]... (spec/standard.md)
+namespace toolb.cmd.ls
+
+struct FileItem {
+    path: std.bytes.Bytes
+    meta: toolb.shared.fsx.Meta
+}
+
+fn bytes_less(a: [u8], b: [u8]) -> bool {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    a.len() < b.len()
+}
+
+fn sort_files(mut items: Vec<FileItem>) {
+    let n = items.len()
+    if n < 2u64 { return }
+    for i in 1..n {
+        let j = i
+        while j > 0u64 && bytes_less(items[j].path.view_of(), items[j - 1u64].path.view_of()) {
+            let p1 = toolb.shared.stream.dup_bytes(items[j].path.view_of())
+            let m1 = items[j].meta
+            let p0 = toolb.shared.stream.dup_bytes(items[j - 1u64].path.view_of())
+            let m0 = items[j - 1u64].meta
+            items[j].path.clear()
+            items[j].path.push_bytes(p0.view_of())
+            items[j].meta = m0
+            items[j - 1u64].path.clear()
+            items[j - 1u64].path.push_bytes(p1.view_of())
+            items[j - 1u64].meta = m1
+            j = j - 1u64
+        }
+    }
+}
+
+fn sort_dirs(mut dirs: Vec<std.bytes.Bytes>) {
+    let n = dirs.len()
+    if n < 2u64 { return }
+    for i in 1..n {
+        let j = i
+        while j > 0u64 && bytes_less(dirs[j].view_of(), dirs[j - 1u64].view_of()) {
+            let p1 = toolb.shared.stream.dup_bytes(dirs[j].view_of())
+            let p0 = toolb.shared.stream.dup_bytes(dirs[j - 1u64].view_of())
+            dirs[j].clear()
+            dirs[j].push_bytes(p0.view_of())
+            dirs[j - 1u64].clear()
+            dirs[j - 1u64].push_bytes(p1.view_of())
+            j = j - 1u64
+        }
+    }
+}
+
+fn print_entry(path: [u8], name: [u8], m: toolb.shared.fsx.Meta, long: bool, mut o: toolb.shared.stream.Out) needs { std.os.Libc, std.sys.FsSys } {
+    if long {
+        let ms = toolb.shared.fsx.mode_string(m)
+        o.out(ms.view_of())
+        o.out_byte(32u8)
+        if toolb.shared.fsx.is_dir_meta(m) {
+            o.out_byte(45u8)
+        } else {
+            o.out_i64(m.size())
+        }
+        o.out_byte(32u8)
+    }
+    o.out(name)
+    if long && toolb.shared.fsx.is_link_meta(m) {
+        o.out(" -> ")
+        match toolb.shared.fsx.read_link(path) {
+            .Ok(t) => o.out(t.view_of()),
+            .Err(_) => (),
+        }
+    }
+    o.out_byte(10u8)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "ald", mut d) else { return 2 }
+    let all = p.has(97u8)
+    let long = p.has(108u8)
+    let as_files = p.has(100u8)
+    let op_count = p.operand_count()
+    let total_ops = if op_count == 0u64 { 1u64 } else { op_count }
+    let files: Vec<FileItem> = []
+    let dirs: Vec<std.bytes.Bytes> = []
+    let status = 0
+    if op_count == 0u64 {
+        let op: [u8] = "."
+        match toolb.shared.fsx.lstat(op) {
+            .Ok(m) => {
+                if toolb.shared.fsx.is_dir_meta(m) && !as_files {
+                    dirs.push(toolb.shared.stream.dup_bytes(op))
+                } else {
+                    files.push(FileItem { path: toolb.shared.stream.dup_bytes(op), meta: m })
+                }
+            },
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, op, err)
+            },
+        }
+    } else {
+        for i in 0..op_count {
+            let op = p.operand(i)
+            match toolb.shared.fsx.lstat(op) {
+                .Ok(m) => {
+                    if toolb.shared.fsx.is_dir_meta(m) && !as_files {
+                        dirs.push(toolb.shared.stream.dup_bytes(op))
+                    } else {
+                        files.push(FileItem { path: toolb.shared.stream.dup_bytes(op), meta: m })
+                    }
+                },
+                .Err(err) => {
+                    status = toolb.shared.stream.fail_err(mut d, op, err)
+                },
+            }
+        }
+    }
+    sort_files(mut files)
+    sort_dirs(mut dirs)
+    for i in 0..files.len() {
+        let pv = files[i].path.view_of()
+        print_entry(pv, pv, files[i].meta, long, mut o)
+    }
+    let printed = files.len() > 0u64
+    for i in 0..dirs.len() {
+        if printed {
+            o.out_byte(10u8)
+        }
+        printed = true
+        let dv = dirs[i].view_of()
+        if total_ops > 1u64 {
+            o.out(dv)
+            o.out(":\n")
+        }
+        let .Some(names) = toolb.shared.fsx.list_dir_or_report(dv, mut d) else {
+            status = 2
+            continue
+        }
+        for j in 0..names.len() {
+            let nm = names[j].view_of()
+            if !all && nm.len() > 0u64 && nm[0u64] == 46u8 {
+                continue
+            }
+            let cp = toolb.shared.fsx.child(dv, nm)
+            match toolb.shared.fsx.lstat_or_report(cp.view_of(), mut d) {
+                .Some(m) => print_entry(cp.view_of(), nm, m, long, mut o),
+                .None => {
+                    status = 2
+                },
+            }
+        }
+    }
+    status
+}

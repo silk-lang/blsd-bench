@@ -1,0 +1,11 @@
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -25,7 +25,7 @@ inline fn c255(c: [3]u8) Color {
+ }
+ 
+ /// Ambient term scale: `acc = (alb * amb) * AMBIENT_GAIN` per channel.
+-const AMBIENT_GAIN: f64 = 1.0;
++const AMBIENT_GAIN: f64 = 0.5;
+ 
+ /// The shared material (scene.Material) plus its color as floats.
+ const RMat = struct {

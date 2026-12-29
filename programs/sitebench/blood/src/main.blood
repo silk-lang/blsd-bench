@@ -1,0 +1,114 @@
+namespace siteb
+
+// Thin CLI: `siteb build SRC --out OUT --cache CACHE [--mode M] [--stats FILE]`.
+
+struct Args {
+    opts: siteb.site.Options,
+    has_stats: bool,
+    stats_path: Vec<u8>,
+}
+
+fn parse_args(argv: [std.bytes.Bytes]) -> Option<Args> {
+    // argv[0] is program name, or check whether std.os.args_bytes() skips argv[0]
+    let n = argv.len()
+    if n < 2u64 {
+        return .None
+    }
+    if !siteb.text.bytes_eq(argv[0u64].view_of(), "build") {
+        return .None
+    }
+    if argv[1u64].len() == 0u64 {
+        return .None
+    }
+    let src = siteb.text.clone_bytes(argv[1u64].view_of())
+    let has_out = false
+    let out = Vec.new<u8>()
+    let has_cache = false
+    let cache = Vec.new<u8>()
+    let has_mode = false
+    let mode: siteb.site.Mode = .Full
+    let has_stats = false
+    let stats_path = Vec.new<u8>()
+    let i: u64 = 2u64
+    while i < n {
+        let flag: [u8] = argv[i].view_of()
+        if i + 1u64 >= n {
+            return .None
+        }
+        let val: [u8] = argv[i + 1u64].view_of()
+        if val.len() == 0u64 {
+            return .None
+        }
+        if siteb.text.bytes_eq(flag, "--out") {
+            if has_out { return .None }
+            has_out = true
+            out = siteb.text.clone_bytes(val)
+        } else if siteb.text.bytes_eq(flag, "--cache") {
+            if has_cache { return .None }
+            has_cache = true
+            cache = siteb.text.clone_bytes(val)
+        } else if siteb.text.bytes_eq(flag, "--mode") {
+            if has_mode { return .None }
+            has_mode = true
+            if siteb.text.bytes_eq(val, "full") {
+                mode = .Full
+            } else if siteb.text.bytes_eq(val, "incremental") {
+                mode = .Incremental
+            } else {
+                return .None
+            }
+        } else if siteb.text.bytes_eq(flag, "--stats") {
+            if has_stats { return .None }
+            has_stats = true
+            stats_path = siteb.text.clone_bytes(val)
+        } else {
+            return .None
+        }
+        i = i + 2u64
+    }
+    if !has_out || !has_cache {
+        return .None
+    }
+    .Some(Args {
+        opts: siteb.site.Options { src, out, cache, mode },
+        has_stats,
+        stats_path,
+    })
+}
+
+fn fail_exit(e: siteb.diag.SiteError) needs { std.os.Libc } {
+    let line = e.line()
+    siteb.discover.write_stderr_all(line.view_of())
+    let code: u8 = if e.category is .Usage { 2u8 } else { 1u8 }
+    std.os.exit(code)
+}
+
+pub fn main() {
+    provide { std.sys.Host } {
+        provide { std.os.Libc } {
+            let argv = std.os.args_bytes()
+            let .Some(args) = parse_args(argv.view_of()) else {
+                fail_exit(siteb.diag.make_err(.Usage, "-", 0u64))
+                return
+            }
+            let r = try siteb.site.build(args.opts)
+            match r {
+                .Ok(st) => {
+                    if args.has_stats {
+                        let sb = st.to_bytes()
+                        let wr = try siteb.discover.write_whole_raw(args.stats_path.view_of(), sb.view_of())
+                        match wr {
+                            .Ok(_) => {}
+                            .Err(_) => {
+                                fail_exit(siteb.diag.make_err(.Io, args.stats_path.view_of(), 0u64))
+                            }
+                        }
+                    }
+                }
+                .Err(e) => {
+                    fail_exit(e)
+                }
+            }
+        }
+    }
+}

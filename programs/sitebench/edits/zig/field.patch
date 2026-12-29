@@ -1,0 +1,91 @@
+--- a/src/blocks.zig
++++ b/src/blocks.zig
+@@ -41,6 +41,8 @@ pub const Inline = struct {
+ pub const Heading = struct {
+     level: u8,
+     inl: Inline,
++    /// 1-based source line in the page file.
++    line: usize,
+     /// Final (unique) slug, filled in by `page.derive`.
+     slug: []const u8 = "",
+ };
+@@ -173,7 +175,7 @@ pub fn parse(al: Alloc, lines: []const Line, depth: usize, path: []const u8, d:
+         if (headingOf(l.text)) |h| {
+             const segs = try tmp.alloc(Seg, 1);
+             segs[0] = .{ .pos = 0, .off = l.start + h.start };
+-            try out.append(tmp, .{ .heading = .{ .level = h.level, .inl = .{ .text = h.text, .segs = segs } } });
++            try out.append(tmp, .{ .heading = .{ .level = h.level, .inl = .{ .text = h.text, .segs = segs }, .line = l.num } });
+             i += 1;
+             continue;
+         }
+@@ -184,7 +186,7 @@ pub fn parse(al: Alloc, lines: []const Line, depth: usize, path: []const u8, d:
+             while (j < n and lines[j].text.len > 0 and lines[j].text[0] == '>') : (j += 1) {
+                 const t = lines[j].text;
+                 const cut: usize = if (t.len > 1 and t[1] == ' ') 2 else 1;
+-                try sub.append(tmp, .{ .start = lines[j].start + cut, .text = t[cut..] });
++                try sub.append(tmp, .{ .start = lines[j].start + cut, .text = t[cut..], .num = lines[j].num });
+             }
+             try out.append(tmp, .{ .quote = try parse(al, sub.items, depth + 1, path, d) });
+             i = j;
+@@ -232,7 +234,7 @@ fn parseList(al: Alloc, lines: []const Line, start: usize, first: Marker, out: *
+         const l = lines[i];
+         const c = m.col;
+         var content: std.ArrayList(Line) = .empty;
+-        try content.append(tmp, .{ .start = l.start + c, .text = if (l.text.len > c) l.text[c..] else "" });
++        try content.append(tmp, .{ .start = l.start + c, .text = if (l.text.len > c) l.text[c..] else "", .num = l.num });
+         var j = i + 1;
+         while (j < n) {
+             const t = lines[j].text;
+@@ -242,7 +244,7 @@ fn parseList(al: Alloc, lines: []const Line, start: usize, first: Marker, out: *
+                 if (k < n and text.indentOf(lines[k].text) >= c) {
+                     for (lines[j..k]) |bl| {
+                         const cut = @min(c, bl.text.len);
+-                        try content.append(tmp, .{ .start = bl.start + cut, .text = bl.text[cut..] });
++                        try content.append(tmp, .{ .start = bl.start + cut, .text = bl.text[cut..], .num = bl.num });
+                     }
+                     j = k;
+                     continue;
+@@ -250,7 +252,7 @@ fn parseList(al: Alloc, lines: []const Line, start: usize, first: Marker, out: *
+                 break;
+             }
+             if (text.indentOf(t) >= c) {
+-                try content.append(tmp, .{ .start = lines[j].start + c, .text = t[c..] });
++                try content.append(tmp, .{ .start = lines[j].start + c, .text = t[c..], .num = lines[j].num });
+                 j += 1;
+                 continue;
+             }
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -32,7 +32,7 @@ pub const Renderer = struct {
+         const out = r.out;
+         switch (b) {
+             .heading => |h| {
+-                try out.print(gpa, "<h{d} id=\"{s}\">", .{ h.level, h.slug });
++                try out.print(gpa, "<h{d} id=\"{s}\" data-line=\"{d}\">", .{ h.level, h.slug, h.line });
+                 try r.nodes(h.inl.nodes);
+                 try out.print(gpa, "</h{d}>", .{h.level});
+             },
+--- a/src/text.zig
++++ b/src/text.zig
+@@ -57,10 +57,11 @@ pub fn firstInvalidUtf8(data: []const u8) ?usize {
+ }
+ 
+ /// One line: its text without LF (and without a CR right before the LF),
+-/// and the offset of its first byte.
++/// the offset of its first byte and its 1-based line number in the file.
+ pub const Line = struct {
+     start: usize,
+     text: []const u8,
++    num: usize,
+ 
+     pub fn span(l: Line) Span {
+         return .{ .start = l.start, .end = l.start + l.text.len };
+@@ -78,7 +79,7 @@ pub fn splitLines(gpa: std.mem.Allocator, data: []const u8) error{OutOfMemory}![
+         const end = nl orelse data.len;
+         var t = data[pos..end];
+         if (nl != null and t.len > 0 and t[t.len - 1] == '\r') t = t[0 .. t.len - 1];
+-        try lines.append(gpa, .{ .start = pos, .text = t });
++        try lines.append(gpa, .{ .start = pos, .text = t, .num = lines.items.len + 1 });
+         pos = if (nl) |x| x + 1 else data.len;
+     }
+     return lines.toOwnedSlice(gpa);

@@ -1,0 +1,138 @@
+// Front matter (spec/m2.md section 3): `---`, `key: value` lines, `---`.
+// Keys title, weight, tags, draft, template, each at most once.
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+import text { Span, span, isBlank, spanEq, parseEntry, slice, bytesEq }
+import diag { SiteError, siteError, FRONT_MATTER, MISSING_TITLE, BAD_VALUE }
+import template { Templates, NONE }
+
+/// Parsed metadata. Text values are spans into the page source.
+pub struct FrontMatter {
+  pub title: Span,
+  pub weight: i64,
+  pub tags: Vec<Span>,
+  pub draft: bool,
+  pub template: usize,
+  /// File offset of the `template:` line, or NONE.
+  pub templateOff: usize,
+  /// Index of the first body line (the line after the closing `---`).
+  pub bodyLine: usize,
+}
+
+/// `-?[0-9]+`, no leading zeros, no `-0`, |n| <= 1000000.
+fn parseWeight(v: &[u8], out: &mut i64) -> bool {
+  var neg = v.len > 0 && v[0] == '-'
+  var s: usize = neg ? 1 : 0
+  var nd = v.len - s
+  if (nd == 0 || nd > 7) return false
+  if (nd > 1 && v[s] == '0') return false
+  var n: i64 = 0
+  for (var i: usize = s; i < v.len; i++) {
+    var c = v[i]
+    if (c < '0' || c > '9') return false
+    n = n * 10 + @cast<i64>(c - '0')
+  }
+  if (neg && n == 0) return false
+  if (n > 1000000) return false
+  *out = neg ? -n : n
+  return true
+}
+
+fn isTagChar(c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+}
+
+/// `[a, b]`; items trimmed of spaces, [a-z0-9-]+, no duplicates.
+fn parseTags(data: &[u8], v: Span, out: &mut Vec<Span>) -> bool {
+  if (v.end - v.start < 2 || data[v.start] != '[' || data[v.end - 1] != ']') return false
+  var b = v.start + 1
+  var e = v.end - 1
+  var allSp = true
+  for (var i: usize = b; i < e; i++) {
+    if (data[i] != ' ') {
+      allSp = false
+      break
+    }
+  }
+  if (allSp) return true
+  var p = b
+  while (true) {
+    var q = p
+    while (q < e && data[q] != ',') q++
+    var s = p
+    var t = q
+    while (s < t && data[s] == ' ') s++
+    while (t > s && data[t - 1] == ' ') t--
+    if (s == t) return false
+    for (var i: usize = s; i < t; i++) {
+      if (!isTagChar(data[i])) return false
+    }
+    var tag = slice(data, span(s, t))
+    var ts = out.asSlice()
+    for (var k: usize = 0; k < ts.len; k++) {
+      if (slice(data, ts[k]) == tag) return false
+    }
+    _ = out.push(span(s, t))
+    if (q >= e) break
+    p = q + 1
+  }
+  return true
+}
+
+/// Parses the front matter of a page whose lines are `lines`.
+pub fn parseFrontMatter(a: AllocRef, data: &[u8], lines: &[Span], path: &[u8], tpls: &Templates) -> Result<FrontMatter, SiteError> {
+  if (lines.len == 0 || !spanEq(data, lines[0], "---")) {
+    return .Err(siteError(a, FRONT_MATTER, path, 0))
+  }
+  var fm: FrontMatter = {
+    .title = span(0, 0), .weight = 0, .tags = Vec<Span>.new(a), .draft = false,
+    .template = tpls.find("page"), .templateOff = NONE, .bodyLine = 0,
+  }
+  var seen: u8 = 0
+  for (var i: usize = 1; i < lines.len; i++) {
+    var ln = lines[i]
+    if (spanEq(data, ln, "---")) {
+      if ((seen & 1) == 0) return .Err(siteError(a, MISSING_TITLE, path, ln.start))
+      fm.bodyLine = i + 1
+      return .Ok(fm)
+    }
+    if (isBlank(data, ln)) continue
+    var e = parseEntry(data, ln)
+    if (!e.ok) return .Err(siteError(a, FRONT_MATTER, path, ln.start))
+    var key = slice(data, e.key)
+    var v = slice(data, e.value)
+    var bit: u8 = 0
+    if (bytesEq(key, "title")) {
+      bit = 1
+    } else if (bytesEq(key, "weight")) {
+      bit = 2
+    } else if (bytesEq(key, "tags")) {
+      bit = 4
+    } else if (bytesEq(key, "draft")) {
+      bit = 8
+    } else if (bytesEq(key, "template")) {
+      bit = 16
+    }
+    if (bit == 0 || (seen & bit) != 0) return .Err(siteError(a, FRONT_MATTER, path, ln.start))
+    seen = seen | bit
+    var ok = false
+    if (bit == 1) {
+      ok = v.len > 0
+      fm.title = e.value
+    } else if (bit == 2) {
+      ok = parseWeight(v, &mut fm.weight)
+    } else if (bit == 4) {
+      ok = parseTags(data, e.value, &mut fm.tags)
+    } else if (bit == 8) {
+      ok = bytesEq(v, "true") || bytesEq(v, "false")
+      fm.draft = bytesEq(v, "true")
+    } else {
+      var t = tpls.find(v)
+      ok = t != NONE && !bytesEq(v, "nav") && v[0] != '_'
+      fm.template = t
+      fm.templateOff = ln.start
+    }
+    if (!ok) return .Err(siteError(a, BAD_VALUE, path, ln.start))
+  }
+  return .Err(siteError(a, FRONT_MATTER, path, data.len))
+}

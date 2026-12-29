@@ -1,0 +1,32 @@
+--- a/src/btree.blood
++++ b/src/btree.blood
+@@ -30,11 +30,19 @@ fn leaf_lower_bound(p: [u8], rb: u64, n: u64, x: i64) -> u64 {
+     lo
+ }
+ 
++fn stored_col(cols: u64, c: u64) -> u64 {
++    if cols == table_cols(ORDERS) {
++        if c == 2u64 { 4u64 } else if c == 4u64 { 2u64 } else { c }
++    } else {
++        c
++    }
++}
++
+ pub fn read_row(p: [u8], cols: u64, i: u64, mut out: Row) {
+     let base: u64 = LEAF_ROWS + i * cols * 8u64
+     let c: u64 = 0u64
+     while c < cols {
+-        out.c[c] = get_i64_le(p, base + 8u64 * c)
++        out.c[c] = get_i64_le(p, base + 8u64 * stored_col(cols, c))
+         c = c + 1u64
+     }
+ }
+@@ -48,7 +56,7 @@ fn init_page(mut b: [u8], kind: u32, t: u64, n: u64) {
+ fn write_row(mut b: [u8], off: u64, row: Row, cols: u64) {
+     let c: u64 = 0u64
+     while c < cols {
+-        put_i64_le(mut b, off + 8u64 * c, row.c[c])
++        put_i64_le(mut b, off + 8u64 * stored_col(cols, c), row.c[c])
+         c = c + 1u64
+     }
+ }

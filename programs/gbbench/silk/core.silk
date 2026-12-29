@@ -1,0 +1,3382 @@
+// display.c, memory.c and timing.c, in one module because the three call
+// each other and Silk rejects cyclic imports.
+import state { BG_PAL_BASE, Fifo, FifoItem, GB, GB_FIFO_LENGTH, GB_FRAMESKIP_FIRST_FRAME_RENDERED }
+import state { GB_FRAMESKIP_LCD_TURNED_ON, GB_IO_BANK, GB_IO_BGP, GB_IO_BGPD, GB_IO_BGPI, GB_IO_DIV }
+import state { GB_IO_DMA, GB_IO_HDMA1, GB_IO_HDMA2, GB_IO_HDMA3, GB_IO_HDMA4, GB_IO_HDMA5 }
+import state { GB_IO_IF, GB_IO_JOYP, GB_IO_KEY0, GB_IO_KEY1, GB_IO_LCDC, GB_IO_LY }
+import state { GB_IO_LYC, GB_IO_NR10, GB_IO_OBP0, GB_IO_OBP1, GB_IO_OBPD, GB_IO_OBPI }
+import state { GB_IO_OPRI, GB_IO_PCM12, GB_IO_PCM34, GB_IO_PGB, GB_IO_PSW, GB_IO_PSWX }
+import state { GB_IO_PSWY, GB_IO_RP, GB_IO_SB, GB_IO_SC, GB_IO_SCX, GB_IO_SCY }
+import state { GB_IO_STAT, GB_IO_SVBK, GB_IO_TAC, GB_IO_TIMA, GB_IO_TMA, GB_IO_VBK }
+import state { GB_IO_WAV_END, GB_IO_WX, GB_IO_WY, GB_LCDC_BG_EN, GB_LCDC_BG_MAP, GB_LCDC_ENABLE }
+import state {
+  GB_LCDC_OBJ_EN, GB_LCDC_OBJ_SIZE, GB_LCDC_TILE_SEL, GB_LCDC_WIN_ENABLE, GB_LCDC_WIN_MAP, GB_MBC1
+}
+import state { GB_MBC2, GB_MBC3, GB_MBC5, GB_MODEL_CGB_0, GB_MODEL_CGB_B, GB_MODEL_CGB_C }
+import state {
+  GB_MODEL_CGB_D, GB_MODEL_CGB_E, GB_MODEL_DMG_B, GB_MODEL_DMG_FAMILY, GB_MODEL_FAMILY_MASK, GB_NOISE
+}
+import state {
+  GB_NO_MBC, GB_OBJECT_PRIORITY_INDEX, GB_OBJECT_PRIORITY_X, GB_SQUARE_1, GB_SQUARE_2, GB_TIMA_RELOADED
+}
+import state { GB_TIMA_RELOADING, GB_TIMA_RUNNING, GB_WAVE, LCDC_PERIOD, OBJ_PAL_BASE, VBLANK_ARTIFICIAL }
+import state { VBLANK_LCD_OFF, VBLANK_NORMAL, VBLANK_REPEAT, isCgb }
+import apu { apuDelayedEnvelopeTick, apuDivEvent, apuDivSecondaryEvent, apuRead, apuRun, apuWrite }
+import joypad { joypadRun, updateJoyp }
+import mbc { updateMbcMappings }
+
+// Prototypes: the three files call each other in every direction.
+fn rgbEncode(gb: &mut GB, r: u8, g: u8, b: u8) -> u32
+pub fn updateDmgPalette(gb: &mut GB)
+fn fifoClear(fifo: &mut Fifo)
+fn fifoPop(fifo: &mut Fifo) -> FifoItem
+fn fifoPushBgRow(fifo: &mut Fifo, lowerIn: u8, upperIn: u8, palette: u8, bgPriority: bool, flipX: bool)
+fn fifoOverlayObjectRow(fifo: &mut Fifo, lowerIn: u8, upperIn: u8, palette: u8, bgPriority: bool, priority: u8, flipX: bool)
+pub fn displayVblank(gb: &mut GB, typ: u32)
+fn scaleChannel(x: u8) -> u8
+fn scaleChannelWithCurve(x: u8) -> u8
+pub fn convertRgb15(gb: &mut GB, color: u16, forBorder: bool) -> u32
+pub fn paletteChanged(gb: &mut GB, backgroundPalette: bool, index: u8)
+pub fn setColorCorrectionMode(gb: &mut GB, mode: u32)
+fn wyCheck(gb: &mut GB)
+pub fn statUpdate(gb: &mut GB)
+pub fn lcdOff(gb: &mut GB)
+fn ppuOamRead(gb: &mut GB, addr: u8) -> u8
+fn addObjectFromIndex(gb: &mut GB, index: u32)
+fn renderPixelIfPossible(gb: &mut GB)
+fn dmaSync(gb: &mut GB, cycles: &mut u32)
+fn fetcherY(gb: &GB) -> u8
+fn ppuVramRead(gb: &mut GB, addrIn: u16) -> u8
+fn dataForTileSelGlitch(gb: &mut GB, shouldUse: &mut bool) -> u8
+pub fn updateWxGlitch(gb: &mut GB)
+fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32)
+fn getObjectLineAddress(gb: &GB, y: u8, tile: u8, flags: u8) -> u16
+fn flip(xIn: u8) -> u8
+fn renderLine(gb: &mut GB)
+fn mode3BatchingLength(gb: &GB) -> u16
+fn xForObjectMatch(gb: &GB) -> u8
+fn updateFrameParity(gb: &mut GB)
+fn dsleep(gb: &mut GB, state: i32, cycles: u32) -> bool
+pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool)
+fn busForAddr(gb: &GB, addr: u16) -> u32
+fn bitwiseGlitch(a: u16, b: u16, c: u16) -> u16
+fn bitwiseGlitchRead(a: u16, b: u16, c: u16) -> u16
+fn bitwiseGlitchReadSecondary(a: u16, b: u16, c: u16, d: u16) -> u16
+fn bitwiseGlitchTertiaryRead1(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16
+fn bitwiseGlitchTertiaryRead2(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16
+fn bitwiseGlitchTertiaryRead3(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16
+fn bitwiseGlitchQuaternaryReadDmg(a: u16, b: u16, c: u16, d: u16, e: u16, f: u16, g: u16, h: u16) -> u16
+fn oamWord(gb: &GB, off: u32) -> u16
+fn setOamWord(gb: &mut GB, off: u32, v: u16)
+pub fn triggerOamBug(gb: &mut GB, address: u16)
+fn oamBugSecondaryReadCorruption(gb: &mut GB)
+fn oamBugQuaternaryReadCorruptionDmg(gb: &mut GB)
+fn oamBugTertiaryReadCorruption(gb: &mut GB, op: u32)
+pub fn triggerOamBugRead(gb: &mut GB, address: u16)
+fn isAddrInDmaUse(gb: &GB, addr: u16) -> bool
+fn readRom(gb: &mut GB, addr: u16) -> u8
+fn readMbcRom(gb: &mut GB, addr: u16) -> u8
+fn readVram(gb: &mut GB, addrIn: u16) -> u8
+fn readMbcRam(gb: &mut GB, addr: u16) -> u8
+fn readRam(gb: &mut GB, addr: u16) -> u8
+fn readBankedRam(gb: &mut GB, addr: u16) -> u8
+fn syncPpuIfNeeded(gb: &mut GB, registerAccessed: u8)
+pub fn readOam(gb: &GB, addr: u8) -> u8
+fn readHighMemory(gb: &mut GB, addr: u16) -> u8
+fn readMap(gb: &mut GB, addr: u16) -> u8
+pub fn readMemory(gb: &mut GB, addrIn: u16) -> u8
+fn writeMbc(gb: &mut GB, addr: u16, valueIn: u8)
+fn writeVram(gb: &mut GB, addr: u16, value: u8)
+fn writeMbcRam(gb: &mut GB, addr: u16, value: u8)
+fn writeRam(gb: &mut GB, addr: u16, value: u8)
+fn writeBankedRam(gb: &mut GB, addr: u16, value: u8)
+fn writeOam(gb: &mut GB, addr: u8, value: u8)
+fn writeHighMemory(gb: &mut GB, addr: u16, valueIn: u8)
+fn writeMap(gb: &mut GB, addr: u16, value: u8)
+pub fn writeMemory(gb: &mut GB, addrIn: u16, value: u8)
+pub fn isDmaActive(gb: &GB) -> bool
+pub fn dmaRun(gb: &mut GB)
+pub fn hdmaRun(gb: &mut GB)
+pub fn timingSyncTurbo(gb: &GB) -> bool
+pub fn timingSync(gb: &mut GB)
+fn irNoise(gb: &GB) -> u16
+fn irRun(gb: &mut GB, cycles: u32)
+fn advanceTimaStateMachine(gb: &mut GB)
+fn increaseTima(gb: &mut GB)
+pub fn serialMasterEdge(gb: &mut GB)
+pub fn setInternalDivCounter(gb: &mut GB, value: u16)
+fn divSleep(gb: &mut GB, state: i32, cycles: u32) -> bool
+fn timersRun(gb: &mut GB, cycles: u8)
+pub fn advanceCycles(gb: &mut GB, cyclesIn: u8)
+pub fn emulateTimerGlitch(gb: &mut GB, oldTac: u8, newTac: u8)
+pub fn displaySync(gb: &mut GB)
+fn getTileData(gb: &GB, tileX: u8, y: u8, map: u16) -> TileData
+fn doPixel(gb: &mut GB, lr: &mut LineRenderer)
+fn loadTile(gb: &GB, lr: &mut LineRenderer, tileX: u8, y: u8, map: u16)
+
+// ---------------------------------------------------------------------------
+// display.c
+// ---------------------------------------------------------------------------
+const MODE2_LENGTH: i32 = 80
+const LINE_LENGTH: i32 = 456
+const LINES: i32 = 144
+const WIDTH: i32 = 160
+const VIRTUAL_LINES: i32 = 154 // LCDC_PERIOD / LINE_LENGTH
+const GB_COLOR_CORRECTION_DISABLED: u32 = 0
+const GB_COLOR_CORRECTION_CORRECT_CURVES: u32 = 1
+
+// fetcher_step_t
+const GB_FETCHER_GET_TILE_T1: u8 = 0
+const GB_FETCHER_GET_TILE_T2: u8 = 1
+const GB_FETCHER_GET_TILE_DATA_LOWER_T1: u8 = 2
+const GB_FETCHER_GET_TILE_DATA_LOWER_T2: u8 = 3
+const GB_FETCHER_GET_TILE_DATA_HIGH_T1: u8 = 4
+const GB_FETCHER_GET_TILE_DATA_HIGH_T2: u8 = 5
+const GB_FETCHER_PUSH: u8 = 6
+
+const CHANNEL_CURVE: [32]u8 = {
+  0, 6, 12, 20, 28, 36, 45, 56, 66, 76, 88, 100, 113, 125, 137, 149, 161, 172, 182, 192, 202, 210, 218, 225, 232, 238, 243, 247, 250, 252, 254, 255
+}
+
+fn rgbEncode(gb: &mut GB, r: u8, g: u8, b: u8) -> u32 {
+  var cb = gb.u.rgbEncodeCallback
+  return cb(gb, r, g, b)
+}
+
+pub fn updateDmgPalette(gb: &mut GB) {
+  if (!gb.u.hasRgbEncodeCallback || isCgb(gb)) return
+  // GB_PALETTE_GREY: {0x00, 0x00, 0x00}, {0x55, ...}, {0xAA, ...}, {0xFF, ...}, {0xFF, ...}
+  var c0: u8 = 0x00
+  var c1: u8 = 0x55
+  var c2: u8 = 0xAA
+  var c3: u8 = 0xFF
+  var c4: u8 = 0xFF
+  var v3 = rgbEncode(gb, c3, c3, c3)
+  gb.u.objectPalettesRgb[4] = v3
+  gb.u.objectPalettesRgb[0] = v3
+  gb.u.backgroundPalettesRgb[0] = v3
+  var v2 = rgbEncode(gb, c2, c2, c2)
+  gb.u.objectPalettesRgb[5] = v2
+  gb.u.objectPalettesRgb[1] = v2
+  gb.u.backgroundPalettesRgb[1] = v2
+  var v1 = rgbEncode(gb, c1, c1, c1)
+  gb.u.objectPalettesRgb[6] = v1
+  gb.u.objectPalettesRgb[2] = v1
+  gb.u.backgroundPalettesRgb[2] = v1
+  var v0 = rgbEncode(gb, c0, c0, c0)
+  gb.u.objectPalettesRgb[7] = v0
+  gb.u.objectPalettesRgb[3] = v0
+  gb.u.backgroundPalettesRgb[3] = v0
+  // The background color of the LCD-off screen.
+  gb.u.backgroundPalettesRgb[4] = rgbEncode(gb, c4, c4, c4)
+}
+
+fn fifoClear(fifo: &mut Fifo) {
+  fifo.size = 0
+  fifo.readEnd = 0
+}
+
+fn fifoPop(fifo: &mut Fifo) -> FifoItem {
+  var ret: FifoItem = fifo.fifo[fifo.readEnd]
+  fifo.readEnd++
+  fifo.readEnd &= (GB_FIFO_LENGTH - 1)
+  fifo.size--
+  return ret
+}
+
+fn fifoPushBgRow(fifo: &mut Fifo, lowerIn: u8, upperIn: u8, palette: u8, bgPriority: bool, flipX: bool) {
+  var lower: u8 = lowerIn
+  var upper: u8 = upperIn
+  fifo.size = 8
+  if (!flipX) {
+    for (var i: u32 = 0; i < 8; i++) {
+      fifo.fifo[i].pixel = (lower >> 7) | ((upper >> 7) << 1)
+      fifo.fifo[i].palette = palette
+      fifo.fifo[i].priority = 0
+      fifo.fifo[i].bgPriority = bgPriority
+      lower <<= 1
+      upper <<= 1
+    }
+  } else {
+    for (var i: u32 = 0; i < 8; i++) {
+      fifo.fifo[i].pixel = (lower & 1) | ((upper & 1) << 1)
+      fifo.fifo[i].palette = palette
+      fifo.fifo[i].priority = 0
+      fifo.fifo[i].bgPriority = bgPriority
+      lower >>= 1
+      upper >>= 1
+    }
+  }
+}
+
+fn fifoOverlayObjectRow(fifo: &mut Fifo, lowerIn: u8, upperIn: u8, palette: u8, bgPriority: bool, priority: u8, flipX: bool) {
+  var lower: u8 = lowerIn
+  var upper: u8 = upperIn
+  while (fifo.size < GB_FIFO_LENGTH) {
+    var idx: u32 = (fifo.readEnd + fifo.size) & (GB_FIFO_LENGTH - 1)
+    fifo.fifo[idx] = {}
+    fifo.size++
+  }
+
+  var flipXor: u8 = flipX ? 0 : 0x7
+
+  for (var i: u32 = 8; i--;) {
+    var pixel: u8 = (lower >> 7) | ((upper >> 7) << 1)
+    var t: u32 = (fifo.readEnd + (i ^ flipXor)) & (GB_FIFO_LENGTH - 1)
+    if (pixel != 0 && (fifo.fifo[t].pixel == 0 || fifo.fifo[t].priority > priority)) {
+      fifo.fifo[t].pixel = pixel
+      fifo.fifo[t].palette = palette
+      fifo.fifo[t].bgPriority = bgPriority
+      fifo.fifo[t].priority = priority
+    }
+    lower <<= 1
+    upper <<= 1
+  }
+}
+
+pub fn displayVblank(gb: &mut GB, typ: u32) {
+  gb.u.vblankJustOccured = true
+  gb.cyclesSinceVblankCallback = 0
+  gb.lcdDisabledOutsideOfVblank = false
+
+  if (gb.u.turbo) {
+    if (timingSyncTurbo(gb)) {
+      // enable_skipped_frame_vblank_callbacks is off in gbrun.
+      return
+    }
+  }
+
+  if (isCgb(gb) && typ == VBLANK_NORMAL && gb.frameRepeatCountdown > 0 && gb.frameSkipState == GB_FRAMESKIP_LCD_TURNED_ON) {
+    // GB_handle_rumble: no rumble callback.
+    if (gb.u.hasVblankCallback) {
+      var cb = gb.u.vblankCallback
+      cb(gb, VBLANK_REPEAT)
+    }
+    timingSync(gb)
+    return
+  }
+
+  var isPpuStopped: bool = !isCgb(gb) && gb.stopped && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)
+
+  if ((!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE) || isPpuStopped) || gb.frameSkipState == GB_FRAMESKIP_LCD_TURNED_ON) {
+    // LCD is off, set screen to white or black (if LCD is on in stop mode)
+    var color: u32 = 0
+    if (isCgb(gb)) {
+      color = convertRgb15(gb, 0x7FFF, false)
+    } else {
+      color = isPpuStopped ? gb.u.backgroundPalettesRgb[0] : gb.u.backgroundPalettesRgb[4]
+    }
+    for (var i: u32 = 0; i < WIDTH * LINES; i++) {
+      gb.u.screen[i] = color
+    }
+  }
+
+  if (gb.u.hasVblankCallback) {
+    var cb = gb.u.vblankCallback
+    cb(gb, typ)
+  }
+  timingSync(gb)
+}
+
+fn scaleChannel(x: u8) -> u8 {
+  return (x << 3) | (x >> 2)
+}
+
+fn scaleChannelWithCurve(x: u8) -> u8 {
+  return CHANNEL_CURVE[x]
+}
+
+// Only GB_COLOR_CORRECTION_DISABLED and GB_COLOR_CORRECTION_CORRECT_CURVES
+// are reachable from gbrun (no SGB, no AGB, light temperature 0).
+pub fn convertRgb15(gb: &mut GB, color: u16, forBorder: bool) -> u32 {
+  var r: u8 = (color) & 0x1F
+  var g: u8 = (color >> 5) & 0x1F
+  var b: u8 = (color >> 10) & 0x1F
+
+  if (gb.u.colorCorrectionMode == GB_COLOR_CORRECTION_DISABLED || forBorder) {
+    r = scaleChannel(r)
+    g = scaleChannel(g)
+    b = scaleChannel(b)
+  } else {
+    r = scaleChannelWithCurve(r)
+    g = scaleChannelWithCurve(g)
+    b = scaleChannelWithCurve(b)
+  }
+  return rgbEncode(gb, r, g, b)
+}
+
+pub fn paletteChanged(gb: &mut GB, backgroundPalette: bool, index: u8) {
+  if (!gb.u.hasRgbEncodeCallback || !isCgb(gb)) return
+  var base: u32 = backgroundPalette ? BG_PAL_BASE : OBJ_PAL_BASE
+  var color: u16 = gb.oam[base + (index & ~1)] | (gb.oam[base + (index | 1)] << 8)
+  var v = convertRgb15(gb, color, false)
+  if (backgroundPalette) {
+    gb.u.backgroundPalettesRgb[index / 2] = v
+  } else {
+    gb.u.objectPalettesRgb[index / 2] = v
+  }
+}
+
+pub fn setColorCorrectionMode(gb: &mut GB, mode: u32) {
+  gb.u.colorCorrectionMode = mode
+  if (isCgb(gb)) {
+    for (var i: u32 = 0; i < 32; i++) {
+      paletteChanged(gb, false, i * 2)
+      paletteChanged(gb, true, i * 2)
+    }
+  }
+}
+
+fn wyCheck(gb: &mut GB) {
+  if (!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)) return
+
+  var comparison: u8 = gb.currentLine
+  // C compares the uint16_t ly_for_comparison against (uint8_t)-1, i.e. 255.
+  if ((!isCgb(gb) || gb.cgbDoubleSpeed) && gb.lyForComparison != 0xFF) {
+    comparison = gb.lyForComparison
+  }
+
+  if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE) &&
+      gb.ioRegisters[GB_IO_WY] == comparison) {
+    gb.wyTriggered = true
+  }
+}
+
+pub fn statUpdate(gb: &mut GB) {
+  if (!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)) return
+  if (isDmaActive(gb) && (gb.ioRegisters[GB_IO_STAT] & 3) == 2) {
+    gb.ioRegisters[GB_IO_STAT] &= ~3
+  }
+
+  var previousInterruptLine: bool = gb.statInterruptLine
+  // Set LY=LYC bit
+  if (gb.lyForComparison != 0xFFFF || (gb.model <= GB_MODEL_CGB_C && !gb.cgbDoubleSpeed)) {
+    if (gb.lyForComparison == gb.ioRegisters[GB_IO_LYC]) {
+      gb.lycInterruptLine = true
+      gb.ioRegisters[GB_IO_STAT] |= 4
+    } else {
+      if (gb.lyForComparison != 0xFFFF) {
+        gb.lycInterruptLine = false
+      }
+      gb.ioRegisters[GB_IO_STAT] &= ~4
+    }
+  }
+
+  switch (gb.modeForInterrupt) {
+    case 0: gb.statInterruptLine = gb.ioRegisters[GB_IO_STAT] & 8
+      break
+    case 1: gb.statInterruptLine = gb.ioRegisters[GB_IO_STAT] & 0x10
+      break
+    case 2: gb.statInterruptLine = gb.ioRegisters[GB_IO_STAT] & 0x20
+      break
+    default: gb.statInterruptLine = false
+  }
+
+  // User requested a LY=LYC interrupt and the LY=LYC bit is on
+  if ((gb.ioRegisters[GB_IO_STAT] & 0x40) && gb.lycInterruptLine) {
+    gb.statInterruptLine = true
+  }
+
+  if (gb.statInterruptLine && !previousInterruptLine) {
+    gb.ioRegisters[GB_IO_IF] |= 2
+  }
+}
+
+pub fn lcdOff(gb: &mut GB) {
+  gb.cyclesForLine = 0
+  gb.displayState = 0
+  gb.displayCycles = 0
+  // When the LCD is disabled, state is constant
+  if (gb.hdmaOnHblank && (gb.ioRegisters[GB_IO_STAT] & 3)) {
+    gb.hdmaOn = true
+  }
+
+  // When the LCD is off, LY is 0 and STAT mode is 0.
+  gb.ioRegisters[GB_IO_LY] = 0
+  gb.ioRegisters[GB_IO_STAT] &= ~3
+
+  gb.oamReadBlocked = false
+  gb.vramReadBlocked = false
+  gb.oamWriteBlocked = false
+  gb.vramWriteBlocked = false
+  gb.cgbPalettesBlocked = false
+
+  gb.currentLine = 0
+  gb.lyForComparison = 0
+
+  gb.accessedOamRow = 0xFF
+  gb.wyTriggered = false
+}
+
+fn ppuOamRead(gb: &mut GB, addr: u8) -> u8 {
+  if (gb.oamPpuBlocked) {
+    return 0xFF
+  }
+  if (gb.dmaCurrentDest <= 0xA0 && gb.dmaCurrentDest > 0) { // TODO: what happens in the last and first M cycles?
+    if (gb.u.hdmaInProgress) {
+      return readOam(gb, (gb.hdmaCurrentSrc & ~1) | (addr & 1))
+    }
+    if (gb.dmaCurrentDest != 0xA0) {
+      return gb.oam[(gb.dmaCurrentDest & ~1) | (addr & 1)]
+    }
+  }
+  return gb.oam[addr]
+}
+
+fn addObjectFromIndex(gb: &mut GB, index: u32) {
+  if (!isDmaActive(gb) || gb.halted || gb.stopped) {
+    gb.mode2YBus = ppuOamRead(gb, index * 4)
+    gb.mode2XBus = ppuOamRead(gb, index * 4 + 1)
+  }
+
+  if (gb.nVisibleObjs == 10) return
+
+  // TODO: It appears that DMA blocks PPU access to OAM, but it needs verification.
+  if (isDmaActive(gb) && (gb.halted || gb.stopped)) {
+    if (gb.model < GB_MODEL_CGB_E) {
+      return
+    }
+  }
+
+  if (gb.oamPpuBlocked) {
+    return
+  }
+
+  var height16: bool = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_SIZE) != 0
+  var y: i32 = gb.mode2YBus - 16
+  // This reverse sorts the visible objects by location and priority
+  if (y <= gb.currentLine && y + (height16 ? 16 : 8) > gb.currentLine) {
+    var j: u32 = 0
+    for (; j < gb.nVisibleObjs; j++) {
+      if (gb.objectsX[j] <= gb.mode2XBus) break
+    }
+    // memmove(x + j + 1, x + j, n - j)
+    for (var k: u32 = gb.nVisibleObjs; k > j; k--) {
+      gb.visibleObjs[k] = gb.visibleObjs[k - 1]
+      gb.objectsX[k] = gb.objectsX[k - 1]
+      gb.objectsY[k] = gb.objectsY[k - 1]
+    }
+    gb.visibleObjs[j] = index
+    gb.objectsX[j] = gb.mode2XBus
+    gb.objectsY[j] = gb.mode2YBus
+    gb.nVisibleObjs++
+  }
+}
+
+fn renderPixelIfPossible(gb: &mut GB) {
+  var fifoItem: FifoItem = {}
+  var oamFifoItem: FifoItem = {}
+  var drawOam: bool = false
+  var bgEnabled: bool = true
+  var bgPriority: bool = false
+
+  // Rendering (including scrolling adjustment) does not occur as long as an object at x=0 is pending
+  if (gb.nVisibleObjs != 0 &&
+      ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_EN) || isCgb(gb)) &&
+      gb.objectsX[gb.nVisibleObjs - 1] == 0) {
+    return
+  }
+
+  if (gb.bgFifo.size == 0) return
+
+  if (gb.insertBgPixel) {
+    gb.insertBgPixel = false
+    // fifoItem stays the empty item
+  } else {
+    fifoItem = fifoPop(&mut gb.bgFifo)
+  }
+  bgPriority = fifoItem.bgPriority
+
+  if (gb.oamFifo.size != 0) {
+    oamFifoItem = fifoPop(&mut gb.oamFifo)
+    if (oamFifoItem.pixel && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_EN)) {
+      drawOam = true
+      bgPriority |= oamFifoItem.bgPriority
+    }
+  }
+
+  // (gb->position_in_line + 16 < 8) is (gb->position_in_line < -8) in unsigned logic
+  if (@cast<u8>(gb.positionInLine + 16) < 8) {
+    if (gb.positionInLine == 0xEF) { // (uint8_t)-17
+      gb.positionInLine = 0xF0
+    } else if ((gb.positionInLine & 7) == (gb.ioRegisters[GB_IO_SCX] & 7)) {
+      gb.positionInLine = 0xF8
+    } else if (gb.windowIsBeingFetched && (gb.positionInLine & 7) == 6 && (gb.ioRegisters[GB_IO_SCX] & 7) == 7) { // TODO: Why does this happen?
+      gb.positionInLine = 0xF8
+    } else if (gb.positionInLine == 0xF7) { // (uint8_t)-9
+      gb.positionInLine = 0xF0
+      return
+    } else {
+      gb.lineHasFractionalScrolling = true
+    }
+  }
+
+  gb.windowIsBeingFetched = false
+
+  // Drop pixels for scrollings
+  if (gb.positionInLine >= 160) {
+    gb.positionInLine++
+    return
+  }
+
+  // Mixing
+  if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_EN) == 0) {
+    if (gb.cgbMode) {
+      bgPriority = false
+    } else {
+      bgEnabled = false
+    }
+  }
+
+  var dest: u32 = gb.lcdX + gb.currentLine * WIDTH
+
+  {
+    var pixel: u8 = bgEnabled ? fifoItem.pixel : 0
+    if (pixel && bgPriority) {
+      drawOam = false
+    }
+    if (!gb.cgbMode) {
+      pixel = ((gb.ioRegisters[GB_IO_BGP] >> (pixel << 1)) & 3)
+    }
+    if (gb.cgbPalettesPpuBlocked) {
+      gb.u.screen[dest] = rgbEncode(gb, 0, 0, 0)
+    } else {
+      gb.u.screen[dest] = gb.u.backgroundPalettesRgb[fifoItem.palette * 4 + pixel]
+    }
+  }
+
+  if (drawOam) {
+    var pixel: u8 = oamFifoItem.pixel
+    if (!gb.cgbMode) {
+      // Todo: Verify access timings
+      pixel = ((gb.ioRegisters[oamFifoItem.palette ? GB_IO_OBP1 : GB_IO_OBP0] >> (pixel << 1)) & 3)
+    }
+    if (gb.cgbPalettesPpuBlocked) {
+      gb.u.screen[dest] = rgbEncode(gb, 0, 0, 0)
+    } else {
+      gb.u.screen[dest] = gb.u.objectPalettesRgb[oamFifoItem.palette * 4 + pixel]
+    }
+  }
+
+  gb.positionInLine++
+  gb.lcdX++
+}
+
+fn dmaSync(gb: &mut GB, cycles: &mut u32) {
+  if (isDmaActive(gb)) {
+    var offset: u32 = *cycles - gb.displayCycles // Time passed in 8MHz ticks
+    if (offset) {
+      *cycles = gb.displayCycles
+      if (!gb.cgbDoubleSpeed) {
+        offset >>= 1 // Convert to T-cycles
+      }
+      var old: u32 = gb.dmaCycles
+      gb.dmaCycles = offset
+      dmaRun(gb)
+      gb.dmaCycles = old - offset
+    }
+  }
+}
+
+fn fetcherY(gb: &GB) -> u8 {
+  return gb.wxTriggered ? gb.windowY : gb.currentLine + gb.ioRegisters[GB_IO_SCY]
+}
+
+fn ppuVramRead(gb: &mut GB, addrIn: u16) -> u8 {
+  var addr: u16 = addrIn
+  if (gb.vramPpuBlocked) {
+    return 0xFF
+  }
+  if (gb.u.hdmaInProgress) {
+    gb.u.addrForHdmaConflict = addr
+    return 0
+  }
+  // TODO: what if both?
+  else if (gb.dmaCurrentDest <= 0xA0 && gb.dmaCurrentDest > 0 && (gb.dmaCurrentSrc & 0xE000) == 0x8000) { // TODO: what happens in the last and first M cycles?
+    // DMAing from VRAM!
+    var offset: u32 = 1 - (gb.halted || gb.stopped)
+    if (isCgb(gb)) {
+      if (gb.dmaPpuVramConflict) {
+        addr = (gb.dmaPpuVramConflictAddr & 0x1FFF) | (addr & 0x2000)
+      } else if (gb.dmaCyclesModulo && !gb.halted && !gb.stopped) {
+        addr &= 0x2000
+        addr |= ((gb.dmaCurrentSrc - offset) & 0x1FFF)
+      } else {
+        addr &= 0x2000 | ((gb.dmaCurrentSrc - offset) & 0x1FFF)
+        gb.dmaPpuVramConflictAddr = addr
+        gb.dmaPpuVramConflict = !gb.halted && !gb.stopped
+      }
+    } else {
+      addr |= ((gb.dmaCurrentSrc - offset) & 0x1FFF)
+    }
+    gb.oam[gb.dmaCurrentDest - offset] = gb.u.vram[(addr & 0x1FFF) | (gb.cgbVramBank ? 0x2000 : 0)]
+  }
+  return gb.u.vram[addr]
+}
+
+// CGB-D-only paths of data_for_tile_sel_glitch are unreachable (DMG-B, CGB-E).
+fn dataForTileSelGlitch(gb: &mut GB, shouldUse: &mut bool) -> u8 {
+  *shouldUse = true
+  if (gb.lastTileset) {
+    *shouldUse = !(gb.currentTile & 0x80)
+    return gb.currentTile
+  }
+  return gb.dataForSelGlitch
+}
+
+pub fn updateWxGlitch(gb: &mut GB) {
+  if (!isCgb(gb)) return
+  if (!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE) || !gb.wyTriggered) {
+    gb.cgbWxGlitch = false
+    return
+  }
+  if (gb.ioRegisters[GB_IO_WX] == 0) {
+    // (gb->position_in_line + 16 <= 8) is (gb->position_in_line <= -8) in unsigned
+    gb.cgbWxGlitch = (@cast<u8>(gb.positionInLine + 16) <= 8 ||
+                      (gb.positionInLine == 0xF9 && gb.lineHasFractionalScrolling))
+    return
+  }
+  gb.cgbWxGlitch = @cast<u8>(gb.positionInLine + 7 + gb.windowIsBeingFetched) == gb.ioRegisters[GB_IO_WX]
+}
+
+fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32) {
+  switch (gb.fetcherState) {
+    case GB_FETCHER_GET_TILE_T1: {
+      updateWxGlitch(gb)
+      var map: u16 = 0x1800
+
+      if (!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE)) {
+        gb.wxTriggered = false
+      }
+
+      if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_MAP) && !gb.wxTriggered) {
+        map = 0x1C00
+      } else if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_MAP) && gb.wxTriggered) {
+        map = 0x1C00
+      }
+
+      var y: u8 = fetcherY(gb)
+      var x: u8 = 0
+      if (gb.wxTriggered) {
+        x = gb.windowTileX
+      } else if (@cast<u8>(gb.positionInLine + 16) < 8) {
+        x = gb.ioRegisters[GB_IO_SCX] >> 3
+      } else {
+        x = ((gb.ioRegisters[GB_IO_SCX] + gb.positionInLine + 8 - (isCgb(gb) && !gb.duringObjectFetch)) / 8) & 0x1F
+      }
+      if (gb.model > GB_MODEL_CGB_C) {
+        // This value is cached on the CGB-D and newer, so it cannot be used to mix tiles together
+        gb.fetcherY = y
+      }
+      gb.lastTileIndexAddress = map + x + y / 8 * 32
+    }
+    gb.fetcherState++
+    break
+    case GB_FETCHER_GET_TILE_T2: {
+      if (gb.cgbWxGlitch) {
+        gb.fetcherState++
+        break
+      }
+      dmaSync(gb, cycles)
+      gb.currentTile = ppuVramRead(gb, gb.lastTileIndexAddress)
+      if (isCgb(gb)) {
+        // The CGB actually accesses both the tile index AND the attributes in the same T-cycle.
+        gb.currentTileAttributes = ppuVramRead(gb, gb.lastTileIndexAddress + 0x2000)
+      }
+    }
+    gb.fetcherState++
+    break
+
+    case GB_FETCHER_GET_TILE_DATA_LOWER_T1: {
+      updateWxGlitch(gb)
+
+      var yFlip: u8 = 0
+      var tileAddress: u16 = 0
+      var y: u8 = gb.model > GB_MODEL_CGB_C ? gb.fetcherY : fetcherY(gb)
+
+      gb.lastTileset = gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_TILE_SEL
+      if (gb.lastTileset) {
+        tileAddress = gb.currentTile * 0x10
+      } else {
+        tileAddress = @cast<i8>(gb.currentTile) * 0x10 + 0x1000
+      }
+      if (gb.currentTileAttributes & 8) {
+        tileAddress += 0x2000
+      }
+      if (gb.currentTileAttributes & 0x40) {
+        yFlip = 0x7
+      }
+      gb.lastTileDataAddress = tileAddress + ((y & 7) ^ yFlip) * 2
+    }
+    gb.fetcherState++
+    break
+
+    case GB_FETCHER_GET_TILE_DATA_LOWER_T2: {
+      if (gb.cgbWxGlitch) {
+        gb.currentTileData[0] = gb.currentTileData[1]
+        gb.fetcherState++
+        break
+      }
+      dmaSync(gb, cycles)
+      var useGlitched: bool = false
+      if (gb.u.tileSelGlitch) {
+        gb.currentTileData[0] = dataForTileSelGlitch(gb, &mut useGlitched)
+      }
+      if (!useGlitched) {
+        gb.currentTileData[0] = ppuVramRead(gb, gb.lastTileDataAddress)
+      }
+      if (gb.lastTileset && gb.u.tileSelGlitch) {
+        gb.dataForSelGlitch = ppuVramRead(gb, gb.lastTileDataAddress)
+      }
+    }
+    gb.fetcherState++
+    break
+
+    case GB_FETCHER_GET_TILE_DATA_HIGH_T1: {
+      updateWxGlitch(gb)
+
+      var tileAddress: u16 = 0
+      var y: u8 = gb.model > GB_MODEL_CGB_C ? gb.fetcherY : fetcherY(gb)
+
+      gb.lastTileset = gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_TILE_SEL
+      if (gb.lastTileset) {
+        tileAddress = gb.currentTile * 0x10
+      } else {
+        tileAddress = @cast<i8>(gb.currentTile) * 0x10 + 0x1000
+      }
+      if (gb.currentTileAttributes & 8) {
+        tileAddress += 0x2000
+      }
+      var yFlip: u8 = 0
+      if (gb.currentTileAttributes & 0x40) {
+        yFlip = 0x7
+      }
+      gb.lastTileDataAddress = tileAddress + ((y & 7) ^ yFlip) * 2 + 1
+    }
+    gb.fetcherState++
+    break
+
+    case GB_FETCHER_GET_TILE_DATA_HIGH_T2: {
+      if (gb.cgbWxGlitch) {
+        gb.currentTileData[1] = gb.currentTileData[0]
+        gb.fetcherState++
+        if (gb.wxTriggered) {
+          gb.windowTileX++
+          gb.windowTileX &= 0x1F
+        }
+        break
+      }
+      dmaSync(gb, cycles)
+      var useGlitched: bool = false
+      if (gb.u.tileSelGlitch) {
+        gb.currentTileData[1] = dataForTileSelGlitch(gb, &mut useGlitched)
+      }
+      if (!useGlitched) {
+        var v: u8 = ppuVramRead(gb, gb.lastTileDataAddress)
+        gb.currentTileData[1] = v
+        gb.dataForSelGlitch = v
+      }
+      if (gb.lastTileset && gb.u.tileSelGlitch) {
+        gb.dataForSelGlitch = ppuVramRead(gb, gb.lastTileDataAddress)
+      }
+    }
+    if (gb.wxTriggered) {
+      gb.windowTileX++
+      gb.windowTileX &= 0x1F
+    }
+
+    // fallthrough
+    default:
+    case GB_FETCHER_PUSH: {
+      gb.fetcherState = GB_FETCHER_PUSH
+      if (gb.bgFifo.size > 0) break
+
+      if (gb.wyTriggered && !(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE) && !isCgb(gb) && !gb.disableWindowPixelInsertionGlitch) {
+        var logicalPosition: u8 = gb.positionInLine + 7
+        if (logicalPosition > 167) {
+          logicalPosition = 0
+        }
+        if (gb.ioRegisters[GB_IO_WX] == logicalPosition) {
+          gb.bgFifo.readEnd--
+          gb.bgFifo.readEnd &= GB_FIFO_LENGTH - 1
+          gb.bgFifo.fifo[gb.bgFifo.readEnd] = {}
+          gb.bgFifo.size = 1
+          break
+        }
+      }
+
+      fifoPushBgRow(&mut gb.bgFifo, gb.currentTileData[0], gb.currentTileData[1],
+                    gb.currentTileAttributes & 7, gb.currentTileAttributes & 0x80, gb.currentTileAttributes & 0x20)
+      gb.fetcherState = GB_FETCHER_GET_TILE_T1
+    }
+    break
+  }
+}
+
+fn getObjectLineAddress(gb: &GB, y: u8, tile: u8, flags: u8) -> u16 {
+  var height16: bool = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_SIZE) != 0
+  var tileY: u8 = (gb.currentLine - y) & (height16 ? 0xF : 7)
+
+  if (flags & 0x40) { // Flip Y
+    tileY ^= height16 ? 0xF : 7
+  }
+
+  var lineAddress: u16 = (height16 ? tile & 0xFE : tile) * 0x10 + tileY * 2
+
+  if (gb.cgbMode && (flags & 0x8)) { // Use VRAM bank 2
+    lineAddress += 0x2000
+  }
+  return lineAddress
+}
+
+fn flip(xIn: u8) -> u8 {
+  var x: u8 = xIn
+  x = (x & 0xF0) >> 4 | (x & 0x0F) << 4
+  x = (x & 0xCC) >> 2 | (x & 0x33) << 2
+  x = (x & 0xAA) >> 1 | (x & 0x55) << 1
+  return x
+}
+
+struct TileData {
+  attributes: u8,
+  data0: u8,
+  data1: u8,
+}
+
+fn getTileData(gb: &GB, tileX: u8, y: u8, map: u16) -> TileData {
+  var ret: TileData = {}
+  var currentTile: u8 = gb.u.vram[map + (tileX & 0x1F) + y / 8 * 32]
+  ret.attributes = isCgb(gb) ? gb.u.vram[0x2000 + map + (tileX & 0x1F) + y / 8 * 32] : 0
+
+  var tileAddress: u16 = 0
+
+  if (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_TILE_SEL) {
+    tileAddress = currentTile * 0x10
+  } else {
+    tileAddress = @cast<i8>(currentTile) * 0x10 + 0x1000
+  }
+  if (ret.attributes & 8) {
+    tileAddress += 0x2000
+  }
+  var yFlip: u8 = 0
+  if (ret.attributes & 0x40) {
+    yFlip = 0x7
+  }
+
+  ret.data0 = gb.u.vram[tileAddress + ((y & 7) ^ yFlip) * 2]
+  ret.data1 = gb.u.vram[tileAddress + ((y & 7) ^ yFlip) * 2 + 1]
+
+  if (ret.attributes & 0x20) {
+    ret.data0 = flip(ret.data0)
+    ret.data1 = flip(ret.data1)
+  }
+  return ret
+}
+
+// One entry of render_line's _object_buffer (C bit-fields: pixel:2,
+// priority:6, palette:3, bg_priority:1).
+struct ObjPixel {
+  pixel: u8,
+  priority: u8,
+  palette: u8,
+  bgPriority: bool,
+}
+
+struct LineRenderer {
+  objs: [176]ObjPixel,
+  objPos: u32,
+  dest: u32,
+  pixels: u32,
+  attributes: u8,
+  data0: u8,
+  data1: u8,
+}
+
+// The DO_PIXEL() macro of render_line.
+fn doPixel(gb: &mut GB, lr: &mut LineRenderer) {
+  var pixel: u8 = (lr.data0 >> 7) | ((lr.data1 >> 7) << 1)
+  lr.data0 <<= 1
+  lr.data1 <<= 1
+
+  var ob: ObjPixel = lr.objs[lr.objPos]
+  if (ob.pixel && (pixel == 0 || !(ob.bgPriority || (lr.attributes & 0x80)) || !(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_EN))) {
+    pixel = ob.pixel
+    if (!gb.cgbMode) {
+      pixel = ((gb.ioRegisters[GB_IO_OBP0 + ob.palette] >> (pixel << 1)) & 3)
+    }
+    gb.u.screen[lr.dest] = gb.u.objectPalettesRgb[pixel + (ob.palette & 7) * 4]
+    lr.dest++
+  } else {
+    if (!gb.cgbMode) {
+      pixel = ((gb.ioRegisters[GB_IO_BGP] >> (pixel << 1)) & 3)
+    }
+    gb.u.screen[lr.dest] = gb.u.backgroundPalettesRgb[pixel + (lr.attributes & 7) * 4]
+    lr.dest++
+  }
+  lr.pixels++
+  lr.objPos++
+}
+
+fn loadTile(gb: &GB, lr: &mut LineRenderer, tileX: u8, y: u8, map: u16) {
+  var td = getTileData(gb, tileX, y, map)
+  lr.attributes = td.attributes
+  lr.data0 = td.data0
+  lr.data1 = td.data1
+}
+
+fn renderLine(gb: &mut GB) {
+  if (gb.currentLine > 144) return // Corrupt save state
+  var lr: LineRenderer = {}
+
+  if (gb.nVisibleObjs && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_EN)) {
+    while (gb.nVisibleObjs) {
+      var objectIndex: u32 = gb.visibleObjs[gb.nVisibleObjs - 1]
+      var priority: u32 = (gb.objectPriority == GB_OBJECT_PRIORITY_X) ? 0 : objectIndex
+      var objY: u8 = gb.oam[objectIndex * 4]
+      var objX: u8 = gb.oam[objectIndex * 4 + 1]
+      var objTile: u8 = gb.oam[objectIndex * 4 + 2]
+      var objFlags: u8 = gb.oam[objectIndex * 4 + 3]
+      gb.nVisibleObjs--
+
+      var lineAddress: u16 = getObjectLineAddress(gb, objY, objTile, objFlags)
+      var data0: u8 = gb.u.vram[lineAddress]
+      var data1: u8 = gb.u.vram[lineAddress + 1]
+      if (gb.nVisibleObjs == 0) {
+        gb.dataForSelGlitch = data1
+      }
+      if (objFlags & 0x20) {
+        data0 = flip(data0)
+        data1 = flip(data1)
+      }
+
+      var p: u32 = objX
+      if (objX >= 168) {
+        continue
+      }
+      for (var x: u32 = 0; x < 8; x++) {
+        var pixel: u32 = (data0 >> 7) | ((data1 >> 7) << 1)
+        data0 <<= 1
+        data1 <<= 1
+        if (pixel && (!lr.objs[p].pixel || priority < lr.objs[p].priority)) {
+          lr.objs[p].pixel = pixel
+          lr.objs[p].priority = priority
+
+          if (gb.cgbMode) {
+            lr.objs[p].palette = objFlags & 0x7
+          } else {
+            lr.objs[p].palette = (objFlags & 0x10) >> 4
+          }
+          lr.objs[p].bgPriority = objFlags & 0x80
+        }
+        p++
+      }
+    }
+  }
+
+  lr.dest = WIDTH * gb.currentLine
+  lr.objPos = 8
+
+  if (!gb.cgbMode && !(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_EN)) {
+    var bg: u32 = gb.u.backgroundPalettesRgb[gb.cgbMode ? 0 : (gb.ioRegisters[GB_IO_BGP] & 3)]
+    for (var i: u32 = 160; i--;) {
+      var ob: ObjPixel = lr.objs[lr.objPos]
+      if (ob.pixel) {
+        var pixel: u8 = ob.pixel
+        if (!gb.cgbMode) {
+          pixel = ((gb.ioRegisters[GB_IO_OBP0 + ob.palette] >> (pixel << 1)) & 3)
+        }
+        gb.u.screen[lr.dest] = gb.u.objectPalettesRgb[pixel + (ob.palette & 7) * 4]
+      } else {
+        gb.u.screen[lr.dest] = bg
+      }
+      lr.dest++
+      lr.objPos++
+    }
+    return
+  }
+
+  var tileX: u8 = gb.ioRegisters[GB_IO_SCX] / 8
+  var fractionalScroll: u32 = gb.ioRegisters[GB_IO_SCX] & 7
+  var map: u16 = 0x1800
+  if (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_MAP) {
+    map = 0x1C00
+  }
+  var y: u8 = gb.currentLine + gb.ioRegisters[GB_IO_SCY]
+  loadTile(gb, &mut lr, tileX, y, map)
+
+  // First 1-8 pixels
+  lr.data0 <<= fractionalScroll
+  lr.data1 <<= fractionalScroll
+  var checkWindow: bool = gb.wyTriggered && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE)
+  // `activate` replaces C's `goto activate_window`, which re-enters the
+  // first loop's activation block, breaks out of it and resumes after it.
+  var activate: bool = false
+  for (var i: u32 = fractionalScroll; i < 8; i++) {
+    if (checkWindow && gb.ioRegisters[GB_IO_WX] == lr.pixels + 7) {
+      activate = true
+      break
+    }
+    doPixel(gb, &mut lr)
+  }
+  while (true) {
+    if (activate) {
+      activate = false
+      checkWindow = false
+      map = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_MAP) ? 0x1C00 : 0x1800
+      tileX = 0xFF
+      gb.windowY++
+      y = gb.windowY
+    }
+    tileX++
+
+    while (lr.pixels < 160 - 8) {
+      loadTile(gb, &mut lr, tileX, y, map)
+      for (var i: u32 = 0; i < 8; i++) {
+        if (checkWindow && gb.ioRegisters[GB_IO_WX] == lr.pixels + 7) {
+          activate = true
+          break
+        }
+        doPixel(gb, &mut lr)
+      }
+      if (activate) break
+      tileX++
+    }
+    if (activate) continue
+
+    gb.fetcherState = (160 - lr.pixels) & 7
+    loadTile(gb, &mut lr, tileX, y, map)
+    while (lr.pixels < 160) {
+      if (checkWindow && gb.ioRegisters[GB_IO_WX] == lr.pixels + 7) {
+        activate = true
+        break
+      }
+      doPixel(gb, &mut lr)
+    }
+    if (activate) continue
+    tileX++
+    break
+  }
+
+  var td = getTileData(gb, tileX, y, map)
+  gb.currentTileData[0] = td.data0
+  gb.currentTileData[1] = td.data1
+}
+
+fn mode3BatchingLength(gb: &GB) -> u16 {
+  if (gb.positionInLine != 0xF0) return 0
+  if (gb.hdmaOn) return 0
+  if (gb.stopped) return 0
+  if (isDmaActive(gb)) return 0
+  if (gb.wxTriggered) return 0
+  if (gb.wyTriggered) {
+    if (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE) {
+      if ((gb.ioRegisters[GB_IO_WX] < 7 || gb.ioRegisters[GB_IO_WX] == 166 || gb.ioRegisters[GB_IO_WX] == 167)) {
+        return 0
+      }
+    } else {
+      if (gb.ioRegisters[GB_IO_WX] < 167 && !isCgb(gb)) {
+        return 0
+      }
+    }
+  }
+
+  // No objects or window, timing is trivial
+  if (gb.nVisibleObjs == 0 && !(gb.wyTriggered && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE))) return 167 + (gb.ioRegisters[GB_IO_SCX] & 7)
+
+  if (gb.hdmaOnHblank) return 0
+
+  // 300 is a bit more than the maximum Mode 3 length
+  // No HBlank interrupt
+  if (!(gb.ioRegisters[GB_IO_STAT] & 0x8)) return 300
+  // No STAT interrupt requested
+  if (!(gb.interruptEnable & 2)) return 300
+
+  return 0
+}
+
+fn xForObjectMatch(gb: &GB) -> u8 {
+  var ret: u8 = gb.positionInLine + 8
+  if (ret > 0xF0) return 0
+  return ret
+}
+
+fn updateFrameParity(gb: &mut GB) {
+  // gb->model <= GB_MODEL_CGB_E for both supported models.
+  gb.isOddFrame = !gb.isOddFrame
+}
+
+// GB_SLEEP for the display unit (divisor 2): true when the state machine must
+// suspend at `state`.
+fn dsleep(gb: &mut GB, state: i32, cycles: u32) -> bool {
+  gb.displayCycles -= cycles * 2
+  if (gb.displayCycles <= 0) {
+    gb.displayState = state
+    return true
+  }
+  return false
+}
+
+// Virtual states: loop heads and goto targets of GB_display_run that SameBoy
+// never stores in display_state; resume points keep their GB_STATE numbers.
+const DS_LCD_OFF_LOOP: i32 = 100
+const DS_LINE_LOOP: i32 = 101
+const DS_OAM_LOOP_INIT: i32 = 102
+const DS_OAM_LOOP: i32 = 103
+const DS_OAM_DONE: i32 = 104
+const DS_MODE3_START: i32 = 110
+const DS_MODE3_LOOP: i32 = 111
+const DS_MODE3_OBJ: i32 = 112
+const DS_OBJ_LOOP: i32 = 113
+const DS_OBJ_FETCH: i32 = 114
+const DS_OBJ_FETCH2: i32 = 115
+const DS_ABORT_OBJ: i32 = 116
+const DS_VBLANK_LOOP: i32 = 120
+const DS_SKIP_SLOW: i32 = 130
+const DS_LINE_153: i32 = 140
+
+pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
+  var cycles: u32 = cyclesIn
+  var force: bool = forceIn
+  if (gb.wyTriggered) {
+    gb.wyCheckScheduled = false
+  } else if (gb.wyCheckScheduled) {
+    force = true
+    var cyclesToCheck: u32 = 0
+    // TODO: When speed-switching while the LCD is on, the modulo might be affected. Odd-modes are going to be fun.
+    if (gb.cgbDoubleSpeed) {
+      cyclesToCheck = (8 - ((gb.wyCheckModulo + 6) & 7))
+    } else if (isCgb(gb)) {
+      cyclesToCheck = (8 - ((gb.wyCheckModulo + 0) & 7))
+    } else {
+      cyclesToCheck = (8 - ((gb.wyCheckModulo + 2) & 7))
+    }
+
+    if (cycles >= cyclesToCheck) {
+      gb.wyCheckScheduled = false
+      displayRun(gb, cyclesToCheck, true)
+      wyCheck(gb)
+      if (gb.displayState == 21 && isCgb(gb) && !gb.cgbDoubleSpeed) {
+        gb.wyJustChecked = true
+      }
+      cycles -= cyclesToCheck
+    }
+  }
+
+  if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE) && @cast<i32>(gb.cyclesForLine * 2 + cycles + gb.displayCycles) > LINE_LENGTH * 2) {
+    var firstBatch: u32 = (LINE_LENGTH * 2 - gb.cyclesForLine * 2 + gb.displayCycles)
+    displayRun(gb, firstBatch, force)
+    cycles -= firstBatch
+    if (gb.displayState == 22) {
+      gb.ioRegisters[GB_IO_STAT] &= ~3
+      gb.modeForInterrupt = 0
+      statUpdate(gb)
+    }
+    gb.displayState = 9
+    gb.displayCycles = 0
+  }
+  if (gb.delayedGlitchHblankInterrupt && cycles && gb.currentLine < LINES) {
+    gb.delayedGlitchHblankInterrupt = false
+    gb.modeForInterrupt = 0
+    statUpdate(gb)
+    gb.modeForInterrupt = 3
+  }
+  gb.cyclesSinceVblankCallback += cycles / 2
+
+  gb.frameParityTicks += cycles
+  gb.wyCheckModulo += cycles
+
+  if (cycles < gb.frameRepeatCountdown) {
+    gb.frameRepeatCountdown -= cycles
+  } else {
+    gb.frameRepeatCountdown = 0
+  }
+
+  // The PPU does not advance while in STOP mode on the DMG
+  if (gb.stopped && !isCgb(gb)) {
+    if (gb.cyclesSinceVblankCallback >= LCDC_PERIOD) {
+      displayVblank(gb, VBLANK_ARTIFICIAL)
+    }
+    return
+  }
+
+  // GB_BATCHABLE_STATE_MACHINE(gb, display, cycles, 2, !force)
+  var allowBatching: bool = !force
+  gb.displayCycles += cycles
+  if (gb.displayCycles <= 0) {
+    return
+  }
+
+  var st: i32 = gb.displayState
+  while (true) {
+    switch (st) {
+      default:
+        gb.wyCheckModulo = cycles
+        gb.wyJustChecked = false
+
+        if (!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)) {
+          st = DS_LCD_OFF_LOOP
+          continue
+        }
+
+        if (!isCgb(gb)) {
+          if (dsleep(gb, 23, 1)) return
+        }
+      case 23:
+        // Handle mode 2 on the very first line 0
+        gb.currentLine = 0
+        gb.windowY = 0xFF
+        gb.wyTriggered = false
+        gb.positionInLine = 0xF0
+        gb.lineHasFractionalScrolling = false
+
+        gb.lyForComparison = 0
+        gb.ioRegisters[GB_IO_STAT] &= ~3
+        gb.modeForInterrupt = 0xFF
+        gb.oamReadBlocked = false
+        gb.vramReadBlocked = false
+        gb.oamWriteBlocked = false
+        gb.vramWriteBlocked = false
+        gb.cgbPalettesBlocked = false
+        gb.cyclesForLine = MODE2_LENGTH - 4
+        statUpdate(gb)
+        if (dsleep(gb, 2, MODE2_LENGTH - 4)) return
+      case 2:
+        gb.oamWriteBlocked = true
+        gb.cyclesForLine += 2
+        statUpdate(gb)
+        if (dsleep(gb, 34, 2)) return
+      case 34:
+        gb.nVisibleObjs = 0
+        gb.origNVisibleObjs = 0
+        gb.cyclesForLine += 8 // Mode 0 is shorter on the first line 0, so we augment cycles_for_line by 8 extra cycles.
+        gb.ioRegisters[GB_IO_STAT] &= ~3
+        gb.ioRegisters[GB_IO_STAT] |= 3
+        gb.modeForInterrupt = 3
+
+        gb.oamWriteBlocked = true
+        gb.oamReadBlocked = true
+        gb.vramReadBlocked = gb.cgbDoubleSpeed
+        gb.vramWriteBlocked = gb.cgbDoubleSpeed
+        if (!isCgb(gb)) {
+          gb.vramReadBlocked = true
+          gb.vramWriteBlocked = true
+        }
+        gb.cyclesForLine += 2
+        if (dsleep(gb, 37, 2)) return
+      case 37:
+        gb.cgbPalettesBlocked = true
+        gb.cyclesForLine += 3
+        if (dsleep(gb, 38, 3)) return
+      case 38:
+        gb.vramReadBlocked = true
+        gb.vramWriteBlocked = true
+        gb.wxTriggered = false
+        st = DS_MODE3_START
+        continue
+
+      case DS_LCD_OFF_LOOP:
+        if (gb.cyclesSinceVblankCallback < LCDC_PERIOD) {
+          if (dsleep(gb, 1, LCDC_PERIOD - gb.cyclesSinceVblankCallback)) return
+        }
+      case 1:
+        updateFrameParity(gb) // TODO: test actual timing
+        displayVblank(gb, VBLANK_LCD_OFF)
+        st = DS_LCD_OFF_LOOP
+        continue
+
+      // Mode 3 abort, state 9
+      case 9:
+        // TODO: Timing of things in this scenario is almost completely untested
+        if (gb.currentLine < LINES) {
+          var dest: u32 = gb.lcdX + gb.currentLine * WIDTH
+          var color: u32 = isCgb(gb) ? convertRgb15(gb, 0x7FFF, false) : gb.u.backgroundPalettesRgb[4]
+          while (gb.lcdX < 160) {
+            gb.u.screen[dest] = color
+            dest++
+            gb.lcdX++
+          }
+        }
+        gb.nVisibleObjs = gb.origNVisibleObjs
+        gb.currentLine++
+        wyCheck(gb)
+        gb.cyclesForLine = 0
+        if (gb.currentLine != LINES) {
+          gb.cyclesForLine = 2
+          if (dsleep(gb, 28, 2)) return
+          st = 28
+          continue
+        }
+        if (gb.positionInLine >= 156 && gb.positionInLine < 0xF0) {
+          gb.delayedGlitchHblankInterrupt = true
+        }
+        gb.positionInLine = 0xF0
+        gb.lineHasFractionalScrolling = false
+        st = DS_LINE_LOOP
+        continue
+      case 28:
+        gb.ioRegisters[GB_IO_LY] = gb.currentLine
+        if (gb.positionInLine >= 156 && gb.positionInLine < 0xF0) {
+          gb.delayedGlitchHblankInterrupt = true
+        }
+        statUpdate(gb)
+        gb.positionInLine = 0xF1 // -15
+        st = DS_MODE3_START
+        continue
+
+      // Lines 0 - 143
+      case DS_LINE_LOOP:
+        if (gb.currentLine >= LINES) {
+          st = DS_VBLANK_LOOP
+          continue
+        }
+        wyCheck(gb)
+
+        gb.oamWriteBlocked = isCgb(gb) && !gb.cgbDoubleSpeed
+        gb.accessedOamRow = 0
+
+        if (dsleep(gb, 35, 2)) return
+      case 35:
+        gb.oamWriteBlocked = isCgb(gb)
+
+        if (dsleep(gb, 6, 1)) return
+      case 6:
+        gb.ioRegisters[GB_IO_LY] = gb.currentLine
+        gb.oamReadBlocked = !gb.cgbDoubleSpeed || gb.model >= GB_MODEL_CGB_D
+        gb.lyForComparison = gb.currentLine ? 0xFFFF : 0
+
+        // The OAM STAT interrupt occurs 1 T-cycle before STAT actually changes, except on line 0.
+        if (gb.currentLine != 0) {
+          gb.modeForInterrupt = 2
+          gb.ioRegisters[GB_IO_STAT] &= ~3
+        } else if (!isCgb(gb)) {
+          gb.ioRegisters[GB_IO_STAT] &= ~3
+        }
+        statUpdate(gb)
+
+        if (dsleep(gb, 7, 1)) return
+      case 7:
+        gb.oamReadBlocked = true
+        gb.ioRegisters[GB_IO_STAT] &= ~3
+        gb.ioRegisters[GB_IO_STAT] |= 2
+        gb.modeForInterrupt = 2
+        gb.oamWriteBlocked = true
+        gb.lyForComparison = gb.currentLine
+        wyCheck(gb)
+
+        statUpdate(gb)
+        gb.modeForInterrupt = 0xFF
+        statUpdate(gb)
+        gb.nVisibleObjs = 0
+        gb.origNVisibleObjs = 0
+
+        if (!isDmaActive(gb) && !gb.oamPpuBlocked) {
+          st = 5
+          continue
+        }
+        st = DS_OAM_LOOP_INIT
+        continue
+      case 5:
+        // GB_BATCHPOINT(gb, display, 5, 80)
+        if (allowBatching && gb.displayCycles < (80 * 2)) {
+          gb.displayState = 5
+          return
+        }
+      case DS_OAM_LOOP_INIT:
+        gb.oamSearchIndex = 0
+      case DS_OAM_LOOP:
+        if (gb.oamSearchIndex >= 40) {
+          st = DS_OAM_DONE
+          continue
+        }
+        if (isCgb(gb)) {
+          addObjectFromIndex(gb, gb.oamSearchIndex)
+          // The CGB does not care about the accessed OAM row as there's no OAM bug
+        }
+        if (dsleep(gb, 8, 2)) return
+      case 8:
+        if (!isCgb(gb)) {
+          addObjectFromIndex(gb, gb.oamSearchIndex)
+          gb.accessedOamRow = (gb.oamSearchIndex & ~1) * 4 + 8
+        }
+        if (gb.oamSearchIndex == 37) {
+          gb.vramReadBlocked = !isCgb(gb)
+          gb.vramWriteBlocked = false
+          gb.cgbPalettesBlocked = false
+          gb.oamWriteBlocked = isCgb(gb)
+        }
+        gb.oamSearchIndex++
+        st = DS_OAM_LOOP
+        continue
+      case DS_OAM_DONE:
+        gb.cyclesForLine = MODE2_LENGTH + 4
+        gb.origNVisibleObjs = gb.nVisibleObjs
+        gb.accessedOamRow = 0xFF
+        gb.ioRegisters[GB_IO_STAT] &= ~3
+        gb.ioRegisters[GB_IO_STAT] |= 3
+        gb.modeForInterrupt = 3
+        gb.vramReadBlocked = true
+        gb.vramWriteBlocked = true
+        gb.cgbPalettesBlocked = false
+        gb.oamWriteBlocked = true
+        gb.oamReadBlocked = true
+
+        statUpdate(gb)
+
+        gb.cyclesForLine += 3
+        if (dsleep(gb, 10, 3)) return
+      case 10:
+        gb.cgbPalettesBlocked = true
+        gb.cyclesForLine += 2
+        if (dsleep(gb, 32, 2)) return
+      case 32:
+      case DS_MODE3_START:
+        // mode_3_start:
+        gb.disableWindowPixelInsertionGlitch = false
+
+        fifoClear(&mut gb.bgFifo)
+        fifoClear(&mut gb.oamFifo)
+        // Fill the FIFO with 8 pixels of "junk", it's going to be dropped anyway.
+        fifoPushBgRow(&mut gb.bgFifo, 0, 0, 0, false, false)
+        gb.lcdX = 0
+
+        // The actual rendering cycle
+        gb.fetcherState = GB_FETCHER_GET_TILE_T1
+        gb.mode3BatchingLength = mode3BatchingLength(gb)
+        if (gb.mode3BatchingLength) {
+          st = 3
+          continue
+        }
+        st = DS_MODE3_LOOP
+        continue
+      case 3:
+        // GB_BATCHPOINT(gb, display, 3, gb->mode3_batching_length)
+        if (allowBatching && gb.displayCycles < (gb.mode3BatchingLength * 2)) {
+          gb.displayState = 3
+          return
+        }
+        if (gb.displayCycles / 2 >= gb.mode3BatchingLength) {
+          // Successfully batched!
+          gb.positionInLine = 160
+          gb.lcdX = 160
+          gb.cyclesForLine += gb.mode3BatchingLength
+          renderLine(gb)
+          if (dsleep(gb, 4, gb.mode3BatchingLength)) return
+          st = DS_SKIP_SLOW
+          continue
+        }
+        st = DS_MODE3_LOOP
+        continue
+      case 4:
+        st = DS_SKIP_SLOW
+        continue
+
+      case DS_MODE3_LOOP: {
+        // Handle window
+        gb.wx166InterruptGlitch = false
+        if (gb.wyJustChecked) {
+          gb.wyJustChecked = false
+        } else if (!gb.wxTriggered && gb.wyTriggered && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE)) {
+          var shouldActivateWindow: bool = false
+          if (gb.ioRegisters[GB_IO_WX] == 0) {
+            if (gb.positionInLine == 0xF9) {
+              shouldActivateWindow = true
+            } else if (gb.positionInLine == 0xF0 && (gb.ioRegisters[GB_IO_SCX] & 7)) {
+              shouldActivateWindow = true
+            } else if (gb.positionInLine >= 0xF1 && gb.positionInLine <= 0xF8) {
+              shouldActivateWindow = true
+            }
+          } else if (gb.ioRegisters[GB_IO_WX] < 166 + isCgb(gb)) { // TODO: 166 on the CGB behaves a bit weird
+            if (gb.ioRegisters[GB_IO_WX] == @cast<u8>(gb.positionInLine + 7)) {
+              shouldActivateWindow = true
+            } else if (!isCgb(gb) && gb.ioRegisters[GB_IO_WX] == @cast<u8>(gb.positionInLine + 6) && !gb.u.wxJustChanged) {
+              shouldActivateWindow = true
+              // LCD-PPU horizontal desync! It only appears to happen on DMGs, but not all of them.
+              if ((gb.model & GB_MODEL_FAMILY_MASK) == GB_MODEL_DMG_FAMILY) {
+                if (gb.lcdX > 0) {
+                  gb.lcdX--
+                }
+              }
+            }
+          }
+
+          if (shouldActivateWindow) {
+            gb.windowY++
+            gb.windowTileX = 0
+            fifoClear(&mut gb.bgFifo)
+            // TODO: Verify fetcher access timings in this case
+            if (gb.ioRegisters[GB_IO_WX] == 0 && (gb.ioRegisters[GB_IO_SCX] & 7) && !isCgb(gb)) {
+              gb.cyclesForLine += 1
+              if (dsleep(gb, 42, 1)) return
+            } else if (gb.ioRegisters[GB_IO_WX] == 166) {
+              gb.wx166InterruptGlitch = true
+            }
+            st = 42
+            continue
+          } else if (!isCgb(gb) && gb.ioRegisters[GB_IO_WX] == 166 && gb.ioRegisters[GB_IO_WX] == @cast<u8>(gb.positionInLine + 7)) {
+            gb.windowY++
+          }
+        }
+        st = DS_MODE3_OBJ
+        continue
+      }
+      case 42:
+        gb.wxTriggered = true
+        gb.fetcherState = GB_FETCHER_GET_TILE_T1
+        gb.windowIsBeingFetched = true
+      case DS_MODE3_OBJ:
+        if (gb.ioRegisters[GB_IO_WX] == @cast<u8>(gb.positionInLine + 7) &&
+            (!isCgb(gb) || gb.ioRegisters[GB_IO_WX] == 0) &&
+            gb.wxTriggered && !gb.windowIsBeingFetched &&
+            gb.fetcherState == GB_FETCHER_GET_TILE_T1 &&
+            gb.bgFifo.size == 8) {
+          // Insert a pixel right at the FIFO's end
+          gb.insertBgPixel = true
+        }
+
+        // Handle objects
+        while (gb.nVisibleObjs != 0 &&
+               gb.objectsX[gb.nVisibleObjs - 1] < xForObjectMatch(gb)) {
+          gb.nVisibleObjs--
+        }
+
+        gb.duringObjectFetch = true
+      case DS_OBJ_LOOP:
+        if (!(gb.nVisibleObjs != 0 &&
+              ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_EN) || isCgb(gb)) &&
+              gb.objectsX[gb.nVisibleObjs - 1] == xForObjectMatch(gb))) {
+          st = DS_ABORT_OBJ
+          continue
+        }
+      case DS_OBJ_FETCH:
+        if (gb.fetcherState < GB_FETCHER_GET_TILE_DATA_HIGH_T2 || gb.bgFifo.size == 0) {
+          advanceFetcherStateMachine(gb, &mut cycles)
+          gb.cyclesForLine++
+          if (dsleep(gb, 27, 1)) return
+          st = 27
+          continue
+        }
+        st = DS_OBJ_FETCH2
+        continue
+      case 27:
+        if (gb.objectFetchAborted) {
+          st = DS_ABORT_OBJ
+          continue
+        }
+        st = DS_OBJ_FETCH
+        continue
+      case DS_OBJ_FETCH2:
+        // TODO: Can this be deleted?  {
+        advanceFetcherStateMachine(gb, &mut cycles)
+        gb.cyclesForLine++
+        if (dsleep(gb, 41, 1)) return
+      case 41: {
+        if (gb.objectFetchAborted) {
+          st = DS_ABORT_OBJ
+          continue
+        }
+        // }
+        advanceFetcherStateMachine(gb, &mut cycles)
+        dmaSync(gb, &mut cycles)
+        var objIndex: u8 = gb.visibleObjs[gb.nVisibleObjs - 1]
+        gb.mode2YBus = ppuOamRead(gb, objIndex * 4 + 2)
+        gb.mode2XBus = ppuOamRead(gb, objIndex * 4 + 3) // object_flags
+        gb.cyclesForLine += 2
+        if (dsleep(gb, 20, 2)) return
+      }
+      case 20:
+        if (gb.objectFetchAborted) {
+          st = DS_ABORT_OBJ
+          continue
+        }
+
+        // TODO: timing not verified
+        dmaSync(gb, &mut cycles)
+        gb.objectLowLineAddress = getObjectLineAddress(gb, gb.objectsY[gb.nVisibleObjs - 1], gb.mode2YBus, gb.mode2XBus)
+        gb.objectTileData[0] = ppuVramRead(gb, gb.objectLowLineAddress)
+
+        gb.cyclesForLine += 2
+        if (dsleep(gb, 39, 2)) return
+      case 39:
+        if (gb.objectFetchAborted) {
+          st = DS_ABORT_OBJ
+          continue
+        }
+
+        gb.duringObjectFetch = false
+        gb.cyclesForLine++
+        gb.objectLowLineAddress = getObjectLineAddress(gb, gb.objectsY[gb.nVisibleObjs - 1], gb.mode2YBus, gb.mode2XBus)
+
+        dmaSync(gb, &mut cycles)
+        gb.objectTileData[1] = ppuVramRead(gb, gb.objectLowLineAddress + 1)
+        if (dsleep(gb, 40, 1)) return
+      case 40: {
+        var flags: u8 = gb.mode2XBus // object_flags
+        var palette: u8 = (flags & 0x10) ? 1 : 0
+        if (gb.cgbMode) {
+          palette = flags & 0x7
+        }
+        var prio: u8 = gb.objectPriority == GB_OBJECT_PRIORITY_INDEX ? gb.visibleObjs[gb.nVisibleObjs - 1] : 0
+        fifoOverlayObjectRow(&mut gb.oamFifo,
+                             gb.objectTileData[0],
+                             gb.objectTileData[1],
+                             palette,
+                             flags & 0x80,
+                             prio,
+                             flags & 0x20)
+
+        gb.dataForSelGlitch = gb.vramPpuBlocked ? 0xFF : gb.u.vram[gb.objectLowLineAddress + 1]
+        gb.nVisibleObjs--
+        st = DS_OBJ_LOOP
+        continue
+      }
+
+      case DS_ABORT_OBJ:
+        // abort_fetching_object:
+        gb.objectFetchAborted = false
+        gb.duringObjectFetch = false
+
+        renderPixelIfPossible(gb)
+        advanceFetcherStateMachine(gb, &mut cycles)
+        if (gb.positionInLine == 160) {
+          st = DS_SKIP_SLOW
+          continue
+        }
+
+        gb.cyclesForLine++
+        if (dsleep(gb, 21, 1)) return
+      case 21:
+        if (gb.wx166InterruptGlitch) {
+          gb.modeForInterrupt = 0
+          statUpdate(gb)
+        }
+        st = DS_MODE3_LOOP
+        continue
+
+      case DS_SKIP_SLOW:
+        // skip_slow_mode_3:
+        gb.positionInLine = 0xF0
+        gb.lineHasFractionalScrolling = false
+
+        if (gb.fetcherState == GB_FETCHER_GET_TILE_DATA_HIGH_T1 ||
+            gb.fetcherState == GB_FETCHER_GET_TILE_DATA_HIGH_T2) {
+          // Make sure current_tile_data[1] holds the last tile data byte read
+          gb.currentTileData[1] = gb.currentTileData[0]
+        }
+        while (gb.lcdX != 160) {
+          // Oh no! The PPU and LCD desynced! Fill the rest of the line with the last color.
+          var dest: u32 = gb.lcdX + gb.currentLine * WIDTH
+          gb.u.screen[dest] = (gb.lcdX == 0) ? gb.u.backgroundPalettesRgb[0] : gb.u.screen[dest - 1]
+          gb.lcdX++
+        }
+
+        // TODO: Verify timing {
+        if (gb.currentLine == 143) {
+          gb.windowY = 0xFF
+        }
+        if (!isCgb(gb) && gb.wyTriggered && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_WIN_ENABLE) && gb.ioRegisters[GB_IO_WX] == 166) {
+          gb.wxTriggered = true
+          gb.windowTileX = 1
+          gb.windowY++
+        } else {
+          gb.wxTriggered = false
+        }
+        // }
+        if (!gb.cgbDoubleSpeed) {
+          gb.ioRegisters[GB_IO_STAT] &= ~3
+          gb.modeForInterrupt = 0
+          gb.oamReadBlocked = gb.model >= GB_MODEL_CGB_D
+          gb.vramReadBlocked = false
+          gb.oamWriteBlocked = false
+          gb.vramWriteBlocked = false
+        }
+
+        gb.cyclesForLine++
+        if (dsleep(gb, 22, 1)) return
+      case 22:
+        gb.ioRegisters[GB_IO_STAT] &= ~3
+        gb.modeForInterrupt = 0
+        gb.oamReadBlocked = false
+        gb.vramReadBlocked = false
+        gb.oamWriteBlocked = false
+        gb.vramWriteBlocked = false
+        statUpdate(gb)
+
+        // Todo: Measure this value
+        gb.cyclesForLine += 2
+        if (dsleep(gb, 33, 2)) return
+      case 33:
+        gb.cgbPalettesBlocked = !gb.cgbDoubleSpeed
+
+        if (gb.hdmaOnHblank && !gb.halted && !gb.stopped) {
+          gb.hdmaOn = true
+        }
+
+        gb.cyclesForLine += 2
+        if (dsleep(gb, 36, 2)) return
+      case 36: {
+        gb.cgbPalettesBlocked = false
+
+        if (gb.cyclesForLine > LINE_LENGTH - 2) {
+          gb.cyclesForLine = 0
+          if (dsleep(gb, 43, LINE_LENGTH - gb.cyclesForLine)) return
+          st = 9
+          continue
+        }
+
+        var cfl: u16 = gb.cyclesForLine
+        gb.cyclesForLine = 0
+        if (dsleep(gb, 11, LINE_LENGTH - cfl - 2)) return
+      }
+      case 11:
+        gb.cyclesForLine = 0
+        if (dsleep(gb, 31, 2)) return
+      case 31:
+        if (gb.currentLine != LINES - 1) {
+          gb.modeForInterrupt = 2
+        }
+
+        // Todo: unverified timing
+        gb.currentLcdLine++
+        gb.currentLine++
+        st = DS_LINE_LOOP
+        continue
+      case 43:
+        st = 9
+        continue
+
+      // Lines 144 - 152
+      case DS_VBLANK_LOOP:
+        if (gb.currentLine >= VIRTUAL_LINES - 1) {
+          st = DS_LINE_153
+          continue
+        }
+        gb.lyForComparison = 0xFFFF
+        statUpdate(gb)
+        if (dsleep(gb, 26, 2)) return
+      case 26:
+        gb.ioRegisters[GB_IO_LY] = gb.currentLine
+        if (gb.currentLine == LINES && !gb.statInterruptLine && (gb.ioRegisters[GB_IO_STAT] & 0x20)) {
+          gb.ioRegisters[GB_IO_IF] |= 2
+        }
+        if (dsleep(gb, 12, 2)) return
+      case 12:
+        if (gb.delayedGlitchHblankInterrupt) {
+          gb.delayedGlitchHblankInterrupt = false
+          gb.modeForInterrupt = 0
+        }
+        gb.lyForComparison = gb.currentLine
+        statUpdate(gb)
+        if (dsleep(gb, 24, 1)) return
+      case 24:
+        if (gb.currentLine == LINES) {
+          // Entering VBlank state triggers the OAM interrupt
+          gb.ioRegisters[GB_IO_STAT] &= ~3
+          gb.ioRegisters[GB_IO_STAT] |= 1
+          gb.ioRegisters[GB_IO_IF] |= 1
+          if (!gb.statInterruptLine && (gb.ioRegisters[GB_IO_STAT] & 0x20)) {
+            gb.ioRegisters[GB_IO_IF] |= 2
+          }
+          gb.modeForInterrupt = 1
+          statUpdate(gb)
+
+          if (gb.frameSkipState == GB_FRAMESKIP_LCD_TURNED_ON) {
+            if (isCgb(gb)) {
+              displayVblank(gb, VBLANK_NORMAL)
+              gb.frameSkipState = GB_FRAMESKIP_FIRST_FRAME_RENDERED
+            } else {
+              updateFrameParity(gb) // TODO: test actual timing
+              displayVblank(gb, VBLANK_NORMAL)
+              gb.frameSkipState = GB_FRAMESKIP_FIRST_FRAME_RENDERED
+            }
+          } else {
+            updateFrameParity(gb) // TODO: test actual timing
+            displayVblank(gb, VBLANK_NORMAL)
+          }
+        }
+
+        // 3640 is just a few cycles less than 4 lines
+        gb.frameRepeatCountdown = LINES * LINE_LENGTH * 2 + 3640 // 8MHz units (model <= CGB_E)
+        if (gb.displayCycles < gb.frameRepeatCountdown) {
+          gb.frameRepeatCountdown -= gb.displayCycles
+        } else {
+          gb.frameRepeatCountdown = 0
+        }
+
+        if (dsleep(gb, 13, LINE_LENGTH - 5)) return
+      case 13:
+        gb.currentLine++
+        st = DS_VBLANK_LOOP
+        continue
+
+      // Line 153
+      case DS_LINE_153:
+        gb.lyForComparison = 0xFFFF
+        statUpdate(gb)
+        if (dsleep(gb, 19, 2)) return
+      case 19:
+        gb.ioRegisters[GB_IO_LY] = 153
+        if (dsleep(gb, 14, (gb.model > GB_MODEL_CGB_C) ? 2 : 4)) return
+      case 14:
+        if (gb.model <= GB_MODEL_CGB_C && !gb.cgbDoubleSpeed) {
+          gb.ioRegisters[GB_IO_LY] = 0
+        }
+        gb.lyForComparison = 153
+        statUpdate(gb)
+        if (dsleep(gb, 15, (gb.model > GB_MODEL_CGB_C) ? 4 : 2)) return
+      case 15:
+        gb.ioRegisters[GB_IO_LY] = 0
+        gb.lyForComparison = (gb.model > GB_MODEL_CGB_C || gb.cgbDoubleSpeed) ? 153 : 0xFFFF
+        statUpdate(gb)
+        if (dsleep(gb, 16, 4)) return
+      case 16:
+        gb.lyForComparison = 0
+        statUpdate(gb)
+        if (dsleep(gb, 29, 12)) return // Writing to LYC during this period on a CGB has side effects
+      case 29:
+        if (dsleep(gb, 17, LINE_LENGTH - 24)) return
+      case 17:
+        gb.currentLine = 0
+        gb.wyTriggered = false
+
+        // TODO: not the correct timing
+        gb.currentLcdLine = 0
+        st = DS_LINE_LOOP
+        continue
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// memory.c
+// ---------------------------------------------------------------------------
+const GB_BUS_MAIN: u32 = 0 // In DMG: Cart and RAM. In CGB: Cart only
+const GB_BUS_RAM: u32 = 1 // In CGB only.
+const GB_BUS_VRAM: u32 = 2
+
+fn busForAddr(gb: &GB, addr: u16) -> u32 {
+  if (addr < 0x8000) {
+    return GB_BUS_MAIN
+  }
+  if (addr < 0xA000) {
+    return GB_BUS_VRAM
+  }
+  if (addr < 0xC000) {
+    return GB_BUS_MAIN
+  }
+  return isCgb(gb) ? GB_BUS_RAM : GB_BUS_MAIN
+}
+
+fn bitwiseGlitch(a: u16, b: u16, c: u16) -> u16 {
+  return ((a ^ c) & (b ^ c)) ^ c
+}
+
+fn bitwiseGlitchRead(a: u16, b: u16, c: u16) -> u16 {
+  return b | (a & c)
+}
+
+fn bitwiseGlitchReadSecondary(a: u16, b: u16, c: u16, d: u16) -> u16 {
+  return (b & (a | c | d)) | (a & c & d)
+}
+
+fn bitwiseGlitchTertiaryRead1(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16 {
+  return c | (a & b & d & e)
+}
+
+fn bitwiseGlitchTertiaryRead2(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16 {
+  return (c & (a | b | d | e)) | (a & b & d & e)
+}
+
+fn bitwiseGlitchTertiaryRead3(a: u16, b: u16, c: u16, d: u16, e: u16) -> u16 {
+  return (c & (a | b | d | e)) | (b & d & e)
+}
+
+fn bitwiseGlitchQuaternaryReadDmg(a: u16, b: u16, c: u16, d: u16, e: u16, f: u16, g: u16, h: u16) -> u16 {
+  // On my DMG, some cases are non-deterministic, while on some other DMGs they yield constant zeros.
+  return (e & (h | g | (~d & f) | c | b)) | (c & g & h)
+}
+
+// SameBoy views OAM through `uint16_t *`; these read/write the little-endian
+// word at a byte offset of the merged oam/palette array.
+fn oamWord(gb: &GB, off: u32) -> u16 {
+  return gb.oam[off] | (gb.oam[off + 1] << 8)
+}
+
+fn setOamWord(gb: &mut GB, off: u32, v: u16) {
+  gb.oam[off] = v
+  gb.oam[off + 1] = v >> 8
+}
+
+pub fn triggerOamBug(gb: &mut GB, address: u16) {
+  if (isCgb(gb)) return
+
+  if (address >= 0xFE00 && address < 0xFF00) {
+    displaySync(gb)
+    if (gb.accessedOamRow != 0xFF && gb.accessedOamRow >= 8) {
+      var row: u32 = gb.accessedOamRow
+      var v: u16 = bitwiseGlitch(oamWord(gb, row), oamWord(gb, row - 8), oamWord(gb, row - 4))
+      setOamWord(gb, row, v)
+      for (var i: u32 = 2; i < 8; i++) {
+        gb.oam[row + i] = gb.oam[row - 8 + i]
+      }
+    }
+  }
+}
+
+fn oamBugSecondaryReadCorruption(gb: &mut GB) {
+  if (gb.accessedOamRow < 0x98) {
+    var row: u32 = gb.accessedOamRow
+    var v: u16 = bitwiseGlitchReadSecondary(oamWord(gb, row - 16), oamWord(gb, row - 8), oamWord(gb, row), oamWord(gb, row - 4))
+    setOamWord(gb, row - 8, v)
+    for (var i: u32 = 0; i < 8; i++) {
+      gb.oam[row - 0x10 + i] = gb.oam[row - 0x08 + i]
+    }
+  }
+}
+
+fn oamBugQuaternaryReadCorruptionDmg(gb: &mut GB) {
+  if (gb.accessedOamRow < 0x98) {
+    var row: u32 = gb.accessedOamRow
+    var v: u16 = bitwiseGlitchQuaternaryReadDmg(oamWord(gb, 0),
+                                            oamWord(gb, row),
+                                            oamWord(gb, row - 4),
+                                            oamWord(gb, row - 6),
+                                            oamWord(gb, row - 8),
+                                            oamWord(gb, row - 14),
+                                            oamWord(gb, row - 16),
+                                            oamWord(gb, row - 32))
+    setOamWord(gb, row - 8, v)
+    for (var i: u32 = 0; i < 8; i++) {
+      var b: u8 = gb.oam[row - 0x08 + i]
+      gb.oam[row - 0x20 + i] = b
+      gb.oam[row - 0x10 + i] = b
+    }
+  }
+}
+
+// `op` selects bitwise_glitch_tertiary_read_{1,2,3}.
+fn oamBugTertiaryReadCorruption(gb: &mut GB, op: u32) {
+  if (gb.accessedOamRow < 0x98) {
+    var row: u32 = gb.accessedOamRow
+    var a: u16 = oamWord(gb, row)
+    var b: u16 = oamWord(gb, row - 4)
+    var c: u16 = oamWord(gb, row - 8)
+    var d: u16 = oamWord(gb, row - 16)
+    var e: u16 = oamWord(gb, row - 32)
+    var v: u16 = 0
+    if (op == 1) {
+      v = bitwiseGlitchTertiaryRead1(a, b, c, d, e)
+    } else if (op == 2) {
+      v = bitwiseGlitchTertiaryRead2(a, b, c, d, e)
+    } else {
+      v = bitwiseGlitchTertiaryRead3(a, b, c, d, e)
+    }
+    setOamWord(gb, row - 8, v)
+    for (var i: u32 = 0; i < 8; i++) {
+      var x: u8 = gb.oam[row - 0x08 + i]
+      gb.oam[row - 0x20 + i] = x
+      gb.oam[row - 0x10 + i] = x
+    }
+  }
+}
+
+pub fn triggerOamBugRead(gb: &mut GB, address: u16) {
+  if (isCgb(gb)) return
+
+  if (address >= 0xFE00 && address < 0xFF00) {
+    if (gb.accessedOamRow != 0xFF && gb.accessedOamRow >= 8) {
+      if ((gb.accessedOamRow & 0x18) == 0x10) {
+        oamBugSecondaryReadCorruption(gb)
+      } else if ((gb.accessedOamRow & 0x18) == 0x00) {
+        // Everything in this specific case is *extremely* revision and instance specific.
+        // (DMG-B: not an MGB, not an SGB2.)
+        if (gb.accessedOamRow == 0x40) {
+          oamBugQuaternaryReadCorruptionDmg(gb)
+        } else if (gb.accessedOamRow == 0x20) {
+          oamBugTertiaryReadCorruption(gb, 2)
+        } else if (gb.accessedOamRow == 0x60) {
+          oamBugTertiaryReadCorruption(gb, 3)
+        } else {
+          oamBugTertiaryReadCorruption(gb, 1)
+        }
+      } else {
+        var row: u32 = gb.accessedOamRow
+        var v: u16 = bitwiseGlitchRead(oamWord(gb, row), oamWord(gb, row - 8), oamWord(gb, row - 4))
+        setOamWord(gb, row, v)
+        setOamWord(gb, row - 8, v)
+      }
+      var row: u32 = gb.accessedOamRow
+      for (var i: u32 = 0; i < 8; i++) {
+        gb.oam[row + i] = gb.oam[row - 8 + i]
+      }
+      if (gb.accessedOamRow == 0x80) {
+        for (var i: u32 = 0; i < 8; i++) {
+          gb.oam[i] = gb.oam[row + i]
+        }
+      }
+    }
+  }
+}
+
+fn isAddrInDmaUse(gb: &GB, addr: u16) -> bool {
+  if (!isDmaActive(gb) || addr >= 0xFE00 || gb.u.hdmaInProgress) return false
+  if (gb.dmaCurrentDest == 0xFF || gb.dmaCurrentDest == 0x0) return false // Warm up
+  if (addr >= 0xFE00) return false
+  if (gb.dmaCurrentSrc == addr) return false // Shortcut for DMA access flow
+  if (gb.dmaCurrentSrc >= 0xE000 && (gb.dmaCurrentSrc & ~0x2000) == addr) return false
+  if (isCgb(gb)) {
+    if (addr >= 0xC000) {
+      return busForAddr(gb, gb.dmaCurrentSrc) != GB_BUS_VRAM
+    }
+    if (gb.dmaCurrentSrc >= 0xE000) {
+      return busForAddr(gb, addr) != GB_BUS_VRAM
+    }
+  }
+  return busForAddr(gb, addr) == busForAddr(gb, gb.dmaCurrentSrc)
+}
+
+fn readRom(gb: &mut GB, addr: u16) -> u8 {
+  if (addr < 0x100 && !gb.bootRomFinished) {
+    return gb.u.bootRom[addr]
+  }
+
+  if (addr >= 0x200 && addr < 0x900 && isCgb(gb) && !gb.bootRomFinished) {
+    return gb.u.bootRom[addr]
+  }
+
+  if (!gb.u.romSize) {
+    return 0xFF
+  }
+  var effectiveAddress: u32 = (addr & 0x3FFF) + gb.mbcRom0Bank * 0x4000
+  return unsafe { gb.u.rom[effectiveAddress & (gb.u.romSize - 1)] }
+}
+
+fn readMbcRom(gb: &mut GB, addr: u16) -> u8 {
+  var effectiveAddress: u32 = (addr & 0x3FFF) + gb.mbcRomBank * 0x4000
+  return unsafe { gb.u.rom[effectiveAddress & (gb.u.romSize - 1)] }
+}
+
+fn readVram(gb: &mut GB, addrIn: u16) -> u8 {
+  var addr: u16 = addrIn
+  if (!isDmaActive(gb)) {
+    // Prevent syncing from a DMA read. Batching doesn't happen during DMA anyway.
+    displaySync(gb)
+  } else {
+    // dma_current_dest is a uint8_t: this condition is never true in C either.
+    if ((gb.dmaCurrentDest & 0xE000) == 0x8000) {
+      // TODO: verify conflict behavior
+      var v: u8 = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
+      gb.cpuVramBus = v
+      return v
+    }
+  }
+
+  if (gb.vramReadBlocked && !gb.u.inDmaRead) {
+    return 0xFF
+  }
+  if (gb.displayState == 22) {
+    if (!isCgb(gb)) {
+      if ((addr & 0x1000) && !(gb.lastTileDataAddress & 0x1000)) {
+        addr &= ~0x1000 // TODO: verify
+      }
+    } else if (!gb.cgbDoubleSpeed) {
+      if (addr & 0x1000) {
+        if (gb.model <= GB_MODEL_CGB_C && !(gb.lastTileDataAddress & 0x1000)) {
+          return 0
+        }
+        addr = gb.lastTileIndexAddress
+      } else if (gb.lastTileDataAddress & 0x1000) {
+        if (gb.model >= GB_MODEL_CGB_E) {
+          var ret: u8 = gb.cpuVramBus
+          gb.cpuVramBus = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
+          return ret
+        }
+        return gb.cpuVramBus
+      } else {
+        addr = gb.lastTileDataAddress
+      }
+    }
+  }
+  var v: u8 = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
+  gb.cpuVramBus = v
+  return v
+}
+
+fn readMbcRam(gb: &mut GB, addr: u16) -> u8 {
+  if (!gb.mbcRamEnable) {
+    gb.u.returnedOpenBus = true
+    return gb.dataBus
+  }
+
+  if (gb.u.cart.hasRtc && gb.mbc3RtcMapped) {
+    // RTC registers are not emulated by this port (no supported fixture
+    // uses an MBC3 RTC); reads return the open bus.
+    gb.u.returnedOpenBus = true
+    return gb.dataBus
+  }
+
+  if (gb.u.mbcRam == nullptr || !gb.mbcRamSize) {
+    gb.u.returnedOpenBus = true
+    return gb.dataBus
+  }
+
+  var effectiveBank: u8 = gb.mbcRamBank
+  if (gb.u.cart.mbcType == GB_MBC3 && !gb.u.isMbc30) {
+    if (gb.u.cart.hasRtc) {
+      if (effectiveBank > 3) return 0xFF
+    }
+    effectiveBank &= 0x3
+  }
+  var ret: u8 = unsafe { gb.u.mbcRam[((addr & 0x1FFF) + effectiveBank * 0x2000) & (gb.mbcRamSize - 1)] }
+  if (gb.u.cart.mbcType == GB_MBC2) {
+    ret |= 0xF0
+  }
+  return ret
+}
+
+fn readRam(gb: &mut GB, addr: u16) -> u8 {
+  return gb.u.ram[addr & 0x0FFF]
+}
+
+fn readBankedRam(gb: &mut GB, addr: u16) -> u8 {
+  return gb.u.ram[(addr & 0x0FFF) + gb.cgbRamBank * 0x1000]
+}
+
+fn syncPpuIfNeeded(gb: &mut GB, registerAccessed: u8) {
+  switch (registerAccessed) {
+    case GB_IO_IF:
+    case GB_IO_LCDC:
+    case GB_IO_STAT:
+    case GB_IO_SCY:
+    case GB_IO_SCX:
+    case GB_IO_LY:
+    case GB_IO_LYC:
+    case GB_IO_DMA:
+    case GB_IO_BGP:
+    case GB_IO_OBP0:
+    case GB_IO_OBP1:
+    case GB_IO_WY:
+    case GB_IO_WX:
+    case GB_IO_HDMA1:
+    case GB_IO_HDMA2:
+    case GB_IO_HDMA3:
+    case GB_IO_HDMA4:
+    case GB_IO_HDMA5:
+    case GB_IO_BGPI:
+    case GB_IO_BGPD:
+    case GB_IO_OBPI:
+    case GB_IO_OBPD:
+    case GB_IO_OPRI:
+      displaySync(gb)
+      break
+  }
+}
+
+pub fn readOam(gb: &GB, addr: u8) -> u8 {
+  if (addr < 0xA0) {
+    return gb.oam[addr]
+  }
+  if (gb.model == GB_MODEL_CGB_E) {
+    return (addr & 0xF0) | (addr >> 4)
+  }
+  // GB_MODEL_DMG_B
+  return 0
+}
+
+fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
+  if (addr < 0xFE00) {
+    return readBankedRam(gb, addr)
+  }
+
+  if (addr < 0xFF00) {
+    displaySync(gb)
+    if (gb.oamWriteBlocked && !isCgb(gb)) {
+      if (!gb.u.disableOamCorruption) {
+        triggerOamBugRead(gb, addr)
+      }
+      return 0xFF
+    }
+
+    if (isDmaActive(gb) && (gb.dmaCurrentDest != 0 || gb.dmaRestarting)) {
+      // Todo: Does reading from OAM during DMA causes the OAM bug?
+      return 0xFF
+    }
+
+    if (gb.oamReadBlocked) {
+      if (!isCgb(gb) && !gb.u.disableOamCorruption) {
+        if (addr < 0xFEA0) {
+          if (gb.accessedOamRow == 0) {
+            var v: u16 = bitwiseGlitchRead(oamWord(gb, 0),
+                                       oamWord(gb, (addr & 0xF8)),
+                                       oamWord(gb, (addr & 0xFF) & ~1))
+            setOamWord(gb, (addr & 0xF8), v)
+            setOamWord(gb, 0, v)
+            for (var i: u32 = 2; i < 8; i++) {
+              gb.oam[i] = gb.oam[(addr & 0xF8) + i]
+            }
+          } else if (gb.accessedOamRow == 0xA0) {
+            var target: u8 = (addr & 7) | 0x98
+            var a: u16 = oamWord(gb, 0x9C)
+            var b: u16 = oamWord(gb, target & ~1)
+            var c: u16 = oamWord(gb, (addr & 0xF8))
+            switch (addr & 7) {
+              case 0:
+              case 1:
+                // Probably instance specific
+                if ((gb.model & GB_MODEL_FAMILY_MASK) == GB_MODEL_DMG_FAMILY) {
+                  setOamWord(gb, target & ~1, (a & b) | (a & c) | (b & c))
+                } else {
+                  setOamWord(gb, target & ~1, bitwiseGlitchRead(a, b, c))
+                }
+                break
+              case 2:
+              case 3: {
+                // Probably instance specific
+                c = oamWord(gb, (addr & 0xFE))
+                setOamWord(gb, target & ~1, (a & b) | (a & c) | (b & c))
+                break
+              }
+              case 4:
+              case 5:
+                break // No additional corruption
+              case 6:
+              case 7:
+                setOamWord(gb, target & ~1, bitwiseGlitchRead(a, b, c))
+                break
+            }
+
+            for (var i: u32 = 0; i < 8; i++) {
+              gb.oam[(addr & 0xF8) + i] = gb.oam[0x98 + i]
+            }
+          }
+        }
+      }
+      return 0xFF
+    }
+    return readOam(gb, addr)
+  }
+
+  if (addr < 0xFF80) {
+    syncPpuIfNeeded(gb, addr)
+    switch (addr & 0xFF) {
+      case GB_IO_IF:
+        return gb.ioRegisters[GB_IO_IF] | 0xE0
+      case GB_IO_TAC:
+        return gb.ioRegisters[GB_IO_TAC] | 0xF8
+      case GB_IO_STAT:
+        return gb.ioRegisters[GB_IO_STAT] | 0x80
+      case GB_IO_OPRI:
+        if (!isCgb(gb)) {
+          return 0xFF
+        }
+        return gb.ioRegisters[GB_IO_OPRI] | 0xFE
+
+      case GB_IO_PCM12: {
+        if (!isCgb(gb)) return 0xFF
+        apuRun(gb, true)
+        var mask: u8 = gb.model <= GB_MODEL_CGB_C ? gb.apu.pcmMask[0] : 0xFF
+        return ((gb.apu.isActive[GB_SQUARE_2] ? (gb.apu.samples[GB_SQUARE_2] << 4) : 0) |
+                (gb.apu.isActive[GB_SQUARE_1] ? (gb.apu.samples[GB_SQUARE_1]) : 0)) & mask
+      }
+      case GB_IO_PCM34: {
+        if (!isCgb(gb)) return 0xFF
+        apuRun(gb, true)
+        var mask: u8 = gb.model <= GB_MODEL_CGB_C ? gb.apu.pcmMask[1] : 0xFF
+        return ((gb.apu.isActive[GB_NOISE] ? (gb.apu.samples[GB_NOISE] << 4) : 0) |
+                (gb.apu.isActive[GB_WAVE] ? (gb.apu.samples[GB_WAVE]) : 0)) & mask
+      }
+      case GB_IO_JOYP:
+        gb.u.joypAccessed = true
+        timingSync(gb)
+        if (gb.joypSwitchingDelay) {
+          return (gb.ioRegisters[addr & 0xFF] & ~0x30) | (gb.joypSwitchValue & 0x30)
+        }
+        return gb.ioRegisters[addr & 0xFF]
+      case GB_IO_TMA:
+      case GB_IO_LCDC:
+      case GB_IO_SCY:
+      case GB_IO_SCX:
+      case GB_IO_LY:
+      case GB_IO_LYC:
+      case GB_IO_BGP:
+      case GB_IO_OBP0:
+      case GB_IO_OBP1:
+      case GB_IO_WY:
+      case GB_IO_WX:
+      case GB_IO_SC:
+      case GB_IO_SB:
+      case GB_IO_DMA:
+        return gb.ioRegisters[addr & 0xFF]
+      case GB_IO_TIMA:
+        if (gb.timaReloadState == GB_TIMA_RELOADING) {
+          return 0
+        }
+        return gb.ioRegisters[GB_IO_TIMA]
+      case GB_IO_DIV:
+        return gb.divCounter >> 8
+      case GB_IO_HDMA5:
+        if (!gb.cgbMode) return 0xFF
+        return ((gb.hdmaOn || gb.hdmaOnHblank) ? 0 : 0x80) | ((gb.hdmaStepsLeft - 1) & 0x7F)
+      case GB_IO_SVBK:
+        if (!gb.cgbMode) {
+          return 0xFF
+        }
+        return gb.ioRegisters[GB_IO_SVBK]
+      case GB_IO_VBK:
+        if (!isCgb(gb)) {
+          return 0xFF
+        }
+        return gb.cgbVramBank | ~0x1
+
+      // Todo: It seems that a CGB in DMG mode can access BGPI and OBPI, but not BGPD and OBPD?
+      case GB_IO_BGPI:
+      case GB_IO_OBPI:
+        if (!isCgb(gb)) {
+          return 0xFF
+        }
+        return gb.ioRegisters[addr & 0xFF] | 0x40
+
+      case GB_IO_BGPD:
+      case GB_IO_OBPD: {
+        if (!gb.cgbMode && gb.bootRomFinished) {
+          return 0xFF
+        }
+        if (gb.cgbPalettesBlocked) {
+          return 0xFF
+        }
+        var indexReg: u8 = (addr & 0xFF) - 1
+        var base: u32 = (addr & 0xFF) == GB_IO_BGPD ? BG_PAL_BASE : OBJ_PAL_BASE
+        return gb.oam[base + (gb.ioRegisters[indexReg] & 0x3F)]
+      }
+
+      case GB_IO_KEY1:
+        if (!gb.cgbMode) {
+          return 0xFF
+        }
+        return (gb.ioRegisters[GB_IO_KEY1] & 0x7F) | (gb.cgbDoubleSpeed ? 0xFE : 0x7E)
+
+      case GB_IO_BANK:
+        return 0xFE | gb.bootRomFinished
+
+      case GB_IO_RP: {
+        if (!gb.cgbMode) return 0xFF
+        // You will read your own IR LED if it's on.
+        var ret: u8 = (gb.ioRegisters[GB_IO_RP] & 0xC1) | 0x2E
+        if (gb.model != GB_MODEL_CGB_E) {
+          ret |= 0x10
+        }
+        if (((gb.ioRegisters[GB_IO_RP] & 0xC0) == 0xC0 && gb.effectiveIrInput) && gb.model <= GB_MODEL_CGB_E) {
+          ret &= ~2
+        }
+        return ret
+      }
+      case GB_IO_PSWX:
+      case GB_IO_PSWY:
+        return isCgb(gb) ? gb.ioRegisters[addr & 0xFF] : 0xFF
+      case GB_IO_PSW:
+        return gb.cgbMode ? gb.ioRegisters[addr & 0xFF] : 0xFF
+      case GB_IO_PGB:
+        return isCgb(gb) ? gb.ioRegisters[addr & 0xFF] | 0x8F : 0xFF
+
+      default:
+        if ((addr & 0xFF) >= GB_IO_NR10 && (addr & 0xFF) <= GB_IO_WAV_END) {
+          return apuRead(gb, addr & 0xFF)
+        }
+        return 0xFF
+    }
+  }
+
+  if (addr == 0xFFFF) {
+    // Interrupt Mask
+    return gb.interruptEnable
+  }
+
+  // HRAM
+  return gb.hram[addr - 0xFF80]
+}
+
+// read_map[addr >> 12]
+fn readMap(gb: &mut GB, addr: u16) -> u8 {
+  switch (addr >> 12) {
+    case 0x0: case 0x1: case 0x2: case 0x3: return readRom(gb, addr)
+    case 0x4: case 0x5: case 0x6: case 0x7: return readMbcRom(gb, addr)
+    case 0x8: case 0x9: return readVram(gb, addr)
+    case 0xA: case 0xB: return readMbcRam(gb, addr)
+    case 0xC: return readRam(gb, addr)
+    case 0xD: return readBankedRam(gb, addr)
+    case 0xE: return readRam(gb, addr)
+    default: return readHighMemory(gb, addr)
+  }
+}
+
+pub fn readMemory(gb: &mut GB, addrIn: u16) -> u8 {
+  var addr: u16 = addrIn
+  if (isAddrInDmaUse(gb, addr)) {
+    if (isCgb(gb) && busForAddr(gb, addr) == GB_BUS_MAIN && gb.dmaCurrentSrc >= 0xE000) {
+      // This is cart specific! Everdrive 7X on a CGB-A or 0 behaves differently.
+      return 0xFF
+    }
+
+    if (isCgb(gb) && busForAddr(gb, gb.dmaCurrentSrc) != GB_BUS_RAM && addr >= 0xC000) {
+      // TODO: this should probably affect the DMA dest as well
+      addr = ((gb.dmaCurrentSrc - 1) & 0x1000) | (addr & 0xFFF) | 0xC000
+    } else if (isCgb(gb) && gb.dmaCurrentSrc >= 0xE000 && addr >= 0xC000) {
+      // TODO: this should probably affect the DMA dest as well
+      addr = ((gb.dmaCurrentSrc - 1) & 0x1000) | (addr & 0xFFF) | 0xC000
+    } else {
+      addr = (gb.dmaCurrentSrc - 1)
+    }
+  }
+  var data: u8 = readMap(gb, addr)
+
+  // TODO: this is very naïve due to my lack of a cart that properly handles open-bus scnenarios,
+  //       but should be good enough
+  if (busForAddr(gb, addr) == GB_BUS_MAIN && addr < 0xFF00) {
+    if (gb.u.returnedOpenBus) {
+      gb.u.returnedOpenBus = false
+    } else {
+      gb.dataBus = data
+      gb.dataBusDecayCountdown = gb.u.dataBusDecay
+    }
+  }
+  return data
+}
+
+fn writeMbc(gb: &mut GB, addr: u16, valueIn: u8) {
+  var value: u8 = valueIn
+  switch (gb.u.cart.mbcType) {
+    case GB_NO_MBC: return
+    case GB_MBC1:
+      switch (addr & 0xF000) {
+        case 0x0000: case 0x1000: gb.mbcRamEnable = (value & 0xF) == 0xA
+          break
+        case 0x2000: case 0x3000: gb.mbc1BankLow = value & 0x1F
+          break // bank_low:5
+        case 0x4000: case 0x5000: gb.mbc1BankHigh = value & 0x3
+          break // bank_high:2
+        case 0x6000: case 0x7000: gb.mbc1Mode = value & 0x1
+          break // mode:1
+      }
+      break
+    case GB_MBC2:
+      switch (addr & 0x4100) {
+        case 0x0000: gb.mbcRamEnable = (value & 0xF) == 0xA
+          break
+        case 0x0100: gb.mbc2RomBank = value & 0xF
+          break // rom_bank:4
+      }
+      break
+    case GB_MBC3:
+      switch (addr & 0xF000) {
+        case 0x0000: case 0x1000: gb.mbcRamEnable = (value & 0xF) == 0xA
+          break
+        case 0x2000: case 0x3000: gb.mbc3RomBank = value
+          break
+        case 0x4000: case 0x5000:
+          gb.mbc3RamBank = value & 0x7 // ram_bank:3
+          gb.mbc3RtcMapped = value & 8
+          break
+        case 0x6000: case 0x7000:
+          // RTC latch: no RTC in this port.
+          break
+      }
+      break
+    case GB_MBC5:
+      switch (addr & 0xF000) {
+        case 0x0000: case 0x1000: gb.mbcRamEnable = value == 0x0A
+          break
+        case 0x2000: gb.mbc5RomBankLow = value
+          break
+        case 0x3000: gb.mbc5RomBankHigh = value & 0x1
+          break // rom_bank_high:1
+        case 0x4000: case 0x5000:
+          if (gb.u.cart.hasRumble) {
+            if ((!!(value & 8)) != (!!gb.rumbleStrength)) {
+              gb.rumbleStrength = gb.rumbleStrength ? 0 : 3
+            }
+            value &= 7
+          }
+          gb.mbc5RamBank = value & 0xF // ram_bank:4
+          break
+      }
+      break
+  }
+  updateMbcMappings(gb)
+}
+
+fn writeVram(gb: &mut GB, addr: u16, value: u8) {
+  displaySync(gb)
+  if (gb.vramWriteBlocked) {
+    return
+  }
+  gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)] = value
+}
+
+fn writeMbcRam(gb: &mut GB, addr: u16, value: u8) {
+  if (!gb.mbcRamEnable) return
+
+  if (gb.u.cart.hasRtc && gb.mbc3RtcMapped) {
+    // RTC registers are not emulated by this port.
+    return
+  }
+
+  if (gb.u.mbcRam == nullptr || !gb.mbcRamSize) {
+    return
+  }
+
+  var effectiveBank: u8 = gb.mbcRamBank
+  if (gb.u.cart.mbcType == GB_MBC3 && !gb.u.isMbc30) {
+    if (gb.u.cart.hasRtc) {
+      if (effectiveBank > 3) return
+    }
+    effectiveBank &= 0x3
+  }
+
+  unsafe {
+    gb.u.mbcRam[((addr & 0x1FFF) + effectiveBank * 0x2000) & (gb.mbcRamSize - 1)] = value
+  }
+}
+
+fn writeRam(gb: &mut GB, addr: u16, value: u8) {
+  gb.u.ram[addr & 0x0FFF] = value
+}
+
+fn writeBankedRam(gb: &mut GB, addr: u16, value: u8) {
+  gb.u.ram[(addr & 0x0FFF) + gb.cgbRamBank * 0x1000] = value
+}
+
+// DMG-B and CGB-E ignore writes past 0xA0 (no extra OAM).
+fn writeOam(gb: &mut GB, addr: u8, value: u8) {
+  if (addr < 0xA0) {
+    gb.oam[addr] = value
+    return
+  }
+}
+
+fn writeHighMemory(gb: &mut GB, addr: u16, valueIn: u8) {
+  var value: u8 = valueIn
+  if (addr < 0xFE00) {
+    writeBankedRam(gb, addr, value)
+    return
+  }
+
+  if (addr < 0xFF00) {
+    displaySync(gb)
+    if (gb.oamWriteBlocked) {
+      triggerOamBug(gb, addr)
+      return
+    }
+
+    if (isDmaActive(gb)) {
+      // Todo: Does writing to OAM during DMA causes the OAM bug?
+      return
+    }
+
+    if (isCgb(gb)) {
+      writeOam(gb, addr, value)
+      return
+    }
+
+    if (addr < 0xFEA0) {
+      if (gb.accessedOamRow == 0xA0) {
+        for (var i: u32 = 0; i < 8; i++) {
+          if ((i & 6) != (addr & 6)) {
+            gb.oam[(addr & 0xF8) + i] = gb.oam[0x98 + i]
+          } else {
+            gb.oam[(addr & 0xF8) + i] = bitwiseGlitch(gb.oam[(addr & 0xF8) + i], gb.oam[0x9C], gb.oam[0x98 + i])
+          }
+        }
+      }
+
+      gb.oam[addr & 0xFF] = value
+
+      if (gb.accessedOamRow == 0) {
+        gb.oam[0] = bitwiseGlitch(gb.oam[0],
+                                  gb.oam[(addr & 0xF8)],
+                                  gb.oam[(addr & 0xFE)])
+        gb.oam[1] = bitwiseGlitch(gb.oam[1],
+                                  gb.oam[(addr & 0xF8) + 1],
+                                  gb.oam[(addr & 0xFE) | 1])
+        for (var i: u32 = 2; i < 8; i++) {
+          gb.oam[i] = gb.oam[(addr & 0xF8) + i]
+        }
+      }
+    } else if (gb.accessedOamRow == 0) {
+      gb.oam[addr & 0x7] = value
+    }
+    return
+  }
+
+  if (addr < 0xFF80) {
+    syncPpuIfNeeded(gb, addr)
+
+    // Hardware registers
+    switch (addr & 0xFF) {
+      case GB_IO_WX:
+        gb.ioRegisters[addr & 0xFF] = value
+        updateWxGlitch(gb)
+        return
+
+      case GB_IO_IF:
+      case GB_IO_SCX:
+      case GB_IO_SCY:
+      case GB_IO_BGP:
+      case GB_IO_OBP0:
+      case GB_IO_OBP1:
+      case GB_IO_SB:
+      case GB_IO_PSWX:
+      case GB_IO_PSWY:
+      case GB_IO_PSW:
+      case GB_IO_PGB:
+        gb.ioRegisters[addr & 0xFF] = value
+        return
+      case GB_IO_OPRI:
+        if ((!gb.bootRomFinished || (gb.ioRegisters[GB_IO_KEY0] & 8)) && isCgb(gb)) {
+          gb.ioRegisters[addr & 0xFF] = value
+          gb.objectPriority = (value & 1) ? GB_OBJECT_PRIORITY_X : GB_OBJECT_PRIORITY_INDEX
+        } else if (gb.cgbMode) {
+          gb.ioRegisters[addr & 0xFF] = value
+        }
+        return
+
+      case GB_IO_WY:
+        gb.ioRegisters[addr & 0xFF] = value
+        gb.wyCheckScheduled = true
+        return
+
+      case GB_IO_LYC:
+        // TODO: Probably completely wrong in double speed mode
+        // TODO: This hack is disgusting
+        if (gb.displayState == 29 && isCgb(gb)) {
+          gb.lyForComparison = 153
+          statUpdate(gb)
+          gb.lyForComparison = 0
+        }
+
+        gb.ioRegisters[addr & 0xFF] = value
+
+        // These are the states when LY changes, let the display routine call GB_STAT_update for use
+        // so it correctly handles T-cycle accurate LYC writes
+        if (!isCgb(gb) || (
+            gb.displayState != 35 &&
+            gb.displayState != 26 &&
+            gb.displayState != 15 &&
+            gb.displayState != 16)) {
+          // More hacks to make LYC write conflicts work
+          if (gb.displayState == 14 && isCgb(gb)) {
+            gb.lyForComparison = 153
+            statUpdate(gb)
+            gb.lyForComparison = 0xFFFF
+          } else {
+            statUpdate(gb)
+          }
+        }
+        return
+
+      case GB_IO_TIMA:
+        if (gb.timaReloadState != GB_TIMA_RELOADED) {
+          gb.ioRegisters[GB_IO_TIMA] = value
+        }
+        return
+
+      case GB_IO_TMA:
+        gb.ioRegisters[GB_IO_TMA] = value
+        if (gb.timaReloadState != GB_TIMA_RUNNING) {
+          gb.ioRegisters[GB_IO_TIMA] = value
+        }
+        return
+
+      case GB_IO_TAC:
+        emulateTimerGlitch(gb, gb.ioRegisters[GB_IO_TAC], value)
+        gb.ioRegisters[GB_IO_TAC] = value
+        return
+
+      case GB_IO_LCDC:
+        if ((value & GB_LCDC_ENABLE) && !(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)) {
+          // LCD turned on
+          if (!gb.lcdDisabledOutsideOfVblank &&
+              (gb.cyclesSinceVblankCallback > 10 * 456)) {
+            // Trigger a vblank here so we don't exceed LCDC_PERIOD
+            displayVblank(gb, VBLANK_ARTIFICIAL)
+          }
+
+          gb.displayCycles = 0
+          gb.displayState = 0
+          gb.doubleSpeedAlignment = 0
+          gb.cyclesForLine = 0
+          gb.frameSkipState = GB_FRAMESKIP_LCD_TURNED_ON
+          timingSync(gb)
+        } else if (!(value & GB_LCDC_ENABLE) && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)) {
+          // Sync after turning off LCD
+          gb.doubleSpeedAlignment = 0
+          // gb->model <= GB_MODEL_CGB_E
+          // TODO: Verify this, it's a bit... odd
+          gb.isOddFrame = !gb.isOddFrame
+          timingSync(gb)
+          lcdOff(gb)
+        }
+        // Handle disabling objects while already fetching an object
+        if (!isCgb(gb) && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_EN) && !(value & GB_LCDC_OBJ_EN)) {
+          if (gb.duringObjectFetch) {
+            gb.cyclesForLine += gb.displayCycles / 2
+            gb.displayCycles = 0
+            gb.objectFetchAborted = true
+          }
+        }
+        gb.ioRegisters[GB_IO_LCDC] = value
+        gb.wyCheckScheduled = true
+        return
+
+      case GB_IO_STAT:
+        gb.ioRegisters[GB_IO_STAT] &= 7
+        gb.ioRegisters[GB_IO_STAT] |= value & ~7
+        gb.ioRegisters[GB_IO_STAT] |= 0x80
+        // Annoying edge timing case
+        if (gb.cgbDoubleSpeed &&
+            gb.displayState == 8 &&
+            gb.oamSearchIndex == 0 &&
+            gb.displayCycles == 0 &&
+            (value & 0x20)) {
+          gb.modeForInterrupt = 2
+          statUpdate(gb)
+          gb.modeForInterrupt = 0xFF
+        } else {
+          statUpdate(gb)
+        }
+        return
+
+      case GB_IO_DIV:
+        gb.u.duringDivWrite = true
+        setInternalDivCounter(gb, 0)
+        gb.u.duringDivWrite = false
+        // Reset the div state machine
+        gb.divState = 0
+        gb.divCycles = 0
+        return
+
+      case GB_IO_JOYP:
+        if ((gb.ioRegisters[GB_IO_JOYP] & 0x30) != (value & 0x30)) {
+          if (!isCgb(gb)) {
+            if (gb.joypSwitchingDelay) {
+              gb.ioRegisters[GB_IO_JOYP] = (gb.joypSwitchValue & 0xF0) | (gb.ioRegisters[GB_IO_JOYP] & 0x0F)
+            }
+            gb.joypSwitchValue = value
+            var delay: u8 = 0
+            switch (((gb.ioRegisters[GB_IO_JOYP] & 0x30) >> 4) |
+                    ((value & 0x30) >> 2)) {
+              case 0x4: delay = 48
+                break
+              case 0x6: delay = 48
+                break // not an MGB
+              case 0x8: delay = 24
+                break
+              case 0x9: delay = 24
+                break
+              case 0xC: delay = 48
+                break
+              case 0xD: delay = 24
+                break
+              case 0xE: delay = 48
+                break
+            }
+            if (gb.joypSwitchingDelay < delay) {
+              gb.joypSwitchingDelay = delay
+            }
+            if (gb.joypSwitchingDelay) {
+              value &= gb.ioRegisters[GB_IO_JOYP]
+              gb.u.joypadIsStable = false
+            }
+          }
+          gb.ioRegisters[GB_IO_JOYP] = (value & 0xF0) | (gb.ioRegisters[GB_IO_JOYP] & 0x0F)
+          updateJoyp(gb)
+        }
+        return
+
+      case GB_IO_BANK:
+        gb.bootRomFinished |= value & 1
+        return
+
+      case GB_IO_KEY0:
+        if (isCgb(gb) && !gb.bootRomFinished) {
+          gb.cgbMode = !(value & 0xC) // The real "contents" of this register aren't quite known yet.
+          gb.ioRegisters[GB_IO_KEY0] = value
+        }
+        return
+
+      case GB_IO_DMA:
+        gb.dmaRestarting = (gb.dmaCurrentDest != 0xA1 && gb.dmaCurrentDest != 0xA0)
+        gb.dmaCycles = 0
+        gb.dmaCyclesModulo = 2
+        gb.dmaCurrentDest = 0xFF
+        gb.dmaCurrentSrc = value << 8
+        gb.ioRegisters[GB_IO_DMA] = value
+        statUpdate(gb)
+        return
+
+      case GB_IO_SVBK:
+        if (gb.cgbMode || (isCgb(gb) && !gb.bootRomFinished)) {
+          gb.cgbRamBank = value & 0x7
+          if (!gb.cgbRamBank) {
+            gb.cgbRamBank++
+          }
+          gb.ioRegisters[GB_IO_SVBK] = value | ~0x7
+        }
+        return
+
+      case GB_IO_VBK:
+        if (!gb.cgbMode) {
+          return
+        }
+        gb.cgbVramBank = value & 0x1
+        return
+
+      case GB_IO_BGPI:
+      case GB_IO_OBPI:
+        if (!isCgb(gb)) {
+          return
+        }
+        gb.ioRegisters[addr & 0xFF] = value
+        return
+      case GB_IO_BGPD:
+      case GB_IO_OBPD: {
+        if (!gb.cgbMode && gb.bootRomFinished) {
+          // Todo: Due to the behavior of a broken Game & Watch Gallery 2 ROM on a real CGB. A proper test ROM
+          // is required.
+          return
+        }
+
+        var indexReg: u8 = (addr & 0xFF) - 1
+        if (gb.cgbPalettesBlocked) {
+          if (gb.ioRegisters[indexReg] & 0x80) {
+            gb.ioRegisters[indexReg]++
+            gb.ioRegisters[indexReg] |= 0x80
+          }
+          return
+        }
+        var isBg: bool = (addr & 0xFF) == GB_IO_BGPD
+        var base: u32 = isBg ? BG_PAL_BASE : OBJ_PAL_BASE
+        gb.oam[base + (gb.ioRegisters[indexReg] & 0x3F)] = value
+        var paletteIndex: u8 = gb.ioRegisters[indexReg] & 0x3F
+        paletteChanged(gb, isBg, paletteIndex)
+        if (gb.ioRegisters[indexReg] & 0x80) {
+          gb.ioRegisters[indexReg]++
+          gb.ioRegisters[indexReg] |= 0x80
+        }
+        return
+      }
+      case GB_IO_KEY1:
+        if (!gb.cgbMode) {
+          return
+        }
+        gb.ioRegisters[GB_IO_KEY1] = value
+        return
+      case GB_IO_HDMA1:
+        if (gb.cgbMode) {
+          gb.hdmaCurrentSrc &= 0xF0
+          gb.hdmaCurrentSrc |= value << 8
+        }
+        // Range 0xE*** like 0xF***  and can't overflow (with 0x800 bytes) to anything meaningful
+        if (gb.hdmaCurrentSrc >= 0xE000) {
+          gb.hdmaCurrentSrc |= 0xF000
+        }
+        return
+      case GB_IO_HDMA2:
+        if (gb.cgbMode) {
+          gb.hdmaCurrentSrc &= 0xFF00
+          gb.hdmaCurrentSrc |= value & 0xF0
+        }
+        return
+      case GB_IO_HDMA3:
+        if (gb.cgbMode) {
+          gb.hdmaCurrentDest &= 0xF0
+          gb.hdmaCurrentDest |= value << 8
+        }
+        return
+      case GB_IO_HDMA4:
+        if (gb.cgbMode) {
+          gb.hdmaCurrentDest &= 0xFF00
+          gb.hdmaCurrentDest |= value & 0xF0
+        }
+        return
+      case GB_IO_HDMA5:
+        if (!gb.cgbMode) return
+        gb.hdmaStepsLeft = (value & 0x7F) + 1
+        if ((value & 0x80) == 0 && gb.hdmaOnHblank) {
+          gb.hdmaOnHblank = false
+          return
+        }
+        gb.hdmaOn = (value & 0x80) == 0
+        gb.hdmaOnHblank = (value & 0x80) != 0
+        if (gb.hdmaOnHblank && (gb.ioRegisters[GB_IO_STAT] & 3) == 0 && gb.displayState != 7) {
+          gb.hdmaOn = true
+        }
+        return
+
+      // TODO: What happens when starting a transfer during external clock?
+      case GB_IO_SC:
+        gb.serialCount = 0
+        if (!gb.cgbMode) {
+          value |= 2
+        }
+        if (gb.serialMasterClock) {
+          serialMasterEdge(gb)
+        }
+        gb.ioRegisters[GB_IO_SC] = value | (~0x83)
+        gb.serialMask = gb.cgbMode && (value & 2) ? 4 : 0x80
+        return
+
+      case GB_IO_RP: {
+        if (!isCgb(gb)) {
+          return
+        }
+        gb.ioRegisters[GB_IO_RP] = value
+        return
+      }
+
+      default:
+        if ((addr & 0xFF) >= GB_IO_NR10 && (addr & 0xFF) <= GB_IO_WAV_END) {
+          apuWrite(gb, addr & 0xFF, value)
+          return
+        }
+        return
+    }
+  }
+
+  if (addr == 0xFFFF) {
+    displaySync(gb)
+    // Interrupt mask
+    gb.interruptEnable = value
+    return
+  }
+
+  // HRAM
+  gb.hram[addr - 0xFF80] = value
+}
+
+// write_map[addr >> 12]
+fn writeMap(gb: &mut GB, addr: u16, value: u8) {
+  switch (addr >> 12) {
+    case 0x0: case 0x1: case 0x2: case 0x3:
+    case 0x4: case 0x5: case 0x6: case 0x7: writeMbc(gb, addr, value)
+      return
+    case 0x8: case 0x9: writeVram(gb, addr, value)
+      return
+    case 0xA: case 0xB: writeMbcRam(gb, addr, value)
+      return
+    case 0xC: writeRam(gb, addr, value)
+      return
+    case 0xD: writeBankedRam(gb, addr, value)
+      return
+    case 0xE: writeRam(gb, addr, value)
+      return
+    default: writeHighMemory(gb, addr, value)
+    return
+  }
+}
+
+pub fn writeMemory(gb: &mut GB, addrIn: u16, value: u8) {
+  var addr: u16 = addrIn
+  if (busForAddr(gb, addr) == GB_BUS_MAIN && addr < 0xFF00) {
+    gb.dataBus = value
+    gb.dataBusDecayCountdown = gb.u.dataBusDecay
+  }
+  if (isAddrInDmaUse(gb, addr)) {
+    var oamWrite: bool = addr >= 0xFE00
+    if (isCgb(gb) && busForAddr(gb, addr) == GB_BUS_MAIN && gb.dmaCurrentSrc >= 0xE000) {
+      // This is cart specific! Everdrive 7X on a CGB-A or 0 behaves differently.
+      return
+    }
+    if (isCgb(gb) && (gb.dmaCurrentSrc < 0xC000 || gb.dmaCurrentSrc >= 0xE000) && addr >= 0xC000) {
+      // TODO: this should probably affect the DMA dest as well
+      addr = ((gb.dmaCurrentSrc - 1) & 0x1000) | (addr & 0xFFF) | 0xC000
+      // goto write;
+      writeMap(gb, addr, value)
+      return
+    } else if (isCgb(gb) && gb.dmaCurrentSrc >= 0xE000 && addr >= 0xC000) {
+      // TODO: this should probably affect the DMA dest as well
+      addr = ((gb.dmaCurrentSrc - 1) & 0x1000) | (addr & 0xFFF) | 0xC000
+    } else {
+      addr = (gb.dmaCurrentSrc - 1)
+    }
+    if (isCgb(gb) || addr >= 0xA000) {
+      if (addr < 0xA000) {
+        gb.oam[gb.dmaCurrentDest - 1] = 0
+      } else if ((gb.model < GB_MODEL_CGB_0 || gb.model == GB_MODEL_CGB_B)) {
+        gb.oam[gb.dmaCurrentDest - 1] &= value
+      } else if ((gb.model < GB_MODEL_CGB_C || gb.model > GB_MODEL_CGB_E) && !oamWrite) {
+        gb.oam[gb.dmaCurrentDest - 1] = value
+      }
+      if (gb.model < GB_MODEL_CGB_E || addr >= 0xA000) return
+    }
+  }
+  // write:
+  writeMap(gb, addr, value)
+}
+
+pub fn isDmaActive(gb: &GB) -> bool {
+  return gb.dmaCurrentDest != 0xA1
+}
+
+pub fn dmaRun(gb: &mut GB) {
+  if (gb.dmaCurrentDest == 0xA1) return
+  if (gb.halted || gb.stopped) return
+  var cycles: i32 = gb.dmaCycles + gb.dmaCyclesModulo
+  gb.u.inDmaRead = true
+  while (cycles >= 4) {
+    cycles -= 4
+    if (gb.dmaCurrentDest >= 0xA0) {
+      gb.dmaCurrentDest++
+      if (gb.displayState == 8) {
+        gb.ioRegisters[GB_IO_STAT] |= 2
+        statUpdate(gb)
+      }
+      break
+    }
+    if (gb.u.hdmaInProgress && (gb.hdmaStepsLeft > 1 || (gb.hdmaCurrentDest & 0xF) != 0xF)) {
+      gb.dmaCurrentDest++
+    } else if (gb.dmaCurrentSrc < 0xE000) {
+      // clang evaluates the GB_read_memory() call before the dest++ store.
+      var src: u16 = gb.dmaCurrentSrc
+      var v: u8 = readMemory(gb, src)
+      gb.oam[gb.dmaCurrentDest++] = v
+    } else {
+      if (isCgb(gb)) {
+        gb.oam[gb.dmaCurrentDest++] = 0xFF
+      } else {
+        var src: u16 = gb.dmaCurrentSrc & ~0x2000
+        var v: u8 = readMemory(gb, src)
+        gb.oam[gb.dmaCurrentDest++] = v
+      }
+    }
+
+    // dma_current_src must be the correct value during GB_read_memory
+    gb.dmaCurrentSrc++
+    gb.dmaPpuVramConflict = false
+  }
+  gb.u.inDmaRead = false
+  gb.dmaCyclesModulo = cycles
+  gb.dmaCycles = 0
+}
+
+pub fn hdmaRun(gb: &mut GB) {
+  var cycles: u32 = gb.cgbDoubleSpeed ? 4 : 2
+  gb.u.addrForHdmaConflict = 0xFFFF
+  var vramBase: u16 = gb.cgbVramBank ? 0x2000 : 0
+  gb.u.hdmaInProgress = true
+  advanceCycles(gb, cycles)
+  while (gb.hdmaOn) {
+    var byte: u8 = gb.dataBus
+    gb.u.addrForHdmaConflict = 0xFFFF
+    if (gb.hdmaCurrentSrc < 0x8000 ||
+        (gb.hdmaCurrentSrc & 0xE000) == 0xC000 ||
+        (gb.hdmaCurrentSrc & 0xE000) == 0xA000) {
+      var src: u16 = gb.hdmaCurrentSrc
+      byte = readMemory(gb, src)
+    }
+    if (isDmaActive(gb) && (gb.dmaCyclesModulo == 2 || gb.cgbDoubleSpeed)) {
+      var src: u16 = gb.hdmaCurrentSrc
+      writeOam(gb, src, byte)
+    }
+    gb.hdmaCurrentSrc++
+    advanceCycles(gb, cycles)
+    if (gb.u.addrForHdmaConflict == 0xFFFF) {
+      var addr: u16 = (gb.hdmaCurrentDest & 0x1FFF)
+      gb.hdmaCurrentDest++
+      gb.u.vram[vramBase + addr] = byte
+      // TODO: vram_write_blocked might not be the correct timing
+      if (gb.vramWriteBlocked) {
+        gb.u.vram[(vramBase ^ 0x2000) + addr] = byte
+      }
+    } else {
+      if (gb.model == GB_MODEL_CGB_E || gb.cgbDoubleSpeed) {
+        // These corruptions revision (unit?) specific in single speed. They happen only on my CGB-E.
+        gb.u.addrForHdmaConflict &= 0x1FFF
+        var addr: u16 = (gb.hdmaCurrentDest & gb.u.addrForHdmaConflict & 0x1FFF)
+        gb.u.vram[vramBase + addr] = byte
+        // TODO: vram_write_blocked might not be the correct timing
+        if (gb.vramWriteBlocked) {
+          gb.u.vram[(vramBase ^ 0x2000) + addr] = byte
+        }
+      }
+      gb.hdmaCurrentDest++
+    }
+
+    if ((gb.hdmaCurrentDest & 0xF) == 0) {
+      if (--gb.hdmaStepsLeft == 0 || gb.hdmaCurrentDest == 0) {
+        gb.hdmaOn = false
+        gb.hdmaOnHblank = false
+      } else if (gb.hdmaOnHblank) {
+        gb.hdmaOn = false
+      }
+    }
+  }
+  gb.u.hdmaInProgress = false // TODO: timing? (affects VRAM reads)
+  if (!gb.cgbDoubleSpeed) {
+    advanceCycles(gb, 2)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// timing.c (GB_DISABLE_TIMEKEEPING)
+// ---------------------------------------------------------------------------
+const TAC_TRIGGER_BITS: [4]u32 = { 512, 8, 32, 128 }
+
+pub fn timingSyncTurbo(gb: &GB) -> bool {
+  return false
+}
+
+pub fn timingSync(gb: &mut GB) {
+  if (gb.u.cyclesSinceLastSync < LCDC_PERIOD / 3) return
+  gb.u.cyclesSinceLastSync = 0
+  // no update_input_hint_callback
+}
+
+const IR_DECAY: i32 = 23000
+const IR_NOISE: i32 = 2048
+const IR_WARMUP: i32 = 32000
+const IR_DECAY_MAX: i32 = 23000 + 2048 + 23000 // IR_DECAY + IR_NOISE + IR_DECAY
+const IR_WARMUP_MAX: i32 = 32000 + 2048 // IR_WARMUP + IR_NOISE
+fn irNoise(gb: &GB) -> u16 {
+  var noise: u16 = (((9 + gb.divCounter) * 127) ^ ((gb.displayCycles) * 137))
+  noise >>= 3
+  noise %= IR_NOISE
+  return noise
+}
+
+// HuC1/HuC3 IR ports are not supported cartridges here.
+fn irRun(gb: &mut GB, cycles: u32) {
+  if (gb.model > GB_MODEL_CGB_E || !gb.cgbMode) return
+  var isSensing: bool = (gb.ioRegisters[GB_IO_RP] & 0xC0) == 0xC0
+  var input: bool = (gb.infraredInput || gb.cartIr || (gb.ioRegisters[GB_IO_RP] & 1))
+  if (isSensing) {
+    gb.irWarmup += cycles
+    if (gb.irWarmup > IR_WARMUP_MAX) {
+      gb.irWarmup = IR_WARMUP_MAX
+    }
+  } else {
+    gb.irWarmup -= cycles
+    if (gb.irWarmup < 0) {
+      gb.irWarmup = 0
+    }
+    input = false
+  }
+
+  if (gb.irWarmup < IR_WARMUP) {
+    input = false // Not ready to sense yet
+  } else if (gb.irWarmup != IR_WARMUP_MAX) {
+    input = input && (irNoise(gb) < gb.irWarmup - IR_WARMUP)
+  }
+
+  if (input) {
+    gb.irDecay += cycles
+    if (gb.irDecay > IR_DECAY_MAX) {
+      gb.irDecay = IR_DECAY_MAX
+    }
+  } else {
+    gb.irDecay -= cycles
+    if (gb.irDecay < 0) {
+      gb.irDecay = 0
+    }
+  }
+
+  if (gb.irDecay >= IR_DECAY && gb.irDecay < IR_DECAY + IR_NOISE) {
+    input = input && (irNoise(gb) > gb.irDecay - IR_DECAY)
+  } else if (gb.irDecay >= IR_DECAY + IR_NOISE) {
+    input = false
+  }
+
+  gb.effectiveIrInput = input
+}
+
+fn advanceTimaStateMachine(gb: &mut GB) {
+  if (gb.timaReloadState == GB_TIMA_RELOADED) {
+    gb.timaReloadState = GB_TIMA_RUNNING
+  } else if (gb.timaReloadState == GB_TIMA_RELOADING) {
+    gb.ioRegisters[GB_IO_IF] |= 4
+    gb.timaReloadState = GB_TIMA_RELOADED
+  }
+}
+
+fn increaseTima(gb: &mut GB) {
+  gb.ioRegisters[GB_IO_TIMA]++
+  if (gb.ioRegisters[GB_IO_TIMA] == 0) {
+    gb.ioRegisters[GB_IO_TIMA] = gb.ioRegisters[GB_IO_TMA]
+    gb.timaReloadState = GB_TIMA_RELOADING
+  }
+}
+
+pub fn serialMasterEdge(gb: &mut GB) {
+  gb.serialMasterClock = !gb.serialMasterClock
+  if (!gb.serialMasterClock && (gb.ioRegisters[GB_IO_SC] & 0x81) == 0x81) {
+    gb.serialCount++
+    if (gb.serialCount == 8) {
+      gb.serialCount = 0
+      gb.ioRegisters[GB_IO_SC] &= ~0x80
+      gb.ioRegisters[GB_IO_IF] |= 8
+    }
+
+    gb.ioRegisters[GB_IO_SB] <<= 1
+    // No serial_transfer_bit_end_callback: nothing connected.
+    gb.ioRegisters[GB_IO_SB] |= 1
+  }
+}
+
+pub fn setInternalDivCounter(gb: &mut GB, value: u16) {
+  // TIMA increases when a specific high-bit becomes a low-bit.
+  var triggers: u16 = gb.divCounter & ~value
+  if ((gb.ioRegisters[GB_IO_TAC] & 4) && (triggers & TAC_TRIGGER_BITS[gb.ioRegisters[GB_IO_TAC] & 3])) {
+    increaseTima(gb)
+  }
+
+  if (triggers & gb.serialMask) {
+    serialMasterEdge(gb)
+  }
+
+  // TODO: Can switching to double speed mode trigger an event?
+  var apuBit: u16 = gb.cgbDoubleSpeed ? 0x2000 : 0x1000
+  if (triggers & apuBit) {
+    apuDivEvent(gb)
+  } else {
+    var secondaryTriggers: u16 = ~gb.divCounter & value
+    if (secondaryTriggers & apuBit) {
+      apuDivSecondaryEvent(gb)
+    }
+  }
+  gb.divCounter = value
+}
+
+// GB_SLEEP for the div unit (divisor 1).
+fn divSleep(gb: &mut GB, state: i32, cycles: u32) -> bool {
+  gb.divCycles -= cycles
+  if (gb.divCycles <= 0) {
+    gb.divState = state
+    return true
+  }
+  return false
+}
+
+fn timersRun(gb: &mut GB, cycles: u8) {
+  if (gb.stopped) {
+    if (isCgb(gb)) {
+      gb.apu.apuCycles += 1 << !gb.cgbDoubleSpeed
+    }
+    gb.u.apuOutput.sampleCycles += (gb.u.apuOutput.sampleRate << !gb.cgbDoubleSpeed) << 1
+    return
+  }
+
+  // GB_STATE_MACHINE(gb, div, cycles, 1)
+  gb.divCycles += cycles
+  if (gb.divCycles <= 0) {
+    return
+  }
+  var st: i32 = gb.divState
+  if (st != 1 && st != 2) {
+    if (divSleep(gb, 1, 3)) return
+  }
+  if (st == 2) {
+    if (gb.apu.pendingEnvelopeTick) {
+      apuDelayedEnvelopeTick(gb)
+    }
+  }
+  while (true) {
+    advanceTimaStateMachine(gb)
+    var counter: u16 = gb.divCounter + 4
+    setInternalDivCounter(gb, counter)
+    gb.apu.apuCycles += 1 << !gb.cgbDoubleSpeed
+    gb.u.apuOutput.sampleCycles += (gb.u.apuOutput.sampleRate << !gb.cgbDoubleSpeed) << 1
+    if (divSleep(gb, 2, 4)) return
+    if (gb.apu.pendingEnvelopeTick) {
+      apuDelayedEnvelopeTick(gb)
+    }
+  }
+}
+
+pub fn advanceCycles(gb: &mut GB, cyclesIn: u8) {
+  var cycles: u8 = cyclesIn
+  if (gb.speedSwitchCountdown) {
+    if (gb.speedSwitchCountdown == cycles) {
+      gb.cgbDoubleSpeed = !gb.cgbDoubleSpeed
+      gb.speedSwitchCountdown = 0
+    } else if (gb.speedSwitchCountdown > cycles) {
+      gb.speedSwitchCountdown -= cycles
+    } else {
+      var oldCycles: u8 = gb.speedSwitchCountdown
+      cycles -= oldCycles
+      gb.speedSwitchCountdown = 0
+      advanceCycles(gb, oldCycles)
+      gb.cgbDoubleSpeed = !gb.cgbDoubleSpeed
+    }
+  }
+  gb.apu.pcmMask[0] = 0xFF // Sort of hacky, but too many cross-component interactions to do it right
+  gb.apu.pcmMask[1] = 0xFF
+  // Affected by speed boost
+  gb.dmaCycles = cycles
+
+  timersRun(gb, cycles)
+  // camera_run: no camera.
+  if (gb.speedSwitchHaltCountdown) {
+    gb.speedSwitchHaltCountdown -= cycles
+    if (gb.speedSwitchHaltCountdown <= 0) {
+      gb.speedSwitchHaltCountdown = 0
+      gb.halted = false
+    }
+  }
+
+  if (gb.speedSwitchFreeze) {
+    if (gb.speedSwitchFreeze >= cycles) {
+      gb.speedSwitchFreeze -= cycles
+      return
+    }
+    cycles -= gb.speedSwitchFreeze
+    gb.speedSwitchFreeze = 0
+  }
+
+  if (!gb.cgbDoubleSpeed) {
+    cycles <<= 1
+  }
+
+  // Not affected by speed boost
+  if (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE) {
+    gb.doubleSpeedAlignment += cycles
+  }
+  gb.u.cyclesSinceLastSync += cycles
+  gb.u.cyclesSinceRun += cycles
+
+  if (gb.dataBusDecayCountdown) {
+    if (gb.dataBusDecayCountdown <= cycles) {
+      gb.dataBusDecayCountdown = 0
+      gb.dataBus = 0xFF
+    } else {
+      gb.dataBusDecayCountdown -= cycles
+    }
+  }
+
+  joypadRun(gb, cycles)
+  apuRun(gb, false)
+  displayRun(gb, cycles, false)
+  if (!gb.stopped) { // TODO: Verify what happens in STOP mode
+    dmaRun(gb)
+  }
+  irRun(gb, cycles)
+  // rtc_run: no RTC/HuC3 in this port.
+}
+
+// This glitch is based on the expected results of mooneye-gb rapid_toggle test.
+pub fn emulateTimerGlitch(gb: &mut GB, oldTac: u8, newTac: u8) {
+  // Glitch only happens when old_tac is enabled.
+  if (!(oldTac & 4)) return
+
+  var oldClocks: u32 = TAC_TRIGGER_BITS[oldTac & 3]
+  var newClocks: u32 = TAC_TRIGGER_BITS[newTac & 3]
+
+  // The bit used for overflow testing must have been 1
+  if (gb.divCounter & oldClocks) {
+    // And now either the timer must be disabled, or the new bit used for overflow testing be 0.
+    if (!(newTac & 4) || !(gb.divCounter & newClocks)) {
+      increaseTima(gb)
+    }
+  }
+}
+
+pub fn displaySync(gb: &mut GB) {
+  displayRun(gb, 0, true)
+}

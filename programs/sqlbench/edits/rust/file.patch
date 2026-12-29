@@ -1,0 +1,39 @@
+--- a/src/bin/sqlb.rs
++++ b/src/bin/sqlb.rs
+@@ -5,7 +5,7 @@ use sqlb::csv::{insert_csv, parse_i64, read_file};
+ use sqlb::exec::{Engine, Out};
+ use sqlb::format::{table_id, CUSTOMERS, NCOLS, ORDERS, TABLES};
+ use sqlb::pager::{Pager, Stats};
+-use sqlb::{check, fail, parser, trace, Error, Result};
++use sqlb::{check, fail, parser, trace, units, Error, Result};
+ use std::io::Write;
+ use std::process::exit;
+ 
+@@ -99,7 +99,7 @@ fn check_cmd(db: &str) -> Result<Stats> {
+     let pager = Pager::open(db, false)?;
+     let (c, o, p) = check::check(&pager)?;
+     let mut out = Out::new(std::io::stdout().lock());
+-    let line = format!("ok customers={c} orders={o} pages={p}\n");
++    let line = format!("ok customers={c} orders={o} pages={p} kib={}\n", units::pages_kib(p));
+     out.bytes(line.as_bytes());
+     out.finish()?;
+     Ok(pager.stats)
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -10,6 +10,7 @@ pub mod pager;
+ pub mod parser;
+ pub mod plan;
+ pub mod trace;
++pub mod units;
+ 
+ use std::fmt;
+ 
+--- /dev/null
++++ b/src/units.rs
+@@ -0,0 +1,6 @@
++use crate::format::PAGE_SIZE;
++
++/// The size of so many pages in KiB.
++pub fn pages_kib(pages: u64) -> u64 {
++    pages * (PAGE_SIZE as u64 / 1024)
++}

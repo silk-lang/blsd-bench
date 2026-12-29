@@ -1,0 +1,17 @@
+// tac [FILE] (spec/standard.md)
+namespace toolb.cmd.tac
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let .Some(op) = p.single_input(mut d) else { return 2 }
+    let .Some(data) = toolb.shared.stream.read_input(op.view_of(), mut d) else { return 2 }
+    let dv = data.view_of()
+    let spans = toolb.shared.lines.split_spans(dv)
+    let i = spans.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let (s, e) = spans[i]
+        o.out(dv[s..e])
+    }
+    0
+}

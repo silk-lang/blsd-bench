@@ -1,0 +1,274 @@
+// diff [-u] FILE1 FILE2 (spec/standard.md)
+namespace toolb.cmd.diff
+
+const MAX_CELLS: u64 = 25000000u64
+
+struct Step {
+    // 0 = Keep, 1 = Delete, 2 = Insert
+    edit: u8
+    i: u64
+    j: u64
+}
+
+fn eq_slice(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn l_get(buf: std.bytes.Bytes, idx: u64) -> u32 {
+    let off = idx * 4u64
+    buf.byte(off).to_u32()
+        | (buf.byte(off + 1u64).to_u32() << 8u32)
+        | (buf.byte(off + 2u64).to_u32() << 16u32)
+        | (buf.byte(off + 3u64).to_u32() << 24u32)
+}
+
+fn l_set(mut buf: std.bytes.Bytes, idx: u64, v: u32) {
+    let off = idx * 4u64
+    buf.set(off, (v & 255u32).to_u8())
+    buf.set(off + 1u64, ((v >> 8u32) & 255u32).to_u8())
+    buf.set(off + 2u64, ((v >> 16u32) & 255u32).to_u8())
+    buf.set(off + 3u64, ((v >> 24u32) & 255u32).to_u8())
+}
+
+fn span_bytes(data: [u8], s: (u64, u64)) -> [u8] from { data } {
+    let (a, b) = s
+    data[a..b]
+}
+
+fn build_script(da: [u8], a: [(u64, u64)], db: [u8], b: [(u64, u64)]) -> Option<Vec<Step>> {
+    let n = a.len()
+    let m = b.len()
+    let p: u64 = 0u64
+    while p < n && p < m && eq_slice(span_bytes(da, a[p]), span_bytes(db, b[p])) {
+        p = p + 1u64
+    }
+    let s: u64 = 0u64
+    while p + s < n && p + s < m && eq_slice(span_bytes(da, a[n - 1u64 - s]), span_bytes(db, b[m - 1u64 - s])) {
+        s = s + 1u64
+    }
+    let na = n - p - s
+    let nb = m - p - s
+    if nb > 0u64 && na > MAX_CELLS / nb {
+        return .None
+    }
+    let w = nb + 1u64
+    let l = std.bytes.Bytes.zeroed((na + 1u64) * w * 4u64)
+    let ii = na
+    while ii > 0u64 {
+        ii = ii - 1u64
+        let sa = span_bytes(da, a[p + ii])
+        let jj = nb
+        while jj > 0u64 {
+            jj = jj - 1u64
+            let sb = span_bytes(db, b[p + jj])
+            let val: u32 = if eq_slice(sa, sb) {
+                l_get(l, (ii + 1u64) * w + jj + 1u64) + 1u32
+            } else {
+                let down = l_get(l, (ii + 1u64) * w + jj)
+                let right = l_get(l, ii * w + jj + 1u64)
+                if down >= right { down } else { right }
+            }
+            l_set(mut l, ii * w + jj, val)
+        }
+    }
+    let steps: Vec<Step> = []
+    for k in 0..p {
+        steps.push(Step { edit: 0u8, i: k, j: k })
+    }
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < na && j < nb {
+        let sa = span_bytes(da, a[p + i])
+        let sb = span_bytes(db, b[p + j])
+        let edit: u8 = if eq_slice(sa, sb) {
+            0u8
+        } else if l_get(l, (i + 1u64) * w + j) >= l_get(l, i * w + j + 1u64) {
+            1u8
+        } else {
+            2u8
+        }
+        steps.push(Step { edit: edit, i: p + i, j: p + j })
+        if edit != 2u8 { i = i + 1u64 }
+        if edit != 1u8 { j = j + 1u64 }
+    }
+    while i < na {
+        steps.push(Step { edit: 1u8, i: p + i, j: p + nb })
+        i = i + 1u64
+    }
+    while j < nb {
+        steps.push(Step { edit: 2u8, i: p + na, j: p + j })
+        j = j + 1u64
+    }
+    for k in 0..s {
+        steps.push(Step { edit: 0u8, i: n - s + k, j: m - s + k })
+    }
+    .Some(move steps)
+}
+
+fn find_blocks(steps: [Step]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let k: u64 = 0u64
+    while k < steps.len() {
+        if steps[k].edit == 0u8 {
+            k = k + 1u64
+            continue
+        }
+        let k0 = k
+        while k < steps.len() && steps[k].edit != 0u8 {
+            k = k + 1u64
+        }
+        out.push((k0, k))
+    }
+    out
+}
+
+fn put_line(mark: [u8], line: [u8], mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    o.out(mark)
+    o.out(line)
+    if line.len() == 0u64 || line[line.len() - 1u64] != 10u8 {
+        o.out("\n\\ No newline at end of file\n")
+    }
+}
+
+fn put_range(first: u64, last: u64, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    o.out_u64(first)
+    if first != last {
+        o.out_byte(44u8)
+        o.out_u64(last)
+    }
+}
+
+fn emit_normal(steps: [Step], blocks: [(u64, u64)], da: [u8], a: [(u64, u64)], db: [u8], b: [(u64, u64)], mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    for bi in 0..blocks.len() {
+        let (k0, k1) = blocks[bi]
+        let dels: Vec<u64> = []
+        let ins: Vec<u64> = []
+        for k in k0..k1 {
+            if steps[k].edit == 1u8 { dels.push(steps[k].i) }
+            else if steps[k].edit == 2u8 { ins.push(steps[k].j) }
+        }
+        if dels.len() > 0u64 && ins.len() > 0u64 {
+            put_range(dels[0u64] + 1u64, dels[dels.len() - 1u64] + 1u64, mut o)
+            o.out_byte(99u8)
+            put_range(ins[0u64] + 1u64, ins[ins.len() - 1u64] + 1u64, mut o)
+        } else if dels.len() > 0u64 {
+            put_range(dels[0u64] + 1u64, dels[dels.len() - 1u64] + 1u64, mut o)
+            o.out_byte(100u8)
+            o.out_u64(steps[k0].j)
+        } else if ins.len() > 0u64 {
+            o.out_u64(steps[k0].i)
+            o.out_byte(97u8)
+            put_range(ins[0u64] + 1u64, ins[ins.len() - 1u64] + 1u64, mut o)
+        }
+        o.out_byte(10u8)
+        for x in 0..dels.len() {
+            put_line("< ", span_bytes(da, a[dels[x]]), mut o)
+        }
+        if dels.len() > 0u64 && ins.len() > 0u64 {
+            o.out("---\n")
+        }
+        for y in 0..ins.len() {
+            put_line("> ", span_bytes(db, b[ins[y]]), mut o)
+        }
+    }
+}
+
+fn put_hunk_range(start: u64, count: u64, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    let s = if count > 0u64 { start + 1u64 } else { start }
+    o.out_u64(s)
+    if count != 1u64 {
+        o.out_byte(44u8)
+        o.out_u64(count)
+    }
+}
+
+fn emit_unified(steps: [Step], blocks: [(u64, u64)], da: [u8], a: [(u64, u64)], db: [u8], b: [(u64, u64)], mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    let hstarts: Vec<u64> = []
+    let hends: Vec<u64> = []
+    for bi in 0..blocks.len() {
+        let (bs, be) = blocks[bi]
+        if hends.len() > 0u64 && bs - hends[hends.len() - 1u64] <= 6u64 {
+            let last = hends.len() - 1u64
+            hends[last] = be
+        } else {
+            hstarts.push(bs)
+            hends.push(be)
+        }
+    }
+    for hi in 0..hstarts.len() {
+        let hs = hstarts[hi]
+        let he = hends[hi]
+        let h0: u64 = if hs > 3u64 { hs - 3u64 } else { 0u64 }
+        let h1: u64 = if he + 3u64 < steps.len() { he + 3u64 } else { steps.len() }
+        let c1: u64 = 0u64
+        let c2: u64 = 0u64
+        for k in h0..h1 {
+            if steps[k].edit != 2u8 { c1 = c1 + 1u64 }
+            if steps[k].edit != 1u8 { c2 = c2 + 1u64 }
+        }
+        o.out("@@ -")
+        put_hunk_range(steps[h0].i, c1, mut o)
+        o.out(" +")
+        put_hunk_range(steps[h0].j, c2, mut o)
+        o.out(" @@\n")
+        let k = h0
+        while k < h1 {
+            if steps[k].edit == 0u8 {
+                put_line(" ", span_bytes(da, a[steps[k].i]), mut o)
+                k = k + 1u64
+                continue
+            }
+            let r0 = k
+            while k < h1 && steps[k].edit != 0u8 {
+                k = k + 1u64
+            }
+            for x in r0..k {
+                if steps[x].edit == 1u8 {
+                    put_line("-", span_bytes(da, a[steps[x].i]), mut o)
+                }
+            }
+            for y in r0..k {
+                if steps[y].edit == 2u8 {
+                    put_line("+", span_bytes(db, b[steps[y].j]), mut o)
+                }
+            }
+        }
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "u", mut d) else { return 2 }
+    if !p.check_operands(2u64, 2u64, mut d) { return 2 }
+    let op0 = p.operand(0u64)
+    let op1 = p.operand(1u64)
+    let .Some(da) = toolb.shared.stream.read_input(op0, mut d) else { return 2 }
+    let .Some(db) = toolb.shared.stream.read_input(op1, mut d) else { return 2 }
+    let av = da.view_of()
+    let bv = db.view_of()
+    let sa = toolb.shared.lines.split_spans(av)
+    let sb = toolb.shared.lines.split_spans(bv)
+    let .Some(steps) = build_script(av, sa.view_of(), bv, sb.view_of()) else {
+        d.error("input too large")
+        return 2
+    }
+    let blocks = find_blocks(steps.view_of())
+    if blocks.len() == 0u64 {
+        return 0
+    }
+    if p.has(117u8) {
+        o.out("--- ")
+        o.out(op0)
+        o.out_byte(10u8)
+        o.out("+++ ")
+        o.out(op1)
+        o.out_byte(10u8)
+        emit_unified(steps.view_of(), blocks.view_of(), av, sa.view_of(), bv, sb.view_of(), mut o)
+    } else {
+        emit_normal(steps.view_of(), blocks.view_of(), av, sa.view_of(), bv, sb.view_of(), mut o)
+    }
+    1
+}

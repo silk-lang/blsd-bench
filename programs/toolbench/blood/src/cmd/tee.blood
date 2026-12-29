@@ -1,0 +1,83 @@
+// tee [-a] [FILE]... (spec/small.md)
+namespace toolb.cmd.tee
+
+fn open_out(operand: [u8], append: bool) -> Result<i32, i32> needs { std.os.Libc } {
+    provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_bytes(operand)? } catch {
+            _ => { return .Err(std.os.ENOENT) }
+        }
+        let mode_flag = if append { std.os.O_APPEND } else { std.os.O_TRUNC }
+        let flags = std.os.O_WRONLY | std.os.O_CREAT | mode_flag
+        let fd = try { std.os.Libc.open_cstr(cpath, flags, 438u32)? } catch {
+            e => { return .Err(e.code) }
+        }
+        .Ok(fd)
+    }
+}
+
+fn close_raw(fd: i32) needs { std.os.Libc } {
+    if fd >= 0 {
+        let _ = try { std.os.close(std.os.from_raw(fd))? } catch { _ => () }
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "a", mut d) else { return 2 }
+    let append = p.has(97u8)
+    let status = 0
+    let ops: Vec<std.bytes.Bytes> = []
+    let fds: Vec<i32> = []
+    let n = p.operand_count()
+    for i in 0..n {
+        let op = p.operand(i)
+        match open_out(op, append) {
+            .Ok(fd) => {
+                ops.push(toolb.shared.stream.dup_bytes(op))
+                fds.push(fd)
+            },
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, op, err)
+            },
+        }
+    }
+
+    let .Some(inp) = toolb.shared.stream.open_input("-", mut d) else {
+        for i in 0..fds.len() {
+            close_raw(fds[i])
+        }
+        return 2
+    }
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break,
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, "-", err)
+                break
+            },
+            .Ok(got) => {
+                let chunk = buf.view_range(0u64, got)
+                o.out(chunk)
+                for i in 0..fds.len() {
+                    let fd = fds[i]
+                    if fd >= 0 {
+                        match toolb.shared.stream.write_fd_all(fd, chunk) {
+                            .Ok(()) => (),
+                            .Err(err) => {
+                                status = toolb.shared.stream.fail_err(mut d, ops[i].view_of(), err)
+                                close_raw(fd)
+                                fds[i] = -1
+                            },
+                        }
+                    }
+                }
+            },
+        }
+    }
+    inp.close()
+    for i in 0..fds.len() {
+        close_raw(fds[i])
+    }
+    status
+}

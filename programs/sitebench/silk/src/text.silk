@@ -1,0 +1,148 @@
+// Byte-level text helpers (spec/m1.md section 2): UTF-8 validation, line
+// splitting with CRLF handling, blank tests and space/tab trimming. All
+// positions are byte offsets into the original file.
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+import std.text.utf8
+
+/// A half-open byte range [start, end) of a source file.
+pub struct Span {
+  pub start: usize,
+  pub end: usize,
+}
+
+pub fn span(start: usize, end: usize) -> Span {
+  return { .start = start, .end = end }
+}
+
+/// key for a map that goes together with the buffer key is in, which does not change any more.
+pub fn keyText(key: &[u8]) -> str<'static> {
+  const text: str = key
+  return unsafe { *@cast<*const str<'static>>(&text) }
+}
+
+/// Offset of the first byte of the first invalid UTF-8 sequence, or None.
+pub fn firstInvalidUtf8(data: &[u8]) -> Option<usize> {
+  return utf8.invalidOffset(data)
+}
+
+pub fn isSpaceTab(c: u8) -> bool {
+  return c == ' ' || c == '\t'
+}
+
+/// Splits data at LF. A CR right before the LF is excluded from the line.
+/// A final line without LF is still a line; an empty file has no lines.
+pub fn splitLines(a: AllocRef, data: &[u8]) -> Vec<Span> {
+  var lines = Vec<Span>.new(a)
+  var pos: usize = 0
+  var n = data.len
+  while (pos < n) {
+    var i = pos
+    while (i < n && data[i] != '\n') i++
+    var end = i
+    if (i < n && end > pos && data[end - 1] == '\r') end--
+    _ = lines.push(span(pos, end))
+    pos = i < n ? i + 1 : n
+  }
+  return lines
+}
+
+/// The span with leading and trailing spaces and tabs removed.
+pub fn trim(data: &[u8], s: Span) -> Span {
+  var b = s.start
+  var e = s.end
+  while (b < e && isSpaceTab(data[b])) b++
+  while (e > b && isSpaceTab(data[e - 1])) e--
+  return span(b, e)
+}
+
+pub fn isBlank(data: &[u8], s: Span) -> bool {
+  var t = trim(data, s)
+  return t.start == t.end
+}
+
+/// True when data[s] equals lit byte for byte.
+pub fn spanEq(data: &[u8], s: Span, lit: str) -> bool {
+  if (s.end - s.start != lit.len) return false
+  for (var i: usize = 0; i < lit.len; i++) {
+    if (data[s.start + i] != lit[i]) return false
+  }
+  return true
+}
+
+pub fn slice(data: &[u8], s: Span) -> &[u8] {
+  return data[s.start..s.end]
+}
+
+/// Python's ASCII whitespace for bytes.split(): space, tab, LF, VT, FF, CR.
+pub fn isPyWs(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0b || c == 0x0c
+}
+
+/// The span with trailing spaces and tabs removed.
+pub fn rtrim(data: &[u8], s: Span) -> Span {
+  var e = s.end
+  while (e > s.start && isSpaceTab(data[e - 1])) e--
+  return span(s.start, e)
+}
+
+/// True when a equals lit byte for byte.
+pub fn bytesEq(a: &[u8], lit: str) -> bool {
+  if (a.len != lit.len) return false
+  for (var i: usize = 0; i < lit.len; i++) {
+    if (a[i] != lit[i]) return false
+  }
+  return true
+}
+
+pub fn startsWith(a: &[u8], lit: str) -> bool {
+  if (a.len < lit.len) return false
+  for (var i: usize = 0; i < lit.len; i++) {
+    if (a[i] != lit[i]) return false
+  }
+  return true
+}
+
+pub fn endsWith(a: &[u8], lit: str) -> bool {
+  if (a.len < lit.len) return false
+  var d = a.len - lit.len
+  for (var i: usize = 0; i < lit.len; i++) {
+    if (a[d + i] != lit[i]) return false
+  }
+  return true
+}
+
+/// Page, template and directory names: [a-z0-9_-]+.
+pub fn isName(s: &[u8]) -> bool {
+  if (s.len == 0) return false
+  for (var i: usize = 0; i < s.len; i++) {
+    var c = s[i]
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false
+  }
+  return true
+}
+
+/// Entry keys of site.conf and front matter: [A-Za-z0-9_-].
+pub fn isKeyChar(c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+/// A `key: value` entry (m1 syntax): key span and trimmed value span.
+pub struct Entry {
+  pub ok: bool,
+  pub key: Span,
+  pub value: Span,
+}
+
+pub fn parseEntry(data: &[u8], ln: Span) -> Entry {
+  var bad: Entry = { .ok = false, .key = span(0, 0), .value = span(0, 0) }
+  var k = ln.start
+  while (k < ln.end && data[k] != ':') k++
+  if (k >= ln.end || k == ln.start) return bad
+  for (var i: usize = ln.start; i < k; i++) {
+    if (!isKeyChar(data[i])) return bad
+  }
+  var rest = k + 1
+  if (rest < ln.end && !isSpaceTab(data[rest])) return bad
+  return { .ok = true, .key = span(ln.start, k), .value = trim(data, span(rest, ln.end)) }
+}

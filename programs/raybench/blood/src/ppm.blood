@@ -1,0 +1,13 @@
+// Binary PPM (P6) encoding.
+namespace rayb.ppm
+
+pub fn encode(width: u32, height: u32, rgb: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(rgb.len + 32u64)
+    out.push_str("P6\n")
+    out.push_u64(width.to_u64())
+    out.push_byte(32u8)
+    out.push_u64(height.to_u64())
+    out.push_str("\n255\n")
+    out.push_bytes(rgb)
+    out
+}

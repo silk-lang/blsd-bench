@@ -1,0 +1,173 @@
+// POSIX-style option parsing (spec/m1.md 1.5).
+namespace toolb.shared.opts
+
+pub struct OptEntry {
+    flag: u8
+    has_val: bool
+    val: std.bytes.Bytes
+}
+
+pub struct Parsed {
+    found: Vec<OptEntry>
+    operands: Vec<std.bytes.Bytes>
+}
+
+fn find_spec(spec: [u8], c: u8) -> Option<u64> {
+    if c == 58u8 {
+        return .None
+    }
+    for i in 0..spec.len() {
+        if spec[i] == c {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn copy_bytes(src: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(src.len())
+    b.push_bytes(src)
+    b
+}
+
+/// Scans args (args[0] is command name). spec lists option letters; ':' means takes an argument.
+/// On error, prints the usage diagnostic and returns .None (caller returns 2).
+pub fn parse(args: [std.bytes.Bytes], spec: [u8], mut d: toolb.shared.diag.Diag) -> Option<Parsed> needs { std.os.Libc } {
+    let found: Vec<OptEntry> = []
+    let operands: Vec<std.bytes.Bytes> = []
+    let i: u64 = 1u64
+    let n = args.len()
+    while i < n {
+        let a: [u8] = args[i].view_of()
+        if a.len() == 2u64 && a[0u64] == 45u8 && a[1u64] == 45u8 {
+            i = i + 1u64
+            break
+        }
+        if a.len() < 2u64 || a[0u64] != 45u8 {
+            break
+        }
+        let j: u64 = 1u64
+        while j < a.len() {
+            let c = a[j]
+            let letter = std.bytes.Bytes.with_capacity(2u64)
+            letter.push_byte(45u8)
+            letter.push_byte(c)
+            let .Some(at) = find_spec(spec, c) else {
+                let _ = d.usage("invalid option: ", letter.view_of())
+                return .None
+            }
+            let takes_arg = (at + 1u64 < spec.len()) && (spec[at + 1u64] == 58u8)
+            if !takes_arg {
+                found.push(OptEntry { flag: c, has_val: false, val: std.bytes.Bytes.new() })
+                j = j + 1u64
+                continue
+            }
+            let val: std.bytes.Bytes = if j + 1u64 < a.len() {
+                copy_bytes(a[j + 1u64..a.len()])
+            } else {
+                i = i + 1u64
+                if i >= n {
+                    let _ = d.usage("missing argument: ", letter.view_of())
+                    return .None
+                }
+                copy_bytes(args[i].view_of())
+            }
+            found.push(OptEntry { flag: c, has_val: true, val: move val })
+            break
+        }
+        i = i + 1u64
+    }
+    while i < n {
+        operands.push(copy_bytes(args[i].view_of()))
+        i = i + 1u64
+    }
+    .Some(Parsed { found: move found, operands: move operands })
+}
+
+pub fn Parsed.has(p: Parsed, c: u8) -> bool {
+    for e in p.found {
+        if e.flag == c {
+            return true
+        }
+    }
+    false
+}
+
+pub fn Parsed.value(p: Parsed, c: u8) -> Option<[u8]> from { p } {
+    let i = p.found.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if p.found[i].flag == c && p.found[i].has_val {
+            let v: [u8] = p.found[i].val.view_of()
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+pub fn Parsed.value_bytes(p: Parsed, c: u8) -> Option<std.bytes.Bytes> {
+    let i = p.found.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if p.found[i].flag == c && p.found[i].has_val {
+            return .Some(copy_bytes(p.found[i].val.view_of()))
+        }
+    }
+    .None
+}
+
+pub fn Parsed.entry_count(p: Parsed) -> u64 {
+    p.found.len()
+}
+
+pub fn Parsed.entry_flag(p: Parsed, i: u64) -> u8 {
+    p.found[i].flag
+}
+
+pub fn Parsed.entry_has_val(p: Parsed, i: u64) -> bool {
+    p.found[i].has_val
+}
+
+pub fn Parsed.entry_val(p: Parsed, i: u64) -> [u8] from { p } {
+    p.found[i].val.view_of()
+}
+
+pub fn Parsed.operand_count(p: Parsed) -> u64 {
+    p.operands.len()
+}
+
+pub fn Parsed.operand(p: Parsed, i: u64) -> [u8] from { p } {
+    p.operands[i].view_of()
+}
+
+pub fn Parsed.check_operands(p: Parsed, min: u64, max: u64, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc } {
+    if p.operands.len() < min {
+        let _ = d.usage("missing operand", "")
+        return false
+    }
+    if p.operands.len() > max {
+        let _ = d.usage("extra operand: ", p.operands[max].view_of())
+        return false
+    }
+    true
+}
+
+pub fn Parsed.single_input(p: Parsed, mut d: toolb.shared.diag.Diag) -> Option<std.bytes.Bytes> needs { std.os.Libc } {
+    if !p.check_operands(0u64, 1u64, mut d) {
+        return .None
+    }
+    if p.operands.len() == 0u64 {
+        let b = std.bytes.Bytes.new()
+        b.push_byte(45u8)
+        return .Some(move b)
+    }
+    .Some(copy_bytes(p.operands[0u64].view_of()))
+}
+
+pub fn invalid_argument(mut d: toolb.shared.diag.Diag, arg: [u8]) -> i32 needs { std.os.Libc } {
+    d.usage("invalid argument: ", arg)
+}
+
+pub fn invalid_number(mut d: toolb.shared.diag.Diag, arg: [u8]) -> i32 needs { std.os.Libc } {
+    d.usage("invalid number: ", arg)
+}

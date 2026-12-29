@@ -1,0 +1,19 @@
+raybench 1
+# Everything at once, odd image size (tiles do not divide it).
+size 160 100
+camera 3 2.5 6  0 0 0  0 1 0  45
+background 10 10 30
+ambient 0.05 0.05 0.05
+light -3 5 3  25 25 25
+light 4 2 4  10 6 6
+material floor textured checker.ppm
+material r diffuse 200 40 40
+material m mirror 220 220 220
+material g glass 1.33
+material f flat 255 255 0
+mesh floor floor.obj
+sphere r -1.5 0 -0.5 0.7
+sphere m 0.5 0.2 -1 0.8
+sphere g 1.2 -0.2 0.8 0.5
+sphere f -0.2 1.6 0 0.15
+triangle r -2 -0.5 1.5  -1 -0.5 1.8  -1.5 0.6 1.6

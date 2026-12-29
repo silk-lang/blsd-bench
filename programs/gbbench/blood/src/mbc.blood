@@ -1,0 +1,269 @@
+// Cartridge table and bank mapping (mbc.c): ROM only, MBC1 (with MBC1M
+// multicart detection), MBC2, MBC3 (no RTC) and MBC5.
+namespace gbrun.mbc
+
+@derive(Copy, Eq)
+pub enum MbcType {
+    NoMbc,
+    Mbc1,
+    Mbc2,
+    Mbc3,
+    Mbc5,
+    Mbc7,
+    Mmm01,
+    Huc1,
+    Huc3,
+    Camera,
+}
+
+@derive(Copy, Eq)
+pub struct CartType {
+    pub mbc_type: MbcType,
+    pub has_ram: bool,
+    pub has_battery: bool,
+    pub has_rtc: bool,
+    pub has_rumble: bool,
+}
+
+pub fn cart_def(idx: u8) -> CartType {
+    match idx {
+        0x00u8 => CartType { mbc_type: .NoMbc, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+        0x01u8 => CartType { mbc_type: .Mbc1, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+        0x02u8 => CartType { mbc_type: .Mbc1, has_ram: true, has_battery: false, has_rtc: false, has_rumble: false },
+        0x03u8 => CartType { mbc_type: .Mbc1, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0x05u8 => CartType { mbc_type: .Mbc2, has_ram: true, has_battery: false, has_rtc: false, has_rumble: false },
+        0x06u8 => CartType { mbc_type: .Mbc2, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0x08u8 => CartType { mbc_type: .NoMbc, has_ram: true, has_battery: false, has_rtc: false, has_rumble: false },
+        0x09u8 => CartType { mbc_type: .NoMbc, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0x0Bu8 => CartType { mbc_type: .Mmm01, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+        0x0Cu8 => CartType { mbc_type: .Mmm01, has_ram: true, has_battery: false, has_rtc: false, has_rumble: false },
+        0x0Du8 => CartType { mbc_type: .Mmm01, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0x0Fu8 => CartType { mbc_type: .Mbc3, has_ram: false, has_battery: true, has_rtc: true, has_rumble: false },
+        0x10u8 => CartType { mbc_type: .Mbc3, has_ram: true, has_battery: true, has_rtc: true, has_rumble: false },
+        0x11u8 => CartType { mbc_type: .Mbc3, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+        0x12u8 => CartType { mbc_type: .Mbc3, has_ram: true, has_battery: false, has_rtc: false, has_rumble: false },
+        0x13u8 => CartType { mbc_type: .Mbc3, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0x19u8 => CartType { mbc_type: .Mbc5, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+        0x1Au8 => CartType { mbc_type: .Mbc5, has_ram: true, has_battery: false, has_rtc: false, has_rumble: false },
+        0x1Bu8 => CartType { mbc_type: .Mbc5, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0x1Cu8 => CartType { mbc_type: .Mbc5, has_ram: false, has_battery: false, has_rtc: false, has_rumble: true },
+        0x1Du8 => CartType { mbc_type: .Mbc5, has_ram: true, has_battery: false, has_rtc: false, has_rumble: true },
+        0x1Eu8 => CartType { mbc_type: .Mbc5, has_ram: true, has_battery: true, has_rtc: false, has_rumble: true },
+        0x22u8 => CartType { mbc_type: .Mbc7, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0xFCu8 => CartType { mbc_type: .Camera, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        0xFDu8 => CartType { mbc_type: .NoMbc, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+        0xFEu8 => CartType { mbc_type: .Huc3, has_ram: true, has_battery: true, has_rtc: true, has_rumble: false },
+        0xFFu8 => CartType { mbc_type: .Huc1, has_ram: true, has_battery: true, has_rtc: false, has_rumble: false },
+        _ => CartType { mbc_type: .NoMbc, has_ram: false, has_battery: false, has_rtc: false, has_rumble: false },
+    }
+}
+
+fn slice_eq(a: Vec<u8>, a_start: u64, b_start: u64, len: u64) -> bool {
+    for i in 0u64..len {
+        if a[a_start + i] != a[b_start + i] {
+            return false
+        }
+    }
+    true
+}
+
+// GB_update_mbc_mappings
+@overflow(wrap)
+pub fn update_mbc_mappings(mut gb: gbrun.gb.Gb) {
+    match gb.cart.mbc_type {
+        .NoMbc => (),
+        .Mbc1 => {
+            if !gb.mbc1_wiring_mbc1m {
+                gb.mbc.mbc_rom_bank = gb.mbc.mbc1_bank_low.to_u16() | (gb.mbc.mbc1_bank_high.to_u16() << 5u16)
+                if gb.mbc.mbc1_mode == 0u8 {
+                    gb.mbc.mbc_ram_bank = 0u8
+                    gb.mbc.mbc_rom0_bank = 0u16
+                } else {
+                    gb.mbc.mbc_ram_bank = gb.mbc.mbc1_bank_high
+                    gb.mbc.mbc_rom0_bank = gb.mbc.mbc1_bank_high.to_u16() << 5u16
+                }
+                if (gb.mbc.mbc_rom_bank & 0x1Fu16) == 0u16 {
+                    gb.mbc.mbc_rom_bank = gb.mbc.mbc_rom_bank + 1u16
+                }
+            } else {
+                gb.mbc.mbc_rom_bank = (gb.mbc.mbc1_bank_low & 0xFu8).to_u16() | (gb.mbc.mbc1_bank_high.to_u16() << 4u16)
+                if gb.mbc.mbc1_mode == 0u8 {
+                    gb.mbc.mbc_ram_bank = 0u8
+                    gb.mbc.mbc_rom0_bank = 0u16
+                } else {
+                    gb.mbc.mbc_rom0_bank = gb.mbc.mbc1_bank_high.to_u16() << 4u16
+                    gb.mbc.mbc_ram_bank = 0u8
+                }
+                if (gb.mbc.mbc1_bank_low & 0x1Fu8) == 0u8 {
+                    gb.mbc.mbc_rom_bank = gb.mbc.mbc_rom_bank + 1u16
+                }
+            }
+        }
+        .Mbc2 => {
+            gb.mbc.mbc_rom_bank = gb.mbc.mbc2_rom_bank.to_u16()
+            if (gb.mbc.mbc_rom_bank & 0xFu16) == 0u16 {
+                gb.mbc.mbc_rom_bank = 1u16
+            }
+        }
+        .Mbc3 => {
+            gb.mbc.mbc_rom_bank = gb.mbc.mbc3_rom_bank.to_u16()
+            gb.mbc.mbc_ram_bank = gb.mbc.mbc3_ram_bank
+            if !gb.is_mbc30 {
+                gb.mbc.mbc_rom_bank = gb.mbc.mbc_rom_bank & 0x7Fu16
+            }
+            if gb.mbc.mbc_rom_bank == 0u16 {
+                gb.mbc.mbc_rom_bank = 1u16
+            }
+        }
+        .Mbc5 => {
+            gb.mbc.mbc_rom_bank = gb.mbc.mbc5_rom_bank_low.to_u16() | (gb.mbc.mbc5_rom_bank_high.to_u16() << 8u16)
+            gb.mbc.mbc_ram_bank = gb.mbc.mbc5_ram_bank
+        }
+        _ => {
+            assert false
+        }
+    }
+}
+
+// GB_reset_mbc
+pub fn reset_mbc(mut gb: gbrun.gb.Gb) {
+    gb.mbc.mbc_rom0_bank = 0u16
+    if gb.cart.mbc_type == MbcType.Mbc5 {
+        gb.mbc.mbc5_rom_bank_low = 1u8
+        gb.mbc.mbc_rom_bank = 1u16
+    } else {
+        gb.mbc.mbc_rom_bank = 1u16
+    }
+}
+
+const RAM_SIZES: [u32; 6] = [0u32, 0x800u32, 0x2000u32, 0x8000u32, 0x20000u32, 0x10000u32]
+
+// GB_configure_cart
+pub fn configure_cart(mut gb: gbrun.gb.Gb) -> Result<(), str> {
+    gb.mbc = gbrun.gb.new_mbc_state()
+    let cart_index: u8 = gb.rom[0x147u64]
+    gb.cart = cart_def(cart_index)
+    let rom_size: u64 = gb.rom_size.to_u64()
+    if gb.cart.mbc_type == MbcType.Mmm01 {
+        return .Err("unsupported cartridge type (MMM01)")
+    } else if rom_size > 0x8000u64 {
+        let maybe_mmm01_type: CartType = cart_def(gb.rom[rom_size - 0x8000u64 + 0x147u64])
+        if slice_eq(gb.rom, 0x104u64, rom_size - 0x8000u64 + 0x104u64, 0x30u64) {
+            if maybe_mmm01_type.mbc_type == MbcType.Mmm01 || gb.rom[rom_size - 0x8000u64 + 0x147u64] == 0x11u8 {
+                return .Err("unsupported cartridge type (MMM01)")
+            }
+        }
+    }
+
+    if gb.rom[0x147u64] == 0xBCu8 && gb.rom[0x149u64] == 0xC1u8 && gb.rom[0x14Au64] == 0x65u8 {
+        return .Err("unsupported cartridge type (TPP1)")
+    }
+
+    if gb.rom[0x147u64] == 0u8 && rom_size > 0x8000u64 {
+        cart_index = 0x11u8
+        gb.cart = cart_def(cart_index)
+    }
+
+    if !gb.cart.has_ram && gb.cart.mbc_type != MbcType.NoMbc && gb.rom[0x149u64] != 0u8 {
+        cart_index = cart_index + 1u8
+        gb.cart = cart_def(cart_index)
+    }
+
+    match gb.cart.mbc_type {
+        .NoMbc | .Mbc1 | .Mbc2 | .Mbc3 | .Mbc5 => (),
+        _ => return .Err("unsupported cartridge type"),
+    }
+    if gb.cart.has_rtc {
+        return .Err("unsupported cartridge type (RTC)")
+    }
+
+    let old_mbc_ram_size: u32 = gb.mbc_ram.len().to_u32()
+    gb.mbc.mbc_ram_size = 0u32
+
+    if gb.cart.has_ram {
+        if gb.cart.mbc_type == MbcType.Mbc2 {
+            gb.mbc.mbc_ram_size = 0x200u32
+        } else {
+            let idx: u64 = gb.rom[0x149u64].to_u64()
+            gb.mbc.mbc_ram_size = if idx < 6u64 { RAM_SIZES[idx] } else { 0u32 }
+        }
+
+        if !gb.mbc_ram.is_empty() && old_mbc_ram_size != gb.mbc.mbc_ram_size {
+            gb.mbc_ram = Vec.new<u8>()
+        }
+
+        if gb.mbc.mbc_ram_size != 0u32 && gb.mbc_ram.is_empty() {
+            gb.mbc_ram = Vec.filled<u8>(gb.mbc.mbc_ram_size.to_u64(), 0xFFu8)
+        }
+    }
+
+    if gb.cart.mbc_type == MbcType.Mbc1 {
+        if rom_size >= 0x44000u64 && slice_eq(gb.rom, 0x104u64, 0x40104u64, 0x30u64) {
+            gb.mbc1_wiring_mbc1m = true
+        }
+    }
+
+    if gb.cart.mbc_type == MbcType.Mbc3 {
+        if rom_size > 0x200000u64 || gb.mbc.mbc_ram_size > 0x8000u32 {
+            gb.is_mbc30 = true
+        }
+    }
+
+    reset_mbc(mut gb)
+    .Ok(())
+}
+
+// write_mbc
+pub fn write_mbc(mut gb: gbrun.gb.Gb, addr: u16, value: u8) {
+    match gb.cart.mbc_type {
+        .NoMbc => return,
+        .Mbc1 => {
+            match addr & 0xF000u16 {
+                0x0000u16 | 0x1000u16 => gb.mbc.mbc_ram_enable = (value & 0xFu8) == 0xAu8,
+                0x2000u16 | 0x3000u16 => gb.mbc.mbc1_bank_low = value & 0x1Fu8,
+                0x4000u16 | 0x5000u16 => gb.mbc.mbc1_bank_high = value & 0x3u8,
+                0x6000u16 | 0x7000u16 => gb.mbc.mbc1_mode = value & 1u8,
+                _ => (),
+            }
+        }
+        .Mbc2 => {
+            match addr & 0x4100u16 {
+                0x0000u16 => gb.mbc.mbc_ram_enable = (value & 0xFu8) == 0xAu8,
+                0x0100u16 => gb.mbc.mbc2_rom_bank = value & 0xFu8,
+                _ => (),
+            }
+        }
+        .Mbc3 => {
+            match addr & 0xF000u16 {
+                0x0000u16 | 0x1000u16 => gb.mbc.mbc_ram_enable = (value & 0xFu8) == 0xAu8,
+                0x2000u16 | 0x3000u16 => gb.mbc.mbc3_rom_bank = value,
+                0x4000u16 | 0x5000u16 => {
+                    gb.mbc.mbc3_ram_bank = value & 7u8
+                }
+                _ => (),
+            }
+        }
+        .Mbc5 => {
+            match addr & 0xF000u16 {
+                0x0000u16 | 0x1000u16 => gb.mbc.mbc_ram_enable = value == 0x0Au8,
+                0x2000u16 => gb.mbc.mbc5_rom_bank_low = value,
+                0x3000u16 => gb.mbc.mbc5_rom_bank_high = value & 1u8,
+                0x4000u16 | 0x5000u16 => {
+                    let v: u8 = value
+                    if gb.cart.has_rumble {
+                        if ((v & 8u8) != 0u8) != (gb.mbc.rumble_strength != 0u8) {
+                            gb.mbc.rumble_strength = if gb.mbc.rumble_strength != 0u8 { 0u8 } else { 3u8 }
+                        }
+                        v &= 7u8
+                    }
+                    gb.mbc.mbc5_ram_bank = v & 0xFu8
+                }
+                _ => (),
+            }
+        }
+        _ => {
+            assert false
+        }
+    }
+    update_mbc_mappings(mut gb)
+}

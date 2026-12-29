@@ -1,0 +1,1656 @@
+// apu.c: channels, frame sequencer, register behaviour and sample rendering
+// (band-limited synthesis, DAC discharge, GB_HIGHPASS_ACCURATE).
+import std.num { f64FromBits }
+import state { GB, Sample, BandLimited, EnvelopeClock, samplePacked, isCgb, getClockRate }
+import state { GB_MODEL_CGB_0, GB_MODEL_CGB_B, GB_MODEL_CGB_C, GB_MODEL_CGB_D, GB_MODEL_CGB_E, GB_MODEL_MGB }
+import state { GB_SQUARE_1, GB_SQUARE_2, GB_WAVE, GB_NOISE, GB_N_CHANNELS, GB_BAND_LIMITED_PHASES, GB_BAND_LIMITED_WIDTH }
+import state { GB_BAND_LIMITED_ONE, GB_QUICK_MULTIPLY_COUNT, DAC_DECAY_SPEED, DAC_ATTACK_SPEED, CH_STEP }
+import state { GB_SKIP_DIV_EVENT_INACTIVE, GB_SKIP_DIV_EVENT_SKIPPED, GB_SKIP_DIV_EVENT_SKIP }
+import state { GB_HIGHPASS_OFF, GB_HIGHPASS_ACCURATE }
+import state { GB_IO_NR10, GB_IO_NR11, GB_IO_NR12, GB_IO_NR13, GB_IO_NR14, GB_IO_NR21, GB_IO_NR22, GB_IO_NR23, GB_IO_NR24 }
+import state { GB_IO_NR30, GB_IO_NR31, GB_IO_NR32, GB_IO_NR33, GB_IO_NR34, GB_IO_NR41, GB_IO_NR42, GB_IO_NR43, GB_IO_NR44 }
+import state { GB_IO_NR50, GB_IO_NR51, GB_IO_NR52, GB_IO_WAV_START, GB_IO_WAV_END, GB_REGISTER_PC }
+import apu_constants { BAND_LIMITED_STEPS, RATE_TABLE, RATE_COUNT }
+
+pub fn apuRun(gb: &mut GB, forceIn: bool)
+pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8)
+
+fn bandLimitedUpdate(bl: &mut BandLimited, input: Sample, phaseIn: u32) {
+  if (samplePacked(input) == samplePacked(bl.input)) return
+  var delay: u32 = phaseIn / GB_BAND_LIMITED_PHASES
+  var phase: u32 = phaseIn & (GB_BAND_LIMITED_PHASES - 1)
+  var deltaLeft: i32 = input.left - bl.input.left
+  var deltaRight: i32 = input.right - bl.input.right
+  bl.input = input
+  for (var i: u32 = 0; i < GB_BAND_LIMITED_WIDTH; i++) {
+    var offset: u32 = (i + bl.pos + delay) & (128 - 1)
+    bl.buffer[offset].left += deltaLeft * BAND_LIMITED_STEPS[phase][i]
+    bl.buffer[offset].right += deltaRight * BAND_LIMITED_STEPS[phase][i]
+  }
+}
+
+fn bandLimitedUpdateUnfiltered(bl: &mut BandLimited, input: Sample, delay: u32) {
+  if (samplePacked(input) == samplePacked(bl.input)) return
+  var deltaLeft: i32 = input.left - bl.input.left
+  var deltaRight: i32 = input.right - bl.input.right
+  bl.input = input
+  var offset: u32 = (bl.pos + delay) & (128 - 1)
+  bl.buffer[offset].left += deltaLeft * GB_BAND_LIMITED_ONE
+  bl.buffer[offset].right += deltaRight * GB_BAND_LIMITED_ONE
+}
+
+fn absInt(v: i32) -> i32 {
+  return v < 0 ? -v : v
+}
+
+fn bandLimitedRead(bl: &mut BandLimited, output: &mut Sample, multiplier: u32) {
+  bl.output.left += bl.buffer[bl.pos].left
+  bl.output.right += bl.buffer[bl.pos].right
+  bl.buffer[bl.pos].left = 0
+  bl.buffer[bl.pos].right = 0
+  bl.pos = (bl.pos + 1) & (128 - 1)
+
+  output.left = bl.output.left * multiplier / GB_BAND_LIMITED_ONE
+  output.right = bl.output.right * multiplier / GB_BAND_LIMITED_ONE
+
+  var diff: u32 = absInt(output.left - bl.lastOutput.left)
+  if (diff > 4) {
+    bl.silenceDetection = 0
+    bl.lastOutput = *output
+    return
+  }
+  diff = absInt(output.right - bl.lastOutput.right)
+  if (diff > 4) {
+    bl.silenceDetection = 0
+    bl.lastOutput = *output
+    return
+  }
+  if (bl.silenceDetection == 4000) {
+    *output = bl.lastOutput
+  } else {
+    bl.silenceDetection++
+  }
+}
+
+fn sampleFractionMultiply(gb: &GB, multiplier: u32) -> u32 {
+  if (multiplier == 0) return 0
+  if (multiplier < GB_QUICK_MULTIPLY_COUNT + 1) {
+    return gb.u.apuOutput.quickFractionMultiplyCache[multiplier - 1]
+  }
+  return gb.u.apuOutput.quickFractionMultiplyCache[0] * multiplier
+}
+
+const DUTIES: [32]u8 = {
+  0, 0, 0, 0, 0, 0, 0, 1,
+  1, 0, 0, 0, 0, 0, 0, 1,
+  1, 0, 0, 0, 0, 1, 1, 1,
+  0, 1, 1, 1, 1, 1, 1, 0,
+}
+
+const EDGE_SAMPLE_INDEX: [4]u8 = { 7, 7, 5, 1 }
+const WAVE_SHIFTS: [4]u8 = { 4, 0, 1, 2 }
+const NR43_ALIGN_NEW: [4]u8 = { 2, 1, 0, 3 }
+const NR43_ALIGN_OLD: [4]u8 = { 2, 1, 4, 3 }
+
+pub fn apuIsDacEnabled(gb: &GB, index: u32) -> bool {
+  switch (index) {
+    case GB_SQUARE_1: return gb.ioRegisters[GB_IO_NR12] & 0xF8
+    case GB_SQUARE_2: return gb.ioRegisters[GB_IO_NR22] & 0xF8
+    case GB_WAVE: return gb.apu.waveChannel.enable
+    case GB_NOISE: return gb.ioRegisters[GB_IO_NR42] & 0xF8
+    default: break
+  }
+  return false
+}
+
+fn updateSampleInternal(gb: &mut GB, index: u32, valueIn: i8, cyclesOffset: u32, forceUpdate: bool) {
+  var value: i8 = valueIn
+  if (!forceUpdate && value == 0 && gb.apu.samples[index] == 0) return
+
+  if (!apuIsDacEnabled(gb, index)) {
+    value = gb.apu.samples[index]
+  } else {
+    gb.apu.samples[index] = value
+  }
+
+  if (gb.u.apuOutput.sampleRate) {
+    var rightVolume: u32 = 0
+    if (gb.ioRegisters[GB_IO_NR51] & (1 << index)) {
+      rightVolume = (gb.ioRegisters[GB_IO_NR50] & 7) + 1
+    }
+    var leftVolume: u32 = 0
+    if (gb.ioRegisters[GB_IO_NR51] & (0x10 << index)) {
+      leftVolume = ((gb.ioRegisters[GB_IO_NR50] >> 4) & 7) + 1
+    }
+    var output: Sample = { .left = 0, .right = 0 }
+    if (!gb.u.apuOutput.channelMuted[index]) {
+      output = { .left = (0xF - value * 2) * leftVolume, .right = (0xF - value * 2) * rightVolume }
+    }
+    if (gb.u.apuOutput.maxCyclesPerSample == 1) {
+      bandLimitedUpdateUnfiltered(&mut gb.u.apuOutput.bandLimited[index], output, cyclesOffset)
+    } else {
+      var phase: u32 = (((gb.u.apuOutput.sampleFraction + sampleFractionMultiply(gb, cyclesOffset)) >> 8) * GB_BAND_LIMITED_PHASES) >> 20
+      bandLimitedUpdate(&mut gb.u.apuOutput.bandLimited[index], output, phase)
+    }
+  }
+}
+
+fn updateSample(gb: &mut GB, index: u32, value: i8, cyclesOffset: u32) {
+  updateSampleInternal(gb, index, value, cyclesOffset, false)
+}
+
+fn smooth(x: f64) -> f64 {
+  return 3 * x * x - 2 * x * x * x
+}
+
+fn render(gb: &mut GB) {
+  var output: Sample = { .left = 0, .right = 0 }
+  var enabledDacs: u8 = 0
+  var delayDac: bool = !isCgb(gb) && gb.u.apuOutput.maxCyclesPerSample != 1
+
+  for (var i: u32 = 0; i < GB_N_CHANNELS; i++) {
+    var multiplier: f64 = CH_STEP
+    if (!apuIsDacEnabled(gb, i)) {
+      gb.u.apuOutput.dacDischarge[i] -= (@cast<f64>(DAC_DECAY_SPEED)) / gb.u.apuOutput.sampleRate
+      if (gb.u.apuOutput.dacDischarge[i] < 0) {
+        multiplier = 0
+        gb.u.apuOutput.dacDischarge[i] = 0
+      } else {
+        multiplier *= smooth(gb.u.apuOutput.dacDischarge[i])
+      }
+    } else {
+      gb.u.apuOutput.dacDischarge[i] += (@cast<f64>(DAC_ATTACK_SPEED)) / gb.u.apuOutput.sampleRate
+      if (gb.u.apuOutput.dacDischarge[i] > 1) {
+        gb.u.apuOutput.dacDischarge[i] = 1
+      } else {
+        multiplier *= smooth(gb.u.apuOutput.dacDischarge[i])
+      }
+    }
+
+    enabledDacs |= apuIsDacEnabled(gb, i) << i
+
+    if (delayDac) {
+      var pos = gb.u.apuOutput.dacDelayPos
+      var delayed: u8 = gb.u.apuOutput.dacDelay[pos].multiplier[i]
+      gb.u.apuOutput.dacDelay[pos].multiplier[i] = @cast<u8>(multiplier)
+      multiplier = delayed
+    }
+    var channelOutput: Sample = { .left = 0, .right = 0 }
+    bandLimitedRead(&mut gb.u.apuOutput.bandLimited[i], &mut channelOutput, @cast<u32>(multiplier))
+
+    output.left += channelOutput.left
+    output.right += channelOutput.right
+  }
+  if (delayDac) {
+    var pos = gb.u.apuOutput.dacDelayPos
+    var delayed: u8 = gb.u.apuOutput.dacDelay[pos].enabled
+    gb.u.apuOutput.dacDelay[pos].enabled = enabledDacs
+    enabledDacs = delayed
+    gb.u.apuOutput.dacDelayPos = (gb.u.apuOutput.dacDelayPos + 1) % (GB_BAND_LIMITED_WIDTH / 2)
+  }
+  gb.u.apuOutput.cyclesSinceRender = 0
+  if (gb.u.apuOutput.sampleFraction < (1 << 28)) {
+    gb.u.apuOutput.sampleFraction = 0
+  } else {
+    gb.u.apuOutput.sampleFraction -= 1 << 28
+  }
+
+  var filteredOutput: Sample = { .left = 0, .right = 0 }
+  if (isCgb(gb) || enabledDacs) {
+    if (gb.u.apuOutput.highpassMode) {
+      filteredOutput = {
+        .left = output.left - @cast<i16>(gb.u.apuOutput.highpassDiffLeft),
+        .right = output.right - @cast<i16>(gb.u.apuOutput.highpassDiffRight),
+      }
+    } else {
+      filteredOutput = output
+    }
+    switch (gb.u.apuOutput.highpassMode) {
+      case GB_HIGHPASS_OFF:
+        gb.u.apuOutput.highpassDiffLeft = 0
+        gb.u.apuOutput.highpassDiffRight = 0
+        break
+      case GB_HIGHPASS_ACCURATE: {
+        var rate: f64 = gb.u.apuOutput.highpassRate
+        var newLeft: f64 = output.left - (output.left - gb.u.apuOutput.highpassDiffLeft) * rate
+        var newRight: f64 = output.right - (output.right - gb.u.apuOutput.highpassDiffRight) * rate
+        gb.u.apuOutput.highpassDiffLeft = newLeft
+        gb.u.apuOutput.highpassDiffRight = newRight
+        break
+      }
+      default:
+        // GB_HIGHPASS_REMOVE_DC_OFFSET is not used by gbrun.
+        break
+    }
+  }
+  // interference_volume is 0 in gbrun.
+  var cb = gb.u.apuOutput.sampleCallback
+  cb(gb, &filteredOutput)
+}
+
+fn updateSquareSample(gb: &mut GB, index: u32, cycles: u32) {
+  if (gb.apu.squareChannels[index].sampleSurpressed) {
+    return
+  }
+  var duty: u8 = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR11 : GB_IO_NR21] >> 6
+  var output: bool = !isCgb(gb) ? gb.apu.squareDutyOutput[index] :
+    DUTIES[gb.apu.squareChannels[index].currentSampleIndex + duty * 8]
+  var value: i8 = output ? gb.apu.squareChannels[index].currentVolume : 0
+  updateSample(gb, index, value, cycles)
+}
+
+fn updateWaveSample(gb: &mut GB, cycles: u32) {
+  if (gb.apu.waveChannel.currentSampleIndex & 1) {
+    var value: i8 = (gb.apu.waveChannel.currentSampleByte & 0xF) >> gb.apu.waveChannel.shift
+    updateSample(gb, GB_WAVE, value, cycles)
+  } else {
+    var value: i8 = (gb.apu.waveChannel.currentSampleByte >> 4) >> gb.apu.waveChannel.shift
+    updateSample(gb, GB_WAVE, value, cycles)
+  }
+}
+
+fn setEnvelopeClock(clock: &mut EnvelopeClock, value: bool, direction: bool, volume: u8) {
+  if (clock.clock == value) return
+  if (value) {
+    clock.clock = true
+    clock.shouldLock = (volume == 0xF && direction) || (volume == 0x0 && !direction)
+  } else {
+    clock.clock = false
+    clock.locked |= clock.shouldLock
+  }
+}
+
+fn nrx2GlitchInner(volume: &mut u8, value: u8, oldValue: u8, countdown: &mut u8, lock: &mut EnvelopeClock) {
+  if (lock.clock) {
+    *countdown = value & 7
+  }
+  var shouldTick: bool = (value & 7) && !(oldValue & 7) && !lock.locked
+  var shouldInvert: bool = (value & 8) ^ (oldValue & 8)
+
+  if ((value & 0xF) == 8 && (oldValue & 0xF) == 8 && !lock.locked) {
+    shouldTick = true
+  }
+
+  if (shouldInvert) {
+    if (value & 8) {
+      if (!(oldValue & 7) && !lock.locked) {
+        *volume ^= 0xF
+      } else {
+        *volume = 0xE - *volume
+        *volume &= 0xF
+      }
+      shouldTick = false
+    } else {
+      *volume = 0x10 - *volume
+      *volume &= 0xF
+    }
+  }
+  if (shouldTick) {
+    if (value & 8) {
+      *volume += 1
+    } else {
+      *volume -= 1
+    }
+    *volume &= 0xF
+  } else if (!(value & 7) && lock.clock) {
+    setEnvelopeClock(lock, false, false, 0)
+  }
+}
+
+fn nrx2Glitch(model: u32, volume: &mut u8, value: u8, oldValue: u8, countdown: &mut u8, lock: &mut EnvelopeClock) {
+  if (model <= GB_MODEL_CGB_C) {
+    nrx2GlitchInner(volume, 0xFF, oldValue, countdown, lock)
+    nrx2GlitchInner(volume, value, 0xFF, countdown, lock)
+  } else {
+    nrx2GlitchInner(volume, value, oldValue, countdown, lock)
+  }
+}
+
+fn tickSquareEnvelope(gb: &mut GB, index: u32) {
+  setEnvelopeClock(&mut gb.apu.squareChannels[index].envelopeClock, false, false, 0)
+  if (gb.apu.squareChannels[index].envelopeClock.locked) return
+  var nrx2: u8 = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22]
+
+  if (!(nrx2 & 7)) return
+  if (gb.cgbDoubleSpeed) {
+    if (index == GB_SQUARE_1) {
+      gb.apu.pcmMask[0] &= gb.apu.squareChannels[GB_SQUARE_1].currentVolume | 0xF1
+    } else {
+      var mask: u8 = 0x3F
+      gb.apu.pcmMask[0] &= (gb.apu.squareChannels[GB_SQUARE_2].currentVolume << 4) | mask
+    }
+  }
+
+  setEnvelopeClock(&mut gb.apu.squareChannels[index].envelopeClock, false, false, 0)
+
+  if (nrx2 & 8) {
+    gb.apu.squareChannels[index].currentVolume++
+  } else {
+    gb.apu.squareChannels[index].currentVolume--
+  }
+
+  if (gb.apu.isActive[index]) {
+    updateSquareSample(gb, index, 0)
+  }
+}
+
+fn tickNoiseEnvelope(gb: &mut GB) {
+  setEnvelopeClock(&mut gb.apu.noiseChannel.envelopeClock, false, false, 0)
+  if (gb.apu.noiseChannel.envelopeClock.locked) return
+
+  var nr42: u8 = gb.ioRegisters[GB_IO_NR42]
+  if (!(nr42 & 7)) return
+
+  if (gb.cgbDoubleSpeed) {
+    gb.apu.pcmMask[1] &= (gb.apu.noiseChannel.currentVolume << 4) | 0x1F
+  }
+
+  if (nr42 & 8) {
+    gb.apu.noiseChannel.currentVolume++
+  } else {
+    gb.apu.noiseChannel.currentVolume--
+  }
+
+  if (gb.apu.isActive[GB_NOISE]) {
+    var value: i8 = (gb.apu.noiseChannel.lfsr & 1) ? gb.apu.noiseChannel.currentVolume : 0
+    updateSample(gb, GB_NOISE, value, 0)
+  }
+}
+
+fn sweepCalculationDone(gb: &mut GB, cycles: u32) {
+  if (gb.apu.channel1RestartHold == 0) {
+    gb.apu.shadowSweepSampleLength = gb.apu.squareChannels[GB_SQUARE_1].sampleLength
+  }
+  if (gb.ioRegisters[GB_IO_NR10] & 8) {
+    gb.apu.sweepLengthAddend ^= 0x7FF
+  }
+  if (gb.apu.shadowSweepSampleLength + gb.apu.sweepLengthAddend > 0x7FF && !(gb.ioRegisters[GB_IO_NR10] & 8)) {
+    gb.apu.isActive[GB_SQUARE_1] = false
+    var offset: u32 = gb.apu.squareSweepCalculateCountdown * 2 - cycles
+    updateSample(gb, GB_SQUARE_1, 0, offset)
+  }
+  gb.apu.channel1CompletedAddend = gb.apu.sweepLengthAddend
+}
+
+fn triggerSweepCalculation(gb: &mut GB) {
+  if ((gb.ioRegisters[GB_IO_NR10] & 0x70) && gb.apu.squareSweepCountdown == 7) {
+    if (gb.ioRegisters[GB_IO_NR10] & 0x07) {
+      gb.apu.squareChannels[GB_SQUARE_1].sampleLength =
+        gb.apu.sweepLengthAddend + gb.apu.shadowSweepSampleLength + !!(gb.ioRegisters[GB_IO_NR10] & 0x8)
+      gb.apu.squareChannels[GB_SQUARE_1].sampleLength &= 0x7FF
+    }
+    if (gb.apu.channel1RestartHold == 0) {
+      gb.apu.sweepLengthAddend = gb.apu.squareChannels[GB_SQUARE_1].sampleLength
+      gb.apu.sweepLengthAddend >>= (gb.ioRegisters[GB_IO_NR10] & 7)
+    }
+
+    gb.apu.squareSweepCalculateCountdown = gb.ioRegisters[GB_IO_NR10] & 0x7
+    gb.apu.squareSweepCalculateCountdownReloadTimer = 1 + gb.apu.lfDiv
+    if (!gb.cgbDoubleSpeed && gb.u.duringDivWrite) {
+      gb.apu.squareSweepCalculateCountdownReloadTimer = 1
+    }
+    gb.apu.unshiftedSweep = !(gb.ioRegisters[GB_IO_NR10] & 0x7)
+    gb.apu.squareSweepCountdown = ((gb.ioRegisters[GB_IO_NR10] >> 4) & 7) ^ 7
+    if (gb.apu.squareSweepCalculateCountdown == 0) {
+      gb.apu.squareSweepInstantCalculationDone = true
+    }
+  }
+}
+
+pub fn apuDelayedEnvelopeTick(gb: &mut GB) {
+  gb.apu.pendingEnvelopeTick = false
+  if (!gb.apu.globalEnable) return
+
+  apuRun(gb, true)
+  gb.apu.pcmMask[0] = 0xFF
+  gb.apu.pcmMask[1] = 0xFF
+
+  for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
+    if (gb.apu.squareChannels[i].envelopeClock.clock) {
+      tickSquareEnvelope(gb, i)
+    }
+  }
+  if (gb.apu.noiseChannel.envelopeClock.clock) {
+    tickNoiseEnvelope(gb)
+  }
+}
+
+pub fn apuDivEvent(gb: &mut GB) {
+  apuRun(gb, true)
+  gb.apu.pcmMask[0] = 0xFF
+  gb.apu.pcmMask[1] = 0xFF
+
+  if (!gb.apu.globalEnable) return
+  if (gb.apu.skipDivEvent == GB_SKIP_DIV_EVENT_SKIP) {
+    gb.apu.skipDivEvent = GB_SKIP_DIV_EVENT_SKIPPED
+    return
+  }
+  if (gb.apu.skipDivEvent == GB_SKIP_DIV_EVENT_SKIPPED) {
+    gb.apu.skipDivEvent = GB_SKIP_DIV_EVENT_INACTIVE
+  } else {
+    gb.apu.divDivider++
+  }
+
+  if ((gb.apu.divDivider & 7) == 7) {
+    for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
+      if (!gb.apu.squareChannels[i].envelopeClock.clock) {
+        gb.apu.squareChannels[i].volumeCountdown--
+        gb.apu.squareChannels[i].volumeCountdown &= 7
+      }
+    }
+    if (!gb.apu.noiseChannel.envelopeClock.clock) {
+      gb.apu.noiseChannel.volumeCountdown--
+      gb.apu.noiseChannel.volumeCountdown &= 7
+    }
+  }
+
+  if (gb.cgbDoubleSpeed && (gb.model == GB_MODEL_CGB_D || gb.model == GB_MODEL_CGB_E)) {
+    gb.apu.pendingEnvelopeTick = true
+  } else {
+    for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
+      if (gb.apu.squareChannels[i].envelopeClock.clock) {
+        tickSquareEnvelope(gb, i)
+      }
+    }
+    if (gb.apu.noiseChannel.envelopeClock.clock) {
+      tickNoiseEnvelope(gb)
+    }
+  }
+
+  if ((gb.apu.divDivider & 1) == 1) {
+    for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
+      if (gb.apu.squareChannels[i].lengthEnabled) {
+        if (gb.apu.squareChannels[i].pulseLength) {
+          gb.apu.squareChannels[i].pulseLength--
+          if (!gb.apu.squareChannels[i].pulseLength) {
+            gb.apu.isActive[i] = false
+            updateSample(gb, i, 0, 0)
+          }
+        }
+      }
+    }
+
+    if (gb.apu.waveChannel.lengthEnabled) {
+      if (gb.apu.waveChannel.pulseLength) {
+        gb.apu.waveChannel.pulseLength--
+        if (!gb.apu.waveChannel.pulseLength) {
+          gb.apu.isActive[GB_WAVE] = false
+          updateSample(gb, GB_WAVE, 0, 0)
+        }
+      }
+    }
+
+    if (gb.apu.noiseChannel.lengthEnabled) {
+      if (gb.apu.noiseChannel.pulseLength) {
+        gb.apu.noiseChannel.pulseLength--
+        if (!gb.apu.noiseChannel.pulseLength) {
+          gb.apu.isActive[GB_NOISE] = false
+          updateSample(gb, GB_NOISE, 0, 0)
+        }
+      }
+    }
+  }
+
+  if ((gb.apu.divDivider & 3) == 3) {
+    gb.apu.squareSweepCountdown++
+    gb.apu.squareSweepCountdown &= 7
+    triggerSweepCalculation(gb)
+  }
+}
+
+pub fn apuDivSecondaryEvent(gb: &mut GB) {
+  apuRun(gb, true)
+  gb.apu.pcmMask[0] = 0xFF
+  gb.apu.pcmMask[1] = 0xFF
+
+  if (!gb.apu.globalEnable) return
+  for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
+    var nrx2: u8 = gb.ioRegisters[i == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22]
+    if (gb.apu.isActive[i] && gb.apu.squareChannels[i].volumeCountdown == 0) {
+      gb.apu.squareChannels[i].volumeCountdown = nrx2 & 7
+      var vol = gb.apu.squareChannels[i].currentVolume
+      setEnvelopeClock(&mut gb.apu.squareChannels[i].envelopeClock, gb.apu.squareChannels[i].volumeCountdown != 0, nrx2 & 8, vol)
+    }
+  }
+
+  if (gb.apu.isActive[GB_NOISE] && gb.apu.noiseChannel.volumeCountdown == 0) {
+    gb.apu.noiseChannel.volumeCountdown = gb.ioRegisters[GB_IO_NR42] & 7
+    var vol = gb.apu.noiseChannel.currentVolume
+    var dir: bool = gb.ioRegisters[GB_IO_NR42] & 8
+    setEnvelopeClock(&mut gb.apu.noiseChannel.envelopeClock, gb.apu.noiseChannel.volumeCountdown != 0, dir, vol)
+  }
+}
+
+fn updateLfsr(gb: &mut GB, cyclesOffset: u32) {
+  gb.apu.noiseChannel.currentLfsrSample = gb.apu.noiseChannel.lfsr & 1
+  if (gb.apu.isActive[GB_NOISE]) {
+    var value: i8 = gb.apu.noiseChannel.currentLfsrSample ? gb.apu.noiseChannel.currentVolume : 0
+    updateSample(gb, GB_NOISE, value, cyclesOffset)
+  }
+}
+
+fn lfsrFeedback(gb: &GB) -> bool {
+  return (gb.apu.noiseChannel.lfsr ^ (gb.apu.noiseChannel.lfsr >> 1) ^ 1) & 1
+}
+
+fn shiftLfsrWithFeedback(gb: &mut GB, cyclesOffset: u32, newHighBit: bool) {
+  gb.apu.lfsrBit7BeforeStep = gb.apu.noiseChannel.lfsr & 0x80
+  var highBitMask: u32 = gb.apu.noiseChannel.narrow ? 0x4040 : 0x4000
+  gb.apu.noiseChannel.lfsr >>= 1
+
+  if (newHighBit) {
+    gb.apu.noiseChannel.lfsr |= highBitMask
+  } else {
+    gb.apu.noiseChannel.lfsr &= ~highBitMask
+  }
+
+  updateLfsr(gb, cyclesOffset)
+  gb.apu.lfsrSteppedInNarrow = gb.apu.noiseChannel.narrow
+}
+
+fn stepLfsr(gb: &mut GB, cyclesOffset: u32) {
+  var feedback: bool = lfsrFeedback(gb)
+  shiftLfsrWithFeedback(gb, cyclesOffset, feedback)
+}
+
+fn clockLfsr(gb: &mut GB, cyclesOffset: u32) {
+  var feedback: bool = !isCgb(gb) ? gb.apu.noiseFeedbackLatch : lfsrFeedback(gb)
+  shiftLfsrWithFeedback(gb, cyclesOffset, feedback)
+}
+
+fn readWaveSampleBus(gb: &GB) -> u8 {
+  if (!isCgb(gb) && !gb.apu.isActive[GB_WAVE] && gb.apu.waveChannel.enable && gb.apu.waveChannel.pulsed) {
+    return 0xFF
+  }
+  return gb.ioRegisters[GB_IO_WAV_START + (gb.addressBus & 0xF)]
+}
+
+pub fn apuRun(gb: &mut GB, forceIn: bool) {
+  var clockRate: u32 = getClockRate(gb)
+  var origForce: bool = forceIn
+  var force: bool = forceIn
+
+  while (true) {
+    // restart:
+    var cycles: u16 = gb.apu.apuCycles
+
+    if (force ||
+        (cycles + gb.u.apuOutput.cyclesSinceRender >= gb.u.apuOutput.maxCyclesPerSample) ||
+        (gb.u.apuOutput.sampleCycles >= clockRate) ||
+        (gb.apu.squareSweepCalculateCountdown || gb.apu.channel1RestartHold || gb.apu.squareSweepCalculateCountdownReloadTimer) ||
+        (gb.apu.waveChannel.buggedReadCountdown || (gb.apu.waveChannel.enable && gb.apu.waveChannel.pulsed))) {
+      force = true
+    }
+    if (!force) {
+      return
+    }
+
+    var restart: bool = false
+    while (cycles + gb.u.apuOutput.cyclesSinceRender > gb.u.apuOutput.maxCyclesPerSample) {
+      if (gb.u.apuOutput.cyclesSinceRender > gb.u.apuOutput.maxCyclesPerSample) break
+
+      gb.apu.apuCycles = gb.u.apuOutput.maxCyclesPerSample - gb.u.apuOutput.cyclesSinceRender
+
+      if (gb.apu.apuCycles) {
+        cycles -= gb.apu.apuCycles
+        apuRun(gb, true)
+        if (!origForce) {
+          force = false
+          gb.apu.apuCycles = cycles
+          restart = true
+          break
+        }
+        continue
+      }
+
+      if (gb.u.apuOutput.sampleCycles >= clockRate) {
+        gb.u.apuOutput.sampleCycles -= clockRate
+        render(gb)
+      }
+      break
+    }
+    if (restart) continue
+
+    gb.apu.apuCycles = 0
+    if (!cycles) {
+      while (gb.u.apuOutput.sampleCycles >= clockRate) {
+        gb.u.apuOutput.sampleCycles -= clockRate
+        render(gb)
+      }
+      return
+    }
+
+    if (gb.apu.waveChannel.buggedReadCountdown) {
+      var cyclesLeft: u16 = cycles
+      while (cyclesLeft) {
+        cyclesLeft--
+        gb.apu.waveChannel.buggedReadCountdown--
+        if (gb.apu.waveChannel.buggedReadCountdown == 0) {
+          gb.apu.waveChannel.currentSampleByte = readWaveSampleBus(gb)
+          if (gb.apu.isActive[GB_WAVE]) {
+            updateWaveSample(gb, 0)
+          }
+          break
+        }
+      }
+    }
+
+    var startCh4: bool = false
+    if (!gb.stopped || isCgb(gb)) {
+      if (gb.apu.noiseChannel.dmgDelayedStart) {
+        if (gb.apu.noiseChannel.dmgDelayedStart == cycles) {
+          gb.apu.noiseChannel.dmgDelayedStart = 0
+          startCh4 = true
+        } else if (gb.apu.noiseChannel.dmgDelayedStart > cycles) {
+          gb.apu.noiseChannel.dmgDelayedStart -= cycles
+        } else {
+          cycles -= gb.apu.noiseChannel.dmgDelayedStart
+          gb.apu.apuCycles = gb.apu.noiseChannel.dmgDelayedStart
+          apuRun(gb, true)
+        }
+      }
+      gb.apu.lfDiv ^= cycles & 1
+      gb.apu.noiseChannel.alignment += cycles
+
+      var sweepCycles: u32 = cycles / 2
+      if ((cycles & 1) && !gb.apu.lfDiv) {
+        sweepCycles++
+      }
+
+      if (gb.apu.squareSweepCalculateCountdownReloadTimer > sweepCycles) {
+        gb.apu.squareSweepCalculateCountdownReloadTimer -= sweepCycles
+        sweepCycles = 0
+      } else {
+        if (gb.apu.squareSweepCalculateCountdownReloadTimer && !gb.apu.squareSweepCalculateCountdown && gb.apu.squareSweepInstantCalculationDone) {
+          sweepCalculationDone(gb, cycles)
+        }
+        gb.apu.squareSweepInstantCalculationDone = false
+        sweepCycles -= gb.apu.squareSweepCalculateCountdownReloadTimer
+        gb.apu.squareSweepCalculateCountdownReloadTimer = 0
+      }
+
+      if (gb.apu.squareSweepCalculateCountdown &&
+          (((gb.ioRegisters[GB_IO_NR10] & 7) || gb.apu.unshiftedSweep))) {
+        if (gb.apu.squareSweepCalculateCountdown > sweepCycles) {
+          gb.apu.squareSweepCalculateCountdown -= sweepCycles
+        } else {
+          gb.apu.squareSweepCalculateCountdown = 0
+          sweepCalculationDone(gb, cycles)
+        }
+      }
+
+      if (gb.apu.channel1RestartHold) {
+        if (gb.apu.channel1RestartHold > cycles) {
+          gb.apu.channel1RestartHold -= cycles
+        } else {
+          gb.apu.channel1RestartHold = 0
+        }
+      }
+
+      for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
+        if (gb.apu.isActive[i] || (!isCgb(gb) && gb.apu.squareClockActive[i])) {
+          var cyclesLeft: u16 = cycles
+          if (gb.apu.squareChannels[i].delay) {
+            if (gb.apu.squareChannels[i].delay < cyclesLeft) {
+              gb.apu.squareChannels[i].delay = 0
+            } else {
+              gb.apu.squareChannels[i].delay -= cyclesLeft
+            }
+          }
+          while (cyclesLeft > gb.apu.squareChannels[i].sampleCountdown) {
+            cyclesLeft -= gb.apu.squareChannels[i].sampleCountdown + 1
+            gb.apu.squareChannels[i].sampleCountdown = (gb.apu.squareChannels[i].sampleLength ^ 0x7FF) * 2 + 1
+            gb.apu.squareChannels[i].currentSampleIndex++
+            gb.apu.squareChannels[i].currentSampleIndex &= 0x7
+            var duty: u8 = gb.ioRegisters[i == GB_SQUARE_1 ? GB_IO_NR11 : GB_IO_NR21] >> 6
+            gb.apu.squareDutyOutput[i] = DUTIES[gb.apu.squareChannels[i].currentSampleIndex + duty * 8]
+            gb.apu.squareChannels[i].sampleSurpressed = false
+            if (cyclesLeft == 0 && gb.apu.samples[i] == 0) {
+              gb.apu.pcmMask[0] &= i == GB_SQUARE_1 ? 0xF0 : 0x0F
+            }
+            gb.apu.squareChannels[i].didTick = true
+            if (gb.apu.isActive[i]) {
+              updateSquareSample(gb, i, cycles - cyclesLeft)
+            }
+
+            var edgeSampleIndex: u8 = EDGE_SAMPLE_INDEX[duty]
+            if (gb.apu.squareChannels[i].currentSampleIndex == edgeSampleIndex) {
+              gb.u.apuOutput.edgeTriggered[i] = true
+            }
+          }
+          gb.apu.squareChannels[i].justReloaded = cyclesLeft == 0
+          if (cyclesLeft) {
+            gb.apu.squareChannels[i].sampleCountdown -= cyclesLeft
+          }
+        }
+      }
+
+      gb.apu.waveChannel.waveFormJustRead = false
+      if (gb.apu.isActive[GB_WAVE]) {
+        var cyclesLeft: u16 = cycles
+        while (cyclesLeft > gb.apu.waveChannel.sampleCountdown) {
+          cyclesLeft -= gb.apu.waveChannel.sampleCountdown + 1
+          gb.apu.waveChannel.sampleCountdown = gb.apu.waveChannel.sampleLength ^ 0x7FF
+          gb.apu.waveChannel.currentSampleIndex++
+          gb.apu.waveChannel.currentSampleIndex &= 0x1F
+          gb.apu.waveChannel.currentSampleByte =
+            gb.ioRegisters[GB_IO_WAV_START + (gb.apu.waveChannel.currentSampleIndex >> 1)]
+          updateWaveSample(gb, cycles - cyclesLeft)
+          gb.apu.waveChannel.waveFormJustRead = true
+          if (gb.apu.waveChannel.currentSampleIndex == 0) {
+            gb.u.apuOutput.edgeTriggered[GB_WAVE] = true
+          }
+        }
+        if (cyclesLeft) {
+          gb.apu.waveChannel.sampleCountdown -= cyclesLeft
+          gb.apu.waveChannel.waveFormJustRead = false
+        }
+      } else if (gb.apu.waveChannel.enable && gb.apu.waveChannel.pulsed) {
+        var cyclesLeft: u16 = cycles
+        while (cyclesLeft > gb.apu.waveChannel.sampleCountdown) {
+          cyclesLeft -= gb.apu.waveChannel.sampleCountdown + 1
+          gb.apu.waveChannel.sampleCountdown = gb.apu.waveChannel.sampleLength ^ 0x7FF
+          if (cyclesLeft) {
+            gb.apu.waveChannel.currentSampleByte = readWaveSampleBus(gb)
+          } else {
+            gb.apu.waveChannel.buggedReadCountdown = 1
+          }
+        }
+        if (cyclesLeft) {
+          gb.apu.waveChannel.sampleCountdown -= cyclesLeft
+        }
+        if (gb.apu.waveChannel.sampleCountdown == 0) {
+          gb.apu.waveChannel.buggedReadCountdown = 2
+        }
+      }
+
+      if (gb.apu.noiseCounterActive || gb.apu.noiseBackgroundCounterActive) {
+        var cyclesLeft: u16 = cycles
+        var divisor: u32 = (gb.ioRegisters[GB_IO_NR43] & 0x07) << 2
+        if (!divisor) divisor = 2
+        if (gb.apu.noiseChannel.counterCountdown == 0) {
+          gb.apu.noiseChannel.counterCountdown = divisor
+        }
+        while (cyclesLeft >= gb.apu.noiseChannel.counterCountdown) {
+          cyclesLeft -= gb.apu.noiseChannel.counterCountdown
+          gb.apu.noiseChannel.counterCountdown = divisor
+          var mask: u16 = 1 << (gb.ioRegisters[GB_IO_NR43] >> 4)
+          var oldBit: bool = gb.apu.noiseChannel.counter & mask
+          gb.apu.noiseChannel.counter++
+          gb.apu.noiseChannel.counter &= 0x3FFF
+          gb.apu.noiseChannel.didStepCounter = true
+          var newBit: bool = gb.apu.noiseChannel.counter & mask
+
+          if (!isCgb(gb) && oldBit && !newBit && gb.apu.isActive[GB_NOISE]) {
+            gb.apu.noiseFeedbackLatch = lfsrFeedback(gb)
+          }
+
+          if (newBit && !oldBit && gb.apu.isActive[GB_NOISE]) {
+            if (cyclesLeft == 0 && gb.apu.samples[GB_NOISE] == 0 && !gb.cgbDoubleSpeed) {
+              gb.apu.pcmMask[1] &= 0x0F
+            }
+            clockLfsr(gb, cycles - cyclesLeft)
+          }
+        }
+        if (cyclesLeft) {
+          if (gb.apu.noiseCounterActive || gb.apu.noiseBackgroundCounterActive) {
+            gb.apu.noiseChannel.counterCountdown -= cyclesLeft
+            gb.apu.noiseChannel.countdownReloaded = false
+          }
+        } else {
+          gb.apu.noiseChannel.countdownReloaded = true
+          gb.u.apuOutput.edgeTriggered[GB_NOISE] = true
+        }
+      }
+    }
+
+    if (gb.u.apuOutput.sampleRate) {
+      gb.u.apuOutput.cyclesSinceRender += cycles
+      gb.u.apuOutput.sampleFraction += sampleFractionMultiply(gb, cycles)
+
+      if (gb.u.apuOutput.sampleCycles >= clockRate) {
+        gb.u.apuOutput.sampleCycles -= clockRate
+        render(gb)
+      }
+    }
+    if (startCh4) {
+      var nr44: u8 = gb.ioRegisters[GB_IO_NR44] | 0x80
+      apuWrite(gb, GB_IO_NR44, nr44)
+    }
+    return
+  }
+}
+
+pub fn apuInit(gb: &mut GB) {
+  gb.apu = {}
+  gb.apu.apuCyclesIn2mhz = true
+  gb.apu.lfDiv = 1
+  gb.apu.waveChannel.shift = 4
+  if (gb.divCounter & (gb.cgbDoubleSpeed ? 0x2000 : 0x1000)) {
+    gb.apu.skipDivEvent = GB_SKIP_DIV_EVENT_SKIP
+    gb.apu.divDivider = 1
+  }
+  gb.apu.squareChannels[GB_SQUARE_1].sampleCountdown = 0xFFFF
+  gb.apu.squareChannels[GB_SQUARE_2].sampleCountdown = 0xFFFF
+}
+
+const READ_MASK: [48]u8 = {
+  0x80, 0x3F, 0x00, 0xFF, 0xBF,
+  0xFF, 0x3F, 0x00, 0xFF, 0xBF,
+  0x7F, 0xFF, 0x9F, 0xFF, 0xBF,
+  0xFF, 0xFF, 0x00, 0x00, 0xBF,
+  0x00, 0x00, 0x70, 0xFF, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+}
+
+pub fn apuRead(gb: &mut GB, regIn: u8) -> u8 {
+  var reg: u8 = regIn
+  apuRun(gb, true)
+  if (reg == GB_IO_NR52) {
+    var value: u8 = 0
+    for (var i: u32 = 0; i < GB_N_CHANNELS; i++) {
+      value >>= 1
+      if (gb.apu.isActive[i]) {
+        value |= 0x8
+      }
+    }
+    if (gb.apu.globalEnable) {
+      value |= 0x80
+    }
+    value |= 0x70
+    return value
+  }
+
+  if (reg >= GB_IO_WAV_START && reg <= GB_IO_WAV_END && gb.apu.isActive[GB_WAVE]) {
+    if (!isCgb(gb) && !gb.apu.waveChannel.waveFormJustRead) {
+      return 0xFF
+    }
+    reg = GB_IO_WAV_START + gb.apu.waveChannel.currentSampleIndex / 2
+  }
+
+  return gb.ioRegisters[reg] | READ_MASK[reg - GB_IO_NR10]
+}
+
+fn nr10WriteGlitch(gb: &mut GB, value: u8) {
+  if (gb.model <= GB_MODEL_CGB_C) {
+    if (gb.apu.squareSweepCalculateCountdownReloadTimer == 1 && !gb.apu.lfDiv) {
+      if (gb.cgbDoubleSpeed) {
+        // Not reachable on DMG-B (no double speed); CGB-E takes the other branch.
+      }
+    } else if (gb.apu.squareSweepCalculateCountdownReloadTimer > 1) {
+      if (gb.cgbDoubleSpeed) {
+        gb.apu.squareSweepCalculateCountdown = value & 7
+      }
+    } else if (gb.apu.squareSweepCalculateCountdown) {
+      var shouldZombieStep: bool = false
+      if (!(gb.ioRegisters[GB_IO_NR10] & 7)) {
+        shouldZombieStep = gb.apu.lfDiv ^ gb.cgbDoubleSpeed
+      } else if (gb.cgbDoubleSpeed && gb.apu.squareSweepCalculateCountdown == 1) {
+        shouldZombieStep = true
+      }
+
+      if (shouldZombieStep) {
+        gb.apu.squareSweepCalculateCountdown--
+        if (gb.apu.squareSweepCalculateCountdown <= 1) {
+          gb.apu.squareSweepCalculateCountdown = 0
+          sweepCalculationDone(gb, 0)
+        }
+      }
+    }
+  } else {
+    if (gb.apu.squareSweepCalculateCountdownReloadTimer == 2) {
+      gb.apu.squareSweepCalculateCountdown = value & 0x7
+      if (!gb.apu.squareSweepCalculateCountdown) {
+        gb.apu.squareSweepCalculateCountdownReloadTimer = 0
+      }
+    }
+    if ((value & 7) && !(gb.ioRegisters[GB_IO_NR10] & 7) && !gb.apu.lfDiv && gb.apu.squareSweepCalculateCountdown > 1) {
+      gb.apu.squareSweepCalculateCountdown--
+      if (!gb.apu.squareSweepCalculateCountdown) {
+        sweepCalculationDone(gb, 0)
+      }
+    }
+  }
+}
+
+fn prepareNoiseStart(gb: &mut GB) {
+  if (!isCgb(gb)) {
+    gb.apu.noiseFeedbackLatch = false
+  }
+  gb.apu.noiseCounterActive = gb.ioRegisters[GB_IO_NR42] & 0xF8
+  var wasStartedWithDacDisabled: bool = gb.apu.noiseStartedWithDacDisabled
+  gb.apu.noiseStartedWithDacDisabled = !gb.apu.noiseCounterActive
+  var divisor: u32 = (gb.ioRegisters[GB_IO_NR43] & 0x07)
+  var wasBackgroundCounting: bool = gb.apu.noiseBackgroundCounterActive
+  gb.apu.noiseBackgroundCounterActive = true
+  var instantStep: bool = false
+  var div1Glitch: bool = false
+
+  if (divisor > 1 && gb.apu.noiseChannel.counterCountdown == 1) {
+    gb.apu.noiseChannel.counter++
+    gb.apu.noiseChannel.counter &= 0x3FFF
+  } else if (divisor > 1 && gb.apu.noiseChannel.counterCountdown == 2 && gb.apu.isActive[GB_NOISE] && gb.model <= GB_MODEL_CGB_C && gb.cgbDoubleSpeed) {
+    gb.apu.noiseChannel.counter++
+    gb.apu.noiseChannel.counter &= 0x3FFF
+  } else if (gb.apu.noiseChannel.counterCountdown == 2 &&
+             (gb.apu.noiseChannel.alignment & 3) == 0 &&
+             gb.apu.isActive[GB_NOISE]) {
+    if (divisor == 0) {
+      divisor = 8
+    } else if (divisor == 1) {
+      if (!gb.apu.noiseChannel.didStepCounter) {
+        div1Glitch = true
+      }
+      var mask: u16 = 1 << (gb.ioRegisters[GB_IO_NR43] >> 4)
+      var oldBit: bool = gb.apu.noiseChannel.counter & mask
+      gb.apu.noiseChannel.counter++
+      gb.apu.noiseChannel.counter &= 0x3FFF
+      var newBit: bool = gb.apu.noiseChannel.counter & mask
+      if ((newBit && !oldBit)) {
+        instantStep = true
+      }
+    }
+  }
+  gb.apu.noiseChannel.counterCountdown = divisor == 0 ? 6 : divisor * 4 + 6
+  if (gb.apu.noiseChannel.alignment & 1) {
+    if (!divisor) {
+      if (gb.model <= GB_MODEL_CGB_C) {
+        gb.apu.noiseChannel.counterCountdown++
+      } else if (wasBackgroundCounting) {
+        gb.apu.noiseChannel.counterCountdown--
+      } else {
+        gb.apu.noiseChannel.counterCountdown++
+      }
+    } else {
+      if (gb.apu.noiseChannel.alignment & 2) {
+        if (divisor == 1 && !gb.apu.isActive[GB_NOISE]) {
+          gb.apu.noiseChannel.counterCountdown++
+        } else {
+          gb.apu.noiseChannel.counterCountdown -= 3
+        }
+      } else {
+        gb.apu.noiseChannel.counterCountdown--
+        if (divisor == 1 && gb.apu.isActive[GB_NOISE]) {
+          gb.apu.noiseChannel.counterCountdown -= 4
+        }
+      }
+    }
+  } else {
+    if (divisor) {
+      if (gb.apu.noiseChannel.alignment & 2) {
+        if (gb.cgbDoubleSpeed && gb.model <= GB_MODEL_CGB_C && divisor == 1) {
+          gb.apu.noiseChannel.counterCountdown += 2
+        } else {
+          gb.apu.noiseChannel.counterCountdown -= 2
+        }
+      } else if (divisor > 1 && (!gb.cgbDoubleSpeed || gb.model > GB_MODEL_CGB_C)) {
+        gb.apu.noiseChannel.counterCountdown -= 4
+      } else if (divisor == 1 && gb.apu.isActive[GB_NOISE] && !(gb.ioRegisters[GB_IO_NR43] & 0xf0)) {
+        gb.apu.noiseChannel.counterCountdown -= 4
+      }
+    } else if (gb.cgbDoubleSpeed && gb.model <= GB_MODEL_CGB_C) {
+      gb.apu.noiseChannel.counterCountdown += 2
+    }
+  }
+
+  if (divisor > 1) {
+    if (!gb.apu.noiseCounterActive && !(gb.apu.noiseChannel.alignment & 3)) {
+      gb.apu.noiseChannel.counterCountdown += 4
+    }
+  } else {
+    if (wasBackgroundCounting && !gb.apu.isActive[GB_NOISE] && !(gb.apu.noiseChannel.alignment & 3)) {
+      if (divisor == 0) {
+        if (wasStartedWithDacDisabled) {
+          gb.apu.noiseChannel.counterCountdown += 28
+        }
+      } else {
+        gb.apu.noiseChannel.counterCountdown -= 4
+      }
+    }
+  }
+
+  if (!divisor && gb.model <= GB_MODEL_CGB_C && wasBackgroundCounting && !gb.apu.isActive[GB_NOISE] && gb.cgbDoubleSpeed) {
+    gb.apu.noiseChannel.counterCountdown--
+  }
+  if (div1Glitch) {
+    gb.apu.noiseChannel.counterCountdown -= 4
+  }
+
+  if (!divisor && gb.apu.isActive[GB_NOISE] && (gb.apu.noiseChannel.alignment & 3) == 3) {
+    gb.apu.noiseChannel.lfsr = 0x0055
+  } else {
+    gb.apu.noiseChannel.lfsr = 0
+  }
+  if (instantStep) {
+    stepLfsr(gb, 0)
+  }
+}
+
+// CGB-E category 2 glitch map (octal indices as in SameBoy).
+const NR43_GLITCH_MAP: [64]u8 = {
+  0, 0, 4, 2, 2, 2, 0, 0,
+  0, 0, 2, 4, 2, 2, 0, 0,
+  1, 2, 0, 1, 5, 3, 0, 0,
+  0, 0, 0, 0, 2, 2, 0, 0,
+  0, 2, 2, 2, 0, 0, 0, 0,
+  6, 0, 2, 2, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0,
+}
+
+fn nr43Write(gb: &mut GB, newValue: u8) {
+  var oldNarrow: bool = gb.apu.noiseChannel.narrow
+  gb.apu.noiseChannel.narrow = newValue & 8
+  var old: u8 = gb.ioRegisters[GB_IO_NR43]
+  gb.ioRegisters[GB_IO_NR43] = newValue
+
+  if ((old & 0xF0) == (newValue & 0xF0)) return
+
+  var effectiveCounter: u16 = gb.apu.noiseChannel.counter
+  if (gb.model <= GB_MODEL_CGB_C && gb.apu.noiseChannel.countdownReloaded) {
+    effectiveCounter |= (effectiveCounter - 1) & 0x3FFF
+  }
+  var oldBit: bool = (effectiveCounter >> (old >> 4)) & 1
+
+  var glitchValue: u8 = (old & 0x7F) | (newValue & 0x80)
+  var glitchBit: bool = (effectiveCounter >> (glitchValue >> 4)) & 1
+  var newBit: bool = (effectiveCounter >> (newValue >> 4)) & 1
+  var forceGlitch: bool = false
+
+  if (!isCgb(gb) && oldBit && !glitchBit) {
+    gb.apu.noiseFeedbackLatch = lfsrFeedback(gb)
+  }
+
+  if ((oldBit == newBit && newBit != glitchBit) || forceGlitch) {
+    if (newBit) {
+      // Category 1
+      if (gb.model >= GB_MODEL_CGB_E) {
+        if (!(newValue & 0x80)) {
+          stepLfsr(gb, 0)
+        } else {
+          var t1: u8 = (old >> 4) & 7
+          var t2: u8 = (newValue >> 4) & 7
+
+          if ((t1 ^ 7) + t2 > 7 || ((t1 ^ 7) & t2)) {
+            gb.apu.noiseChannel.lfsr &= ~0x80
+            gb.apu.noiseChannel.lfsr |= (gb.apu.noiseChannel.lfsr >> 1) & 0x80
+
+            if ((t1 == 0 || t1 == 4) && t2 == 3) {
+              gb.apu.noiseChannel.lfsr &= (gb.apu.noiseChannel.lfsr >> 1) | 0x545
+              updateLfsr(gb, 0)
+            } else if (t1 == 2 && t2 == 3) {
+              var mask: u16 = 0x555
+              if ((gb.apu.noiseChannel.lfsr & 0xC) == 0xC) {
+                mask |= 8
+              }
+              if ((gb.apu.noiseChannel.lfsr & 0xC00) == 0xC00) {
+                mask |= 0x800
+              }
+              gb.apu.noiseChannel.lfsr &= (gb.apu.noiseChannel.lfsr >> 1) | mask
+              updateLfsr(gb, 0)
+            }
+            if (!gb.apu.noiseChannel.narrow && oldNarrow && gb.apu.lfsrSteppedInNarrow) {
+              if (gb.apu.lfsrBit7BeforeStep) {
+                gb.apu.noiseChannel.lfsr |= 0x40
+              } else {
+                gb.apu.noiseChannel.lfsr &= ~0x40
+              }
+            }
+            gb.apu.noiseChannel.lfsr |= gb.apu.noiseChannel.narrow ? 0x4040 : 0x4000
+            gb.apu.lfsrSteppedInNarrow = gb.apu.noiseChannel.narrow
+          }
+        }
+      }
+      // CGB-D's glitch maps are not needed for DMG-B and CGB-E.
+    } else {
+      // Category 2
+      if (gb.model >= GB_MODEL_CGB_E) {
+        var glitch: u32 = newValue & 0x80 ? NR43_GLITCH_MAP[((old & 0x70) >> 1) | ((newValue & 0x70) >> 4)] : 0
+        switch (glitch) {
+          case 1:
+          case 6:
+            stepLfsr(gb, 0)
+            if (glitch == 6) {
+              if ((gb.apu.noiseChannel.narrow &&
+                   ((gb.apu.noiseChannel.lfsr & 0x71) == 0x20)) ||
+                  (gb.apu.noiseChannel.lfsr & 0x71) == 0x61) {
+                gb.apu.noiseChannel.lfsr &= ~0x20
+              }
+              if ((gb.apu.noiseChannel.lfsr & 0x7001) == 0x2000 ||
+                  (gb.apu.noiseChannel.lfsr & 0x7001) == 0x6001) {
+                gb.apu.noiseChannel.lfsr &= ~0x2000
+              }
+            }
+            if ((gb.apu.noiseChannel.lfsr & 0x3) == 2) {
+              gb.apu.noiseChannel.lfsr &= ~2
+            }
+            break
+          case 2: {
+            var prev: u16 = gb.apu.noiseChannel.lfsr
+            stepLfsr(gb, 0)
+            gb.apu.noiseChannel.lfsr &= prev | 1
+            break
+          }
+          case 5:
+            if ((gb.apu.noiseChannel.lfsr & 0x3) == 2) {
+              gb.apu.noiseChannel.lfsr &= gb.apu.noiseChannel.narrow ? ~0x4040 : ~0x4000
+            }
+            if ((gb.apu.noiseChannel.lfsr & 0x19) == 8) {
+              gb.apu.noiseChannel.lfsr &= ~8
+            }
+          // fallthrough
+          case 3:
+            gb.apu.noiseChannel.lfsr &= ~1
+            gb.apu.noiseChannel.lfsr |= (gb.apu.noiseChannel.lfsr >> 1) & 1
+            updateLfsr(gb, 0)
+            gb.apu.lfsrSteppedInNarrow = gb.apu.noiseChannel.narrow
+            break
+          case 4: {
+            var prev: u16 = gb.apu.noiseChannel.lfsr
+            stepLfsr(gb, 0)
+            gb.apu.noiseChannel.lfsr &= prev | (gb.apu.noiseChannel.narrow ? ~0x2022 : ~0x2002)
+            break
+          }
+          default:
+            stepLfsr(gb, 0)
+            break
+        }
+      } else {
+        clockLfsr(gb, 0)
+      }
+    }
+  } else if (!oldBit && newBit) {
+    if (gb.model <= GB_MODEL_CGB_C) {
+      var previousNarrow: bool = gb.apu.noiseChannel.narrow
+      gb.apu.noiseChannel.narrow = true
+      clockLfsr(gb, 0)
+      gb.apu.noiseChannel.narrow = previousNarrow
+      if ((newValue & 0xf0) <= 0x20 && glitchBit && !(effectiveCounter & 8)) {
+        stepLfsr(gb, 0)
+        gb.apu.noiseChannel.lfsr &= ~(gb.apu.noiseChannel.narrow ? 0x4040 : 0x4000)
+        gb.apu.noiseChannel.lfsr |= (gb.apu.noiseChannel.lfsr & (gb.apu.noiseChannel.narrow ? 0x2020 : 0x2000)) << 1
+      }
+    } else {
+      stepLfsr(gb, 0)
+    }
+  } else if (gb.model <= GB_MODEL_CGB_C) {
+    if ((newValue & 0xf0) <= 0x20 && !glitchBit && !newBit && !oldBit && (effectiveCounter & 8)) {
+      stepLfsr(gb, 0)
+    }
+  }
+  if (!isCgb(gb) && glitchBit && !newBit) {
+    gb.apu.noiseFeedbackLatch = lfsrFeedback(gb)
+  }
+}
+
+pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
+  var reg: u8 = regIn
+  var value: u8 = valueIn
+  apuRun(gb, true)
+  if (!gb.apu.globalEnable && reg != GB_IO_NR52 && reg < GB_IO_WAV_START &&
+      (isCgb(gb) || (reg != GB_IO_NR11 && reg != GB_IO_NR21 && reg != GB_IO_NR31 && reg != GB_IO_NR41))) {
+    return
+  }
+
+  if (reg >= GB_IO_WAV_START && reg <= GB_IO_WAV_END && gb.apu.isActive[GB_WAVE]) {
+    if ((!isCgb(gb) && !gb.apu.waveChannel.waveFormJustRead)) {
+      return
+    }
+    reg = GB_IO_WAV_START + gb.apu.waveChannel.currentSampleIndex / 2
+  }
+
+  var reconnectDac: bool = false
+  if (!isCgb(gb) &&
+      (reg == GB_IO_NR12 || reg == GB_IO_NR22 || reg == GB_IO_NR30 || reg == GB_IO_NR42)) {
+    reconnectDac = true
+    for (var i: u32 = 0; i < GB_N_CHANNELS; i++) {
+      reconnectDac &= !apuIsDacEnabled(gb, i)
+    }
+  }
+
+  switch (reg) {
+    case GB_IO_NR50:
+    case GB_IO_NR51: {
+      gb.ioRegisters[reg] = value
+      var i: u32 = GB_N_CHANNELS
+      while (i > 0) {
+        i--
+        var sample: i8 = gb.apu.samples[i]
+        updateSampleInternal(gb, i, sample, 0, true)
+      }
+      break
+    }
+    case GB_IO_NR52: {
+      var oldPulseLengths: [4]u8 = {
+        gb.apu.squareChannels[0].pulseLength,
+        gb.apu.squareChannels[1].pulseLength,
+        gb.apu.waveChannel.pulseLength,
+        gb.apu.noiseChannel.pulseLength,
+      }
+      if ((value & 0x80) && !gb.apu.globalEnable) {
+        apuInit(gb)
+        gb.apu.globalEnable = true
+      } else if (!(value & 0x80) && gb.apu.globalEnable) {
+        var i: u32 = GB_N_CHANNELS
+        while (i > 0) {
+          i--
+          updateSample(gb, i, 0, 0)
+        }
+        gb.apu = {}
+        for (var r: u32 = GB_IO_NR10; r < GB_IO_WAV_START; r++) {
+          gb.ioRegisters[r] = 0
+        }
+        gb.apu.globalEnable = false
+        gb.apu.apuCyclesIn2mhz = true
+      }
+
+      if (!isCgb(gb) && (value & 0x80)) {
+        gb.apu.squareChannels[0].pulseLength = oldPulseLengths[0]
+        gb.apu.squareChannels[1].pulseLength = oldPulseLengths[1]
+        gb.apu.waveChannel.pulseLength = oldPulseLengths[2]
+        gb.apu.noiseChannel.pulseLength = oldPulseLengths[3]
+      }
+      break
+    }
+
+    case GB_IO_NR10: {
+      if (gb.apu.squareSweepCalculateCountdown || gb.apu.squareSweepCalculateCountdownReloadTimer) {
+        nr10WriteGlitch(gb, value)
+      }
+      var oldNegate: bool = gb.ioRegisters[GB_IO_NR10] & 8
+      gb.ioRegisters[GB_IO_NR10] = value
+      if (gb.model <= GB_MODEL_CGB_C) {
+        oldNegate = true
+      }
+      if (gb.apu.shadowSweepSampleLength + gb.apu.channel1CompletedAddend + oldNegate > 0x7FF &&
+          !(value & 8)) {
+        gb.apu.isActive[GB_SQUARE_1] = false
+        updateSample(gb, GB_SQUARE_1, 0, 0)
+      }
+      triggerSweepCalculation(gb)
+      break
+    }
+
+    case GB_IO_NR11:
+    case GB_IO_NR21: {
+      var index: u32 = reg == GB_IO_NR21 ? GB_SQUARE_2 : GB_SQUARE_1
+      gb.apu.squareChannels[index].pulseLength = (0x40 - (value & 0x3F))
+      if (!gb.apu.globalEnable) {
+        value &= 0x3F
+      }
+      break
+    }
+
+    case GB_IO_NR12:
+    case GB_IO_NR22: {
+      var index: u32 = reg == GB_IO_NR22 ? GB_SQUARE_2 : GB_SQUARE_1
+      if ((value & 0xF8) == 0) {
+        gb.ioRegisters[reg] = value
+        gb.apu.isActive[index] = false
+        gb.apu.squareClockActive[index] = false
+        updateSample(gb, index, 0, 0)
+      } else if (gb.apu.isActive[index]) {
+        var model = gb.model
+        var old = gb.ioRegisters[reg]
+        var sc = &mut gb.apu.squareChannels[index]
+        nrx2Glitch(model, &mut sc.currentVolume, value, old, &mut sc.volumeCountdown, &mut sc.envelopeClock)
+        updateSquareSample(gb, index, 0)
+      }
+      break
+    }
+
+    case GB_IO_NR13:
+    case GB_IO_NR23: {
+      var index: u32 = reg == GB_IO_NR23 ? GB_SQUARE_2 : GB_SQUARE_1
+      gb.apu.squareChannels[index].sampleLength &= ~0xFF
+      gb.apu.squareChannels[index].sampleLength |= value & 0xFF
+      if (gb.apu.squareChannels[index].justReloaded) {
+        gb.apu.squareChannels[index].sampleCountdown = (gb.apu.squareChannels[index].sampleLength ^ 0x7FF) * 2 + 1
+      }
+      break
+    }
+
+    case GB_IO_NR14:
+    case GB_IO_NR24: {
+      var index: u32 = reg == GB_IO_NR24 ? GB_SQUARE_2 : GB_SQUARE_1
+      var wasActive: bool = gb.apu.isActive[index]
+      if ((value & 0x80) == 0 && gb.apu.isActive[index] && (gb.ioRegisters[reg] & 0x7) == 7 && (value & 7) != 7) {
+        if (gb.model == GB_MODEL_CGB_E || gb.model == GB_MODEL_CGB_D || gb.apu.squareChannels[index].sampleCountdown & 1) {
+          if (gb.apu.squareChannels[index].didTick &&
+              gb.apu.squareChannels[index].sampleCountdown >> 1 == (gb.apu.squareChannels[index].sampleLength ^ 0x7FF)) {
+            gb.apu.squareChannels[index].currentSampleIndex--
+            gb.apu.squareChannels[index].currentSampleIndex &= 7
+            gb.apu.squareChannels[index].sampleSurpressed = false
+          }
+        }
+      }
+
+      var oldSampleLength: u16 = gb.apu.squareChannels[index].sampleLength
+      gb.apu.squareChannels[index].sampleLength &= 0xFF
+      gb.apu.squareChannels[index].sampleLength |= (value & 7) << 8
+      if (gb.apu.squareChannels[index].justReloaded) {
+        gb.apu.squareChannels[index].sampleCountdown = (gb.apu.squareChannels[index].sampleLength ^ 0x7FF) * 2 + 1
+      }
+      if (value & 0x80) {
+        gb.apu.squareClockActive[index] = (gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22] & 0xF8) != 0
+        gb.apu.squareChannels[index].envelopeClock.locked = false
+        gb.apu.squareChannels[index].envelopeClock.clock = false
+        gb.apu.squareChannels[index].didTick = false
+        var forceUnsurpressed: bool = false
+        if (!gb.apu.isActive[index]) {
+          if (gb.model == GB_MODEL_CGB_E || gb.model == GB_MODEL_CGB_D) {
+            if (!(value & 4) && !(((gb.apu.squareChannels[index].sampleCountdown - gb.apu.squareChannels[index].delay) / 2) & 0x400)) {
+              gb.apu.squareChannels[index].currentSampleIndex++
+              gb.apu.squareChannels[index].currentSampleIndex &= 0x7
+              forceUnsurpressed = true
+            }
+          }
+          gb.apu.squareChannels[index].delay = 6 + gb.apu.lfDiv * (gb.model < GB_MODEL_CGB_D && gb.cgbDoubleSpeed ? 1 : -1)
+          gb.apu.squareChannels[index].sampleCountdown = (gb.apu.squareChannels[index].sampleLength ^ 0x7FF) * 2 + gb.apu.squareChannels[index].delay
+        } else {
+          var extraDelay: u32 = 0
+          if (gb.model == GB_MODEL_CGB_E || gb.model == GB_MODEL_CGB_D) {
+            if (!gb.apu.squareChannels[index].justReloaded && !(value & 4) && !(((gb.apu.squareChannels[index].sampleCountdown - 1 - gb.apu.squareChannels[index].delay) / 2) & 0x400)) {
+              gb.apu.squareChannels[index].currentSampleIndex++
+              gb.apu.squareChannels[index].currentSampleIndex &= 0x7
+              gb.apu.squareChannels[index].sampleSurpressed = false
+            } else if (gb.apu.squareChannels[index].sampleLength == 0x7FF &&
+                       oldSampleLength != 0x7FF &&
+                       (gb.apu.squareChannels[index].sampleSurpressed)) {
+              extraDelay += 2
+            }
+          }
+          gb.apu.squareChannels[index].delay = 4 - gb.apu.lfDiv + extraDelay
+          gb.apu.squareChannels[index].sampleCountdown = (gb.apu.squareChannels[index].sampleLength ^ 0x7FF) * 2 + gb.apu.squareChannels[index].delay
+        }
+        gb.apu.squareChannels[index].currentVolume = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22] >> 4
+        if (gb.apu.isActive[index]) {
+          updateSquareSample(gb, index, 0)
+        }
+
+        gb.apu.squareChannels[index].volumeCountdown = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22] & 7
+
+        if ((gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22] & 0xF8) != 0 && !gb.apu.isActive[index]) {
+          gb.apu.isActive[index] = true
+          updateSample(gb, index, 0, 0)
+          gb.apu.squareChannels[index].sampleSurpressed = true && !forceUnsurpressed
+        }
+        if (gb.apu.squareChannels[index].pulseLength == 0) {
+          gb.apu.squareChannels[index].pulseLength = 0x40
+          gb.apu.squareChannels[index].lengthEnabled = false
+        }
+
+        if (index == GB_SQUARE_1) {
+          gb.apu.squareSweepInstantCalculationDone = false
+          gb.apu.shadowSweepSampleLength = 0
+          gb.apu.channel1CompletedAddend = 0
+          if (gb.ioRegisters[GB_IO_NR10] & 7) {
+            gb.apu.squareSweepCalculateCountdown = gb.ioRegisters[GB_IO_NR10] & 0x7
+            if ((gb.apu.lfDiv ^ !gb.cgbDoubleSpeed) && gb.model <= GB_MODEL_CGB_C) {
+              gb.apu.squareSweepCalculateCountdownReloadTimer = 3
+            } else {
+              gb.apu.squareSweepCalculateCountdownReloadTimer = 2
+            }
+            gb.apu.unshiftedSweep = false
+            if (!wasActive) {
+              gb.apu.squareSweepCalculateCountdownReloadTimer++
+            }
+            gb.apu.sweepLengthAddend = gb.apu.squareChannels[GB_SQUARE_1].sampleLength
+            gb.apu.sweepLengthAddend >>= (gb.ioRegisters[GB_IO_NR10] & 7)
+          } else {
+            gb.apu.sweepLengthAddend = 0
+          }
+          gb.apu.channel1RestartHold = 2 - gb.apu.lfDiv + (isCgb(gb) && gb.model != GB_MODEL_CGB_D) * 2
+          gb.apu.squareSweepCountdown = ((gb.ioRegisters[GB_IO_NR10] >> 4) & 7) ^ 7
+        }
+      }
+
+      if (((value & 0x40) || (isCgb(gb) && gb.model <= GB_MODEL_CGB_B)) &&
+          !gb.apu.squareChannels[index].lengthEnabled &&
+          (gb.apu.divDivider & 1) &&
+          gb.apu.squareChannels[index].pulseLength) {
+        gb.apu.squareChannels[index].pulseLength--
+        if (gb.apu.squareChannels[index].pulseLength == 0) {
+          if (value & 0x80) {
+            gb.apu.squareChannels[index].pulseLength = 0x3F
+          } else {
+            gb.apu.isActive[index] = false
+            updateSample(gb, index, 0, 0)
+          }
+        }
+      }
+      gb.apu.squareChannels[index].lengthEnabled = value & 0x40
+      break
+    }
+
+    case GB_IO_NR30:
+      gb.apu.waveChannel.enable = value & 0x80
+      if (!gb.apu.waveChannel.enable) {
+        gb.apu.waveChannel.pulsed = false
+        if (gb.apu.isActive[GB_WAVE]) {
+          if (gb.apu.waveChannel.sampleCountdown == 0) {
+            gb.apu.waveChannel.currentSampleByte = gb.ioRegisters[GB_IO_WAV_START + (gb.registers[GB_REGISTER_PC] & 0xF)]
+          } else if (gb.apu.waveChannel.waveFormJustRead && gb.model <= GB_MODEL_CGB_C) {
+            gb.apu.waveChannel.currentSampleByte = gb.ioRegisters[GB_IO_WAV_START + (GB_IO_NR30 & 0xF)]
+          }
+        }
+        gb.apu.isActive[GB_WAVE] = false
+        updateSample(gb, GB_WAVE, 0, 0)
+      }
+      break
+    case GB_IO_NR31:
+      gb.apu.waveChannel.pulseLength = (0x100 - value)
+      break
+    case GB_IO_NR32:
+      gb.apu.waveChannel.shift = WAVE_SHIFTS[(value >> 5) & 3]
+      if (gb.apu.isActive[GB_WAVE]) {
+        updateWaveSample(gb, 0)
+      }
+      break
+    case GB_IO_NR33:
+      gb.apu.waveChannel.sampleLength &= ~0xFF
+      gb.apu.waveChannel.sampleLength |= value & 0xFF
+      if (gb.apu.waveChannel.buggedReadCountdown == 1) {
+        gb.apu.waveChannel.sampleCountdown = gb.apu.waveChannel.sampleLength ^ 0x7FF
+      }
+      break
+    case GB_IO_NR34:
+      gb.apu.waveChannel.sampleLength &= 0xFF
+      gb.apu.waveChannel.sampleLength |= (value & 7) << 8
+      if (value & 0x80) {
+        gb.apu.waveChannel.pulsed = true
+        if (!isCgb(gb) &&
+            gb.apu.isActive[GB_WAVE] &&
+            gb.apu.waveChannel.sampleCountdown == 0) {
+          var offset: u32 = ((gb.apu.waveChannel.currentSampleIndex + 1) >> 1) & 0xF
+          if (offset < 4 && gb.model != GB_MODEL_MGB) {
+            gb.ioRegisters[GB_IO_WAV_START] = gb.ioRegisters[GB_IO_WAV_START + offset]
+          } else {
+            var a: u8 = gb.ioRegisters[GB_IO_WAV_START]
+            var b: u8 = gb.ioRegisters[GB_IO_WAV_START + (offset & ~3)]
+            var c: u8 = gb.ioRegisters[GB_IO_WAV_START + offset]
+            gb.ioRegisters[GB_IO_WAV_START + (offset & ~3)] = (a & b) | (a & c) | (b & c)
+            for (var k: u32 = 0; k < 4; k++) {
+              gb.ioRegisters[GB_IO_WAV_START + k] = gb.ioRegisters[GB_IO_WAV_START + (offset & ~3) + k]
+            }
+          }
+        }
+        gb.apu.waveChannel.currentSampleIndex = 0
+        if (gb.apu.isActive[GB_WAVE] && gb.apu.waveChannel.sampleCountdown == 0) {
+          gb.apu.waveChannel.currentSampleByte = gb.ioRegisters[GB_IO_WAV_START]
+        }
+        if (gb.apu.waveChannel.enable) {
+          gb.apu.isActive[GB_WAVE] = true
+          var value: i8 = (gb.apu.waveChannel.currentSampleByte >> 4) >> gb.apu.waveChannel.shift
+          updateSample(gb, GB_WAVE, value, 0)
+        }
+        gb.apu.waveChannel.sampleCountdown = (gb.apu.waveChannel.sampleLength ^ 0x7FF) + 3
+        if (gb.apu.waveChannel.pulseLength == 0) {
+          gb.apu.waveChannel.pulseLength = 0x100
+          gb.apu.waveChannel.lengthEnabled = false
+        }
+      }
+
+      if (((value & 0x40) || (isCgb(gb) && gb.model <= GB_MODEL_CGB_B)) &&
+          !gb.apu.waveChannel.lengthEnabled &&
+          (gb.apu.divDivider & 1) &&
+          gb.apu.waveChannel.pulseLength) {
+        gb.apu.waveChannel.pulseLength--
+        if (gb.apu.waveChannel.pulseLength == 0) {
+          if (value & 0x80) {
+            gb.apu.waveChannel.pulseLength = 0xFF
+          } else {
+            gb.apu.isActive[GB_WAVE] = false
+            updateSample(gb, GB_WAVE, 0, 0)
+          }
+        }
+      }
+      gb.apu.waveChannel.lengthEnabled = value & 0x40
+      break
+
+    case GB_IO_NR41:
+      gb.apu.noiseChannel.pulseLength = (0x40 - (value & 0x3F))
+      break
+
+    case GB_IO_NR42: {
+      if ((value & 0xF8) == 0) {
+        if (gb.apu.isActive[GB_NOISE] && gb.ioRegisters[GB_IO_NR43] & 7) {
+          if (gb.apu.noiseChannel.counterCountdown <= 2) {
+            gb.apu.noiseChannel.counter++
+          }
+          gb.apu.noiseBackgroundCounterActive = false
+        }
+        if (!isCgb(gb)) {
+          gb.apu.noiseBackgroundCounterActive = false
+        }
+        gb.ioRegisters[reg] = value
+        gb.apu.isActive[GB_NOISE] = false
+        updateSample(gb, GB_NOISE, 0, 0)
+        gb.apu.noiseCounterActive = false
+      } else if (gb.apu.isActive[GB_NOISE]) {
+        var model = gb.model
+        var old = gb.ioRegisters[reg]
+        var nc = &mut gb.apu.noiseChannel
+        nrx2Glitch(model, &mut nc.currentVolume, value, old, &mut nc.volumeCountdown, &mut nc.envelopeClock)
+        var value: i8 = gb.apu.noiseChannel.currentLfsrSample ? gb.apu.noiseChannel.currentVolume : 0
+        updateSample(gb, GB_NOISE, value, 0)
+      }
+      break
+    }
+
+    case GB_IO_NR43: {
+      if (gb.apu.noiseChannel.countdownReloaded) {
+        var divisor: u32 = (value & 0x07) << 2
+        if (!divisor) divisor = 2
+        if (gb.model > GB_MODEL_CGB_C) {
+          gb.apu.noiseChannel.counterCountdown =
+            divisor + (divisor == 2 ? 0 : NR43_ALIGN_NEW[(gb.apu.noiseChannel.alignment) & 3])
+        } else {
+          gb.apu.noiseChannel.counterCountdown =
+            divisor + (divisor == 2 ? 0 : NR43_ALIGN_OLD[(gb.apu.noiseChannel.alignment) & 3])
+        }
+      }
+      if (gb.model <= GB_MODEL_CGB_C) {
+        if (gb.apu.noiseChannel.countdownReloaded) {
+          var oldBit: bool = (gb.apu.noiseChannel.counter >> (gb.ioRegisters[GB_IO_NR43] >> 4)) & 1
+          var glitchBit: bool = (gb.apu.noiseChannel.counter >> 7) & 1
+          var newBit: bool = (gb.apu.noiseChannel.counter >> (value >> 4)) & 1
+
+          if (!oldBit && newBit && glitchBit) {
+            var previousCounter: u16 = (gb.apu.noiseChannel.counter - 1) & 0x3FFF
+            var oldBit2: bool = (previousCounter >> (gb.ioRegisters[GB_IO_NR43] >> 4)) & 1
+            var glitchBit2: bool = (previousCounter >> 7) & 1
+            var newBit2: bool = (previousCounter >> (value >> 4)) & 1
+            if (oldBit2 && !newBit2 && glitchBit2) {
+              stepLfsr(gb, 0)
+            }
+          }
+        }
+        nr43Write(gb, 0xff)
+      }
+      nr43Write(gb, value)
+      break
+    }
+
+    case GB_IO_NR44: {
+      if (value & 0x80) {
+        gb.apu.noiseChannel.envelopeClock.locked = false
+        gb.apu.noiseChannel.envelopeClock.clock = false
+        if (!isCgb(gb) && (gb.apu.noiseChannel.alignment & 3) != 0) {
+          gb.apu.noiseChannel.dmgDelayedStart = 6
+        } else {
+          gb.apu.noiseChannel.lfsr = 0
+          prepareNoiseStart(gb)
+
+          gb.apu.noiseChannel.currentVolume = gb.ioRegisters[GB_IO_NR42] >> 4
+          gb.apu.noiseChannel.currentLfsrSample = false
+          gb.apu.noiseChannel.volumeCountdown = gb.ioRegisters[GB_IO_NR42] & 7
+          gb.apu.noiseChannel.didStepCounter = (gb.apu.noiseChannel.alignment & 3) == 2
+
+          if (gb.ioRegisters[GB_IO_NR42] & 0xF8) {
+            gb.apu.isActive[GB_NOISE] = true
+            updateSample(gb, GB_NOISE, 0, 0)
+          }
+
+          if (gb.apu.noiseChannel.pulseLength == 0) {
+            gb.apu.noiseChannel.pulseLength = 0x40
+            gb.apu.noiseChannel.lengthEnabled = false
+          }
+        }
+      }
+
+      if ((value & 0x40) &&
+          !gb.apu.noiseChannel.lengthEnabled &&
+          (gb.apu.divDivider & 1) &&
+          gb.apu.noiseChannel.pulseLength) {
+        gb.apu.noiseChannel.pulseLength--
+        if (gb.apu.noiseChannel.pulseLength == 0) {
+          if (value & 0x80) {
+            gb.apu.noiseChannel.pulseLength = 0x3F
+          } else {
+            gb.apu.isActive[GB_NOISE] = false
+            updateSample(gb, GB_NOISE, 0, 0)
+          }
+        }
+      }
+      gb.apu.noiseChannel.lengthEnabled = value & 0x40
+      break
+    }
+    default:
+      break
+  }
+  gb.ioRegisters[reg] = value
+  if (reconnectDac) {
+    for (var i: u32 = 0; i < GB_N_CHANNELS; i++) {
+      if (apuIsDacEnabled(gb, i)) {
+        gb.u.apuOutput.dacDischarge[i] = 1
+      }
+    }
+  }
+}
+
+/// GB_set_sample_rate, with SameBoy's pow/ceil/round results taken from
+/// spec/apu_constants.txt. Returns false for a rate that has no constants.
+pub fn setSampleRate(gb: &mut GB, sampleRate: u32) -> bool {
+  gb.u.apuOutput.sampleRate = sampleRate
+  if (sampleRate) {
+    for (var k: usize = 0; k < RATE_COUNT; k++) {
+      if (RATE_TABLE[k].sampleRate == sampleRate && RATE_TABLE[k].clockRate == getClockRate(gb)) {
+        gb.u.apuOutput.highpassRate = f64FromBits(RATE_TABLE[k].highpassRateBits)
+        gb.u.apuOutput.maxCyclesPerSample = RATE_TABLE[k].maxCyclesPerSample
+        for (var i: u32 = 0; i < GB_QUICK_MULTIPLY_COUNT; i++) {
+          gb.u.apuOutput.quickFractionMultiplyCache[i] = RATE_TABLE[k].quickFractionMultiplyCache[i]
+        }
+        return true
+      }
+    }
+    return false
+  }
+  gb.u.apuOutput.maxCyclesPerSample = 0x400
+  return true
+}
+
+pub fn apuSetSampleCallback(gb: &mut GB, callback: *fn(gb: &mut GB, sample: &Sample)) {
+  gb.u.apuOutput.sampleCallback = callback
+}

@@ -1,0 +1,64 @@
+--- a/src/blocks.blood
++++ b/src/blocks.blood
+@@ -5,7 +5,7 @@ namespace siteb.blocks
+ pub const MAX_DEPTH: u64 = 8u64
+ 
+ pub enum Block {
+-    Heading { level: u8, inl: siteb.inline.InlineBlock, slug: Vec<u8> },
++    Heading { level: u8, inl: siteb.inline.InlineBlock, slug: Vec<u8>, line: u64 },
+     Para(siteb.inline.InlineBlock),
+     Code { lang: siteb.text.Span, lines: Vec<siteb.text.Span> },
+     Quote(Vec<Block>),
+@@ -158,7 +158,13 @@ pub fn parse(
+                 let segs = Vec.with_capacity<siteb.text.Span>(1u64)
+                 segs.push(h.1)
+                 let inl = siteb.inline.parse(data, segs.view_of(), mut links)
+-                blocks.push(.Heading { level: h.0, inl: move inl, slug: Vec.new<u8>() })
++                let line_no: u64 = 1u64
++                let li: u64 = 0u64
++                while li < line.start {
++                    if data[li] == 10u8 { line_no = line_no + 1u64 }
++                    li = li + 1u64
++                }
++                blocks.push(.Heading { level: h.0, inl: move inl, slug: Vec.new<u8>(), line: line_no })
+                 i = i + 1u64
+                 continue
+             }
+--- a/src/page.blood
++++ b/src/page.blood
+@@ -58,7 +58,7 @@ fn Anchors.assign(mut a: Anchors, mut blocks: [siteb.blocks.Block], links: [site
+     while bi < bn {
+         let b = std.mem.replace(mut blocks[bi], .Quote(Vec.new<siteb.blocks.Block>()))
+         let updated: siteb.blocks.Block = match b {
+-            .Heading { level, inl, .. } => {
++            .Heading { level, inl, line, .. } => {
+                 let plain = Vec.new<u8>()
+                 siteb.inline.plain_text(mut plain, inl.text.view_of(), inl.nodes.view_of(), links)
+                 let base = Vec.new<u8>()
+@@ -87,7 +87,7 @@ fn Anchors.assign(mut a: Anchors, mut blocks: [siteb.blocks.Block], links: [site
+                 if level == 2u8 || level == 3u8 {
+                     a.toc.push(TocEntry { level, slug: siteb.text.clone_bytes(s.view_of()), plain: move plain })
+                 }
+-                .Heading { level, inl, slug: move s }
++                .Heading { level, inl, slug: move s, line }
+             }
+             .Quote(children) => {
+                 a.assign(mut children.view_of_mut(), links)
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -26,12 +26,14 @@ fn render_block(
+     mut lv: siteb.inline.BodyLinks,
+ ) {
+     match b {
+-        .Heading { level, inl, slug } => {
++        .Heading { level, inl, slug, line } => {
+             let d = 48u8 + level
+             out.push_str("<h")
+             out.push_byte(d)
+             out.push_str(" id=\"")
+             out.push_bytes(slug.view_of())
++            out.push_str("\" data-line=\"")
++            out.push_u64(line)
+             out.push_str("\">")
+             siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+             out.push_str("</h")

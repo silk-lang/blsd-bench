@@ -1,0 +1,11 @@
+--- a/cmd/gbrun/main.go
++++ b/cmd/gbrun/main.go
+@@ -171,7 +171,7 @@ func loadInput(path string) {
+ }
+ 
+ func usage() {
+-	fail("usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n")
++	fail("usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n")
+ }
+ 
+ func main() {

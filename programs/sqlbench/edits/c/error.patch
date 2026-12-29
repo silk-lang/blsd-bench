@@ -1,0 +1,11 @@
+--- a/src/btree.c
++++ b/src/btree.c
+@@ -53,7 +53,7 @@ static sqlb_frame *descend(sqlb_pager *p, uint32_t table, int64_t x, path_ent *p
+       path[level - 1].f = f;
+       path[level - 1].idx = i;
+     }
+-    page = child_at(f->data, i);
++    page = *t;
+   }
+   return sqlb_fetch(p, page, table, SQLB_KIND_LEAF, e);
+ }

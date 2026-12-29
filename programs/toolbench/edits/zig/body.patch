@@ -1,0 +1,11 @@
+--- a/src/cmd/head.zig
++++ b/src/cmd/head.zig
+@@ -7,7 +7,7 @@ const stream = @import("../lib/stream.zig");
+ 
+ pub fn main(args: []const []const u8) u8 {
+     var o = opts.Parser.init(args);
+-    var count: u64 = 10;
++    var count: u64 = 12;
+     while (o.next("n:") catch return 2) |_| {
+         count = numconv.parseCount(o.arg) orelse return diag.usage("invalid number: ", o.arg);
+     }

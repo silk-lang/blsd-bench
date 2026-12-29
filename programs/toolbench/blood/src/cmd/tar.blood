@@ -1,0 +1,341 @@
+// tar -c|-t|-x [-v] [-f ARCHIVE] [-C DIR] [PATH]... (spec/full.md 8)
+namespace toolb.cmd.tar
+
+fn err_raw(name: [u8]) needs { std.os.Libc } {
+    let b = std.bytes.Bytes.with_capacity(name.len() + 1u64)
+    b.push_bytes(name)
+    b.push_byte(10u8)
+    let _ = toolb.shared.diag.write_all_fd(2, b.view_of())
+}
+
+fn check_dir_opt(has_dir: bool, dir: [u8], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, toolb.posix.Posix } {
+    if !has_dir {
+        return true
+    }
+    match toolb.shared.fsx.stat(dir) {
+        .Err(err) => {
+            d.file_error(dir, toolb.shared.diag.reason(err))
+            false
+        },
+        .Ok(m) => {
+            if !toolb.shared.fsx.is_dir_meta(m) {
+                d.file_error(dir, toolb.shared.diag.reason(std.os.ENOTDIR))
+                return false
+            }
+            true
+        },
+    }
+}
+
+fn resolve_path(has_dir: bool, dir: [u8], path: [u8]) -> std.bytes.Bytes {
+    if has_dir && !(path.len() > 0u64 && path[0u64] == 47u8) {
+        return toolb.shared.fsx.child(dir, path)
+    }
+    toolb.shared.stream.dup_bytes(path)
+}
+
+fn trim_slashes(p: [u8]) -> [u8] from { p } {
+    let end = p.len()
+    while end > 0u64 && p[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    p[0u64..end]
+}
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn matches_prefix(name: [u8], path: [u8]) -> bool {
+    if name.len() < path.len() { return false }
+    for i in 0..path.len() {
+        if name[i] != path[i] { return false }
+    }
+    name.len() == path.len() || name[path.len()] == 47u8
+}
+
+struct Creator {
+    out: std.bytes.Bytes
+    verbose: bool
+    failed: bool
+    has_dir: bool
+    dir: std.bytes.Bytes
+}
+
+fn creator_add(mut c: Creator, path: [u8], mut d: toolb.shared.diag.Diag) needs { std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let fs_path_b = resolve_path(c.has_dir, c.dir.view_of(), path)
+    let fs_path: [u8] = fs_path_b.view_of()
+    let m = match toolb.shared.fsx.lstat(fs_path) {
+        .Ok(meta) => meta,
+        .Err(err) => {
+            d.file_error(path, toolb.shared.diag.reason(err))
+            c.failed = true
+            return
+        },
+    }
+    let fk = toolb.shared.fsx.kind(m)
+    let name = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.new()
+    let link = std.bytes.Bytes.new()
+    let akind: toolb.shared.archive.Kind = match fk {
+        .Directory => {
+            name.push_bytes(path)
+            if path.len() == 0u64 || path[path.len() - 1u64] != 47u8 {
+                name.push_byte(47u8)
+            }
+            .Dir
+        },
+        .Symlink => {
+            match toolb.shared.fsx.read_link(fs_path) {
+                .Ok(t) => {
+                    name.push_bytes(path)
+                    link = move t
+                },
+                .Err(err) => {
+                    d.file_error(path, toolb.shared.diag.reason(err))
+                    c.failed = true
+                    return
+                },
+            }
+            .Link
+        },
+        .Regular => {
+            match toolb.shared.fsx.read_file(fs_path) {
+                .Ok(b) => {
+                    name.push_bytes(path)
+                    body = move b
+                },
+                .Err(err) => {
+                    d.file_error(path, toolb.shared.diag.reason(err))
+                    c.failed = true
+                    return
+                },
+            }
+            .File
+        },
+        _ => {
+            d.file_error(path, toolb.shared.diag.reason(std.os.EIO))
+            c.failed = true
+            return
+        },
+    }
+
+    match toolb.shared.archive.tar_header(name.view_of(), m.mode_bits(), body.len(), m.mtime_secs_trunc(), akind, link.view_of()) {
+        .None => {
+            let msg = std.bytes.Bytes.new()
+            msg.push_bytes(path)
+            msg.push_str(": name too long")
+            d.error(msg.view_of())
+            c.failed = true
+        },
+        .Some(h) => {
+            c.out.push_bytes(h.view_of())
+            c.out.push_bytes(body.view_of())
+            toolb.shared.archive.pad_to(mut c.out, 512u64)
+            if c.verbose {
+                err_raw(name.view_of())
+            }
+        },
+    }
+
+    if fk is .Directory {
+        match toolb.shared.fsx.list_dir(fs_path) {
+            .Ok(names) => {
+                for i in 0..names.len() {
+                    let ch = toolb.shared.fsx.child(path, names[i].view_of())
+                    creator_add(mut c, ch.view_of(), mut d)
+                }
+            },
+            .Err(err) => {
+                d.file_error(path, toolb.shared.diag.reason(err))
+                c.failed = true
+            },
+        }
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "ctxvf:C:", mut d) else { return 2 }
+    let has_c = p.has(99u8)
+    let has_t = p.has(116u8)
+    let has_x = p.has(120u8)
+    let mode_cnt: u64 = (if has_c { 1u64 } else { 0u64 }) + (if has_t { 1u64 } else { 0u64 }) + (if has_x { 1u64 } else { 0u64 })
+    if mode_cnt > 1u64 {
+        return d.usage("conflicting options", "")
+    }
+    if mode_cnt == 0u64 {
+        return d.usage("missing option", "")
+    }
+    let dash: [u8] = "-"
+    let archive: [u8] = match p.value(102u8) {
+        .Some(v) => v,
+        .None => dash,
+    }
+    let verbose = p.has(118u8)
+    let has_dir = p.value(67u8).is_some()
+    let dir_b = std.bytes.Bytes.new()
+    match p.value(67u8) {
+        .Some(v) => dir_b.push_bytes(v),
+        .None => (),
+    }
+    let nops = p.operand_count()
+
+    if has_c {
+        if nops == 0u64 {
+            return d.usage("missing operand", "")
+        }
+        let to_stdout = toolb.shared.stream.is_dash(archive)
+        let out_fd: i32 = -1
+        if !to_stdout {
+            match toolb.shared.fsx.open_write(archive, true, 438u32, 0) {
+                .Ok(fd) => { out_fd = fd },
+                .Err(err) => { return toolb.shared.stream.fail_err(mut d, archive, err) },
+            }
+        }
+        if !check_dir_opt(has_dir, dir_b.view_of(), mut d) {
+            if !to_stdout { toolb.shared.fsx.close_fd(out_fd) }
+            return 2
+        }
+        let c = Creator {
+            out: std.bytes.Bytes.new(),
+            verbose: verbose,
+            failed: false,
+            has_dir: has_dir,
+            dir: move dir_b,
+        }
+        for i in 0..nops {
+            creator_add(mut c, p.operand(i), mut d)
+        }
+        for _ in 0..1024u64 {
+            c.out.push_byte(0u8)
+        }
+        toolb.shared.archive.pad_to(mut c.out, 10240u64)
+        if to_stdout {
+            o.out(c.out.view_of())
+        } else {
+            let wres = toolb.shared.stream.write_fd_all(out_fd, c.out.view_of())
+            toolb.shared.fsx.close_fd(out_fd)
+            match wres {
+                .Ok(()) => (),
+                .Err(err) => { return toolb.shared.stream.fail_err(mut d, archive, err) },
+            }
+        }
+        return if c.failed { 2 } else { 0 }
+    }
+
+    let .Some(data_b) = toolb.shared.stream.read_input(archive, mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+    if !check_dir_opt(has_dir, dir_b.view_of(), mut d) {
+        return 2
+    }
+
+    let matched: Vec<bool> = []
+    for _ in 0..nops {
+        matched.push(false)
+    }
+    let failed = false
+    let dirs: Vec<toolb.shared.archive.SavedDir> = []
+    let pos: u64 = 0u64
+    let bad = false
+
+    loop {
+        match toolb.shared.archive.tar_read_next(data, pos) {
+            .Err(_) => {
+                bad = true
+                break
+            },
+            .Ok((.None, _)) => break,
+            .Ok((.Some(m), next_pos)) => {
+                pos = next_pos
+                let kind: toolb.shared.archive.Kind = if m.typeflag == 48u8 || m.typeflag == 0u8 {
+                    .File
+                } else if m.typeflag == 53u8 {
+                    .Dir
+                } else if m.typeflag == 50u8 {
+                    .Link
+                } else {
+                    continue
+                }
+                let mname: [u8] = m.name.view_of()
+                if nops > 0u64 {
+                    let tn = trim_slashes(mname)
+                    let hit = false
+                    for k in 0..nops {
+                        let tp = trim_slashes(p.operand(k))
+                        if matches_prefix(tn, tp) {
+                            matched[k] = true
+                            hit = true
+                        }
+                    }
+                    if !hit {
+                        continue
+                    }
+                }
+                if has_t {
+                    if verbose {
+                        let type_bit: u32 = match kind {
+                            .File => 32768u32,
+                            .Dir => 16384u32,
+                            .Link => 40960u32,
+                        }
+                        let bits = type_bit | (m.mode.to_u32() & 511u32)
+                        let ms = toolb.shared.fsx.mode_string_bits(bits)
+                        o.out(ms.view_of())
+                        o.out_byte(32u8)
+                        o.out_u64(m.size)
+                        o.out_byte(32u8)
+                        o.out(mname)
+                        if kind is .Link {
+                            o.out(" -> ")
+                            o.out(m.link.view_of())
+                        }
+                        o.out_byte(10u8)
+                    } else {
+                        o.out(mname)
+                        o.out_byte(10u8)
+                    }
+                    continue
+                }
+                if toolb.shared.archive.unsafe_name(mname) {
+                    let msg = std.bytes.Bytes.new()
+                    msg.push_bytes(mname)
+                    msg.push_str(": unsafe path")
+                    d.error(msg.view_of())
+                    failed = true
+                    continue
+                }
+                let target_b = resolve_path(has_dir, dir_b.view_of(), mname)
+                let body = data[m.body_start..m.body_end]
+                match toolb.shared.archive.extract_member(target_b.view_of(), kind, m.mode, m.mtime.to_i64(), body, m.link.view_of(), true, mut dirs) {
+                    .Ok(()) => {
+                        if verbose {
+                            err_raw(mname)
+                        }
+                    },
+                    .Err(err) => {
+                        d.file_error(mname, toolb.shared.diag.reason(err))
+                        failed = true
+                    },
+                }
+            },
+        }
+    }
+    toolb.shared.archive.finish_dirs(dirs.view_of())
+    if bad {
+        return d.data_error(archive)
+    }
+    for k in 0..nops {
+        if !matched[k] {
+            let msg = std.bytes.Bytes.new()
+            msg.push_bytes(p.operand(k))
+            msg.push_str(": not found")
+            d.error(msg.view_of())
+            failed = true
+        }
+    }
+    if failed { 2 } else { 0 }
+}

@@ -1,0 +1,11 @@
+--- a/bvh.c
++++ b/bvh.c
+@@ -6,7 +6,7 @@
+ #include "rb_bvh.h"
+ 
+ /* Largest primitive count of a leaf (spec m2.1 "BVH"). */
+-static const size_t LEAF_MAX = 4;
++static const size_t LEAF_MAX = 2;
+ 
+ static double fmin2(double a, double b)
+ {

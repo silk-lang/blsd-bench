@@ -1,0 +1,11 @@
+--- a/src/icons.blood
++++ b/src/icons.blood
+@@ -612,7 +612,7 @@ xz 
+ yaml 
+ yml 
+ zig 
+-zip 
++zip Z
+ zon 
+ zsh 
+ zsh-theme 

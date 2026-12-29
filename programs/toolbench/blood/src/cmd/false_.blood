@@ -1,0 +1,9 @@
+// false (spec/full.md 3)
+namespace toolb.cmd.false_
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = args
+    let _ = d
+    let _ = o
+    1
+}

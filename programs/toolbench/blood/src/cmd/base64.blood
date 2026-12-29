@@ -1,0 +1,48 @@
+// base64 [-d] [-w COLS] [FILE] (spec/small.md)
+namespace toolb.cmd.base64
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "dw:", mut d) else { return 2 }
+    let cols: u64 = 76u64
+    if p.value(119u8) is .Some(v) {
+        let .Some(n) = toolb.shared.numconv.parse_count(v) else {
+            return toolb.shared.opts.invalid_number(mut d, v)
+        }
+        cols = n
+    }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(data) = toolb.shared.stream.read_input(operand.view_of(), mut d) else { return 2 }
+    if p.has(100u8) {
+        let dv = data.view_of()
+        let filtered = std.bytes.Bytes.with_capacity(dv.len())
+        for i in 0..dv.len() {
+            let b = dv[i]
+            if b != 10u8 && b != 13u8 {
+                filtered.push_byte(b)
+            }
+        }
+        let .Some(decoded) = toolb.shared.codec.base64_decode(filtered.view_of()) else {
+            return d.data_error(operand.view_of())
+        }
+        o.out(decoded.view_of())
+        return 0
+    }
+    let encoded = toolb.shared.codec.base64_encode(data.view_of())
+    let ev = encoded.view_of()
+    let elen = ev.len()
+    if elen == 0u64 {
+        return 0
+    }
+    let step = if cols == 0u64 { elen } else { cols }
+    let i: u64 = 0u64
+    while i < elen {
+        let end = i + step
+        if end > elen {
+            end = elen
+        }
+        o.out(ev[i..end])
+        o.out_byte(10u8)
+        i = end
+    }
+    0
+}

@@ -1,0 +1,7 @@
+.{
+    .name = .toolb,
+    .version = "0.1.0",
+    .fingerprint = 0x804afe85c6452965,
+    .minimum_zig_version = "0.17.0",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

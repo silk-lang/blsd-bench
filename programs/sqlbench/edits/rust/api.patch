@@ -1,0 +1,70 @@
+--- a/src/bin/sqlb.rs
++++ b/src/bin/sqlb.rs
+@@ -65,7 +65,7 @@ fn range(db: &str, table: &str, lo: &str, hi: &str) -> Result<Stats> {
+     let (t, lo, hi) = (table_arg(table)?, key_arg(lo)?, key_arg(hi)?);
+     let mut db = Db::new(Pager::open(db, false)?);
+     let mut out = Out::new(std::io::stdout().lock());
+-    let mut c = Cursor::range(t, lo, hi);
++    let mut c = Cursor::range(t, lo, hi, 3);
+     let mut row = [0i64; NCOLS];
+     while c.next(&mut db, &mut row)? {
+         out.row(&row[..TABLES[t].cols]);
+--- a/src/btree.rs
++++ b/src/btree.rs
+@@ -280,6 +280,8 @@ pub struct Cursor {
+     seen: Vec<bool>,
+     prev: Option<i64>,
+     total: u64,
++    /// Rows still allowed (ranges only).
++    left: u64,
+ }
+ 
+ impl Cursor {
+@@ -288,9 +290,10 @@ impl Cursor {
+         Cursor::new(t, true, i64::MIN, i64::MAX)
+     }
+ 
+-    /// Rows with `lo <= id <= hi` of table `t`.
+-    pub fn range(t: usize, lo: i64, hi: i64) -> Cursor {
+-        Cursor::new(t, false, lo, hi)
++    /// Rows with `lo <= id <= hi` of table `t`, at most `max` of them
++    /// (`u64::MAX` for no limit).
++    pub fn range(t: usize, lo: i64, hi: i64, max: u64) -> Cursor {
++        Cursor { left: max, ..Cursor::new(t, false, lo, hi) }
+     }
+ 
+     fn new(table: usize, scan: bool, lo: i64, hi: i64) -> Cursor {
+@@ -309,12 +312,13 @@ impl Cursor {
+             seen: Vec::new(),
+             prev: None,
+             total: 0,
++            left: u64::MAX,
+         }
+     }
+ 
+     /// Pulls the next row into `row` (the table's columns); false at the end.
+     pub fn next(&mut self, db: &mut Db, row: &mut Row) -> Result<bool> {
+-        if self.done {
++        if self.done || self.left == 0 {
+             return Ok(false);
+         }
+         if !self.started {
+@@ -386,6 +390,7 @@ impl Cursor {
+                 }
+                 read_row(b, def.cols, self.pos, row);
+                 self.pos += 1;
++                self.left -= 1;
+                 db.pager.stats.rows_visited += 1;
+                 return Ok(true);
+             }
+--- a/src/exec.rs
++++ b/src/exec.rs
+@@ -192,7 +192,7 @@ impl AccessIter {
+         let (src, lo, hi) = match access {
+             Access::Lookup(k) => (Src::Lookup(Some(k)), 0, 0),
+             Access::Scan => (Src::Tree(Cursor::scan(table)), i64::MIN, i64::MAX),
+-            Access::Range(lo, hi) => (Src::Tree(Cursor::range(table, lo, hi)), lo, hi),
++            Access::Range(lo, hi) => (Src::Tree(Cursor::range(table, lo, hi, u64::MAX)), lo, hi),
+         };
+         let mut it = AccessIter {
+             table,

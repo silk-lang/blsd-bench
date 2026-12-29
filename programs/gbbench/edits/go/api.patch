@@ -1,0 +1,54 @@
+--- a/internal/gb/gb.go
++++ b/internal/gb/gb.go
+@@ -433,7 +433,7 @@ func (gb *GB) Reset() {
+ 	gb.accessedOamRow = 0xFF
+ 	gb.dmaCurrentDest = 0xA1
+ 
+-	gb.setInternalDivCounter(8)
++	gb.setInternalDivCounter(8, false)
+ 	gb.isOddFrame = gb.model > ModelCGBE
+ 
+ 	gb.resetRAM()
+--- a/internal/gb/memory.go
++++ b/internal/gb/memory.go
+@@ -878,7 +878,7 @@ func (gb *GB) writeHighMemory(addr uint16, value uint8) {
+ 
+ 		case ioDIV:
+ 			gb.duringDivWrite = true
+-			gb.setInternalDivCounter(0)
++			gb.setInternalDivCounter(0, false)
+ 			gb.duringDivWrite = false
+ 			gb.divState = 0
+ 			gb.divCycles = 0
+--- a/internal/gb/timing.go
++++ b/internal/gb/timing.go
+@@ -95,7 +95,8 @@ func (gb *GB) serialMasterEdge() {
+ }
+ 
+ // setInternalDivCounter is GB_set_internal_div_counter.
+-func (gb *GB) setInternalDivCounter(value uint16) {
++// With clockApu, the frame sequencer of the APU sees the edges too.
++func (gb *GB) setInternalDivCounter(value uint16, clockApu bool) {
+ 	triggers := gb.divCounter &^ value
+ 	if gb.io[ioTAC]&4 != 0 && triggers&tacTriggerBits[gb.io[ioTAC]&3] != 0 {
+ 		gb.increaseTima()
+@@ -104,7 +105,9 @@ func (gb *GB) setInternalDivCounter(value uint16) {
+ 		gb.serialMasterEdge()
+ 	}
+ 	apuBit := uint16(0x1000)
+-	if gb.cgbDoubleSpeed {
++	if !clockApu {
++		apuBit = 0
++	} else if gb.cgbDoubleSpeed {
+ 		apuBit = 0x2000
+ 	}
+ 	if triggers&apuBit != 0 {
+@@ -149,7 +152,7 @@ func (gb *GB) timersRun(cycles uint8) {
+ 	for {
+ 		if resume != 2 {
+ 			gb.advanceTimaStateMachine()
+-			gb.setInternalDivCounter(gb.divCounter + 4)
++			gb.setInternalDivCounter(gb.divCounter+4, true)
+ 			gb.apu.apuCycles += uint16(1) << notDouble(gb)
+ 			gb.apuOutput.sampleCycles += (gb.apuOutput.sampleRate << notDouble(gb)) << 1
+ 			gb.divCycles -= 4

@@ -1,0 +1,123 @@
+// split [-l LINES | -b BYTES] [-a LEN] [FILE [PREFIX]] (spec/standard.md)
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+/// Writes data to a new file name (0666 before the umask); false after
+/// reporting a failure.
+fn writeFile(name: &[u8], data: &[u8]) -> bool {
+  var fd = stream.openOutput(name, false)
+  if (fd < 0) {
+    diag.fileError(name, diag.reason(stream.errno()))
+    return false
+  }
+  if (!stream.writeFd(fd, data)) {
+    diag.fileError(name, diag.reason(stream.errno()))
+    stream.closeInput(fd)
+    return false
+  }
+  stream.closeInput(fd)
+  return true
+}
+
+/// Suffix number k in width letters; false when 26^width <= k.
+fn suffix(k: u64, width: usize, out: &mut ByteBuf) -> bool {
+  if (width < 14) {
+    var limit: u64 = 1
+    var i: usize = 0
+    while (i < width) {
+      limit = limit * 26
+      i = i + 1
+    }
+    if (k >= limit) return false
+  }
+  var start = out.len()
+  _ = out.pushRepeated('a', width)
+  var m = out.asMutBytes()
+  var x = k
+  var p = start + width
+  while (p > start && x > 0) {
+    p = p - 1
+    m[p] = @cast<u8>('a' + @cast<u8>(x % 26))
+    x = x / 26
+  }
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveL = false
+  var haveB = false
+  var haveA = false
+  var lArg: &'static [u8] = ""
+  var bArg: &'static [u8] = ""
+  var aArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "l:b:a:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'l') {
+      haveL = true
+      lArg = o.arg
+    }
+    if (c == 'b') {
+      haveB = true
+      bArg = o.arg
+    }
+    if (c == 'a') {
+      haveA = true
+      aArg = o.arg
+    }
+  }
+  if (haveL && haveB) return diag.usageMsg("conflicting options")
+  var width: usize = 2
+  if (haveA) {
+    var w = numconv.parsePositive(aArg)
+    if (w < 0) return diag.usage("invalid number: ", aArg)
+    width = @cast<usize>(w)
+  }
+  var sArg: &'static [u8] = haveB ? bArg : (haveL ? lArg : "1000")
+  var sz = numconv.parsePositive(sArg)
+  if (sz < 0) return diag.usage("invalid number: ", sArg)
+  var size = @cast<usize>(sz)
+  var n = args.len - o.index
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var prefix: &[u8] = n > 1 ? args[o.index + 1] : "x"
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var buf = ByteBuf.new(al)
+  if (!stream.readOrReport(op, &mut buf)) return 2
+  var d = buf.asBytes()
+  var idx = Vec<usize>.new(al)
+  if (!haveB) lines.index(d, &mut idx)
+  var x = idx.asSlice()
+  var name = ByteBuf.new(al)
+  var k: u64 = 0
+  var pos: usize = 0
+  var li: usize = 0
+  while (pos < d.len) {
+    var end: usize = 0
+    if (haveB) {
+      end = d.len - pos > size ? pos + size : d.len
+    } else {
+      var nli = x.len - 1 - li > size ? li + size : x.len - 1
+      end = x[nli]
+      li = nli
+    }
+    name.clear()
+    _ = name.pushBytes(prefix)
+    if (!suffix(k, width, &mut name)) {
+      diag.say("output file suffixes exhausted")
+      return 2
+    }
+    if (!writeFile(name.asBytes(), d[pos..end])) return 2
+    pos = end
+    k = k + 1
+  }
+  return 0
+}

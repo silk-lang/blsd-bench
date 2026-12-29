@@ -1,0 +1,146 @@
+// SQL lexer (spec/m1.md section 4.1, spec/m3.md section 2).
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+import fail { Fail, fail, failAt }
+
+pub enum Tok {
+  Eof, Ident, Int, Comma, LParen, RParen, Star, Semi,
+  Eq, Ne, Lt, Le, Gt, Ge, Minus, Dot,
+  KwSelect, KwFrom, KwWhere, KwAnd, KwGroup, KwBy, KwOrder, KwAsc, KwDesc, KwSum, KwCount,
+  KwJoin, KwOn, KwLimit, KwInsert, KwInto, KwValues, KwUpdate, KwSet, KwBegin, KwCommit, KwRollback,
+  KwExplain,
+}
+
+pub struct Token {
+  pub kind: Tok,
+  pub off: usize,
+  pub len: usize,
+  pub mag: u64,
+}
+
+const LIMIT: u64 = 9223372036854775808u64
+
+fn isAlpha(c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+fn isDigit(c: u8) -> bool {
+  return c >= '0' && c <= '9'
+}
+
+fn lower(c: u8) -> u8 {
+  return (c >= 'A' && c <= 'Z') ? c + 32 : c
+}
+
+/// ASCII case-insensitive comparison of sql[off..off+len] with a lowercase word.
+pub fn eqIgnoreCase(sql: str, off: usize, len: usize, word: str) -> bool {
+  if (len != word.len) return false
+    for (var i: usize = 0; i < len; i++) {
+    if (lower(sql[off + i]) != word[i]) return false
+  }
+  return true
+}
+
+fn keyword(sql: str, off: usize, len: usize) -> Tok {
+  if (eqIgnoreCase(sql, off, len, "select")) return .KwSelect
+    if (eqIgnoreCase(sql, off, len, "from")) return .KwFrom
+    if (eqIgnoreCase(sql, off, len, "where")) return .KwWhere
+    if (eqIgnoreCase(sql, off, len, "and")) return .KwAnd
+    if (eqIgnoreCase(sql, off, len, "group")) return .KwGroup
+    if (eqIgnoreCase(sql, off, len, "by")) return .KwBy
+    if (eqIgnoreCase(sql, off, len, "order")) return .KwOrder
+    if (eqIgnoreCase(sql, off, len, "asc")) return .KwAsc
+    if (eqIgnoreCase(sql, off, len, "sum")) return .KwSum
+    if (eqIgnoreCase(sql, off, len, "count")) return .KwCount
+    if (eqIgnoreCase(sql, off, len, "desc")) return .KwDesc
+    if (eqIgnoreCase(sql, off, len, "join")) return .KwJoin
+    if (eqIgnoreCase(sql, off, len, "on")) return .KwOn
+    if (eqIgnoreCase(sql, off, len, "limit")) return .KwLimit
+    if (eqIgnoreCase(sql, off, len, "insert")) return .KwInsert
+    if (eqIgnoreCase(sql, off, len, "into")) return .KwInto
+    if (eqIgnoreCase(sql, off, len, "values")) return .KwValues
+    if (eqIgnoreCase(sql, off, len, "update")) return .KwUpdate
+    if (eqIgnoreCase(sql, off, len, "set")) return .KwSet
+    if (eqIgnoreCase(sql, off, len, "begin")) return .KwBegin
+    if (eqIgnoreCase(sql, off, len, "commit")) return .KwCommit
+    if (eqIgnoreCase(sql, off, len, "rollback")) return .KwRollback
+    if (eqIgnoreCase(sql, off, len, "explain")) return .KwExplain
+    return .Ident
+}
+
+pub fn lex(a: AllocRef, sql: str) -> Result<Vec<Token>, Fail> {
+  var toks = Vec<Token>.new(a)
+  var i: usize = 0
+  while (true) {
+    while (i < sql.len && (sql[i] == ' ' || sql[i] == '\t' || sql[i] == '\r' || sql[i] == '\n')) i++
+      var t: Token = { .kind = .Eof, .off = i, .len = 0, .mag = 0 }
+    if (i == sql.len) {
+      match toks.push(t) {
+        .Ok(_) => {},
+        .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
+      }
+      return .Ok(toks)
+    }
+    var c = sql[i]
+    if (isAlpha(c)) {
+      while (i < sql.len && (isAlpha(sql[i]) || isDigit(sql[i]))) i++
+        t.kind = keyword(sql, t.off, i - t.off)
+    } else if (isDigit(c)) {
+      var over = false
+      while (i < sql.len && isDigit(sql[i])) {
+        var dig = @cast<u64>(sql[i] - '0')
+        if (t.mag > (LIMIT - dig) / 10) over = true
+          if (!over) t.mag = t.mag * 10 + dig
+          i++
+      }
+      if (over) return .Err(failAt(a, 1, "range at", @cast<u64>(t.off), "integer literal too large"))
+        t.kind = .Int
+    } else {
+      i++
+      var next: u8 = (i < sql.len) ? sql[i] : 0
+      if (c == ',') {
+        t.kind = .Comma
+      } else if (c == '(') {
+        t.kind = .LParen
+      } else if (c == ')') {
+        t.kind = .RParen
+      } else if (c == '*') {
+        t.kind = .Star
+      } else if (c == ';') {
+        t.kind = .Semi
+      } else if (c == '=') {
+        t.kind = .Eq
+      } else if (c == '-') {
+        t.kind = .Minus
+      } else if (c == '.') {
+        t.kind = .Dot
+      } else if (c == '!' && next == '=') {
+        i++
+        t.kind = .Ne
+      } else if (c == '<') {
+        t.kind = .Lt
+        if (next == '=') {
+          i++
+          t.kind = .Le
+        } else if (next == '>') {
+          i++
+          t.kind = .Ne
+        }
+      } else if (c == '>') {
+        t.kind = .Gt
+        if (next == '=') {
+          i++
+          t.kind = .Ge
+        }
+      } else {
+        return .Err(failAt(a, 1, "lex at", @cast<u64>(t.off), "unexpected character"))
+      }
+    }
+    t.len = i - t.off
+    match toks.push(t) {
+      .Ok(_) => {},
+      .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
+    }
+  }
+  return .Ok(toks)
+}

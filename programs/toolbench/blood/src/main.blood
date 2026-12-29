@@ -1,0 +1,140 @@
+// toolb dispatcher (spec/m1.md 1.2): multi-call or argv[0] name.
+namespace toolb
+
+fn bytes_cmp(a: [u8], b: [u8]) -> i32 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 }
+        }
+    }
+    if a.len() == b.len() {
+        return 0
+    }
+    if a.len() < b.len() { -1 } else { 1 }
+}
+
+fn find(name: [u8]) -> u64 {
+    loop (lo: u64 = 0u64, hi: u64 = toolb.registry.COUNT) {
+        if lo >= hi {
+            break toolb.registry.COUNT
+        }
+        let mid = lo + (hi - lo) / 2u64
+        let c = bytes_cmp(name, toolb.registry.name(mid))
+        if c == 0 {
+            break mid
+        }
+        if c < 0 {
+            continue(lo, mid)
+        } else {
+            continue(mid + 1u64, hi)
+        }
+    }
+}
+
+fn usage(mut d: toolb.shared.diag.Diag) -> i32 needs { std.os.Libc } {
+    d.plain("usage: toolb NAME [ARG]...")
+    2
+}
+
+fn not_found(mut d: toolb.shared.diag.Diag, name: [u8]) -> i32 needs { std.os.Libc } {
+    d.set_command(name)
+    d.error("command not found")
+    127
+}
+
+fn run_cmd(idx: u64, args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let cname = toolb.registry.name(idx)
+    d.set_command(cname)
+    o.set_command(cname)
+    let status = toolb.registry.call(idx, args, mut d, mut o)
+    o.flush()
+    status
+}
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    bytes_cmp(a, b) == 0
+}
+
+fn basename_bytes(path: [u8]) -> [u8] from { path } {
+    let start: u64 = 0u64
+    for i in 0..path.len() {
+        if path[i] == 47u8 {
+            start = i + 1u64
+        }
+    }
+    path[start..path.len()]
+}
+
+fn dispatch(argv: [std.bytes.Bytes]) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let d = toolb.shared.diag.Diag.new()
+    let o = toolb.shared.stream.Out.new()
+    let fallback = std.bytes.Bytes.new()
+    fallback.push_str("toolb")
+    let arg0_view: [u8] = if argv.len() > 0u64 { argv[0u64].view_of() } else { fallback.view_of() }
+    let prog = basename_bytes(arg0_view)
+    if !eq_bytes(prog, "toolb") {
+        let idx = find(prog)
+        if idx == toolb.registry.COUNT {
+            return not_found(mut d, prog)
+        }
+        return run_cmd(idx, argv, mut d, mut o)
+    }
+    if argv.len() < 2u64 {
+        return usage(mut d)
+    }
+    let cmd_view: [u8] = argv[1u64].view_of()
+    if eq_bytes(cmd_view, "--list") {
+        if argv.len() != 2u64 {
+            return usage(mut d)
+        }
+        for i in 0..toolb.registry.COUNT {
+            o.out(toolb.registry.name(i))
+            o.out_byte(10u8)
+        }
+        o.flush()
+        return 0
+    }
+    if eq_bytes(cmd_view, "--help") {
+        if argv.len() != 3u64 {
+            return usage(mut d)
+        }
+        let target: [u8] = argv[2u64].view_of()
+        let idx = find(target)
+        if idx == toolb.registry.COUNT {
+            return not_found(mut d, target)
+        }
+        o.out(toolb.registry.help(idx))
+        o.flush()
+        return 0
+    }
+    if cmd_view.len() > 0u64 && cmd_view[0u64] == 45u8 {
+        return usage(mut d)
+    }
+    let idx = find(cmd_view)
+    if idx == toolb.registry.COUNT {
+        return not_found(mut d, cmd_view)
+    }
+    run_cmd(idx, argv[1u64..argv.len()], mut d, mut o)
+}
+
+pub fn main() {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+        let argv: Vec<std.bytes.Bytes> = []
+        match std.os.argv0_bytes() {
+            .Some(a0) => argv.push(move a0),
+            .None => {
+                let fb = std.bytes.Bytes.new()
+                fb.push_str("toolb")
+                argv.push(move fb)
+            },
+        }
+        let rest = std.os.args_bytes()
+        for a in move rest {
+            argv.push(move a)
+        }
+        let code = dispatch(argv.view_of())
+        let c: u8 = if code < 0 { 2u8 } else if code > 255 { 255u8 } else { code.to_u8() }
+        std.os.exit(c)
+    }
+}

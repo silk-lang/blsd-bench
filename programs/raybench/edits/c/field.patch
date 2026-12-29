@@ -1,0 +1,32 @@
+--- a/include/rb_scene.h
++++ b/include/rb_scene.h
+@@ -32,6 +32,7 @@ typedef struct {
+     double col[3];        /* rgb / 255.0 */
+     double ior;           /* glass */
+     int tex;              /* textured: index into Scene.texs */
++    double diffuse_gain;  /* albedo scale: 0.75 diffuse/textured, 1.0 otherwise */
+ } Material;
+ 
+ typedef struct {
+--- a/scene.c
++++ b/scene.c
+@@ -280,6 +280,7 @@ static int parse_directive(Scene *sc, const Tok *toks, int nt, long no, const ch
+             m->col[k] = rgb[k] / 255.0;
+         m->ior = ior;
+         m->tex = tex;
++        m->diffuse_gain = (kind == RB_MAT_DIFFUSE || kind == RB_MAT_TEXTURED) ? 0.75 : 1.0;
+         memcpy(m->name, args[0].p, args[0].n);
+         m->name[args[0].n] = '\0';
+         m->kind = kind;
+--- a/shade.c
++++ b/shade.c
+@@ -155,6 +155,9 @@ void rb_trace(ShadeCtx *c, const double *o, const double *d, int k, double *out)
+             }
+             texture_lookup(&sc->texs[m->tex], s, tt, alb);
+         }
++        alb[0] = alb[0] * m->diffuse_gain;
++        alb[1] = alb[1] * m->diffuse_gain;
++        alb[2] = alb[2] * m->diffuse_gain;
+         shade(c, p, n, alb, out);
+         return;
+     }

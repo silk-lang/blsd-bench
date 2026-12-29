@@ -1,0 +1,31 @@
+--- a/internal/page/facts.go
++++ b/internal/page/facts.go
+@@ -120,7 +120,7 @@ func (p *Page) deriveFacts() {
+ 				if _, used := p.Anchors[string(s)]; !used {
+ 					break
+ 				}
+-				s = strconv.AppendInt(append(append(s[:0:0], base...), '-'), int64(k), 10)
++				s = strconv.AppendInt(append(append(s[:0:0], base...), '_'), int64(k), 10)
+ 			}
+ 			p.Anchors[string(s)] = struct{}{}
+ 			in.Slug = s
+--- a/internal/page/page_test.go
++++ b/internal/page/page_test.go
+@@ -62,7 +62,7 @@ func render(t *testing.T, body string) string {
+ 
+ func TestBodyRender(t *testing.T) {
+ 	cases := map[string]string{
+-		"# Hi\n## Hi":                     "<h1 id=\"hi\">Hi</h1>\n<h2 id=\"hi-2\">Hi</h2>",
++		"# Hi\n## Hi":                     "<h1 id=\"hi\">Hi</h1>\n<h2 id=\"hi_2\">Hi</h2>",
+ 		"a *b* **c** ***d*** \\* `x*` *":  "<p>a <em>b</em> <strong>c</strong> <strong>*d</strong>* * <code>x*</code> *</p>",
+ 		"[l *e*](u.md) [[t.md]] [x](a b)": "<p><a href=\"u.md\">l <em>e</em></a> <a href=\"t.md\">TT</a> [x](a b)</p>",
+ 		"- a\n- b\n\n  c\n\n3. x":         "<ul>\n<li>a</li>\n<li>b\n<p>c</p></li>\n</ul>\n<ol start=\"3\">\n<li>x</li>\n</ol>",
+@@ -109,7 +109,7 @@ func TestFacts(t *testing.T) {
+ 	if d != nil {
+ 		t.Fatal(d)
+ 	}
+-	if p.URL != "d/x.html" || len(p.Dirs) != 1 || len(p.TOC) != 2 || string(p.TOC[1].Slug) != "a-b-2" {
++	if p.URL != "d/x.html" || len(p.Dirs) != 1 || len(p.TOC) != 2 || string(p.TOC[1].Slug) != "a-b_2" {
+ 		t.Errorf("url %q dirs %v toc %+v", p.URL, p.Dirs, p.TOC)
+ 	}
+ 	if len(p.Links) != 2 || p.Links[0].Off != 42 || !p.Links[1].Xref || p.Links[1].Off != 64 {

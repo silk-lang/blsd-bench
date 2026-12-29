@@ -1,0 +1,7 @@
+Package {
+    name: "siteb"
+    version: "0.1.0"
+    src: "src"
+    entry: "siteb.main"
+    ffi: Ffi {}
+}

@@ -1,0 +1,90 @@
+// Diagnostics (spec/m1.md 1.4): one line per diagnostic, "toolb: " first.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import std.os.fs as os_fs
+
+const PREFIX: str<'static> = "toolb: "
+
+static _cmd: str<'static> = "toolb"
+
+pub fn setCommand(name: str<'static>) {
+  unsafe { _cmd = name }
+}
+
+pub fn command() -> str<'static> {
+  return unsafe { _cmd }
+}
+
+fn writeErr(data: &[u8]) {
+  var off: usize = 0
+  while (off < data.len) {
+    var w = unsafe { os_fs.write(2, @cast<*const void>(data.ptr + off), data.len - off) }
+    if (w < 0) {
+      if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
+      return
+    }
+    off = off + @cast<usize>(w)
+  }
+}
+
+/// Writes PREFIX + a + b + c + d + LF with one write(2).
+fn emit(a: &[u8], b: &[u8], c: &[u8], d: &[u8]) {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var line = ByteBuf.new(al)
+  _ = line.reserve(PREFIX.len + a.len + b.len + c.len + d.len + 1)
+  _ = line.pushStr(PREFIX)
+  _ = line.pushBytes(a)
+  _ = line.pushBytes(b)
+  _ = line.pushBytes(c)
+  _ = line.pushBytes(d)
+  _ = line.push('\n')
+  writeErr(line.asBytes())
+}
+
+/// "toolb: " + text
+pub fn plain(text: &[u8]) {
+  emit(text, "", "", "")
+}
+
+/// "toolb: CMD: " + text
+pub fn say(text: &[u8]) {
+  emit(command(), ": ", text, "")
+}
+
+/// "toolb: CMD: " + what + arg; returns 2.
+pub fn usage(what: str, arg: &[u8]) -> i32 {
+  emit(command(), ": ", what, arg)
+  return 2
+}
+
+pub fn usageMsg(msg: str) -> i32 {
+  return usage(msg, "")
+}
+
+/// "toolb: CMD: OPERAND: REASON"
+pub fn fileError(operand: &[u8], why: str) {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var tail = ByteBuf.new(al)
+  _ = tail.pushBytes(operand)
+  _ = tail.pushStr(": ")
+  _ = tail.pushStr(why)
+  emit(command(), ": ", tail.asBytes(), "")
+}
+
+/// Data error (spec/small.md 1): "toolb: CMD: OPERAND: invalid input"
+pub fn dataError(operand: &[u8]) {
+  fileError(operand, "invalid input")
+}
+
+/// Fixed REASON text for an errno value (Linux numbering).
+pub fn reason(err: i32) -> str<'static> {
+  if (err == 2) return "No such file or directory"
+  if (err == 20) return "Not a directory"
+  if (err == 21) return "Is a directory"
+  if (err == 13 || err == 1) return "Permission denied"
+  if (err == 17) return "File exists"
+  if (err == 39) return "Directory not empty"
+  return "Input/output error"
+}

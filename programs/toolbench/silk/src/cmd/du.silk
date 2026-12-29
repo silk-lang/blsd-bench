@@ -1,0 +1,81 @@
+// du [-a] [-s] [PATH]... (spec/standard.md): apparent sizes, post-order.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.opts
+import lib.stream
+
+struct Walk {
+  all: bool,
+  summary: bool,
+  status: i32,
+}
+
+fn put(size: i64, path: &[u8]) {
+  stream.integer(size)
+  stream.byte('\t')
+  stream.write(path)
+  stream.byte('\n')
+}
+
+fn walk(al: AllocRef, w: &mut Walk, path: &[u8], st: &fsx.Stat, top: bool) -> i64 {
+  if (!fsx.isDir(st.mode)) {
+    var size: i64 = (fsx.isReg(st.mode) || fsx.isLnk(st.mode)) ? st.size : 0
+    if (top || w.all) put(size, path)
+    return size
+  }
+  var total: i64 = 0
+  var names = Vec<ByteBuf>.new(al)
+  var err = fsx.listDir(al, path, &mut names)
+  if (err != 0) {
+    diag.fileError(path, diag.reason(err))
+    w.status = 2
+  } else {
+    var ns = names.asSlice()
+    var sub = ByteBuf.new(al)
+    var i: usize = 0
+    while (i < ns.len) {
+      fsx.child(path, ns[i].asBytes(), &mut sub)
+      var cs = fsx.emptyStat()
+      if (!fsx.lstatOrReport(sub.asBytes(), &mut cs)) {
+        w.status = 2
+      } else {
+        total = total + walk(al, w, sub.asBytes(), &cs, false)
+      }
+      i = i + 1
+    }
+  }
+  if (top || !w.summary) put(total, path)
+  return total
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var w: Walk = { .all = false, .summary = false, .status = 0 }
+  while (true) {
+    var c = opts.next(&mut o, args, "as")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'a') w.all = true
+    if (c == 's') w.summary = true
+  }
+  if (w.all && w.summary) return diag.usageMsg("conflicting options")
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var nops = args.len - o.index
+  var k = o.index
+  while (k < args.len || (nops == 0 && k == o.index)) {
+    var op: &[u8] = nops == 0 ? "." : args[k]
+    k = k + 1
+    var st = fsx.emptyStat()
+    if (!fsx.lstatOrReport(op, &mut st)) {
+      w.status = 2
+      continue
+    }
+    _ = walk(al, &mut w, op, &st, true)
+  }
+  return w.status
+}

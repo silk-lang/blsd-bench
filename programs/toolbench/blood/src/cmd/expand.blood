@@ -1,0 +1,59 @@
+// expand [-t N] [FILE] (spec/small.md)
+namespace toolb.cmd.expand
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "t:", mut d) else { return 2 }
+    let tab: u64 = 8u64
+    if p.value(116u8) is .Some(v) {
+        let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
+            return toolb.shared.opts.invalid_number(mut d, v)
+        }
+        tab = n
+    }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(inp) = toolb.shared.stream.open_input(operand.view_of(), mut d) else { return 2 }
+
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let col: u64 = 0u64
+    let status = 0
+    loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break,
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, operand.view_of(), err)
+                break
+            },
+            .Ok(n) => {
+                let chunk = buf.view_range(0u64, n)
+                let i: u64 = 0u64
+                while i < n {
+                    let start = i
+                    let last_nl: u64 = n + 1u64
+                    while i < n && chunk[i] != 9u8 {
+                        if chunk[i] == 10u8 {
+                            last_nl = i
+                        }
+                        i = i + 1u64
+                    }
+                    if i > start {
+                        o.out(chunk[start..i])
+                        if last_nl <= n {
+                            col = i - last_nl - 1u64
+                        } else {
+                            col = col + (i - start)
+                        }
+                    }
+                    if i < n && chunk[i] == 9u8 {
+                        let k = tab - (col % tab)
+                        o.out_repeat(32u8, k)
+                        col = col + k
+                        i = i + 1u64
+                    }
+                }
+            },
+        }
+    }
+    inp.close()
+    status
+}

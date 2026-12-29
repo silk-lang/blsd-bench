@@ -1,0 +1,11 @@
+--- a/src/main.silk
++++ b/src/main.silk
+@@ -14,7 +14,7 @@ import exec { Out, emitCols, newEngine, runScript }
+ import trace { readTrace, runTrace }
+ import fail { Fail, fail }
+ 
+-const USAGE: str = "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]"
++const USAGE: str = "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]"
+ 
+ fn finish(f: &Fail) -> i32 {
+   io.eprint("error: ")

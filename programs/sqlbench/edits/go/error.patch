@@ -1,0 +1,11 @@
+--- a/sqlb/btree.go
++++ b/sqlb/btree.go
+@@ -52,7 +52,7 @@ func (db *DB) descend(table int, x int64, path *[MaxDepth]pathEntry) (int, *fram
+ 		i := upperBound(fr.buf[:], x)
+ 		path[n] = pathEntry{fr, i}
+ 		n++
+-		p = intChild(fr.buf[:], i)
++		p = t
+ 	}
+ 	leaf, err := db.fetch(p, table, kindLeaf)
+ 	return n, leaf, err

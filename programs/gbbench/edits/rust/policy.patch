@@ -1,0 +1,16 @@
+--- a/src/timing.rs
++++ b/src/timing.rs
+@@ -267,7 +267,12 @@ impl Gb {
+         let new_clocks = TAC_TRIGGER_BITS[(new_tac & 3) as usize];
+ 
+         if self.s.div_counter & old_clocks != 0 {
+-            if (new_tac & 4) == 0 || (self.s.div_counter & new_clocks) == 0 {
++            let mut falls = (new_tac & 4) == 0 || (self.s.div_counter & new_clocks) == 0;
++            if self.is_cgb {
++                // A CGB only reacts to a new clock select, not to the timer being switched off.
++                falls = (new_tac & 4) != 0 && (self.s.div_counter & new_clocks) == 0;
++            }
++            if falls {
+                 self.increase_tima();
+             }
+         }

@@ -1,0 +1,72 @@
+--- a/src/facts.blood
++++ b/src/facts.blood
+@@ -124,7 +124,7 @@ pub fn Facts.render_body(mut f: Facts, resolved: [siteb.links.Resolved], target_
+     }
+     let lv = siteb.inline.BodyLinks { hrefs, slots: Vec.new<(u64, u64)>() }
+     let html = Vec.with_capacity<u8>(page.source.len() * 2u64)
+-    siteb.render.render_blocks(mut html, page.source.view_of(), page.blocks.view_of(), mut lv)
++    siteb.render.render_blocks(mut html, page.source.view_of(), page.blocks.view_of(), mut lv, true)
+     let slots = Vec.with_capacity<Slot>(lv.slots.len())
+     for sl in lv.slots {
+         let pos = sl.0
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -8,13 +8,14 @@ pub fn render_blocks(
+     data: [u8],
+     blocks: [siteb.blocks.Block],
+     mut lv: siteb.inline.BodyLinks,
++    self_link: bool,
+ ) {
+     let i: u64 = 0u64
+     for b in blocks {
+         if i > 0u64 {
+             out.push_byte(10u8)
+         }
+-        render_block(mut out, data, b, mut lv)
++        render_block(mut out, data, b, mut lv, self_link)
+         i = i + 1u64
+     }
+ }
+@@ -24,6 +25,7 @@ fn render_block(
+     data: [u8],
+     b: siteb.blocks.Block,
+     mut lv: siteb.inline.BodyLinks,
++    self_link: bool,
+ ) {
+     match b {
+         .Heading { level, inl, slug } => {
+@@ -33,6 +35,11 @@ fn render_block(
+             out.push_str(" id=\"")
+             out.push_bytes(slug.view_of())
+             out.push_str("\">")
++            if self_link {
++                out.push_str("<a class=\"anchor\" href=\"#")
++                out.push_bytes(slug.view_of())
++                out.push_str("\">#</a>")
++            }
+             siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+             out.push_str("</h")
+             out.push_byte(d)
+@@ -62,7 +69,7 @@ fn render_block(
+                 out.push_str("<blockquote></blockquote>")
+             } else {
+                 out.push_str("<blockquote>\n")
+-                render_blocks(mut out, data, children.view_of(), mut lv)
++                render_blocks(mut out, data, children.view_of(), mut lv, self_link)
+                 out.push_str("\n</blockquote>")
+             }
+         }
+@@ -93,11 +100,11 @@ fn render_block(
+                                 siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+                             }
+                             _ => {
+-                                render_block(mut out, data, child, mut lv)
++                                render_block(mut out, data, child, mut lv, self_link)
+                             }
+                         }
+                     } else {
+-                        render_block(mut out, data, child, mut lv)
++                        render_block(mut out, data, child, mut lv, self_link)
+                     }
+                     idx = idx + 1u64
+                 }

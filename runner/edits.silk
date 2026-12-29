@@ -1,0 +1,102 @@
+// Apply the edits, which are ordinary patches with the exact text of the lines around a change.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.path
+import std.text
+import util as u { put, add }
+
+fn number(s: str, at: usize) -> usize {
+  var n: usize = 0
+  for (var i = at; i < s.len && s[i] >= '0' && s[i] <= '9'; i++) n = n * 10 + @cast<usize>(s[i] - '0')
+  return n
+}
+
+/// Whether the old lines of the hunk at `at` stand at `line` of the file.
+fn fits(patch: &Vec<str<'static>>, at: usize, end: usize, file: &Vec<str<'static>>, line: usize) -> bool {
+  var n = line
+  for (var i = at; i < end; i++) {
+    var p = *patch.at(i)
+    if (p.len > 0 && (p[0] == '+' || p[0] == '\\')) continue
+    if (n >= file.len()) return false
+    if (*file.at(n) != (p.len > 0 ? p[1..] : p)) return false
+    n++
+  }
+  return true
+}
+
+/// The name in a `--- ` or `+++ ` line without its first folder. Empty for /dev/null.
+fn target(line: str<'static>) -> str<'static> {
+  var name = line[4..]
+  if let .Some(n) = text.findByte(name, '\t', 0) { name = name[..n] }
+  if (name == "/dev/null") return ""
+  return match text.findByte(name, '/', 0) { .Some(n) => name[n + 1..], .None => name }
+}
+
+/// Apply a patch below `root`. The names of the files that it changed or made go to `touched`.
+pub fn apply(a: AllocRef, file: str, root: str, touched: &mut Vec<str<'static>>) {
+  var patch = u.lines(a, u.read(a, file))
+  var i: usize = 0
+  while (i < patch.len()) {
+    if (!text.startsWith(*patch.at(i), "--- ")) {
+      i++
+      continue
+    }
+    var old = target(*patch.at(i))
+    var name = target(*patch.at(i + 1))
+    if (name.len == 0) u.fail(file, "takes a file away")
+    i += 2
+    var full = u.join(a, root, name)
+    var source = old.len > 0 ? u.lines(a, u.read(a, full)) : Vec<str<'static>>.new(a)
+    var out = ByteBuf.new(a)
+    var done: usize = 0  // Lines of the old file that are written.
+    while (i < patch.len() && text.startsWith(*patch.at(i), "@@")) {
+      var start = number(*patch.at(i), 4)
+      i++
+      var end = i
+      while (end < patch.len() && !text.startsWith(*patch.at(end), "@@") && !(text.startsWith(*patch.at(end), "--- ") && end + 1 < patch.len() && text.startsWith(*patch.at(end + 1), "+++ "))) end++
+      var line = start > 0 ? start - 1 : 0
+      if (old.len > 0) {
+        // Another edit may have moved the lines: take the nearest place that fits.
+        var found = false
+        for (var d: usize = 0; d <= source.len() && !found; d++) {
+          if (line >= done + d && fits(&patch, i, end, &source, line - d)) {
+            line -= d
+            found = true
+          } else if (line + d >= done && fits(&patch, i, end, &source, line + d)) {
+            line += d
+            found = true
+          }
+        }
+        if (!found) u.fail(file, u.cat2(a, "does not fit ", name))
+      }
+      for (; done < line; done++) {
+        put(&mut out, *source.at(done))
+        put(&mut out, "\n")
+      }
+      for (; i < end; i++) {
+        var p = *patch.at(i)
+        if (p.len > 0 && p[0] == '\\') continue
+        if (p.len == 0 || p[0] != '+') done++
+        if (p.len == 0 || p[0] != '-') {
+          put(&mut out, p.len > 0 ? p[1..] : p)
+          put(&mut out, "\n")
+        }
+      }
+    }
+    for (; done < source.len(); done++) {
+      put(&mut out, *source.at(done))
+      put(&mut out, "\n")
+    }
+    u.mkdir(a, path.parent(full))
+    u.write(a, full, out.asStr())
+    add(touched, name)
+  }
+}
+
+/// The patch of an edit, or an empty name when this program has none. `undo` and `fix` start from another one.
+pub fn patchFor(a: AllocRef, program: str, lang: str, kind: str) -> str<'static> {
+  var base = kind == "undo" ? "body" : kind == "fix" ? "error" : kind
+  var parts: [7]str = { "programs/", program, "/edits/", lang, "/", base, ".patch" }
+  var file = u.cat(a, parts[..])
+  return u.exists(a, file) ? file : ""
+}

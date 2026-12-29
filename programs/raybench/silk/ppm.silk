@@ -1,0 +1,15 @@
+// Binary PPM (P6) image buffer: header, then RGB rows top to bottom.
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+
+/// Allocates the image buffer with its header written; pixels follow via push.
+pub fn newImage(a: AllocRef, width: u32, height: u32) -> Result<ByteBuf, AllocError> {
+  var b = try ByteBuf.withCapacity(a, 32 + @cast<usize>(width) * @cast<usize>(height) * 3)
+  try b.pushStr("P6\n")
+  try b.pushU64(@cast<u64>(width))
+  try b.push(' ')
+  try b.pushU64(@cast<u64>(height))
+  try b.pushStr("\n255\n")
+  return .Ok(b)
+}

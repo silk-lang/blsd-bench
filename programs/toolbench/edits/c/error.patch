@@ -1,0 +1,10 @@
+--- a/cmd/head.c
++++ b/cmd/head.c
+@@ -14,6 +14,7 @@ int toolb_cmd_head(int argc, char **argv) {
+   tb_opts_init(&o, argc, argv);
+   int64_t count = 10;
+   int c;
++  count = "twelve";
+   while ((c = tb_opts_next(&o, "n:")) != -1) {
+     if (c == '?') return 2;
+     if (tb_parse_count(o.arg, &count) != 0) return tb_usage("invalid number: ", o.arg);

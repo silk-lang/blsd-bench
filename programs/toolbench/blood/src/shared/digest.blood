@@ -1,0 +1,849 @@
+// Checksums and hash functions (no library crypto): POSIX cksum, CRC-32,
+// BSD sum, SysV sum, MD5, SHA-1, SHA-256, SHA-512, and BLAKE2b-512.
+namespace toolb.shared.digest
+
+@overflow(wrap)
+fn rotl32(x: u32, n: u32) -> u32 {
+    (x << n) | (x >> (32u32 - n))
+}
+
+@overflow(wrap)
+fn rotr32(x: u32, n: u32) -> u32 {
+    (x >> n) | (x << (32u32 - n))
+}
+
+@overflow(wrap)
+fn rotr64(x: u64, n: u64) -> u64 {
+    (x >> n) | (x << (64u64 - n))
+}
+
+@overflow(wrap)
+fn rotr16(x: u16, n: u16) -> u16 {
+    (x >> n) | (x << (16u16 - n))
+}
+
+fn load_u32_le(b: [u8], off: u64) -> u32 {
+    b[off].to_u32() | (b[off + 1u64].to_u32() << 8u32) | (b[off + 2u64].to_u32() << 16u32) | (b[off + 3u64].to_u32() << 24u32)
+}
+
+fn load_u32_be(b: [u8], off: u64) -> u32 {
+    (b[off].to_u32() << 24u32) | (b[off + 1u64].to_u32() << 16u32) | (b[off + 2u64].to_u32() << 8u32) | b[off + 3u64].to_u32()
+}
+
+fn load_u64_le(b: [u8], off: u64) -> u64 {
+    load_u32_le(b, off).to_u64() | (load_u32_le(b, off + 4u64).to_u64() << 32u64)
+}
+
+fn load_u64_be(b: [u8], off: u64) -> u64 {
+    (load_u32_be(b, off).to_u64() << 32u64) | load_u32_be(b, off + 4u64).to_u64()
+}
+
+fn push_u32_le(mut out: std.bytes.Bytes, v: u32) {
+    out.push_u32_le(v)
+}
+
+fn push_u32_be(mut out: std.bytes.Bytes, v: u32) {
+    out.push_u32_be(v)
+}
+
+fn push_u64_le(mut out: std.bytes.Bytes, v: u64) {
+    out.push_u64_le(v)
+}
+
+fn push_u64_be(mut out: std.bytes.Bytes, v: u64) {
+    out.push_u64_be(v)
+}
+
+// ---------------------------------------------------------------- CRCs
+
+@overflow(wrap)
+fn make_crc_table(poly: u32, reflected: bool) -> Vec<u32> {
+    let t: Vec<u32> = []
+    for i in 0..256u32 {
+        let c = if reflected { i } else { i << 24u32 }
+        for _ in 0..8 {
+            if reflected {
+                c = if (c & 1u32) != 0u32 { (c >> 1u32) ^ poly } else { c >> 1u32 }
+            } else {
+                c = if (c & 0x80000000u32) != 0u32 { (c << 1u32) ^ poly } else { c << 1u32 }
+            }
+        }
+        t.push(c)
+    }
+    t
+}
+
+pub struct Cksum {
+    crc: u32
+    len: u64
+    table: Vec<u32>
+}
+
+pub fn Cksum.new() -> Cksum {
+    Cksum { crc: 0u32, len: 0u64, table: make_crc_table(0x04C11DB7u32, false) }
+}
+
+@overflow(wrap)
+fn cksum_step(crc: u32, b: u8, table: [u32]) -> u32 {
+    (crc << 8u32) ^ table[((crc >> 24u32) ^ b.to_u32()).to_u64() & 255u64]
+}
+
+@overflow(wrap)
+pub fn Cksum.update(mut c: Cksum, data: [u8]) {
+    let cur = c.crc
+    let tv = c.table.view_of()
+    for i in 0..data.len() {
+        cur = cksum_step(cur, data[i], tv)
+    }
+    c.crc = cur
+    c.len = c.len + data.len()
+}
+
+pub fn Cksum.size(c: Cksum) -> u64 { c.len }
+
+@overflow(wrap)
+pub fn Cksum.value(c: Cksum) -> u32 {
+    let crc = c.crc
+    let n = c.len
+    let tv = c.table.view_of()
+    while n > 0u64 {
+        crc = cksum_step(crc, (n & 255u64).to_u8(), tv)
+        n = n >> 8u64
+    }
+    crc ^ 0xFFFFFFFFu32
+}
+
+pub struct Crc32 {
+    crc: u32
+    table: Vec<u32>
+}
+
+pub fn Crc32.new() -> Crc32 {
+    Crc32 { crc: 0xFFFFFFFFu32, table: make_crc_table(0xEDB88320u32, true) }
+}
+
+@overflow(wrap)
+pub fn Crc32.update(mut c: Crc32, data: [u8]) {
+    let cur = c.crc
+    let tv = c.table.view_of()
+    for i in 0..data.len() {
+        cur = (cur >> 8u32) ^ tv[((cur ^ data[i].to_u32()) & 255u32).to_u64()]
+    }
+    c.crc = cur
+}
+
+@overflow(wrap)
+pub fn Crc32.value(c: Crc32) -> u32 {
+    c.crc ^ 0xFFFFFFFFu32
+}
+
+pub fn crc32(data: [u8]) -> u32 {
+    let c = Crc32.new()
+    c.update(data)
+    c.value()
+}
+
+pub struct BsdSum {
+    sum: u16
+    len: u64
+}
+
+pub fn BsdSum.new() -> BsdSum { BsdSum { sum: 0u16, len: 0u64 } }
+
+@overflow(wrap)
+pub fn BsdSum.update(mut s: BsdSum, data: [u8]) {
+    let acc = s.sum
+    for i in 0..data.len() {
+        acc = rotr16(acc, 1u16) + data[i].to_u16()
+    }
+    s.sum = acc
+    s.len = s.len + data.len()
+}
+
+pub fn BsdSum.value(s: BsdSum) -> u16 { s.sum }
+pub fn BsdSum.size(s: BsdSum) -> u64 { s.len }
+
+pub struct SysvSum {
+    sum: u32
+    len: u64
+}
+
+pub fn SysvSum.new() -> SysvSum { SysvSum { sum: 0u32, len: 0u64 } }
+
+@overflow(wrap)
+pub fn SysvSum.update(mut s: SysvSum, data: [u8]) {
+    let acc = s.sum
+    for i in 0..data.len() {
+        acc = acc + data[i].to_u32()
+    }
+    s.sum = acc
+    s.len = s.len + data.len()
+}
+
+pub fn SysvSum.value(s: SysvSum) -> u32 {
+    let r = (s.sum & 0xFFFFu32) + (s.sum >> 16u32)
+    (r & 0xFFFFu32) + (r >> 16u32)
+}
+
+pub fn SysvSum.size(s: SysvSum) -> u64 { s.len }
+
+// ---------------------------------------------------------------- MD5
+
+fn md5_s(i: u64) -> u32 {
+    let r = i % 4u64
+    let q = i / 16u64
+    if q == 0u64 {
+        if r == 0u64 { return 7u32 }
+        if r == 1u64 { return 12u32 }
+        if r == 2u64 { return 17u32 }
+        return 22u32
+    }
+    if q == 1u64 {
+        if r == 0u64 { return 5u32 }
+        if r == 1u64 { return 9u32 }
+        if r == 2u64 { return 14u32 }
+        return 20u32
+    }
+    if q == 2u64 {
+        if r == 0u64 { return 4u32 }
+        if r == 1u64 { return 11u32 }
+        if r == 2u64 { return 16u32 }
+        return 23u32
+    }
+    if r == 0u64 { return 6u32 }
+    if r == 1u64 { return 10u32 }
+    if r == 2u64 { return 15u32 }
+    21u32
+}
+
+fn md5_k() -> Vec<u32> {
+    [
+        0xd76aa478u32, 0xe8c7b756u32, 0x242070dbu32, 0xc1bdceeeu32, 0xf57c0fafu32, 0x4787c62au32, 0xa8304613u32, 0xfd469501u32,
+        0x698098d8u32, 0x8b44f7afu32, 0xffff5bb1u32, 0x895cd7beu32, 0x6b901122u32, 0xfd987193u32, 0xa679438eu32, 0x49b40821u32,
+        0xf61e2562u32, 0xc040b340u32, 0x265e5a51u32, 0xe9b6c7aau32, 0xd62f105du32, 0x02441453u32, 0xd8a1e681u32, 0xe7d3fbc8u32,
+        0x21e1cde6u32, 0xc33707d6u32, 0xf4d50d87u32, 0x455a14edu32, 0xa9e3e905u32, 0xfcefa3f8u32, 0x676f02d9u32, 0x8d2a4c8au32,
+        0xfffa3942u32, 0x8771f681u32, 0x6d9d6122u32, 0xfde5380cu32, 0xa4beea44u32, 0x4bdecfa9u32, 0xf6bb4b60u32, 0xbebfbc70u32,
+        0x289b7ec6u32, 0xeaa127fau32, 0xd4ef3085u32, 0x04881d05u32, 0xd9d4d039u32, 0xe6db99e5u32, 0x1fa27cf8u32, 0xc4ac5665u32,
+        0xf4292244u32, 0x432aff97u32, 0xab9423a7u32, 0xfc93a039u32, 0x655b59c3u32, 0x8f0ccc92u32, 0xffeff47du32, 0x85845dd1u32,
+        0x6fa87e4fu32, 0xfe2ce6e0u32, 0xa3014314u32, 0x4e0811a1u32, 0xf7537e82u32, 0xbd3af235u32, 0x2ad7d2bbu32, 0xeb86d391u32
+    ]
+}
+
+@overflow(wrap)
+fn md5_compress(mut st: Vec<u32>, block: [u8], ks: [u32]) {
+    let m: Vec<u32> = []
+    for i in 0..16u64 {
+        m.push(load_u32_le(block, i * 4u64))
+    }
+    let a = st[0u64]
+    let b = st[1u64]
+    let c = st[2u64]
+    let d = st[3u64]
+    for i in 0..64u64 {
+        let q = i / 16u64
+        let f: u32 = 0u32
+        let g: u64 = 0u64
+        if q == 0u64 {
+            f = (b & c) | ((b ^ 0xFFFFFFFFu32) & d)
+            g = i
+        } else if q == 1u64 {
+            f = (d & b) | ((d ^ 0xFFFFFFFFu32) & c)
+            g = (5u64 * i + 1u64) % 16u64
+        } else if q == 2u64 {
+            f = b ^ c ^ d
+            g = (3u64 * i + 5u64) % 16u64
+        } else {
+            f = c ^ (b | (d ^ 0xFFFFFFFFu32))
+            g = (7u64 * i) % 16u64
+        }
+        let sum = f + a + ks[i] + m[g]
+        a = d
+        d = c
+        c = b
+        b = b + rotl32(sum, md5_s(i))
+    }
+    st[0u64] = st[0u64] + a
+    st[1u64] = st[1u64] + b
+    st[2u64] = st[2u64] + c
+    st[3u64] = st[3u64] + d
+}
+
+pub fn md5(data: [u8]) -> std.bytes.Bytes {
+    let st: Vec<u32> = [0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32]
+    let ks = md5_k()
+    let kv = ks.view_of()
+    let msg = std.bytes.Bytes.with_capacity(data.len() + 72u64)
+    msg.push_bytes(data)
+    let bits = data.len() * 8u64
+    msg.push_byte(0x80u8)
+    while (msg.len() % 64u64) != 56u64 {
+        msg.push_byte(0u8)
+    }
+    push_u64_le(mut msg, bits)
+    let off: u64 = 0u64
+    while off < msg.len() {
+        md5_compress(mut st, msg.view_range(off, off + 64u64), kv)
+        off = off + 64u64
+    }
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    for i in 0..4u64 { push_u32_le(mut out, st[i]) }
+    out
+}
+
+// ---------------------------------------------------------------- SHA-1
+
+@overflow(wrap)
+fn sha1_compress(mut st: Vec<u32>, block: [u8]) {
+    let w: Vec<u32> = []
+    for i in 0..16u64 {
+        w.push(load_u32_be(block, i * 4u64))
+    }
+    for i in 16..80u64 {
+        w.push(rotl32(w[i - 3u64] ^ w[i - 8u64] ^ w[i - 14u64] ^ w[i - 16u64], 1u32))
+    }
+    let a = st[0u64]
+    let b = st[1u64]
+    let c = st[2u64]
+    let d = st[3u64]
+    let e = st[4u64]
+    for i in 0..80u64 {
+        let q = i / 20u64
+        let f: u32 = 0u32
+        let k: u32 = 0u32
+        if q == 0u64 {
+            f = (b & c) | ((b ^ 0xFFFFFFFFu32) & d)
+            k = 0x5A827999u32
+        } else if q == 1u64 {
+            f = b ^ c ^ d
+            k = 0x6ED9EBA1u32
+        } else if q == 2u64 {
+            f = (b & c) | (b & d) | (c & d)
+            k = 0x8F1BBCDCu32
+        } else {
+            f = b ^ c ^ d
+            k = 0xCA62C1D6u32
+        }
+        let t = rotl32(a, 5u32) + f + e + k + w[i]
+        e = d
+        d = c
+        c = rotl32(b, 30u32)
+        b = a
+        a = t
+    }
+    st[0u64] = st[0u64] + a
+    st[1u64] = st[1u64] + b
+    st[2u64] = st[2u64] + c
+    st[3u64] = st[3u64] + d
+    st[4u64] = st[4u64] + e
+}
+
+pub fn sha1(data: [u8]) -> std.bytes.Bytes {
+    let st: Vec<u32> = [0x67452301u32, 0xEFCDAB89u32, 0x98BADCFEu32, 0x10325476u32, 0xC3D2E1F0u32]
+    let msg = std.bytes.Bytes.with_capacity(data.len() + 72u64)
+    msg.push_bytes(data)
+    let bits = data.len() * 8u64
+    msg.push_byte(0x80u8)
+    while (msg.len() % 64u64) != 56u64 {
+        msg.push_byte(0u8)
+    }
+    push_u64_be(mut msg, bits)
+    let off: u64 = 0u64
+    while off < msg.len() {
+        sha1_compress(mut st, msg.view_range(off, off + 64u64))
+        off = off + 64u64
+    }
+    let out = std.bytes.Bytes.with_capacity(20u64)
+    for i in 0..5u64 { push_u32_be(mut out, st[i]) }
+    out
+}
+
+// ---------------------------------------------------------------- SHA-256
+
+fn sha256_k() -> Vec<u32> {
+    [
+        0x428a2f98u32, 0x71374491u32, 0xb5c0fbcfu32, 0xe9b5dba5u32, 0x3956c25bu32, 0x59f111f1u32, 0x923f82a4u32, 0xab1c5ed5u32,
+        0xd807aa98u32, 0x12835b01u32, 0x243185beu32, 0x550c7dc3u32, 0x72be5d74u32, 0x80deb1feu32, 0x9bdc06a7u32, 0xc19bf174u32,
+        0xe49b69c1u32, 0xefbe4786u32, 0x0fc19dc6u32, 0x240ca1ccu32, 0x2de92c6fu32, 0x4a7484aau32, 0x5cb0a9dcu32, 0x76f988dau32,
+        0x983e5152u32, 0xa831c66du32, 0xb00327c8u32, 0xbf597fc7u32, 0xc6e00bf3u32, 0xd5a79147u32, 0x06ca6351u32, 0x14292967u32,
+        0x27b70a85u32, 0x2e1b2138u32, 0x4d2c6dfcu32, 0x53380d13u32, 0x650a7354u32, 0x766a0abbu32, 0x81c2c92eu32, 0x92722c85u32,
+        0xa2bfe8a1u32, 0xa81a664bu32, 0xc24b8b70u32, 0xc76c51a3u32, 0xd192e819u32, 0xd6990624u32, 0xf40e3585u32, 0x106aa070u32,
+        0x19a4c116u32, 0x1e376c08u32, 0x2748774cu32, 0x34b0bcb5u32, 0x391c0cb3u32, 0x4ed8aa4au32, 0x5b9cca4fu32, 0x682e6ff3u32,
+        0x748f82eeu32, 0x78a5636fu32, 0x84c87814u32, 0x8cc70208u32, 0x90befffau32, 0xa4506cebu32, 0xbef9a3f7u32, 0xc67178f2u32
+    ]
+}
+
+@overflow(wrap)
+fn sha256_compress(mut st: Vec<u32>, block: [u8], ks: [u32]) {
+    let w: Vec<u32> = []
+    for i in 0..16u64 { w.push(load_u32_be(block, i * 4u64)) }
+    for i in 16..64u64 {
+        let w15 = w[i - 15u64]
+        let w2 = w[i - 2u64]
+        let s0 = rotr32(w15, 7u32) ^ rotr32(w15, 18u32) ^ (w15 >> 3u32)
+        let s1 = rotr32(w2, 17u32) ^ rotr32(w2, 19u32) ^ (w2 >> 10u32)
+        w.push(w[i - 16u64] + s0 + w[i - 7u64] + s1)
+    }
+    let a = st[0u64]
+    let b = st[1u64]
+    let c = st[2u64]
+    let d = st[3u64]
+    let e = st[4u64]
+    let f = st[5u64]
+    let g = st[6u64]
+    let h = st[7u64]
+    for i in 0..64u64 {
+        let s1 = rotr32(e, 6u32) ^ rotr32(e, 11u32) ^ rotr32(e, 25u32)
+        let ch = (e & f) ^ ((e ^ 0xFFFFFFFFu32) & g)
+        let t1 = h + s1 + ch + ks[i] + w[i]
+        let s0 = rotr32(a, 2u32) ^ rotr32(a, 13u32) ^ rotr32(a, 22u32)
+        let maj = (a & b) ^ (a & c) ^ (b & c)
+        h = g
+        g = f
+        f = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + s0 + maj
+    }
+    st[0u64] = st[0u64] + a
+    st[1u64] = st[1u64] + b
+    st[2u64] = st[2u64] + c
+    st[3u64] = st[3u64] + d
+    st[4u64] = st[4u64] + e
+    st[5u64] = st[5u64] + f
+    st[6u64] = st[6u64] + g
+    st[7u64] = st[7u64] + h
+}
+
+pub fn sha256(data: [u8]) -> std.bytes.Bytes {
+    let st: Vec<u32> = [
+        0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
+        0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32
+    ]
+    let ks = sha256_k()
+    let kv = ks.view_of()
+    let msg = std.bytes.Bytes.with_capacity(data.len() + 72u64)
+    msg.push_bytes(data)
+    let bits = data.len() * 8u64
+    msg.push_byte(0x80u8)
+    while (msg.len() % 64u64) != 56u64 {
+        msg.push_byte(0u8)
+    }
+    push_u64_be(mut msg, bits)
+    let off: u64 = 0u64
+    while off < msg.len() {
+        sha256_compress(mut st, msg.view_range(off, off + 64u64), kv)
+        off = off + 64u64
+    }
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    for i in 0..8u64 { push_u32_be(mut out, st[i]) }
+    out
+}
+
+// ---------------------------------------------------------------- SHA-512
+
+fn sha512_iv() -> Vec<u64> {
+    [
+        0x6a09e667f3bcc908u64, 0xbb67ae8584caa73bu64, 0x3c6ef372fe94f82bu64, 0xa54ff53a5f1d36f1u64,
+        0x510e527fade682d1u64, 0x9b05688c2b3e6c1fu64, 0x1f83d9abfb41bd6bu64, 0x5be0cd19137e2179u64
+    ]
+}
+
+fn sha512_k() -> Vec<u64> {
+    [
+        0x428a2f98d728ae22u64, 0x7137449123ef65cdu64, 0xb5c0fbcfec4d3b2fu64, 0xe9b5dba58189dbbcu64,
+        0x3956c25bf348b538u64, 0x59f111f1b605d019u64, 0x923f82a4af194f9bu64, 0xab1c5ed5da6d8118u64,
+        0xd807aa98a3030242u64, 0x12835b0145706fbeu64, 0x243185be4ee4b28cu64, 0x550c7dc3d5ffb4e2u64,
+        0x72be5d74f27b896fu64, 0x80deb1fe3b1696b1u64, 0x9bdc06a725c71235u64, 0xc19bf174cf692694u64,
+        0xe49b69c19ef14ad2u64, 0xefbe4786384f25e3u64, 0x0fc19dc68b8cd5b5u64, 0x240ca1cc77ac9c65u64,
+        0x2de92c6f592b0275u64, 0x4a7484aa6ea6e483u64, 0x5cb0a9dcbd41fbd4u64, 0x76f988da831153b5u64,
+        0x983e5152ee66dfabu64, 0xa831c66d2db43210u64, 0xb00327c898fb213fu64, 0xbf597fc7beef0ee4u64,
+        0xc6e00bf33da88fc2u64, 0xd5a79147930aa725u64, 0x06ca6351e003826fu64, 0x142929670a0e6e70u64,
+        0x27b70a8546d22ffcu64, 0x2e1b21385c26c926u64, 0x4d2c6dfc5ac42aedu64, 0x53380d139d95b3dfu64,
+        0x650a73548baf63deu64, 0x766a0abb3c77b2a8u64, 0x81c2c92e47edaee6u64, 0x92722c851482353bu64,
+        0xa2bfe8a14cf10364u64, 0xa81a664bbc423001u64, 0xc24b8b70d0f89791u64, 0xc76c51a30654be30u64,
+        0xd192e819d6ef5218u64, 0xd69906245565a910u64, 0xf40e35855771202au64, 0x106aa07032bbd1b8u64,
+        0x19a4c116b8d2d0c8u64, 0x1e376c085141ab53u64, 0x2748774cdf8eeb99u64, 0x34b0bcb5e19b48a8u64,
+        0x391c0cb3c5c95a63u64, 0x4ed8aa4ae3418acbu64, 0x5b9cca4f7763e373u64, 0x682e6ff3d6b2b8a3u64,
+        0x748f82ee5defb2fcu64, 0x78a5636f43172f60u64, 0x84c87814a1f0ab72u64, 0x8cc702081a6439ecu64,
+        0x90befffa23631e28u64, 0xa4506cebde82bde9u64, 0xbef9a3f7b2c67915u64, 0xc67178f2e372532bu64,
+        0xca273eceea26619cu64, 0xd186b8c721c0c207u64, 0xeada7dd6cde0eb1eu64, 0xf57d4f7fee6ed178u64,
+        0x06f067aa72176fbau64, 0x0a637dc5a2c898a6u64, 0x113f9804bef90daeu64, 0x1b710b35131c471bu64,
+        0x28db77f523047d84u64, 0x32caab7b40c72493u64, 0x3c9ebe0a15c9bebcu64, 0x431d67c49c100d4cu64,
+        0x4cc5d4becb3e42b6u64, 0x597f299cfc657e2au64, 0x5fcb6fab3ad6faecu64, 0x6c44198c4a475817u64
+    ]
+}
+
+@overflow(wrap)
+fn sha512_compress(mut st: Vec<u64>, block: [u8], ks: [u64]) {
+    let w: Vec<u64> = []
+    for i in 0..16u64 { w.push(load_u64_be(block, i * 8u64)) }
+    for i in 16..80u64 {
+        let w15 = w[i - 15u64]
+        let w2 = w[i - 2u64]
+        let s0 = rotr64(w15, 1u64) ^ rotr64(w15, 8u64) ^ (w15 >> 7u64)
+        let s1 = rotr64(w2, 19u64) ^ rotr64(w2, 61u64) ^ (w2 >> 6u64)
+        w.push(w[i - 16u64] + s0 + w[i - 7u64] + s1)
+    }
+    let a = st[0u64]
+    let b = st[1u64]
+    let c = st[2u64]
+    let d = st[3u64]
+    let e = st[4u64]
+    let f = st[5u64]
+    let g = st[6u64]
+    let h = st[7u64]
+    for i in 0..80u64 {
+        let s1 = rotr64(e, 14u64) ^ rotr64(e, 18u64) ^ rotr64(e, 41u64)
+        let ch = (e & f) ^ ((e ^ 0xFFFFFFFFFFFFFFFFu64) & g)
+        let t1 = h + s1 + ch + ks[i] + w[i]
+        let s0 = rotr64(a, 28u64) ^ rotr64(a, 34u64) ^ rotr64(a, 39u64)
+        let maj = (a & b) ^ (a & c) ^ (b & c)
+        h = g
+        g = f
+        f = e
+        e = d + t1
+        d = c
+        c = b
+        b = a
+        a = t1 + s0 + maj
+    }
+    st[0u64] = st[0u64] + a
+    st[1u64] = st[1u64] + b
+    st[2u64] = st[2u64] + c
+    st[3u64] = st[3u64] + d
+    st[4u64] = st[4u64] + e
+    st[5u64] = st[5u64] + f
+    st[6u64] = st[6u64] + g
+    st[7u64] = st[7u64] + h
+}
+
+pub fn sha512(data: [u8]) -> std.bytes.Bytes {
+    let st = sha512_iv()
+    let ks = sha512_k()
+    let kv = ks.view_of()
+    let msg = std.bytes.Bytes.with_capacity(data.len() + 144u64)
+    msg.push_bytes(data)
+    let bits_lo = data.len() << 3u64
+    let bits_hi = data.len() >> 61u64
+    msg.push_byte(0x80u8)
+    while (msg.len() % 128u64) != 112u64 {
+        msg.push_byte(0u8)
+    }
+    push_u64_be(mut msg, bits_hi)
+    push_u64_be(mut msg, bits_lo)
+    let off: u64 = 0u64
+    while off < msg.len() {
+        sha512_compress(mut st, msg.view_range(off, off + 128u64), kv)
+        off = off + 128u64
+    }
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    for i in 0..8u64 { push_u64_be(mut out, st[i]) }
+    out
+}
+
+// ---------------------------------------------------------------- BLAKE2b-512
+
+fn blake2b_sigma() -> Vec<u64> {
+    [
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64,
+        14u64, 10u64, 4u64, 8u64, 9u64, 15u64, 13u64, 6u64, 1u64, 12u64, 0u64, 2u64, 11u64, 7u64, 5u64, 3u64,
+        11u64, 8u64, 12u64, 0u64, 5u64, 2u64, 15u64, 13u64, 10u64, 14u64, 3u64, 6u64, 7u64, 1u64, 9u64, 4u64,
+        7u64, 9u64, 3u64, 1u64, 13u64, 12u64, 11u64, 14u64, 2u64, 6u64, 5u64, 10u64, 4u64, 0u64, 15u64, 8u64,
+        9u64, 0u64, 5u64, 7u64, 2u64, 4u64, 10u64, 15u64, 14u64, 1u64, 11u64, 12u64, 6u64, 8u64, 3u64, 13u64,
+        2u64, 12u64, 6u64, 10u64, 0u64, 11u64, 8u64, 3u64, 4u64, 13u64, 7u64, 5u64, 15u64, 14u64, 1u64, 9u64,
+        12u64, 5u64, 1u64, 15u64, 14u64, 13u64, 4u64, 10u64, 0u64, 7u64, 6u64, 3u64, 9u64, 2u64, 8u64, 11u64,
+        13u64, 11u64, 7u64, 14u64, 12u64, 1u64, 3u64, 9u64, 5u64, 0u64, 15u64, 4u64, 8u64, 6u64, 2u64, 10u64,
+        6u64, 15u64, 14u64, 9u64, 11u64, 3u64, 0u64, 8u64, 12u64, 2u64, 13u64, 7u64, 1u64, 4u64, 10u64, 5u64,
+        10u64, 2u64, 8u64, 4u64, 7u64, 6u64, 1u64, 5u64, 15u64, 11u64, 9u64, 14u64, 3u64, 12u64, 13u64, 0u64
+    ]
+}
+
+@overflow(wrap)
+fn b2_g(mut v: Vec<u64>, a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) {
+    v[a] = v[a] + v[b] + x
+    v[d] = rotr64(v[d] ^ v[a], 32u64)
+    v[c] = v[c] + v[d]
+    v[b] = rotr64(v[b] ^ v[c], 24u64)
+    v[a] = v[a] + v[b] + y
+    v[d] = rotr64(v[d] ^ v[a], 16u64)
+    v[c] = v[c] + v[d]
+    v[b] = rotr64(v[b] ^ v[c], 63u64)
+}
+
+@overflow(wrap)
+fn blake2b_compress(mut h: Vec<u64>, iv: [u64], sigma: [u64], block: [u8], total_lo: u64, last: bool) {
+    let m: Vec<u64> = []
+    for i in 0..16u64 { m.push(load_u64_le(block, i * 8u64)) }
+    let v: Vec<u64> = []
+    for i in 0..8u64 { v.push(h[i]) }
+    for i in 0..8u64 { v.push(iv[i]) }
+    v[12u64] = v[12u64] ^ total_lo
+    if last {
+        v[14u64] = v[14u64] ^ 0xFFFFFFFFFFFFFFFFu64
+    }
+    for round in 0..12u64 {
+        let base = (round % 10u64) * 16u64
+        b2_g(mut v, 0u64, 4u64, 8u64, 12u64, m[sigma[base + 0u64]], m[sigma[base + 1u64]])
+        b2_g(mut v, 1u64, 5u64, 9u64, 13u64, m[sigma[base + 2u64]], m[sigma[base + 3u64]])
+        b2_g(mut v, 2u64, 6u64, 10u64, 14u64, m[sigma[base + 4u64]], m[sigma[base + 5u64]])
+        b2_g(mut v, 3u64, 7u64, 11u64, 15u64, m[sigma[base + 6u64]], m[sigma[base + 7u64]])
+        b2_g(mut v, 0u64, 5u64, 10u64, 15u64, m[sigma[base + 8u64]], m[sigma[base + 9u64]])
+        b2_g(mut v, 1u64, 6u64, 11u64, 12u64, m[sigma[base + 10u64]], m[sigma[base + 11u64]])
+        b2_g(mut v, 2u64, 7u64, 8u64, 13u64, m[sigma[base + 12u64]], m[sigma[base + 13u64]])
+        b2_g(mut v, 3u64, 4u64, 9u64, 14u64, m[sigma[base + 14u64]], m[sigma[base + 15u64]])
+    }
+    for i in 0..8u64 {
+        h[i] = h[i] ^ v[i] ^ v[i + 8u64]
+    }
+}
+
+pub fn blake2b(data: [u8]) -> std.bytes.Bytes {
+    let iv = sha512_iv()
+    let h = sha512_iv()
+    h[0u64] = h[0u64] ^ 0x01010040u64
+    let sigma = blake2b_sigma()
+    let iv_v = iv.view_of()
+    let sv = sigma.view_of()
+    let n = data.len()
+    let off: u64 = 0u64
+    while n - off > 128u64 {
+        blake2b_compress(mut h, iv_v, sv, data[off..off + 128u64], off + 128u64, false)
+        off = off + 128u64
+    }
+    let last_blk = std.bytes.Bytes.zeroed(128u64)
+    if n > off {
+        last_blk.copy_from_slice(0u64, data, off, n - off)
+    }
+    blake2b_compress(mut h, iv_v, sv, last_blk.view_of(), n, true)
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    for i in 0..8u64 { push_u64_le(mut out, h[i]) }
+    out
+}
+
+// ---------------------------------------------------------------- *sum driver
+
+pub enum HashAlg {
+    Md5
+    Sha1
+    Sha256
+    Sha512
+    Blake2b
+}
+
+pub fn hash_bytes(alg: HashAlg, data: [u8]) -> std.bytes.Bytes {
+    match alg {
+        .Md5 => md5(data),
+        .Sha1 => sha1(data),
+        .Sha256 => sha256(data),
+        .Sha512 => sha512(data),
+        .Blake2b => blake2b(data),
+    }
+}
+
+pub fn hash_hex_len(alg: HashAlg) -> u64 {
+    match alg {
+        .Md5 => 32u64,
+        .Sha1 => 40u64,
+        .Sha256 => 64u64,
+        .Sha512 => 128u64,
+        .Blake2b => 128u64,
+    }
+}
+
+fn to_hex(bytes: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(bytes.len() * 2u64)
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        let hi = (b >> 4u8) & 15u8
+        let lo = b & 15u8
+        out.push_byte(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi })
+        out.push_byte(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo })
+    }
+    out
+}
+
+fn is_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+fn to_lower_ascii(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn needs_escape(name: [u8]) -> bool {
+    for i in 0..name.len() {
+        if name[i] == 92u8 || name[i] == 10u8 {
+            return true
+        }
+    }
+    false
+}
+
+fn push_shown_name(mut out: std.bytes.Bytes, name: [u8]) {
+    for i in 0..name.len() {
+        let b = name[i]
+        if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else {
+            out.push_byte(b)
+        }
+    }
+}
+
+fn unescape(s: [u8]) -> Option<std.bytes.Bytes> {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0u64
+    while i < s.len() {
+        if s[i] == 92u8 {
+            if i + 1u64 >= s.len() { return .None }
+            let c = s[i + 1u64]
+            if c == 92u8 {
+                out.push_byte(92u8)
+            } else if c == 110u8 {
+                out.push_byte(10u8)
+            } else {
+                return .None
+            }
+            i = i + 2u64
+        } else {
+            out.push_byte(s[i])
+            i = i + 1u64
+        }
+    }
+    .Some(move out)
+}
+
+fn parse_check_line(line: [u8], hexlen: u64) -> Option<(std.bytes.Bytes, std.bytes.Bytes)> {
+    let esc = line.len() > 0u64 && line[0u64] == 92u8
+    let s = if esc { line[1u64..line.len()] } else { line }
+    if s.len() < hexlen + 3u64 { return .None }
+    for i in 0..hexlen {
+        if !is_hex_digit(s[i]) { return .None }
+    }
+    let sep0 = s[hexlen]
+    let sep1 = s[hexlen + 1u64]
+    if sep0 != 32u8 || (sep1 != 32u8 && sep1 != 42u8) {
+        return .None
+    }
+    let want = std.bytes.Bytes.with_capacity(hexlen)
+    for i in 0..hexlen {
+        want.push_byte(to_lower_ascii(s[i]))
+    }
+    let raw_name = s[hexlen + 2u64..s.len()]
+    let name: std.bytes.Bytes = if esc {
+        let .Some(u) = unescape(raw_name) else { return .None }
+        if u.len() == 0u64 { return .None }
+        move u
+    } else {
+        let nm = std.bytes.Bytes.with_capacity(raw_name.len())
+        nm.push_bytes(raw_name)
+        move nm
+    }
+    .Some((move want, move name))
+}
+
+fn eq_slice(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn warn_count(mut b: std.bytes.Bytes, n: u64, one: str, many: str) {
+    b.push_str("WARNING: ")
+    b.push_u64(n)
+    b.push_byte(32u8)
+    b.push_str(if n == 1u64 { one } else { many })
+}
+
+pub fn format_sum_line(alg: HashAlg, op: [u8], data: [u8]) -> std.bytes.Bytes {
+    let h = to_hex(hash_bytes(alg, data).view_of())
+    let out = std.bytes.Bytes.new()
+    if needs_escape(op) {
+        out.push_byte(92u8)
+    }
+    out.push_bytes(h.view_of())
+    out.push_str("  ")
+    push_shown_name(mut out, op)
+    out.push_byte(10u8)
+    out
+}
+
+/// Helper struct so callers can drive check-mode without closures needing effects.
+pub struct CheckEntry {
+    want: std.bytes.Bytes
+    name: std.bytes.Bytes
+}
+
+pub fn parse_check_file(text: [u8], hexlen: u64) -> (Vec<CheckEntry>, u64) {
+    let entries: Vec<CheckEntry> = []
+    let bad: u64 = 0u64
+    let start: u64 = 0u64
+    let n = text.len()
+    while start < n {
+        let end = start
+        while end < n && text[end] != 10u8 {
+            end = end + 1u64
+        }
+        let line = text[start..end]
+        if parse_check_line(line, hexlen) is .Some((w, nm)) {
+            entries.push(CheckEntry { want: move w, name: move nm })
+        } else {
+            bad = bad + 1u64
+        }
+        start = if end < n { end + 1u64 } else { n }
+    }
+    (move entries, bad)
+}
+
+pub fn format_check_result(alg: HashAlg, entry: CheckEntry, data: [u8]) -> (std.bytes.Bytes, bool) {
+    let got = to_hex(hash_bytes(alg, data).view_of())
+    let matched = eq_slice(got.view_of(), entry.want.view_of())
+    let line = std.bytes.Bytes.new()
+    if needs_escape(entry.name.view_of()) {
+        line.push_byte(92u8)
+    }
+    push_shown_name(mut line, entry.name.view_of())
+    if matched {
+        line.push_str(": OK\n")
+    } else {
+        line.push_str(": FAILED\n")
+    }
+    (move line, matched)
+}
+
+pub fn format_check_unread(name: [u8]) -> std.bytes.Bytes {
+    let line = std.bytes.Bytes.new()
+    if needs_escape(name) {
+        line.push_byte(92u8)
+    }
+    push_shown_name(mut line, name)
+    line.push_str(": FAILED open or read\n")
+    line
+}
+
+pub fn warning_bad(n: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    warn_count(mut b, n, "line is", "lines are")
+    b.push_str(" improperly formatted")
+    b
+}
+
+pub fn warning_unread(n: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    warn_count(mut b, n, "listed file", "listed files")
+    b.push_str(" could not be read")
+    b
+}
+
+pub fn warning_mismatch(n: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    warn_count(mut b, n, "computed checksum", "computed checksums")
+    b.push_str(" did NOT match")
+    b
+}

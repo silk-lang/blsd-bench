@@ -1,0 +1,7 @@
+--- a/src/exec.zig
++++ b/src/exec.zig
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ //! Script execution (spec/m3.md sections 1, 5.2 and 6): access paths through
+ //! the write buffer, pull-based operators, writes and transactions.
+ 

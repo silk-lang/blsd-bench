@@ -1,0 +1,148 @@
+// Thin CLI over the sqlbench library modules (spec/m2.md section 1, spec/m3.md section 1).
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import std.env
+import std.io
+import format { Row, tableCols }
+import pager { Pager }
+import btree { Tree, newTree, rangeStart }
+import csv { insertCsv, parseKey }
+import check { checkFile }
+import parser { parseScript }
+import exec { Out, emitCols, newEngine, runScript }
+import trace { readTrace, runTrace }
+import fail { Fail, fail }
+
+const USAGE: str = "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]"
+
+fn finish(f: &Fail) -> i32 {
+  io.eprint("error: ")
+  io.eprintln(f.msg.asStr())
+  return f.code
+}
+
+fn usage(a: AllocRef) -> Fail {
+  return fail(a, 2, USAGE)
+}
+
+/// Table name to id; Err for anything but `customers` or `orders`.
+fn tableId(a: AllocRef, name: str) -> Result<u32, Fail> {
+  if (name == "customers") return .Ok(0)
+  if (name == "orders") return .Ok(1)
+  var f = fail(a, 2, "usage: unknown table ")
+  _ = f.msg.pushStr(name)
+  return .Err(f)
+}
+
+fn key(a: AllocRef, s: str) -> Result<i64, Fail> {
+  var v: i64 = 0
+  if (!parseKey(s, &mut v)) {
+    var f = fail(a, 2, "usage: malformed key ")
+    _ = f.msg.pushStr(s)
+    return .Err(f)
+  }
+  return .Ok(v)
+}
+
+fn openTree(a: AllocRef, path: str, write: bool) -> Result<Tree, Fail> {
+  var pg = try Pager.open(a, path, write)
+  return newTree(a, pg)
+}
+
+fn finishWrite(a: AllocRef, tr: &mut Tree) -> Result<ByteBuf, Fail> {
+  _ = try tr.pg.flush(a)
+  _ = try tr.pg.close(a)
+  return .Ok(tr.pg.statsLine(a))
+}
+
+/// Runs the command in av[s..]; returns the stats line on success.
+fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail> {
+  var n = av.len - s
+  if (n == 0) return .Err(usage(a))
+  var cmd = av[s]
+  if (cmd == "load" && n == 4) {
+    var pg = try Pager.create(a, av[s + 1])
+    var tr = try newTree(a, pg)
+    _ = try insertCsv(a, &mut tr, 0, av[s + 2])
+    _ = try insertCsv(a, &mut tr, 1, av[s + 3])
+    return finishWrite(a, &mut tr)
+  }
+  if (cmd == "append" && n == 4) {
+    var t = try tableId(a, av[s + 2])
+    var tr = try openTree(a, av[s + 1], true)
+    _ = try insertCsv(a, &mut tr, t, av[s + 3])
+    return finishWrite(a, &mut tr)
+  }
+  if (cmd == "query" && n == 3) {
+    var sql = av[s + 2]
+    var stmts = try parseScript(a, sql)
+    var tr = try openTree(a, av[s + 1], true)
+    var e = newEngine(a)
+    _ = try runScript(&mut e, &mut tr, sql, stmts.asSlice(), o)
+    return .Ok(tr.pg.statsLine(a))
+  }
+  if (cmd == "trace" && (n == 3 || n == 4)) {
+    var data = try readTrace(a, av[s + 2])
+    var tr = try openTree(a, av[s + 1], true)
+    var e = newEngine(a)
+    _ = try runTrace(a, &mut tr, &mut e, &data, n == 4 ? av[s + 3] : "", n == 4)
+    return .Ok(tr.pg.statsLine(a))
+  }
+  if (cmd == "get" && n == 4) {
+    var t = try tableId(a, av[s + 2])
+    var x = try key(a, av[s + 3])
+    var tr = try openTree(a, av[s + 1], false)
+    var r: Row = { .v = {} }
+    if (try tr.lookup(a, t, x, &mut r)) {
+      tr.pg.st.rowsVisited++
+      emitCols(o, &r, tableCols(t))
+    }
+    return .Ok(tr.pg.statsLine(a))
+  }
+  if (cmd == "range" && n == 5) {
+    var t = try tableId(a, av[s + 2])
+    var lo = try key(a, av[s + 3])
+    var hi = try key(a, av[s + 4])
+    var tr = try openTree(a, av[s + 1], false)
+    var c = try rangeStart(a, &mut tr, t, lo, hi)
+    var r: Row = { .v = {} }
+    var cols = tableCols(t)
+    while (try c.next(a, &mut tr, &mut r)) emitCols(o, &r, cols)
+    return .Ok(tr.pg.statsLine(a))
+  }
+  if (cmd == "check" && n == 2) {
+    var st = ByteBuf.new(a)
+    var line = try checkFile(a, av[s + 1], &mut st)
+    io.writeStdout(line.asBytes())
+    return .Ok(st)
+  }
+  return .Err(usage(a))
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var args = match unsafe { env.argsFromMain(a, argc, argv) } {  // The parameters of main as they are.
+    .Ok(v) => v,
+    .Err(_) => { return 2 },
+  }
+  var av = args.asSlice()
+  var s: usize = 1
+  var stats = false
+  if (av.len > 1 && av[1] == "--stats") {
+    stats = true
+    s = 2
+  }
+  var o = Out.new(a)
+  var line = match run(a, av, s, &mut o) {
+    .Ok(l) => l,
+    .Err(f) => {
+      o.flush()
+      return finish(&f)
+    },
+  }
+  o.flush()
+  if (stats) io.eprintln(line.asStr())
+  return 0
+}

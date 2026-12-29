@@ -1,0 +1,11 @@
+--- a/cli/main.c
++++ b/cli/main.c
+@@ -6,7 +6,7 @@
+ #include <time.h>
+ 
+ static const char USAGE[] =
+-    "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SQL | "
++    "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SQL | "
+     "get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]";
+ 
+ static int finish(const sqlb_err *e) {

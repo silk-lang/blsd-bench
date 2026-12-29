@@ -1,0 +1,83 @@
+// grep [-F] [-v] [-c] [-n] PATTERN [FILE] (spec/m1.md)
+namespace toolb.cmd.grep
+
+fn contains_bytes(haystack: [u8], needle: [u8]) -> bool {
+    let nlen = needle.len()
+    if nlen == 0u64 {
+        return true
+    }
+    let hlen = haystack.len()
+    if nlen > hlen {
+        return false
+    }
+    let first = needle[0u64]
+    let limit = hlen - nlen + 1u64
+    for i in 0..limit {
+        if haystack[i] == first {
+            let matched = true
+            for j in 1..nlen {
+                if haystack[i + j] != needle[j] {
+                    matched = false
+                    break
+                }
+            }
+            if matched {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "Fvcn", mut d) else { return 2 }
+    if !p.check_operands(1u64, 2u64, mut d) {
+        return 2
+    }
+    let pat = p.operand(0u64)
+    let operand: [u8] = if p.operand_count() == 2u64 { p.operand(1u64) } else { "-" }
+    let invert = p.has(118u8)
+    let count_only = p.has(99u8)
+    let show_num = p.has(110u8)
+
+    let .Some(lr) = toolb.shared.lines.open(operand, mut d) else { return 2 }
+    let line = std.bytes.Bytes.new()
+    let lnum: u64 = 0u64
+    let hits: u64 = 0u64
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                lnum = lnum + 1u64
+                let body = toolb.shared.lines.content(line.view_of())
+                let hit = contains_bytes(body, pat)
+                let selected = if invert { !hit } else { hit }
+                if selected {
+                    hits = hits + 1u64
+                    if !count_only {
+                        if show_num {
+                            o.out_u64(lnum)
+                            o.out_byte(58u8)
+                        }
+                        o.out(body)
+                        o.out_byte(10u8)
+                    }
+                }
+            },
+        }
+    }
+    lr.close()
+    if status != 0 {
+        return status
+    }
+    if count_only {
+        o.out_u64(hits)
+        o.out_byte(10u8)
+    }
+    if hits > 0u64 { 0 } else { 1 }
+}

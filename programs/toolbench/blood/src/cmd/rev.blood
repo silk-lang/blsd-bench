@@ -1,0 +1,38 @@
+// rev [FILE] (spec/small.md)
+namespace toolb.cmd.rev
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
+
+    let line = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                let lv = line.view_of()
+                let content = toolb.shared.lines.content(lv)
+                let clen = content.len()
+                out.clear()
+                let i = clen
+                while i > 0u64 {
+                    i = i - 1u64
+                    out.push_byte(content[i])
+                }
+                if clen < lv.len() {
+                    out.push_bytes(lv[clen..lv.len()])
+                }
+                o.out(out.view_of())
+            },
+        }
+    }
+    lr.close()
+    status
+}

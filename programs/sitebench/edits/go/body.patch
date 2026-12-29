@@ -1,0 +1,30 @@
+--- a/internal/text/escape.go
++++ b/internal/text/escape.go
+@@ -1,6 +1,6 @@
+ package text
+ 
+-// AppendEscaped appends s to dst with &, <, > and " replaced by entities.
++// AppendEscaped appends s to dst with &, <, >, " and ' replaced by entities.
+ func AppendEscaped(dst, s []byte) []byte {
+ 	start := 0
+ 	for i, c := range s {
+@@ -14,6 +14,8 @@ func AppendEscaped(dst, s []byte) []byte {
+ 			rep = "&gt;"
+ 		case '"':
+ 			rep = "&quot;"
++		case '\'':
++			rep = "&#39;"
+ 		default:
+ 			continue
+ 		}
+--- a/internal/text/text_test.go
++++ b/internal/text/text_test.go
+@@ -43,7 +43,7 @@ func TestSplitLines(t *testing.T) {
+ }
+ 
+ func TestEscape(t *testing.T) {
+-	if got := string(Escape([]byte(`a&b<c>"d'`))); got != `a&amp;b&lt;c&gt;&quot;d'` {
++	if got := string(Escape([]byte(`a&b<c>"d'`))); got != `a&amp;b&lt;c&gt;&quot;d&#39;` {
+ 		t.Errorf("Escape = %q", got)
+ 	}
+ }

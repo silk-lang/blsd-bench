@@ -1,0 +1,330 @@
+// rayb: Raybench Blood port (contracts spec/m1.md, spec/m2.md, spec/m3.md, spec/m4.md).
+namespace rayb
+
+fn write_stderr(bytes: [u8]) needs { std.os.Libc } {
+    let _ = try { std.os.write_raw_all(2i32, bytes)? } catch { std.os.Errno { .. } => () }
+}
+
+fn read_file(path: [u8]) -> Result<std.bytes.Bytes, rayb.cli.CliError> needs { std.os.Libc } {
+    let buf = std.bytes.Bytes.new()
+    let ok = try {
+        std.os.read_file_bytes(path, mut buf)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    if !ok {
+        return .Err(.Io { path: rayb.cli.clone_bytes(path), msg: "cannot read" })
+    }
+    .Ok(move buf)
+}
+
+fn write_file(path: [u8], data: [u8]) -> Result<(), rayb.cli.CliError> needs { std.os.Libc } {
+    let res = try {
+        let fd = std.os.open_bytes(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 420u32)?
+        let werr: Option<i32> = try {
+            std.os.write_all(fd, data)?
+            .None
+        } catch {
+            std.os.Errno { code } => .Some(code),
+        }
+        match werr {
+            .Some(code) => {
+                std.os.close_quiet(move fd)
+                fail std.os.Errno { code }
+            },
+            .None => {
+                std.os.close(move fd)?
+            },
+        }
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    if !res {
+        return .Err(.Io { path: rayb.cli.clone_bytes(path), msg: "cannot write" })
+    }
+    .Ok(())
+}
+
+fn load_scene(path: [u8]) -> Result<rayb.scene.Scene, rayb.cli.CliError> needs { std.os.Libc } {
+    let data = match read_file(path) {
+        .Ok(b) => move b,
+        .Err(e) => return .Err(move e),
+    }
+    match rayb.scene.parse_scene(data.view_of(), path) {
+        .Ok(sc) => .Ok(move sc),
+        .Err(e) => match e {
+            .Parse { err } => {
+                let p = if err.has_path { move err.path } else { rayb.cli.clone_bytes(path) }
+                .Err(.Parse { path: move p, line: err.line, msg: err.msg })
+            },
+            .Io { path: mp } => .Err(.Io { path: move mp, msg: "cannot read" }),
+        },
+    }
+}
+
+struct Timer {
+    t: u64
+    parse_ns: u64
+    build_ns: u64
+    work_ns: u64
+    write_ns: u64
+}
+
+fn Timer.new() -> Timer {
+    Timer { t: std.perf.now_ns(), parse_ns: 0u64, build_ns: 0u64, work_ns: 0u64, write_ns: 0u64 }
+}
+
+fn Timer.lap(mut tm: Timer, stage: u8) {
+    let now = std.perf.now_ns()
+    let dt = if now >= tm.t { now - tm.t } else { 0u64 }
+    if stage == 0u8 {
+        tm.parse_ns = tm.parse_ns + dt
+    } else if stage == 1u8 {
+        tm.build_ns = tm.build_ns + dt
+    } else if stage == 2u8 {
+        tm.work_ns = tm.work_ns + dt
+    } else {
+        tm.write_ns = tm.write_ns + dt
+    }
+    tm.t = now
+}
+
+fn push_ms(mut out: std.bytes.Bytes, ns: u64) {
+    let ms_whole = ns / 1000000u64
+    let frac = (ns % 1000000u64) / 1000u64
+    out.push_u64(ms_whole)
+    out.push_byte(46u8)
+    if frac < 100u64 { out.push_byte(48u8) }
+    if frac < 10u64 { out.push_byte(48u8) }
+    out.push_u64(frac)
+}
+
+fn print_timings(tm: Timer) needs { std.os.Libc } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("timings parse_ms=")
+    push_ms(mut out, tm.parse_ns)
+    out.push_str(" build_ms=")
+    push_ms(mut out, tm.build_ns)
+    out.push_str(" work_ms=")
+    push_ms(mut out, tm.work_ns)
+    out.push_str(" write_ms=")
+    push_ms(mut out, tm.write_ns)
+    out.push_byte(10u8)
+    write_stderr(out.view_of())
+}
+
+fn run_render(args: rayb.cli.RenderArgs, mut tm: Timer) -> Result<(), rayb.cli.CliError> needs { std.os.Libc, std.tasks.Tasks } {
+    let sc = match load_scene(args.scene.view_of()) {
+        .Ok(s) => move s,
+        .Err(e) => return .Err(move e),
+    }
+    tm.lap(0u8)
+    let bvh = rayb.bvh.Bvh.build(sc.prims.view_of())
+    tm.lap(1u8)
+    let opts = rayb.render.Options {
+        workers: args.workers,
+        spp: args.spp,
+        depth: args.depth,
+        seed: args.seed,
+    }
+    let res = rayb.render.render(sc, bvh, opts)
+    tm.lap(2u8)
+    let img = rayb.ppm.encode(sc.width, sc.height, res.rgb.view_of())
+    match write_file(args.out.view_of(), img.view_of()) {
+        .Ok(()) => {},
+        .Err(e) => return .Err(move e),
+    }
+    tm.lap(3u8)
+    if args.stats {
+        let out = std.bytes.Bytes.new()
+        out.push_str("stats rays=")
+        out.push_u64(res.st.primary)
+        out.push_str(" shadow=")
+        out.push_u64(res.st.shadow)
+        out.push_str(" secondary=")
+        out.push_u64(res.st.secondary)
+        out.push_str(" nodes=")
+        out.push_u64(res.st.trav.nodes)
+        out.push_str(" boxes=")
+        out.push_u64(res.st.trav.boxes)
+        out.push_str(" prims=")
+        out.push_u64(res.st.trav.prims)
+        out.push_byte(10u8)
+        out.push_str("workers ")
+        out.push_u64(res.tile_counts.len())
+        out.push_str(" tiles")
+        let cv = res.tile_counts.view_of()
+        for i in 0u64..cv.len {
+            out.push_byte(32u8)
+            out.push_u64(cv[i])
+        }
+        out.push_byte(10u8)
+        write_stderr(out.view_of())
+    }
+    .Ok(())
+}
+
+fn run_build(args: rayb.cli.BuildArgs, mut tm: Timer) -> Result<(), rayb.cli.CliError> needs { std.os.Libc } {
+    let sc = match load_scene(args.scene.view_of()) {
+        .Ok(s) => move s,
+        .Err(e) => return .Err(move e),
+    }
+    tm.lap(0u8)
+    let bvh = rayb.bvh.Bvh.build(sc.prims.view_of())
+    tm.lap(1u8)
+    let sum = bvh.summary(sc.prims.len())
+    match write_file(args.out.view_of(), sum.view_of()) {
+        .Ok(()) => {},
+        .Err(e) => return .Err(move e),
+    }
+    tm.lap(3u8)
+    if args.stats {
+        let out = std.bytes.Bytes.new()
+        out.push_str("stats primitives=")
+        out.push_u64(sc.prims.len())
+        out.push_str(" nodes=")
+        out.push_u64(bvh.nodes.len())
+        out.push_byte(10u8)
+        write_stderr(out.view_of())
+    }
+    .Ok(())
+}
+
+fn run_trace(args: rayb.cli.TraceArgs, mut tm: Timer) -> Result<(), rayb.cli.CliError> needs { std.os.Libc } {
+    let sc = match load_scene(args.scene.view_of()) {
+        .Ok(s) => move s,
+        .Err(e) => return .Err(move e),
+    }
+    let data = match read_file(args.rays.view_of()) {
+        .Ok(b) => move b,
+        .Err(e) => return .Err(move e),
+    }
+    let rays = match rayb.rays.parse_rays(data.view_of()) {
+        .Ok(rs) => move rs,
+        .Err(msg) => return .Err(.Parse { path: rayb.cli.clone_bytes(args.rays.view_of()), line: 0u64, msg }),
+    }
+    tm.lap(0u8)
+    let ctr = rayb.intersect.Counters.zero()
+    let nrays = rays.len()
+    let hits: Vec<rayb.rays.HitRec> = Vec.with_capacity<rayb.rays.HitRec>(nrays)
+    let rv = rays.view_of()
+    if args.brute {
+        let nprims = sc.prims.len()
+        let geo: Vec<rayb.intersect.GPrim> = Vec.with_capacity<rayb.intersect.GPrim>(nprims)
+        for i in 0u64..nprims {
+            geo.push(rayb.intersect.GPrim.new(i.to_u32(), sc.prims[i]))
+        }
+        tm.lap(1u8)
+        let gv = geo.view_of()
+        for i in 0u64..nrays {
+            let r = rv[i]
+            let o = rayb.vecmath.v3(r.ox, r.oy, r.oz)
+            let d = rayb.vecmath.v3(r.dx, r.dy, r.dz)
+            let ch = rayb.intersect.closest_brute(gv, o, d, rayb.vecmath.TMIN, rayb.vecmath.TMAX, mut ctr)
+            hits.push(rayb.rays.HitRec { id: ch.id, t: ch.t })
+        }
+    } else {
+        let bvh = rayb.bvh.Bvh.build(sc.prims.view_of())
+        tm.lap(1u8)
+        let stack: Vec<rayb.bvh.TravEntry> = Vec.with_capacity<rayb.bvh.TravEntry>(64u64)
+        for i in 0u64..nrays {
+            let r = rv[i]
+            let o = rayb.vecmath.v3(r.ox, r.oy, r.oz)
+            let d = rayb.vecmath.v3(r.dx, r.dy, r.dz)
+            let ch = bvh.closest(o, d, rayb.vecmath.TMIN, rayb.vecmath.TMAX, mut stack, mut ctr)
+            hits.push(rayb.rays.HitRec { id: ch.id, t: ch.t })
+        }
+    }
+    tm.lap(2u8)
+    let encoded = rayb.rays.encode_hits(hits.view_of())
+    match write_file(args.out.view_of(), encoded.view_of()) {
+        .Ok(()) => {},
+        .Err(e) => return .Err(move e),
+    }
+    tm.lap(3u8)
+    if args.stats {
+        let nh = 0u64
+        let hv = hits.view_of()
+        for i in 0u64..hv.len {
+            if hv[i].id >= 0i64 {
+                nh = nh + 1u64
+            }
+        }
+        let out = std.bytes.Bytes.new()
+        out.push_str("stats rays=")
+        out.push_u64(nrays)
+        out.push_str(" hits=")
+        out.push_u64(nh)
+        out.push_str(" nodes=")
+        out.push_u64(ctr.nodes)
+        out.push_str(" boxes=")
+        out.push_u64(ctr.boxes)
+        out.push_str(" prims=")
+        out.push_u64(ctr.prims)
+        out.push_byte(10u8)
+        write_stderr(out.view_of())
+    }
+    .Ok(())
+}
+
+fn collect_argv() -> Vec<std.bytes.Bytes> needs { std.sys.Env } {
+    let out: Vec<std.bytes.Bytes> = Vec.new<std.bytes.Bytes>()
+    let i = 0u64
+    loop {
+        match std.sys.Env.arg_bytes(i) {
+            .Some(b) => {
+                out.push(move b)
+                i = i + 1u64
+            },
+            .None => break,
+        }
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let tm = Timer.new()
+        let argv = collect_argv()
+        let parsed = rayb.cli.parse_args(argv.view_of())
+        let res: Result<(), rayb.cli.CliError> = match parsed {
+            .Err(e) => .Err(move e),
+            .Ok(cmd) => match cmd {
+                .Render { args } => {
+                    let want_timings = args.timings
+                    let r = run_render(args, mut tm)
+                    if r.is_ok() && want_timings {
+                        print_timings(tm)
+                    }
+                    r
+                },
+                .Build { args } => {
+                    let want_timings = args.timings
+                    let r = run_build(args, mut tm)
+                    if r.is_ok() && want_timings {
+                        print_timings(tm)
+                    }
+                    r
+                },
+                .Trace { args } => {
+                    let want_timings = args.timings
+                    let r = run_trace(args, mut tm)
+                    if r.is_ok() && want_timings {
+                        print_timings(tm)
+                    }
+                    r
+                },
+            },
+        }
+        match res {
+            .Ok(()) => 0u8,
+            .Err(e) => {
+                let line = e.format_line()
+                write_stderr(line.view_of())
+                e.exit_code()
+            },
+        }
+    }
+}

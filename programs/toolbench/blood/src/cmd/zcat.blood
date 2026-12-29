@@ -1,0 +1,41 @@
+// zcat [FILE]... (spec/full.md 8)
+namespace toolb.cmd.zcat
+
+fn decompress(data: [u8]) -> Option<std.bytes.Bytes> {
+    let .Some(members) = toolb.shared.deflate.gunzip_members(data) else { return .None }
+    let out = std.bytes.Bytes.new()
+    for i in 0..members.len() {
+        let mv: [u8] = members[i].data.view_of()
+        let crc = toolb.shared.digest.crc32(mv)
+        if members[i].crc != crc || members[i].size != (mv.len() & 0xFFFFFFFFu64).to_u32() {
+            return .None
+        }
+        out.push_bytes(mv)
+    }
+    .Some(move out)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let nops = p.operand_count()
+    let total_ops = if nops == 0u64 { 1u64 } else { nops }
+    let failed = false
+
+    for i in 0..total_ops {
+        let op: [u8] = if nops == 0u64 { "-" } else { p.operand(i) }
+        let .Some(data_b) = toolb.shared.stream.read_input(op, mut d) else {
+            failed = true
+            continue
+        }
+        let result = match decompress(data_b.view_of()) {
+            .Some(r) => move r,
+            .None => {
+                let _ = d.data_error(op)
+                failed = true
+                continue
+            },
+        }
+        o.out(result.view_of())
+    }
+    if failed { 2 } else { 0 }
+}

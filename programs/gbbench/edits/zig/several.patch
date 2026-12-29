@@ -1,0 +1,86 @@
+--- a/src/gb.zig
++++ b/src/gb.zig
+@@ -446,7 +446,7 @@ pub fn reset(gb: *GB) void {
+     gb.accessed_oam_row = 0xFF;
+     gb.dma_current_dest = 0xA1;
+ 
+-    timing.setInternalDivCounter(gb, 8);
++    timing.setInternalDivCounter(gb, 8, false);
+     gb.is_odd_frame = gb.model > MODEL_CGB_E;
+ 
+     resetRam(gb);
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -102,7 +102,7 @@ fn fail(io: Io, msg: []const u8, arg: []const u8) noreturn {
+ }
+ 
+ fn usage(io: Io) noreturn {
+-    Io.File.stderr().writeStreamingAll(io, "usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n") catch {};
++    Io.File.stderr().writeStreamingAll(io, "usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n") catch {};
+     std.process.exit(2);
+ }
+ 
+--- a/src/memory.zig
++++ b/src/memory.zig
+@@ -373,7 +373,7 @@ fn readHighMemory(gb: *GB, addr: u16) u8 {
+             },
+             gbm.IO_TMA, gbm.IO_LCDC, gbm.IO_SCY, gbm.IO_SCX, gbm.IO_LY, gbm.IO_LYC, gbm.IO_BGP, gbm.IO_OBP0, gbm.IO_OBP1, gbm.IO_WY, gbm.IO_WX, gbm.IO_SC, gbm.IO_SB, gbm.IO_DMA => return gb.io_registers[reg],
+             gbm.IO_TIMA => {
+-                if (gb.tima_reload_state == gbm.TIMA_RELOADING) return 0;
++                if (gb.tima_reload_state == gbm.TIMA_RELOADING) return gb.io_registers[gbm.IO_TMA];
+                 return gb.io_registers[gbm.IO_TIMA];
+             },
+             gbm.IO_DIV => return @truncate(gb.div_counter >> 8),
+@@ -691,7 +691,7 @@ fn writeHighMemory(gb: *GB, addr: u16, value_in: u8) void {
+             },
+             gbm.IO_DIV => {
+                 gb.during_div_write = true;
+-                timing.setInternalDivCounter(gb, 0);
++                timing.setInternalDivCounter(gb, 0, false);
+                 gb.during_div_write = false;
+                 gb.div_state = 0;
+                 gb.div_cycles = 0;
+--- a/src/timing.zig
++++ b/src/timing.zig
+@@ -108,7 +108,8 @@ pub fn serialMasterEdge(gb: *GB) void {
+     }
+ }
+ 
+-pub fn setInternalDivCounter(gb: *GB, value: u16) void {
++/// With clock_apu, the frame sequencer of the APU sees the edges too.
++pub fn setInternalDivCounter(gb: *GB, value: u16, clock_apu: bool) void {
+     // TIMA increases when a specific high-bit becomes a low-bit.
+     const triggers: u16 = gb.div_counter & ~value;
+     if ((gb.io_registers[gbm.IO_TAC] & 4) != 0 and (triggers & TAC_TRIGGER_BITS[gb.io_registers[gbm.IO_TAC] & 3]) != 0) {
+@@ -119,7 +120,7 @@ pub fn setInternalDivCounter(gb: *GB, value: u16) void {
+         serialMasterEdge(gb);
+     }
+ 
+-    const apu_bit: u16 = if (gb.cgb_double_speed) 0x2000 else 0x1000;
++    const apu_bit: u16 = if (!clock_apu) 0 else if (gb.cgb_double_speed) 0x2000 else 0x1000;
+     if ((triggers & apu_bit) != 0) {
+         apu.divEvent(gb);
+     } else {
+@@ -157,7 +158,7 @@ fn timersRun(gb: *GB, cycles: u8) void {
+         },
+         100 => {
+             advanceTimaStateMachine(gb);
+-            setInternalDivCounter(gb, gb.div_counter +% 4);
++            setInternalDivCounter(gb, gb.div_counter +% 4, true);
+             gb.apu.apu_cycles +%= @as(u16, 1) << notDoubleSpeed(gb);
+             gb.apu_output.sample_cycles +%= (gb.apu_output.sample_rate << notDoubleSpeed(gb)) << 1;
+             // GB_SLEEP(gb, div, 2, 4)
+@@ -254,7 +255,12 @@ pub fn emulateTimerGlitch(gb: *GB, old_tac: u8, new_tac: u8) void {
+     const old_clocks = TAC_TRIGGER_BITS[old_tac & 3];
+     const new_clocks = TAC_TRIGGER_BITS[new_tac & 3];
+     if (gb.div_counter & old_clocks != 0) {
+-        if (new_tac & 4 == 0 or gb.div_counter & new_clocks == 0) {
++        var falls = new_tac & 4 == 0 or gb.div_counter & new_clocks == 0;
++        if (gb.isCgb()) {
++            // A CGB only reacts to a new clock select, not to the timer being switched off.
++            falls = new_tac & 4 != 0 and gb.div_counter & new_clocks == 0;
++        }
++        if (falls) {
+             increaseTima(gb);
+         }
+     }

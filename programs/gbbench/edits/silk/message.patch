@@ -1,0 +1,11 @@
+--- a/main.silk
++++ b/main.silk
+@@ -144,7 +144,7 @@ fn traceCb(gb: &mut GB, address: u16, opcode: u8) {
+ }
+ 
+ fn usage() -> i32 {
+-  io.eprintln("usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM")
++  io.eprintln("usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM")
+   return 2
+ }
+ 

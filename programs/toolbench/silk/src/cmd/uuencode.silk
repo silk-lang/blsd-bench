@@ -1,0 +1,87 @@
+// uuencode [FILE] NAME (spec/full.md section 5).
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+fn uuChar(v: u8) -> u8 {
+  return v == 0 ? 0x60 : 0x20 + v
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  var name: &[u8] = args[args.len - 1]
+  var mode: u32 = 0o644
+  var first: &[u8] = args[o.index]
+  if (n == 2 && !(first.len == 1 && first[0] == '-')) {
+    var fd = stream.openInput(first)
+    if (fd < 0) {
+      diag.fileError(first, diag.reason(stream.errno()))
+      return 2
+    }
+    var st = fsx.emptyStat()
+    var err = fsx.stat(first, &mut st)
+    if (err == 0 && stream.readAll(fd, &mut data) < 0) err = stream.errno()
+    stream.closeInput(fd)
+    if (err != 0) {
+      diag.fileError(first, diag.reason(err))
+      return 2
+    }
+    mode = st.mode & 0o777
+  } else {
+    if (!stream.readOrReport("-", &mut data)) return 2
+  }
+  var out = ByteBuf.new(a)
+  _ = out.pushStr("begin ")
+  var digits: [12]u8 = {}
+  var nd: usize = 0
+  var m = mode
+  while (true) {
+    digits[nd] = @cast<u8>('0' + @cast<u8>(m & 7))
+    nd++
+    m = m >> 3
+    if (m == 0) break
+  }
+  while (nd > 0) {
+    nd = nd - 1
+    _ = out.push(digits[nd])
+  }
+  _ = out.push(' ')
+  _ = out.pushBytes(name)
+  _ = out.push('\n')
+  var d = data.asBytes()
+  var i: usize = 0
+  while (i < d.len) {
+    var e = d.len - i > 45 ? i + 45 : d.len
+    _ = out.push(@cast<u8>(0x20 + (e - i)))
+    var k = i
+    while (k < e) {
+      var x: u8 = d[k]
+      var y: u8 = k + 1 < e ? d[k + 1] : 0
+      var z: u8 = k + 2 < e ? d[k + 2] : 0
+      _ = out.push(uuChar(x >> 2))
+      _ = out.push(uuChar(((x & 3) << 4) | (y >> 4)))
+      _ = out.push(uuChar(((y & 15) << 2) | (z >> 6)))
+      _ = out.push(uuChar(z & 63))
+      k = k + 3
+    }
+    _ = out.push('\n')
+    i = e
+  }
+  _ = out.pushStr("`\nend\n")
+  stream.write(out.asBytes())
+  return 0
+}

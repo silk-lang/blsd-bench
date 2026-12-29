@@ -1,0 +1,176 @@
+// The trace command (spec/m4.md section 2): a batch of lookups, ranges and
+// script lines in one session, output hashed with FNV-1a 64 instead of printed.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.time { Instant }
+import std.fs
+import std.io
+import btree { Tree }
+import csv { parseKey }
+import parser { parseScript }
+import plan { Access, AccKind }
+import exec { Out, Engine, emitAccess, runScript }
+import fail { Fail, fail }
+
+fn lineFail(a: AllocRef, code: i32, line: u64, msg: str) -> Fail {
+  var f = fail(a, code, "trace at line ")
+  _ = f.msg.pushU64(line)
+  _ = f.msg.pushStr(": ")
+  _ = f.msg.pushStr(msg)
+  return f
+}
+
+/// Reads the whole trace file; checks the final LF (spec: else line 1 is a bad op).
+pub fn readTrace(a: AllocRef, path: str) -> Result<ByteBuf, Fail> {
+  var buf = match fs.readFile(a, path) {
+    .Ok(b) => b,
+    .Err(_) => {
+      var f = fail(a, 2, "io: cannot read ")
+      _ = f.msg.pushStr(path)
+      return .Err(f)
+    },
+  }
+  var d = buf.asBytes()
+  if (d.len > 0 && d[d.len - 1] != '\n') return .Err(lineFail(a, 2, 1, "bad op"))
+  return .Ok(buf)
+}
+
+fn badOp(a: AllocRef, line: u64) -> Fail {
+  return lineFail(a, 2, line, "bad op")
+}
+
+/// One `L` or `R` line (no SQL): fields separated by exactly one space.
+fn runAccessOp(a: AllocRef, e: &mut Engine, tr: &mut Tree, ln: str, line: u64, o: &mut Out) -> Result<bool, Fail> {
+  // Split into at most 4 fields; a fifth is a bad op.
+  var starts: [5]usize = { 0, 0, 0, 0, 0 }
+  var ends: [5]usize = { 0, 0, 0, 0, 0 }
+  var nf: usize = 0
+  var s: usize = 0
+  for (var i: usize = 0; i <= ln.len; i++) {
+    if (i == ln.len || ln[i] == ' ') {
+      if (nf == 4) return .Err(badOp(a, line))
+      starts[nf] = s
+      ends[nf] = i
+      nf++
+      s = i + 1
+    }
+  }
+  var op = ln[starts[0]..ends[0]]
+  var isL = op == "L"
+  if (!(isL && nf == 3) && !(op == "R" && nf == 4)) return .Err(badOp(a, line))
+  var name = ln[starts[1]..ends[1]]
+  var t: u32 = 0
+  if (name == "orders") {
+    t = 1
+  } else if (name != "customers") {
+    return .Err(badOp(a, line))
+  }
+  var lo: i64 = 0
+  var hi: i64 = 0
+  if (!parseKey(ln[starts[2]..ends[2]], &mut lo)) return .Err(badOp(a, line))
+  if (isL) {
+    hi = lo
+    return emitAccess(e, tr, t, { .kind = .Lookup, .lo = lo, .hi = hi }, o)
+  }
+  if (!parseKey(ln[starts[3]..ends[3]], &mut hi)) return .Err(badOp(a, line))
+  return emitAccess(e, tr, t, { .kind = .Range, .lo = lo, .hi = hi }, o)
+}
+
+fn sqlLineFail(a: AllocRef, f: Fail, line: u64) -> Fail {
+  if (f.code != 1) return f
+  return lineFail(a, 1, line, f.msg.asStr())
+}
+
+/// One `Q` line: the script after "Q ", run in the trace's session. SQL
+/// errors (exit 1) get the line prefix; io and format errors pass through.
+fn runScriptOp(a: AllocRef, e: &mut Engine, tr: &mut Tree, sql: str, line: u64, o: &mut Out) -> Result<bool, Fail> {
+  var stmts = match parseScript(a, sql) {
+    .Ok(v) => v,
+    .Err(f) => { return .Err(sqlLineFail(a, f, line)) },
+  }
+  return match runScript(e, tr, sql, stmts.asSlice(), o) {
+    .Ok(v) => .Ok(v),
+    .Err(f) => .Err(sqlLineFail(a, f, line)),
+  }
+}
+
+fn pushHex16(b: &mut ByteBuf, v: u64) {
+  var digits: str = "0123456789abcdef"
+  for (var i: u32 = 0; i < 16; i++) {
+    var shift: u32 = (15 - i) * 4
+    _ = b.push(digits[@cast<usize>((v >> shift) & 15u64)])
+  }
+}
+
+/// Runs the trace in `data` against the open tree. Prints the digest line
+/// on stdout and `batch_ns` on stderr; writes LATFILE when `latPath` is set.
+pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latPath: str, wantLat: bool) -> Result<bool, Fail> {
+  var d = data.asBytes()
+  var ops: usize = 0
+  for (var i: usize = 0; i < d.len; i++) {
+    if (d[i] == '\n') ops++
+  }
+  var lat = Vec<u64>.new(a)
+  if (wantLat) {
+    lat = match Vec<u64>.withCapacity(a, ops + 1) {
+      .Ok(v) => v,
+      .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
+    }
+  }
+  var o = Out.newHashing(a)
+  var text: str = d
+  var pos: usize = 0
+  var line: u64 = 0
+  var t0 = Instant.now()
+  var prev: u64 = t0.ns
+  while (pos < d.len) {
+    line++
+    var end = pos
+    while (d[end] != '\n') end++
+    var ln = text[pos..end]
+    pos = end + 1
+    if (ln.len >= 2 && ln[0] == 'Q' && ln[1] == ' ') {
+      _ = try runScriptOp(a, e, tr, ln[2..], line, &mut o)
+    } else {
+      _ = try runAccessOp(a, e, tr, ln, line, &mut o)
+    }
+    o.flush()
+    if (wantLat) {
+      var now = Instant.now()
+      _ = lat.push(now.ns - prev)
+      prev = now.ns
+    }
+  }
+  var t1 = Instant.now()
+  var batch = t1.since(t0).asNs()
+  if (wantLat) {
+    var lb = ByteBuf.new(a)
+    var ls = lat.asSlice()
+    for (var i: usize = 0; i < ls.len; i++) {
+      _ = lb.pushU64(ls[i])
+      _ = lb.push('\n')
+    }
+    match fs.writeFile(a, latPath, lb.asBytes()) {
+      .Ok(_) => {},
+      .Err(_) => {
+        var f = fail(a, 2, "io: cannot write ")
+        _ = f.msg.pushStr(latPath)
+        return .Err(f)
+      },
+    }
+  }
+  var outLine = ByteBuf.new(a)
+  _ = outLine.pushStr("digest ")
+  pushHex16(&mut outLine, o.h)
+  _ = outLine.pushStr(" rows ")
+  _ = outLine.pushU64(o.lines)
+  _ = outLine.pushStr(" ops ")
+  _ = outLine.pushU64(@cast<u64>(ops))
+  _ = outLine.push('\n')
+  io.writeStdout(outLine.asBytes())
+  var errLine = ByteBuf.new(a)
+  _ = errLine.pushStr("batch_ns ")
+  _ = errLine.pushU64(batch)
+  io.eprintln(errLine.asStr())
+  return .Ok(true)
+}

@@ -1,0 +1,1776 @@
+// The PPU (display.c): modes, fetcher, FIFOs, objects, window, STAT/LY
+// timing, LCD on/off, DMG grey palette, CGB palettes with CORRECT_CURVES and
+// vblank callback types.
+namespace gbrun.display
+
+@derive(Copy)
+pub struct FifoItem {
+    pub pixel: u8,
+    pub palette: u8,
+    pub priority: u8,
+    pub bg_priority: bool,
+}
+
+pub fn empty_fifo_item() -> FifoItem {
+    FifoItem { pixel: 0u8, palette: 0u8, priority: 0u8, bg_priority: false }
+}
+
+const FIFO_LENGTH: u8 = 8u8
+
+@derive(Copy)
+pub struct Fifo {
+    pub fifo: [FifoItem; 8],
+    pub read_end: u8,
+    pub size: u8,
+}
+
+pub fn new_fifo() -> Fifo {
+    Fifo {
+        fifo: [empty_fifo_item(); 8],
+        read_end: 0u8,
+        size: 0u8,
+    }
+}
+
+@inline
+fn fifo_clear(mut f: Fifo) {
+    f.read_end = 0u8
+    f.size = 0u8
+}
+
+@inline
+@overflow(wrap)
+fn fifo_pop(mut f: Fifo) -> FifoItem {
+    let ret: FifoItem = f.fifo[f.read_end.to_u64()]
+    f.read_end = (f.read_end + 1u8) & 7u8
+    f.size = f.size - 1u8
+    ret
+}
+
+@overflow(wrap)
+fn fifo_push_bg_row(mut f: Fifo, lower_in: u8, upper_in: u8, palette: u8, bg_priority: bool, flip_x: bool) {
+    let lower: u8 = lower_in
+    let upper: u8 = upper_in
+    f.size = 8u8
+    if !flip_x {
+        for i in 0u64..8u64 {
+            f.fifo[i] = FifoItem {
+                pixel: (lower >> 7u8) | ((upper >> 7u8) << 1u8),
+                palette: palette,
+                priority: 0u8,
+                bg_priority: bg_priority,
+            }
+            lower = lower << 1u8
+            upper = upper << 1u8
+        }
+    } else {
+        for i in 0u64..8u64 {
+            f.fifo[i] = FifoItem {
+                pixel: (lower & 1u8) | ((upper & 1u8) << 1u8),
+                palette: palette,
+                priority: 0u8,
+                bg_priority: bg_priority,
+            }
+            lower = lower >> 1u8
+            upper = upper >> 1u8
+        }
+    }
+}
+
+@overflow(wrap)
+fn fifo_overlay_object_row(mut f: Fifo, lower_in: u8, upper_in: u8, palette: u8, bg_priority: bool, priority: u8, flip_x: bool) {
+    let lower: u8 = lower_in
+    let upper: u8 = upper_in
+    while f.size < FIFO_LENGTH {
+        let idx: u64 = ((f.read_end + f.size) & 7u8).to_u64()
+        f.fifo[idx] = empty_fifo_item()
+        f.size = f.size + 1u8
+    }
+    let flip_xor: u8 = if flip_x { 0u8 } else { 7u8 }
+    let i: u8 = 8u8
+    while i > 0u8 {
+        i = i - 1u8
+        let pixel: u8 = (lower >> 7u8) | ((upper >> 7u8) << 1u8)
+        let idx: u64 = ((f.read_end + (i ^ flip_xor)) & 7u8).to_u64()
+        let target: FifoItem = f.fifo[idx]
+        if pixel != 0u8 && (target.pixel == 0u8 || target.priority > priority) {
+            f.fifo[idx] = FifoItem {
+                pixel: pixel,
+                palette: palette,
+                priority: priority,
+                bg_priority: bg_priority,
+            }
+        }
+        lower = lower << 1u8
+        upper = upper << 1u8
+    }
+}
+
+const MODE2_LENGTH: i32 = 80i32
+const LINE_LENGTH: i32 = 456i32
+const LINES: u8 = 144u8
+const WIDTH: u64 = 160u64
+const VIRTUAL_LINES: u8 = 154u8
+
+const CURVE: [u8; 32] = [
+    0u8, 6u8, 12u8, 20u8, 28u8, 36u8, 45u8, 56u8, 66u8, 76u8, 88u8, 100u8, 113u8, 125u8, 137u8, 149u8,
+    161u8, 172u8, 182u8, 192u8, 202u8, 210u8, 218u8, 225u8, 232u8, 238u8, 243u8, 247u8, 250u8, 252u8, 254u8, 255u8,
+]
+
+const FETCHER_GET_TILE_T1: u8 = 0u8
+const FETCHER_GET_TILE_T2: u8 = 1u8
+const FETCHER_GET_TILE_DATA_LOWER_T1: u8 = 2u8
+const FETCHER_GET_TILE_DATA_LOWER_T2: u8 = 3u8
+const FETCHER_GET_TILE_DATA_HIGH_T1: u8 = 4u8
+const FETCHER_GET_TILE_DATA_HIGH_T2: u8 = 5u8
+const FETCHER_PUSH: u8 = 6u8
+
+const DS_ENTRY: i32 = 0i32
+const DS_LCD_OFF_LOOP: i32 = 100i32
+const DS_LINE_LOOP: i32 = 101i32
+const DS_OAM_LOOP: i32 = 102i32
+const DS_OAM_DONE: i32 = 103i32
+const DS_MODE3_START: i32 = 104i32
+const DS_MODE3_LOOP: i32 = 105i32
+const DS_OBJ_LOOP: i32 = 106i32
+const DS_OBJ_FETCH_WAIT: i32 = 107i32
+const DS_ABORT_OBJ: i32 = 108i32
+const DS_SKIP_SLOW_MODE3: i32 = 109i32
+const DS_VBLANK_LOOP: i32 = 110i32
+const DS_LINE153: i32 = 111i32
+const DS_DISPLAY9: i32 = 112i32
+const DS_WINDOW_ACTIVATE_END: i32 = 113i32
+const DS_AFTER_WINDOW: i32 = 114i32
+
+@inline
+fn flip_byte(x_in: u8) -> u8 {
+    let x: u8 = x_in
+    x = ((x & 0xF0u8) >> 4u8) | ((x & 0x0Fu8) << 4u8)
+    x = ((x & 0xCCu8) >> 2u8) | ((x & 0x33u8) << 2u8)
+    x = ((x & 0xAAu8) >> 1u8) | ((x & 0x55u8) << 1u8)
+    x
+}
+
+@inline
+fn rgb_encode(r: u8, g: u8, b: u8) -> u32 {
+    (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32()
+}
+
+@derive(Copy)
+struct ObjPixel {
+    pixel: u8,
+    priority: u8,
+    palette: u8,
+    bg_priority: bool,
+}
+
+pub fn update_dmg_palette(mut gb: gbrun.gb.Gb) {
+    if gb.rgb_encode_set && !gb.is_cgb {
+        let c3: u32 = rgb_encode(0xFFu8, 0xFFu8, 0xFFu8)
+        gb.object_palettes_rgb[4u64] = c3
+        gb.object_palettes_rgb[0u64] = c3
+        gb.background_palettes_rgb[0u64] = c3
+        let c2: u32 = rgb_encode(0xAAu8, 0xAAu8, 0xAAu8)
+        gb.object_palettes_rgb[5u64] = c2
+        gb.object_palettes_rgb[1u64] = c2
+        gb.background_palettes_rgb[1u64] = c2
+        let c1: u32 = rgb_encode(0x55u8, 0x55u8, 0x55u8)
+        gb.object_palettes_rgb[6u64] = c1
+        gb.object_palettes_rgb[2u64] = c1
+        gb.background_palettes_rgb[2u64] = c1
+        let c0: u32 = rgb_encode(0x00u8, 0x00u8, 0x00u8)
+        gb.object_palettes_rgb[7u64] = c0
+        gb.object_palettes_rgb[3u64] = c0
+        gb.background_palettes_rgb[3u64] = c0
+        gb.background_palettes_rgb[4u64] = rgb_encode(0xFFu8, 0xFFu8, 0xFFu8)
+    }
+}
+
+pub fn convert_rgb15(color: u16) -> u32 {
+    let r: u64 = (color & 0x1Fu16).to_u64()
+    let g: u64 = ((color >> 5u16) & 0x1Fu16).to_u64()
+    let b: u64 = ((color >> 10u16) & 0x1Fu16).to_u64()
+    rgb_encode(CURVE[r], CURVE[g], CURVE[b])
+}
+
+pub fn palette_changed(mut gb: gbrun.gb.Gb, background_palette: bool, index: u8) {
+    if !gb.rgb_encode_set || !gb.is_cgb {
+        return
+    }
+    let base: u64 = if background_palette { gbrun.gb.BG_PALETTES } else { gbrun.gb.OBJ_PALETTES }
+    let lo_b: u16 = gb.s.oam[base + (index & (~1u8)).to_u64()].to_u16()
+    let hi_b: u16 = gb.s.oam[base + (index | 1u8).to_u64()].to_u16()
+    let color: u16 = lo_b | (hi_b << 8u16)
+    let rgb: u32 = convert_rgb15(color)
+    if background_palette {
+        gb.background_palettes_rgb[(index / 2u8).to_u64()] = rgb
+    } else {
+        gb.object_palettes_rgb[(index / 2u8).to_u64()] = rgb
+    }
+}
+
+pub fn display_vblank(mut gb: gbrun.gb.Gb, typ: u8) {
+    gb.vblank_just_occured = true
+    gb.s.cycles_since_vblank_callback = 0u32
+    gb.s.lcd_disabled_outside_of_vblank = false
+
+    if gb.is_cgb
+        && typ == gbrun.gb.VBLANK_NORMAL
+        && gb.s.frame_repeat_countdown > 0u32
+        && gb.s.frame_skip_state == gbrun.gb.FRAMESKIP_LCD_TURNED_ON
+    {
+        gbrun.host.on_vblank(mut gb, gbrun.gb.VBLANK_REPEAT)
+        gbrun.timing.timing_sync(mut gb)
+        return
+    }
+
+    let is_ppu_stopped: bool = !gb.is_cgb && gb.s.stopped && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) != 0u8
+    if ((gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) == 0u8 || is_ppu_stopped)
+        || gb.s.frame_skip_state == gbrun.gb.FRAMESKIP_LCD_TURNED_ON
+    {
+        let color: u32 = if gb.is_cgb {
+            convert_rgb15(0x7FFFu16)
+        } else if is_ppu_stopped {
+            gb.background_palettes_rgb[0u64]
+        } else {
+            gb.background_palettes_rgb[4u64]
+        }
+        let end: u64 = WIDTH * LINES.to_u64()
+        let i: u64 = 0u64
+        while i < end {
+            gb.screen[i] = color
+            i += 1u64
+        }
+    }
+
+    gbrun.host.on_vblank(mut gb, typ)
+    gbrun.timing.timing_sync(mut gb)
+}
+
+fn wy_check(mut gb: gbrun.gb.Gb) {
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) == 0u8 {
+        return
+    }
+    let comparison: u8 = gb.s.current_line
+    if (!gb.is_cgb || gb.s.cgb_double_speed) && gb.s.ly_for_comparison != 0xFFu16 {
+        comparison = gb.s.ly_for_comparison.to_u8()
+    }
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8 && gb.s.io[gbrun.gb.IO_WY] == comparison {
+        gb.s.wy_triggered = true
+    }
+}
+
+pub fn stat_update(mut gb: gbrun.gb.Gb) {
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) == 0u8 {
+        return
+    }
+    if gbrun.memory.is_dma_active(gb) && (gb.s.io[gbrun.gb.IO_STAT] & 3u8) == 2u8 {
+        gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+    }
+
+    let previous_interrupt_line: bool = gb.s.stat_interrupt_line
+    if gb.s.ly_for_comparison != 0xFFFFu16 || (gb.s.model <= gbrun.gb.MODEL_CGB_C && !gb.s.cgb_double_speed) {
+        if gb.s.ly_for_comparison == gb.s.io[gbrun.gb.IO_LYC].to_u16() {
+            gb.s.lyc_interrupt_line = true
+            gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] | 4u8
+        } else {
+            if gb.s.ly_for_comparison != 0xFFFFu16 {
+                gb.s.lyc_interrupt_line = false
+            }
+            gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~4u8)
+        }
+    }
+
+    let stat_line: bool = match gb.s.mode_for_interrupt {
+        0u8 => (gb.s.io[gbrun.gb.IO_STAT] & 8u8) != 0u8,
+        1u8 => (gb.s.io[gbrun.gb.IO_STAT] & 0x10u8) != 0u8,
+        2u8 => (gb.s.io[gbrun.gb.IO_STAT] & 0x20u8) != 0u8,
+        _ => false,
+    }
+    if (gb.s.io[gbrun.gb.IO_STAT] & 0x40u8) != 0u8 && gb.s.lyc_interrupt_line {
+        stat_line = true
+    }
+    gb.s.stat_interrupt_line = stat_line
+
+    if stat_line && !previous_interrupt_line {
+        gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 2u8
+    }
+}
+
+pub fn lcd_off(mut gb: gbrun.gb.Gb) {
+    gb.s.cycles_for_line = 0u16
+    gb.s.display_state = 0i32
+    gb.s.display_cycles = 0i32
+    if gb.s.hdma_on_hblank && (gb.s.io[gbrun.gb.IO_STAT] & 3u8) != 0u8 {
+        gb.s.hdma_on = true
+    }
+    gb.s.io[gbrun.gb.IO_LY] = 0u8
+    gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+    gb.s.oam_read_blocked = false
+    gb.s.vram_read_blocked = false
+    gb.s.oam_write_blocked = false
+    gb.s.vram_write_blocked = false
+    gb.s.cgb_palettes_blocked = false
+    gb.s.current_line = 0u8
+    gb.s.ly_for_comparison = 0u16
+    gb.s.accessed_oam_row = 0xFFu8
+    gb.s.wy_triggered = false
+}
+
+@inline
+fn ppu_oam_read(gb: gbrun.gb.Gb, addr: u8) -> u8 {
+    if gb.s.oam_ppu_blocked {
+        return 0xFFu8
+    }
+    if gb.s.dma_current_dest <= 0xA0u8 && gb.s.dma_current_dest > 0u8 {
+        if gb.hdma_in_progress {
+            return gbrun.memory.read_oam(gb, ((gb.s.hdma_current_src & (~1u16)) | (addr.to_u16() & 1u16)).to_u8())
+        }
+        if gb.s.dma_current_dest != 0xA0u8 {
+            return gb.s.oam[((gb.s.dma_current_dest & (~1u8)) | (addr & 1u8)).to_u64()]
+        }
+    }
+    gb.s.oam[addr.to_u64()]
+}
+
+@overflow(wrap)
+fn add_object_from_index(mut gb: gbrun.gb.Gb, index: u8) {
+    if !gbrun.memory.is_dma_active(gb) || gb.s.halted || gb.s.stopped {
+        gb.s.mode2_y_bus = ppu_oam_read(gb, index * 4u8)
+        gb.s.mode2_x_bus = ppu_oam_read(gb, index * 4u8 + 1u8)
+    }
+    if gb.s.n_visible_objs == 10u8 {
+        return
+    }
+    if gbrun.memory.is_dma_active(gb) && (gb.s.halted || gb.s.stopped) {
+        if gb.s.model < gbrun.gb.MODEL_CGB_E {
+            return
+        }
+    }
+    if gb.s.oam_ppu_blocked {
+        return
+    }
+    let height_16: bool = (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_SIZE) != 0u8
+    let y: i32 = gb.s.mode2_y_bus.to_i32() - 16i32
+    let line: i32 = gb.s.current_line.to_i32()
+    let h: i32 = if height_16 { 16i32 } else { 8i32 }
+    if y <= line && (y + h) > line {
+        let n: u64 = gb.s.n_visible_objs.to_u64()
+        let j: u64 = 0u64
+        while j < n {
+            if gb.s.objects_x[j] <= gb.s.mode2_x_bus {
+                break
+            }
+            j += 1u64
+        }
+        let k: u64 = n
+        while k > j {
+            gb.s.visible_objs[k] = gb.s.visible_objs[k - 1u64]
+            gb.s.objects_x[k] = gb.s.objects_x[k - 1u64]
+            gb.s.objects_y[k] = gb.s.objects_y[k - 1u64]
+            k -= 1u64
+        }
+        gb.s.visible_objs[j] = index
+        gb.s.objects_x[j] = gb.s.mode2_x_bus
+        gb.s.objects_y[j] = gb.s.mode2_y_bus
+        gb.s.n_visible_objs = gb.s.n_visible_objs + 1u8
+    }
+}
+
+@inline
+fn screen_index(gb: gbrun.gb.Gb) -> u64 {
+    gb.s.lcd_x.to_u64() + gb.s.current_line.to_u64() * WIDTH
+}
+
+@overflow(wrap)
+fn render_pixel_if_possible(mut gb: gbrun.gb.Gb) {
+    let draw_oam: bool = false
+    let bg_enabled: bool = true
+
+    if gb.s.n_visible_objs != 0u8
+        && ((gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 || gb.is_cgb)
+        && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] == 0u8
+    {
+        return
+    }
+    if gb.s.bg_fifo.size == 0u8 {
+        return
+    }
+
+    let fifo_item: FifoItem = if gb.s.insert_bg_pixel {
+        gb.s.insert_bg_pixel = false
+        empty_fifo_item()
+    } else {
+        fifo_pop(mut gb.s.bg_fifo)
+    }
+    let bg_priority: bool = fifo_item.bg_priority
+
+    let oam_fifo_item: FifoItem = empty_fifo_item()
+    if gb.s.oam_fifo.size != 0u8 {
+        oam_fifo_item = fifo_pop(mut gb.s.oam_fifo)
+        if oam_fifo_item.pixel != 0u8 && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 {
+            draw_oam = true
+            bg_priority = bg_priority || oam_fifo_item.bg_priority
+        }
+    }
+
+    if (gb.s.position_in_line + 16u8) < 8u8 {
+        if gb.s.position_in_line == 239u8 { // -17i8
+            gb.s.position_in_line = 240u8 // -16i8
+        } else if (gb.s.position_in_line & 7u8) == (gb.s.io[gbrun.gb.IO_SCX] & 7u8) {
+            gb.s.position_in_line = 248u8 // -8i8
+        } else if gb.s.window_is_being_fetched && (gb.s.position_in_line & 7u8) == 6u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) == 7u8 {
+            gb.s.position_in_line = 248u8
+        } else if gb.s.position_in_line == 247u8 { // -9i8
+            gb.s.position_in_line = 240u8
+            return
+        } else {
+            gb.s.line_has_fractional_scrolling = true
+        }
+    }
+
+    gb.s.window_is_being_fetched = false
+
+    if gb.s.position_in_line >= 160u8 {
+        gb.s.position_in_line = gb.s.position_in_line + 1u8
+        return
+    }
+
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_EN) == 0u8 {
+        if gb.s.cgb_mode {
+            bg_priority = false
+        } else {
+            bg_enabled = false
+        }
+    }
+
+    let dest: u64 = screen_index(gb)
+
+    let pixel: u8 = if bg_enabled { fifo_item.pixel } else { 0u8 }
+    if pixel != 0u8 && bg_priority {
+        draw_oam = false
+    }
+    if !gb.s.cgb_mode {
+        pixel = (gb.s.io[gbrun.gb.IO_BGP] >> (pixel << 1u8)) & 3u8
+    }
+    if gb.s.cgb_palettes_ppu_blocked {
+        gb.screen[dest] = rgb_encode(0u8, 0u8, 0u8)
+    } else {
+        gb.screen[dest] = gb.background_palettes_rgb[(fifo_item.palette * 4u8 + pixel).to_u64()]
+    }
+
+    if draw_oam {
+        let opixel: u8 = oam_fifo_item.pixel
+        if !gb.s.cgb_mode {
+            let reg: u64 = if oam_fifo_item.palette != 0u8 { gbrun.gb.IO_OBP1 } else { gbrun.gb.IO_OBP0 }
+            opixel = (gb.s.io[reg] >> (opixel << 1u8)) & 3u8
+        }
+        if gb.s.cgb_palettes_ppu_blocked {
+            gb.screen[dest] = rgb_encode(0u8, 0u8, 0u8)
+        } else {
+            gb.screen[dest] = gb.object_palettes_rgb[(oam_fifo_item.palette * 4u8 + opixel).to_u64()]
+        }
+    }
+
+    gb.s.position_in_line = gb.s.position_in_line + 1u8
+    gb.s.lcd_x = gb.s.lcd_x + 1u8
+}
+
+@inline
+@overflow(wrap)
+fn dma_sync(mut gb: gbrun.gb.Gb, cycles_in: u32) -> u32 {
+    let cycles: u32 = cycles_in
+    if gbrun.memory.is_dma_active(gb) {
+        let offset: u32 = cycles - gb.s.display_cycles.to_u32()
+        if offset != 0u32 {
+            cycles = gb.s.display_cycles.to_u32()
+            if !gb.s.cgb_double_speed {
+                offset = offset >> 1u32
+            }
+            let old: u32 = gb.s.dma_cycles.to_u32()
+            gb.s.dma_cycles = offset.to_u16()
+            gbrun.memory.dma_run(mut gb)
+            gb.s.dma_cycles = (old - offset).to_u16()
+        }
+    }
+    cycles
+}
+
+@inline
+@overflow(wrap)
+fn get_fetcher_y(gb: gbrun.gb.Gb) -> u8 {
+    if gb.s.wx_triggered {
+        gb.s.window_y
+    } else {
+        gb.s.current_line + gb.s.io[gbrun.gb.IO_SCY]
+    }
+}
+
+@overflow(wrap)
+fn ppu_vram_read(mut gb: gbrun.gb.Gb, addr_in: u16) -> u8 {
+    let addr: u16 = addr_in
+    if gb.s.vram_ppu_blocked {
+        return 0xFFu8
+    }
+    if gb.hdma_in_progress {
+        gb.addr_for_hdma_conflict = addr
+        return 0u8
+    } else if gb.s.dma_current_dest <= 0xA0u8 && gb.s.dma_current_dest > 0u8 && (gb.s.dma_current_src & 0xE000u16) == 0x8000u16 {
+        let offset: u16 = if gb.s.halted || gb.s.stopped { 0u16 } else { 1u16 }
+        if gb.is_cgb {
+            if gb.s.dma_ppu_vram_conflict {
+                addr = (gb.s.dma_ppu_vram_conflict_addr & 0x1FFFu16) | (addr & 0x2000u16)
+            } else if gb.s.dma_cycles_modulo != 0i8 && !gb.s.halted && !gb.s.stopped {
+                addr = (addr & 0x2000u16) | ((gb.s.dma_current_src - offset) & 0x1FFFu16)
+            } else {
+                addr = addr & (0x2000u16 | ((gb.s.dma_current_src - offset) & 0x1FFFu16))
+                gb.s.dma_ppu_vram_conflict_addr = addr
+                gb.s.dma_ppu_vram_conflict = !gb.s.halted && !gb.s.stopped
+            }
+        } else {
+            addr = addr | ((gb.s.dma_current_src - offset) & 0x1FFFu16)
+        }
+        let vbank: u64 = if gb.s.cgb_vram_bank { 0x2000u64 } else { 0u64 }
+        let v: u8 = gb.vram[(addr & 0x1FFFu16).to_u64() | vbank]
+        gb.s.oam[(gb.s.dma_current_dest.to_u16() - offset).to_u64()] = v
+    }
+    gb.vram[addr.to_u64()]
+}
+
+fn data_for_tile_sel_glitch(gb: gbrun.gb.Gb) -> (u8, bool, bool) {
+    if gb.s.last_tileset {
+        (gb.s.current_tile, (gb.s.current_tile & 0x80u8) == 0u8, false)
+    } else {
+        (gb.s.data_for_sel_glitch, true, false)
+    }
+}
+
+@overflow(wrap)
+pub fn update_wx_glitch(mut gb: gbrun.gb.Gb) {
+    if !gb.is_cgb {
+        return
+    }
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) == 0u8 || !gb.s.wy_triggered {
+        gb.s.cgb_wx_glitch = false
+        return
+    }
+    if gb.s.io[gbrun.gb.IO_WX] == 0u8 {
+        gb.s.cgb_wx_glitch = (gb.s.position_in_line + 16u8) <= 8u8
+            || (gb.s.position_in_line == 249u8 && gb.s.line_has_fractional_scrolling)
+        return
+    }
+    let wf: u8 = if gb.s.window_is_being_fetched { 1u8 } else { 0u8 }
+    gb.s.cgb_wx_glitch = (gb.s.position_in_line + 7u8 + wf) == gb.s.io[gbrun.gb.IO_WX]
+}
+
+@overflow(wrap)
+fn tile_data_base(gb: gbrun.gb.Gb) -> u16 {
+    let tile_address: u16 = if gb.s.last_tileset {
+        gb.s.current_tile.to_u16() * 0x10u16
+    } else {
+        (gb.s.current_tile.to_i8().to_i32() * 0x10i32 + 0x1000i32).to_u16()
+    }
+    if (gb.s.current_tile_attributes & 8u8) != 0u8 {
+        tile_address = tile_address + 0x2000u16
+    }
+    tile_address
+}
+
+@overflow(wrap)
+fn fetcher_push(mut gb: gbrun.gb.Gb) {
+    gb.s.fetcher_state = FETCHER_PUSH
+    if gb.s.bg_fifo.size > 0u8 {
+        return
+    }
+    if gb.s.wy_triggered
+        && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) == 0u8
+        && !gb.is_cgb
+        && !gb.s.disable_window_pixel_insertion_glitch
+    {
+        let logical_position: u8 = gb.s.position_in_line + 7u8
+        if logical_position > 167u8 {
+            logical_position = 0u8
+        }
+        if gb.s.io[gbrun.gb.IO_WX] == logical_position {
+            gb.s.bg_fifo.read_end = (gb.s.bg_fifo.read_end - 1u8) & 7u8
+            gb.s.bg_fifo.fifo[gb.s.bg_fifo.read_end.to_u64()] = empty_fifo_item()
+            gb.s.bg_fifo.size = 1u8
+            return
+        }
+    }
+    let attrs: u8 = gb.s.current_tile_attributes
+    fifo_push_bg_row(
+        mut gb.s.bg_fifo,
+        gb.s.current_tile_data[0u64],
+        gb.s.current_tile_data[1u64],
+        attrs & 7u8,
+        (attrs & 0x80u8) != 0u8,
+        (attrs & 0x20u8) != 0u8,
+    )
+    gb.s.fetcher_state = FETCHER_GET_TILE_T1
+}
+
+@overflow(wrap)
+fn advance_fetcher_state_machine(mut gb: gbrun.gb.Gb, cycles_in: u32) -> u32 {
+    let cycles: u32 = cycles_in
+    match gb.s.fetcher_state {
+        0u8 => { // FETCHER_GET_TILE_T1
+            update_wx_glitch(mut gb)
+            let map: u16 = 0x1800u16
+            if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) == 0u8 {
+                gb.s.wx_triggered = false
+            }
+            if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_MAP) != 0u8 && !gb.s.wx_triggered {
+                map = 0x1C00u16
+            } else if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_MAP) != 0u8 && gb.s.wx_triggered {
+                map = 0x1C00u16
+            }
+            let y: u8 = get_fetcher_y(gb)
+            let x: u8 = if gb.s.wx_triggered {
+                gb.s.window_tile_x
+            } else if (gb.s.position_in_line + 16u8) < 8u8 {
+                gb.s.io[gbrun.gb.IO_SCX] >> 3u8
+            } else {
+                let adj: i32 = if gb.is_cgb && !gb.s.during_object_fetch { 1i32 } else { 0i32 }
+                let v: i32 = gb.s.io[gbrun.gb.IO_SCX].to_i32() + gb.s.position_in_line.to_i32() + 8i32 - adj
+                ((v / 8i32) & 0x1Fi32).to_u8()
+            }
+            if gb.s.model > gbrun.gb.MODEL_CGB_C {
+                gb.s.fetcher_y = y
+            }
+            gb.s.last_tile_index_address = map + x.to_u16() + (y / 8u8).to_u16() * 32u16
+            gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+        }
+        1u8 => { // FETCHER_GET_TILE_T2
+            if gb.s.cgb_wx_glitch {
+                gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+                return cycles
+            }
+            cycles = dma_sync(mut gb, cycles)
+            gb.s.current_tile = ppu_vram_read(mut gb, gb.s.last_tile_index_address)
+            if gb.is_cgb {
+                gb.s.current_tile_attributes = ppu_vram_read(mut gb, gb.s.last_tile_index_address + 0x2000u16)
+            }
+            gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+        }
+        2u8 => { // FETCHER_GET_TILE_DATA_LOWER_T1
+            update_wx_glitch(mut gb)
+            let y_flip: u8 = if (gb.s.current_tile_attributes & 0x40u8) != 0u8 { 0x7u8 } else { 0u8 }
+            let y: u8 = if gb.s.model > gbrun.gb.MODEL_CGB_C { gb.s.fetcher_y } else { get_fetcher_y(gb) }
+            gb.s.last_tileset = (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_TILE_SEL) != 0u8
+            let tile_address: u16 = tile_data_base(gb)
+            gb.s.last_tile_data_address = tile_address + (((y & 7u8) ^ y_flip).to_u16() * 2u16)
+            gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+        }
+        3u8 => { // FETCHER_GET_TILE_DATA_LOWER_T2
+            if gb.s.cgb_wx_glitch {
+                gb.s.current_tile_data[0u64] = gb.s.current_tile_data[1u64]
+                gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+                return cycles
+            }
+            cycles = dma_sync(mut gb, cycles)
+            let use_glitched: bool = false
+            let cgb_d_glitch: bool = false
+            if gb.tile_sel_glitch {
+                let (gv, ug, cg) = data_for_tile_sel_glitch(gb)
+                gb.s.current_tile_data[0u64] = gv
+                use_glitched = ug
+                cgb_d_glitch = cg
+            }
+            if !use_glitched {
+                gb.s.current_tile_data[0u64] = ppu_vram_read(mut gb, gb.s.last_tile_data_address)
+            }
+            if gb.s.last_tileset && gb.tile_sel_glitch {
+                gb.s.data_for_sel_glitch = ppu_vram_read(mut gb, gb.s.last_tile_data_address)
+            } else if cgb_d_glitch {
+                gb.s.data_for_sel_glitch = ppu_vram_read(mut gb, gb.s.last_tile_data_address & (~0x1000u16))
+            }
+            gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+        }
+        4u8 => { // FETCHER_GET_TILE_DATA_HIGH_T1
+            update_wx_glitch(mut gb)
+            let y: u8 = if gb.s.model > gbrun.gb.MODEL_CGB_C { gb.s.fetcher_y } else { get_fetcher_y(gb) }
+            gb.s.last_tileset = (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_TILE_SEL) != 0u8
+            let tile_address: u16 = tile_data_base(gb)
+            let y_flip: u8 = if (gb.s.current_tile_attributes & 0x40u8) != 0u8 { 0x7u8 } else { 0u8 }
+            gb.s.last_tile_data_address = tile_address + (((y & 7u8) ^ y_flip).to_u16() * 2u16 + 1u16)
+            gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+        }
+        5u8 => { // FETCHER_GET_TILE_DATA_HIGH_T2
+            if gb.s.cgb_wx_glitch {
+                gb.s.current_tile_data[1u64] = gb.s.current_tile_data[0u64]
+                gb.s.fetcher_state = gb.s.fetcher_state + 1u8
+                if gb.s.wx_triggered {
+                    gb.s.window_tile_x = (gb.s.window_tile_x + 1u8) & 0x1Fu8
+                }
+                return cycles
+            }
+            cycles = dma_sync(mut gb, cycles)
+            let use_glitched: bool = false
+            let cgb_d_glitch: bool = false
+            if gb.tile_sel_glitch {
+                let (gv, ug, cg) = data_for_tile_sel_glitch(gb)
+                gb.s.current_tile_data[1u64] = gv
+                use_glitched = ug
+                cgb_d_glitch = cg
+                if cgb_d_glitch {
+                    gb.s.last_tile_data_address = gb.s.last_tile_data_address - 1u16
+                }
+            }
+            if !use_glitched {
+                let v: u8 = ppu_vram_read(mut gb, gb.s.last_tile_data_address)
+                gb.s.current_tile_data[1u64] = v
+                gb.s.data_for_sel_glitch = v
+            }
+            if gb.s.last_tileset && gb.tile_sel_glitch {
+                gb.s.data_for_sel_glitch = ppu_vram_read(mut gb, gb.s.last_tile_data_address)
+            }
+            if gb.s.wx_triggered {
+                gb.s.window_tile_x = (gb.s.window_tile_x + 1u8) & 0x1Fu8
+            }
+            fetcher_push(mut gb)
+        }
+        _ => fetcher_push(mut gb),
+    }
+    cycles
+}
+
+@overflow(wrap)
+fn get_object_line_address(gb: gbrun.gb.Gb, y: u8, tile: u8, flags: u8) -> u16 {
+    let height_16: bool = (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_SIZE) != 0u8
+    let mask: u8 = if height_16 { 0xFu8 } else { 7u8 }
+    let tile_y: u8 = (gb.s.current_line - y) & mask
+    if (flags & 0x40u8) != 0u8 {
+        tile_y = tile_y ^ mask
+    }
+    let eff_tile: u8 = if height_16 { tile & 0xFEu8 } else { tile }
+    let line_address: u16 = eff_tile.to_u16() * 0x10u16 + tile_y.to_u16() * 2u16
+    if gb.s.cgb_mode && (flags & 0x8u8) != 0u8 {
+        line_address = line_address + 0x2000u16
+    }
+    line_address
+}
+
+@inline
+@overflow(wrap)
+fn get_tile_data(gb: gbrun.gb.Gb, tile_x: u8, y: u8, map: u16) -> (u8, u8, u8) {
+    let index: u64 = map.to_u64() + (tile_x & 0x1Fu8).to_u64() + (y / 8u8).to_u64() * 32u64
+    let current_tile: u8 = gb.vram[index]
+    let attributes: u8 = if gb.is_cgb { gb.vram[0x2000u64 + index] } else { 0u8 }
+    let tile_address: u16 = if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_TILE_SEL) != 0u8 {
+        current_tile.to_u16() * 0x10u16
+    } else {
+        (current_tile.to_i8().to_i32() * 0x10i32 + 0x1000i32).to_u16()
+    }
+    if (attributes & 8u8) != 0u8 {
+        tile_address = tile_address + 0x2000u16
+    }
+    let y_flip: u8 = if (attributes & 0x40u8) != 0u8 { 0x7u8 } else { 0u8 }
+    let row: u64 = tile_address.to_u64() + ((y & 7u8) ^ y_flip).to_u64() * 2u64
+    let data0: u8 = gb.vram[row]
+    let data1: u8 = gb.vram[row + 1u64]
+    if (attributes & 0x20u8) != 0u8 {
+        data0 = flip_byte(data0)
+        data1 = flip_byte(data1)
+    }
+    (attributes, data0, data1)
+}
+
+@overflow(wrap)
+fn render_line(mut gb: gbrun.gb.Gb) {
+    if gb.s.current_line > 144u8 {
+        return
+    }
+    let object_buffer: [ObjPixel; 176] = [ObjPixel { pixel: 0u8, priority: 0u8, palette: 0u8, bg_priority: false }; 176]
+
+    if gb.s.n_visible_objs != 0u8 && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 {
+        while gb.s.n_visible_objs != 0u8 {
+            let object_index: u64 = gb.s.visible_objs[gb.s.n_visible_objs.to_u64() - 1u64].to_u64()
+            let priority: u8 = if gb.s.object_priority == gbrun.gb.OBJECT_PRIORITY_X { 0u8 } else { object_index.to_u8() }
+            let obj_y: u8 = gb.s.oam[object_index * 4u64]
+            let obj_x: u8 = gb.s.oam[object_index * 4u64 + 1u64]
+            let obj_tile: u8 = gb.s.oam[object_index * 4u64 + 2u64]
+            let obj_flags: u8 = gb.s.oam[object_index * 4u64 + 3u64]
+            gb.s.n_visible_objs = gb.s.n_visible_objs - 1u8
+
+            let line_address: u64 = get_object_line_address(gb, obj_y, obj_tile, obj_flags).to_u64()
+            let data0: u8 = gb.vram[line_address]
+            let data1: u8 = gb.vram[line_address + 1u64]
+            if gb.s.n_visible_objs == 0u8 {
+                gb.s.data_for_sel_glitch = data1
+            }
+            if (obj_flags & 0x20u8) != 0u8 {
+                data0 = flip_byte(data0)
+                data1 = flip_byte(data1)
+            }
+            if obj_x >= 168u8 {
+                continue
+            }
+            let p: u64 = obj_x.to_u64()
+            for _ in 0u64..8u64 {
+                let pixel: u8 = (data0 >> 7u8) | ((data1 >> 7u8) << 1u8)
+                data0 = data0 << 1u8
+                data1 = data1 << 1u8
+                if pixel != 0u8 && (object_buffer[p].pixel == 0u8 || priority < object_buffer[p].priority) {
+                    let pal: u8 = if gb.s.cgb_mode { obj_flags & 0x7u8 } else { (obj_flags & 0x10u8) >> 4u8 }
+                    object_buffer[p] = ObjPixel {
+                        pixel: pixel,
+                        priority: priority,
+                        palette: pal,
+                        bg_priority: (obj_flags & 0x80u8) != 0u8,
+                    }
+                }
+                p += 1u64
+            }
+        }
+    }
+
+    let p: u64 = WIDTH * gb.s.current_line.to_u64()
+    let obj_ptr: u64 = 8u64
+
+    if !gb.s.cgb_mode && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_EN) == 0u8 {
+        let bg: u32 = gb.background_palettes_rgb[(gb.s.io[gbrun.gb.IO_BGP] & 3u8).to_u64()]
+        for _ in 0u64..160u64 {
+            let o: ObjPixel = object_buffer[obj_ptr]
+            if o.pixel != 0u8 {
+                let pixel: u8 = o.pixel
+                if !gb.s.cgb_mode {
+                    pixel = (gb.s.io[gbrun.gb.IO_OBP0 + o.palette.to_u64()] >> (pixel << 1u8)) & 3u8
+                }
+                gb.screen[p] = gb.object_palettes_rgb[(pixel + (o.palette & 7u8) * 4u8).to_u64()]
+            } else {
+                gb.screen[p] = bg
+            }
+            p += 1u64
+            obj_ptr += 1u64
+        }
+        return
+    }
+
+    let pixels: u32 = 0u32
+    let tile_x: u8 = gb.s.io[gbrun.gb.IO_SCX] / 8u8
+    let fractional_scroll: u32 = (gb.s.io[gbrun.gb.IO_SCX] & 7u8).to_u32()
+    let map: u16 = if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_MAP) != 0u8 { 0x1C00u16 } else { 0x1800u16 }
+    let y: u8 = gb.s.current_line + gb.s.io[gbrun.gb.IO_SCY]
+    let (attributes, data0, data1) = get_tile_data(gb, tile_x, y, map)
+
+    data0 = data0 << fractional_scroll.to_u8()
+    data1 = data1 << fractional_scroll.to_u8()
+    let check_window: bool = gb.s.wy_triggered && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8
+    let activate: bool = false
+    let i: u32 = fractional_scroll
+    while i < 8u32 {
+        if check_window && gb.s.io[gbrun.gb.IO_WX].to_u32() == (pixels + 7u32) {
+            activate = true
+            break
+        }
+        let pixel: u8 = (data0 >> 7u8) | ((data1 >> 7u8) << 1u8)
+        data0 = data0 << 1u8
+        data1 = data1 << 1u8
+        let o: ObjPixel = object_buffer[obj_ptr]
+        if o.pixel != 0u8 && (pixel == 0u8 || !(o.bg_priority || (attributes & 0x80u8) != 0u8) || (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_EN) == 0u8) {
+            let op: u8 = o.pixel
+            if !gb.s.cgb_mode {
+                op = (gb.s.io[gbrun.gb.IO_OBP0 + o.palette.to_u64()] >> (op << 1u8)) & 3u8
+            }
+            gb.screen[p] = gb.object_palettes_rgb[(op + (o.palette & 7u8) * 4u8).to_u64()]
+        } else {
+            if !gb.s.cgb_mode {
+                pixel = (gb.s.io[gbrun.gb.IO_BGP] >> (pixel << 1u8)) & 3u8
+            }
+            gb.screen[p] = gb.background_palettes_rgb[(pixel + (attributes & 7u8) * 4u8).to_u64()]
+        }
+        p += 1u64
+        pixels += 1u32
+        obj_ptr += 1u64
+        i += 1u32
+    }
+
+    loop {
+        if activate {
+            activate = false
+            check_window = false
+            map = if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_MAP) != 0u8 { 0x1C00u16 } else { 0x1800u16 }
+            tile_x = 0xFFu8
+            gb.s.window_y = gb.s.window_y + 1u8
+            y = gb.s.window_y
+        }
+        tile_x = tile_x + 1u8
+
+        while pixels < 152u32 && !activate {
+            let (ta, td0, td1) = get_tile_data(gb, tile_x, y, map)
+            attributes = ta
+            data0 = td0
+            data1 = td1
+            let j: u32 = 0u32
+            while j < 8u32 {
+                if check_window && gb.s.io[gbrun.gb.IO_WX].to_u32() == (pixels + 7u32) {
+                    activate = true
+                    break
+                }
+                let pixel: u8 = (data0 >> 7u8) | ((data1 >> 7u8) << 1u8)
+                data0 = data0 << 1u8
+                data1 = data1 << 1u8
+                let o: ObjPixel = object_buffer[obj_ptr]
+                if o.pixel != 0u8 && (pixel == 0u8 || !(o.bg_priority || (attributes & 0x80u8) != 0u8) || (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_EN) == 0u8) {
+                    let op: u8 = o.pixel
+                    if !gb.s.cgb_mode {
+                        op = (gb.s.io[gbrun.gb.IO_OBP0 + o.palette.to_u64()] >> (op << 1u8)) & 3u8
+                    }
+                    gb.screen[p] = gb.object_palettes_rgb[(op + (o.palette & 7u8) * 4u8).to_u64()]
+                } else {
+                    if !gb.s.cgb_mode {
+                        pixel = (gb.s.io[gbrun.gb.IO_BGP] >> (pixel << 1u8)) & 3u8
+                    }
+                    gb.screen[p] = gb.background_palettes_rgb[(pixel + (attributes & 7u8) * 4u8).to_u64()]
+                }
+                p += 1u64
+                pixels += 1u32
+                obj_ptr += 1u64
+                j += 1u32
+            }
+            if !activate {
+                tile_x = tile_x + 1u8
+            }
+        }
+        if activate {
+            continue
+        }
+
+        gb.s.fetcher_state = ((160u32 - pixels) & 7u32).to_u8()
+        let (ta, td0, td1) = get_tile_data(gb, tile_x, y, map)
+        attributes = ta
+        data0 = td0
+        data1 = td1
+        while pixels < 160u32 {
+            if check_window && gb.s.io[gbrun.gb.IO_WX].to_u32() == (pixels + 7u32) {
+                activate = true
+                break
+            }
+            let pixel: u8 = (data0 >> 7u8) | ((data1 >> 7u8) << 1u8)
+            data0 = data0 << 1u8
+            data1 = data1 << 1u8
+            let o: ObjPixel = object_buffer[obj_ptr]
+            if o.pixel != 0u8 && (pixel == 0u8 || !(o.bg_priority || (attributes & 0x80u8) != 0u8) || (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_BG_EN) == 0u8) {
+                let op: u8 = o.pixel
+                if !gb.s.cgb_mode {
+                    op = (gb.s.io[gbrun.gb.IO_OBP0 + o.palette.to_u64()] >> (op << 1u8)) & 3u8
+                }
+                gb.screen[p] = gb.object_palettes_rgb[(op + (o.palette & 7u8) * 4u8).to_u64()]
+            } else {
+                if !gb.s.cgb_mode {
+                    pixel = (gb.s.io[gbrun.gb.IO_BGP] >> (pixel << 1u8)) & 3u8
+                }
+                gb.screen[p] = gb.background_palettes_rgb[(pixel + (attributes & 7u8) * 4u8).to_u64()]
+            }
+            p += 1u64
+            pixels += 1u32
+            obj_ptr += 1u64
+        }
+        if activate {
+            continue
+        }
+        break
+    }
+    tile_x = tile_x + 1u8
+    let (_, ed0, ed1) = get_tile_data(gb, tile_x, y, map)
+    gb.s.current_tile_data[0u64] = ed0
+    gb.s.current_tile_data[1u64] = ed1
+}
+
+fn mode3_batching_length(gb: gbrun.gb.Gb) -> u16 {
+    if gb.s.position_in_line != 240u8 {
+        return 0u16
+    }
+    if gb.s.hdma_on {
+        return 0u16
+    }
+    if gb.s.stopped {
+        return 0u16
+    }
+    if gbrun.memory.is_dma_active(gb) {
+        return 0u16
+    }
+    if gb.s.wx_triggered {
+        return 0u16
+    }
+    if gb.s.wy_triggered {
+        if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8 {
+            let wx: u8 = gb.s.io[gbrun.gb.IO_WX]
+            if wx < 7u8 || wx == 166u8 || wx == 167u8 {
+                return 0u16
+            }
+        } else if gb.s.io[gbrun.gb.IO_WX] < 167u8 && !gb.is_cgb {
+            return 0u16
+        }
+    }
+    if gb.s.n_visible_objs == 0u8 && !(gb.s.wy_triggered && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8) {
+        return 167u16 + (gb.s.io[gbrun.gb.IO_SCX] & 7u8).to_u16()
+    }
+    if gb.s.hdma_on_hblank {
+        return 0u16
+    }
+    if (gb.s.io[gbrun.gb.IO_STAT] & 0x8u8) == 0u8 {
+        return 300u16
+    }
+    if (gb.s.interrupt_enable & 2u8) == 0u8 {
+        return 300u16
+    }
+    0u16
+}
+
+@inline
+@overflow(wrap)
+fn x_for_object_match(gb: gbrun.gb.Gb) -> u8 {
+    let ret: u8 = gb.s.position_in_line + 8u8
+    if ret > 240u8 {
+        return 0u8
+    }
+    ret
+}
+
+fn update_frame_parity(mut gb: gbrun.gb.Gb) {
+    if gb.s.model <= gbrun.gb.MODEL_CGB_E {
+        gb.s.is_odd_frame = !gb.s.is_odd_frame
+    }
+}
+
+@inline
+pub fn display_sync(mut gb: gbrun.gb.Gb) {
+    display_run(mut gb, 0u32, true)
+}
+
+@inline
+@overflow(wrap)
+fn dsleep(mut gb: gbrun.gb.Gb, state: i32, cycles: i32) -> bool {
+    gb.s.display_cycles = gb.s.display_cycles - (cycles * 2i32)
+    if gb.s.display_cycles <= 0i32 {
+        gb.s.display_state = state
+        return true
+    }
+    false
+}
+
+@inline
+fn dbatchpoint(mut gb: gbrun.gb.Gb, allow_batching: bool, state: i32, cycles: i32) -> bool {
+    if allow_batching && gb.s.display_cycles < cycles * 2i32 {
+        gb.s.display_state = state
+        return true
+    }
+    false
+}
+
+fn fill_rest_of_line_white(mut gb: gbrun.gb.Gb) {
+    if gb.s.current_line < LINES {
+        let dest: u64 = screen_index(gb)
+        let color: u32 = if gb.is_cgb { convert_rgb15(0x7FFFu16) } else { gb.background_palettes_rgb[4u64] }
+        while gb.s.lcd_x < 160u8 {
+            gb.screen[dest] = color
+            dest += 1u64
+            gb.s.lcd_x = gb.s.lcd_x + 1u8
+        }
+    }
+}
+
+// GB_display_run
+@overflow(wrap)
+pub fn display_run(mut gb: gbrun.gb.Gb, cycles_in: u32, force_in: bool) {
+    let cycles: u32 = cycles_in
+    let force: bool = force_in
+    if gb.s.wy_triggered {
+        gb.s.wy_check_scheduled = false
+    } else if gb.s.wy_check_scheduled {
+        force = true
+        let cycles_to_check: u32 = if gb.s.cgb_double_speed {
+            8u32 - ((gb.s.wy_check_modulo.to_u32() + 6u32) & 7u32)
+        } else if gb.is_cgb {
+            8u32 - (gb.s.wy_check_modulo.to_u32() & 7u32)
+        } else {
+            8u32 - ((gb.s.wy_check_modulo.to_u32() + 2u32) & 7u32)
+        }
+        if cycles >= cycles_to_check {
+            gb.s.wy_check_scheduled = false
+            display_run(mut gb, cycles_to_check, true)
+            wy_check(mut gb)
+            if gb.s.display_state == 21i32 && gb.is_cgb && !gb.s.cgb_double_speed {
+                gb.s.wy_just_checked = true
+            }
+            cycles = cycles - cycles_to_check
+        }
+    }
+
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) != 0u8
+        && ((gb.s.cycles_for_line.to_u32() * 2u32) + cycles + gb.s.display_cycles.to_u32()).to_i32() > (LINE_LENGTH * 2i32)
+    {
+        let first_batch: u32 = (LINE_LENGTH * 2i32).to_u32() - (gb.s.cycles_for_line.to_u32() * 2u32) + gb.s.display_cycles.to_u32()
+        display_run(mut gb, first_batch, force)
+        cycles = cycles - first_batch
+        if gb.s.display_state == 22i32 {
+            gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+            gb.s.mode_for_interrupt = 0u8
+            stat_update(mut gb)
+        }
+        gb.s.display_state = 9i32
+        gb.s.display_cycles = 0i32
+    }
+    if gb.s.delayed_glitch_hblank_interrupt && cycles != 0u32 && gb.s.current_line < LINES {
+        gb.s.delayed_glitch_hblank_interrupt = false
+        gb.s.mode_for_interrupt = 0u8
+        stat_update(mut gb)
+        gb.s.mode_for_interrupt = 3u8
+    }
+    gb.s.cycles_since_vblank_callback = gb.s.cycles_since_vblank_callback + (cycles / 2u32)
+    gb.s.frame_parity_ticks = gb.s.frame_parity_ticks + cycles
+    gb.s.wy_check_modulo = gb.s.wy_check_modulo + cycles.to_u8()
+
+    if cycles < gb.s.frame_repeat_countdown {
+        gb.s.frame_repeat_countdown = gb.s.frame_repeat_countdown - cycles
+    } else {
+        gb.s.frame_repeat_countdown = 0u32
+    }
+
+    if gb.s.stopped && !gb.is_cgb {
+        if gb.s.cycles_since_vblank_callback >= gbrun.gb.LCDC_PERIOD {
+            display_vblank(mut gb, gbrun.gb.VBLANK_ARTIFICIAL)
+        }
+        return
+    }
+
+    let allow_batching: bool = !force
+    gb.s.display_cycles = (gb.s.display_cycles.to_u32() + cycles).to_i32()
+    if gb.s.display_cycles <= 0i32 {
+        return
+    }
+
+    let st: i32 = match gb.s.display_state {
+        1i32 | 2i32 | 3i32 | 4i32 | 5i32 | 6i32 | 7i32 | 8i32 | 9i32 | 10i32 | 11i32 | 12i32
+        | 13i32 | 14i32 | 15i32 | 16i32 | 17i32 | 19i32 | 20i32 | 21i32 | 22i32 | 23i32 | 24i32
+        | 26i32 | 27i32 | 28i32 | 29i32 | 31i32 | 32i32 | 33i32 | 34i32 | 35i32 | 36i32 | 37i32
+        | 38i32 | 39i32 | 40i32 | 41i32 | 42i32 | 43i32 => gb.s.display_state,
+        _ => DS_ENTRY,
+    }
+
+    loop {
+        match st {
+            0i32 => { // DS_ENTRY
+                gb.s.wy_check_modulo = cycles.to_u8()
+                gb.s.wy_just_checked = false
+                if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) == 0u8 {
+                    st = DS_LCD_OFF_LOOP
+                    continue
+                }
+                if !gb.is_cgb {
+                    if dsleep(mut gb, 23i32, 1i32) { return }
+                }
+                st = 23i32
+            }
+            100i32 => { // DS_LCD_OFF_LOOP
+                if gb.s.cycles_since_vblank_callback < gbrun.gb.LCDC_PERIOD {
+                    let c: i32 = (gbrun.gb.LCDC_PERIOD - gb.s.cycles_since_vblank_callback).to_i32()
+                    if dsleep(mut gb, 1i32, c) { return }
+                }
+                st = 1i32
+            }
+            1i32 => {
+                update_frame_parity(mut gb)
+                display_vblank(mut gb, gbrun.gb.VBLANK_LCD_OFF)
+                st = DS_LCD_OFF_LOOP
+            }
+            23i32 => {
+                gb.s.current_line = 0u8
+                gb.s.window_y = 0xFFu8
+                gb.s.wy_triggered = false
+                gb.s.position_in_line = 240u8
+                gb.s.line_has_fractional_scrolling = false
+                gb.s.ly_for_comparison = 0u16
+                gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+                gb.s.mode_for_interrupt = 0xFFu8
+                gb.s.oam_read_blocked = false
+                gb.s.vram_read_blocked = false
+                gb.s.oam_write_blocked = false
+                gb.s.vram_write_blocked = false
+                gb.s.cgb_palettes_blocked = false
+                gb.s.cycles_for_line = (MODE2_LENGTH - 4i32).to_u16()
+                stat_update(mut gb)
+                if dsleep(mut gb, 2i32, MODE2_LENGTH - 4i32) { return }
+                st = 2i32
+            }
+            2i32 => {
+                gb.s.oam_write_blocked = true
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                stat_update(mut gb)
+                if dsleep(mut gb, 34i32, 2i32) { return }
+                st = 34i32
+            }
+            34i32 => {
+                gb.s.n_visible_objs = 0u8
+                gb.s.orig_n_visible_objs = 0u8
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 8u16
+                gb.s.io[gbrun.gb.IO_STAT] = (gb.s.io[gbrun.gb.IO_STAT] & (~3u8)) | 3u8
+                gb.s.mode_for_interrupt = 3u8
+                gb.s.oam_write_blocked = true
+                gb.s.oam_read_blocked = true
+                gb.s.vram_read_blocked = gb.s.cgb_double_speed
+                gb.s.vram_write_blocked = gb.s.cgb_double_speed
+                if !gb.is_cgb {
+                    gb.s.vram_read_blocked = true
+                    gb.s.vram_write_blocked = true
+                }
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                if dsleep(mut gb, 37i32, 2i32) { return }
+                st = 37i32
+            }
+            37i32 => {
+                gb.s.cgb_palettes_blocked = true
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 3u16
+                if dsleep(mut gb, 38i32, 3i32) { return }
+                st = 38i32
+            }
+            38i32 => {
+                gb.s.vram_read_blocked = true
+                gb.s.vram_write_blocked = true
+                gb.s.wx_triggered = false
+                st = DS_MODE3_START
+            }
+            9i32 | 112i32 => { // DS_DISPLAY9
+                fill_rest_of_line_white(mut gb)
+                gb.s.n_visible_objs = gb.s.orig_n_visible_objs
+                gb.s.current_line = gb.s.current_line + 1u8
+                wy_check(mut gb)
+                gb.s.cycles_for_line = 0u16
+                if gb.s.current_line != LINES {
+                    gb.s.cycles_for_line = 2u16
+                    if dsleep(mut gb, 28i32, 2i32) { return }
+                    st = 28i32
+                    continue
+                } else {
+                    if gb.s.position_in_line >= 156u8 && gb.s.position_in_line < 240u8 {
+                        gb.s.delayed_glitch_hblank_interrupt = true
+                    }
+                    gb.s.position_in_line = 240u8
+                    gb.s.line_has_fractional_scrolling = false
+                    st = DS_LINE_LOOP
+                    continue
+                }
+            }
+            28i32 => {
+                gb.s.io[gbrun.gb.IO_LY] = gb.s.current_line
+                if gb.s.position_in_line >= 156u8 && gb.s.position_in_line < 240u8 {
+                    gb.s.delayed_glitch_hblank_interrupt = true
+                }
+                stat_update(mut gb)
+                gb.s.position_in_line = 241u8 // -15i8
+                st = DS_MODE3_START
+            }
+            101i32 => { // DS_LINE_LOOP
+                if gb.s.current_line >= LINES {
+                    st = DS_VBLANK_LOOP
+                    continue
+                }
+                wy_check(mut gb)
+                gb.s.oam_write_blocked = gb.is_cgb && !gb.s.cgb_double_speed
+                gb.s.accessed_oam_row = 0u8
+                if dsleep(mut gb, 35i32, 2i32) { return }
+                st = 35i32
+            }
+            35i32 => {
+                gb.s.oam_write_blocked = gb.is_cgb
+                if dsleep(mut gb, 6i32, 1i32) { return }
+                st = 6i32
+            }
+            6i32 => {
+                gb.s.io[gbrun.gb.IO_LY] = gb.s.current_line
+                gb.s.oam_read_blocked = !gb.s.cgb_double_speed || gb.s.model >= gbrun.gb.MODEL_CGB_D
+                gb.s.ly_for_comparison = if gb.s.current_line != 0u8 { 0xFFFFu16 } else { 0u16 }
+                if gb.s.current_line != 0u8 {
+                    gb.s.mode_for_interrupt = 2u8
+                    gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+                } else if !gb.is_cgb {
+                    gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+                }
+                stat_update(mut gb)
+                if dsleep(mut gb, 7i32, 1i32) { return }
+                st = 7i32
+            }
+            7i32 => {
+                gb.s.oam_read_blocked = true
+                gb.s.io[gbrun.gb.IO_STAT] = (gb.s.io[gbrun.gb.IO_STAT] & (~3u8)) | 2u8
+                gb.s.mode_for_interrupt = 2u8
+                gb.s.oam_write_blocked = true
+                gb.s.ly_for_comparison = gb.s.current_line.to_u16()
+                wy_check(mut gb)
+                stat_update(mut gb)
+                gb.s.mode_for_interrupt = 0xFFu8
+                stat_update(mut gb)
+                gb.s.n_visible_objs = 0u8
+                gb.s.orig_n_visible_objs = 0u8
+                if !gbrun.memory.is_dma_active(gb) && !gb.s.oam_ppu_blocked {
+                    st = 5i32
+                    continue
+                }
+                gb.s.oam_search_index = 0u8
+                st = DS_OAM_LOOP
+            }
+            5i32 => {
+                if dbatchpoint(mut gb, allow_batching, 5i32, 80i32) { return }
+                gb.s.oam_search_index = 0u8
+                st = DS_OAM_LOOP
+            }
+            102i32 => { // DS_OAM_LOOP
+                if gb.s.oam_search_index >= 40u8 {
+                    st = DS_OAM_DONE
+                    continue
+                }
+                if gb.is_cgb {
+                    add_object_from_index(mut gb, gb.s.oam_search_index)
+                }
+                if dsleep(mut gb, 8i32, 2i32) { return }
+                st = 8i32
+            }
+            8i32 => {
+                if !gb.is_cgb {
+                    add_object_from_index(mut gb, gb.s.oam_search_index)
+                    gb.s.accessed_oam_row = ((gb.s.oam_search_index & (~1u8)) * 4u8) + 8u8
+                }
+                if gb.s.oam_search_index == 37u8 {
+                    gb.s.vram_read_blocked = !gb.is_cgb
+                    gb.s.vram_write_blocked = false
+                    gb.s.cgb_palettes_blocked = false
+                    gb.s.oam_write_blocked = gb.is_cgb
+                }
+                gb.s.oam_search_index = gb.s.oam_search_index + 1u8
+                st = DS_OAM_LOOP
+            }
+            103i32 => { // DS_OAM_DONE
+                gb.s.cycles_for_line = (MODE2_LENGTH + 4i32).to_u16()
+                gb.s.orig_n_visible_objs = gb.s.n_visible_objs
+                gb.s.accessed_oam_row = 0xFFu8
+                gb.s.io[gbrun.gb.IO_STAT] = (gb.s.io[gbrun.gb.IO_STAT] & (~3u8)) | 3u8
+                gb.s.mode_for_interrupt = 3u8
+                gb.s.vram_read_blocked = true
+                gb.s.vram_write_blocked = true
+                gb.s.cgb_palettes_blocked = false
+                gb.s.oam_write_blocked = true
+                gb.s.oam_read_blocked = true
+                stat_update(mut gb)
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 3u16
+                if dsleep(mut gb, 10i32, 3i32) { return }
+                st = 10i32
+            }
+            10i32 => {
+                gb.s.cgb_palettes_blocked = true
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                if dsleep(mut gb, 32i32, 2i32) { return }
+                st = 32i32
+            }
+            32i32 => {
+                st = DS_MODE3_START
+            }
+            104i32 => { // DS_MODE3_START
+                gb.s.disable_window_pixel_insertion_glitch = false
+                fifo_clear(mut gb.s.bg_fifo)
+                fifo_clear(mut gb.s.oam_fifo)
+                fifo_push_bg_row(mut gb.s.bg_fifo, 0u8, 0u8, 0u8, false, false)
+                gb.s.lcd_x = 0u8
+                gb.s.fetcher_state = FETCHER_GET_TILE_T1
+                gb.s.mode3_batching_length = mode3_batching_length(gb)
+                if gb.s.mode3_batching_length != 0u16 {
+                    st = 3i32
+                    continue
+                }
+                st = DS_MODE3_LOOP
+            }
+            3i32 => {
+                let len: i32 = gb.s.mode3_batching_length.to_i32()
+                if dbatchpoint(mut gb, allow_batching, 3i32, len) { return }
+                if (gb.s.display_cycles / 2i32) >= len {
+                    gb.s.lcd_x = 160u8
+                    gb.s.position_in_line = 160u8
+                    gb.s.cycles_for_line = gb.s.cycles_for_line + gb.s.mode3_batching_length
+                    render_line(mut gb)
+                    if dsleep(mut gb, 4i32, len) { return }
+                    st = DS_SKIP_SLOW_MODE3
+                    continue
+                }
+                st = DS_MODE3_LOOP
+            }
+            4i32 => {
+                st = DS_SKIP_SLOW_MODE3
+            }
+            105i32 => { // DS_MODE3_LOOP
+                gb.s.wx_166_interrupt_glitch = false
+                if gb.s.wy_just_checked {
+                    gb.s.wy_just_checked = false
+                } else if !gb.s.wx_triggered && gb.s.wy_triggered && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8 {
+                    let should_activate_window: bool = false
+                    let wx: u8 = gb.s.io[gbrun.gb.IO_WX]
+                    let cgb_add: u32 = if gb.is_cgb { 1u32 } else { 0u32 }
+                    if wx == 0u8 {
+                        if gb.s.position_in_line == 249u8 { // -7i8
+                            should_activate_window = true
+                        } else if gb.s.position_in_line == 240u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) != 0u8 {
+                            should_activate_window = true
+                        } else if gb.s.position_in_line >= 241u8 && gb.s.position_in_line <= 248u8 {
+                            should_activate_window = true
+                        }
+                    } else if wx.to_u32() < (166u32 + cgb_add) {
+                        if wx == (gb.s.position_in_line + 7u8) {
+                            should_activate_window = true
+                        } else if !gb.is_cgb && wx == (gb.s.position_in_line + 6u8) && !gb.wx_just_changed {
+                            should_activate_window = true
+                            if gb.s.lcd_x > 0u8 {
+                                gb.s.lcd_x = gb.s.lcd_x - 1u8
+                            }
+                        }
+                    }
+                    if should_activate_window {
+                        gb.s.window_y = gb.s.window_y + 1u8
+                        gb.s.window_tile_x = 0u8
+                        fifo_clear(mut gb.s.bg_fifo)
+                        if gb.s.io[gbrun.gb.IO_WX] == 0u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) != 0u8 && !gb.is_cgb {
+                            gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                            if dsleep(mut gb, 42i32, 1i32) { return }
+                            st = 42i32
+                            continue
+                        } else if gb.s.io[gbrun.gb.IO_WX] == 166u8 {
+                            gb.s.wx_166_interrupt_glitch = true
+                        }
+                        st = DS_WINDOW_ACTIVATE_END
+                        continue
+                    } else if !gb.is_cgb && gb.s.io[gbrun.gb.IO_WX] == 166u8 && gb.s.io[gbrun.gb.IO_WX] == (gb.s.position_in_line + 7u8) {
+                        gb.s.window_y = gb.s.window_y + 1u8
+                    }
+                }
+                st = DS_AFTER_WINDOW
+            }
+            42i32 => {
+                st = DS_WINDOW_ACTIVATE_END
+            }
+            113i32 => { // DS_WINDOW_ACTIVATE_END
+                gb.s.wx_triggered = true
+                gb.s.fetcher_state = FETCHER_GET_TILE_T1
+                gb.s.window_is_being_fetched = true
+                st = DS_AFTER_WINDOW
+            }
+            114i32 => { // DS_AFTER_WINDOW
+                if gb.s.io[gbrun.gb.IO_WX] == (gb.s.position_in_line + 7u8)
+                    && (!gb.is_cgb || gb.s.io[gbrun.gb.IO_WX] == 0u8)
+                    && gb.s.wx_triggered
+                    && !gb.s.window_is_being_fetched
+                    && gb.s.fetcher_state == FETCHER_GET_TILE_T1
+                    && gb.s.bg_fifo.size == 8u8
+                {
+                    gb.s.insert_bg_pixel = true
+                }
+                while gb.s.n_visible_objs != 0u8 && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] < x_for_object_match(gb) {
+                    gb.s.n_visible_objs = gb.s.n_visible_objs - 1u8
+                }
+                gb.s.during_object_fetch = true
+                st = DS_OBJ_LOOP
+            }
+            106i32 => { // DS_OBJ_LOOP
+                if gb.s.n_visible_objs != 0u8
+                    && ((gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 || gb.is_cgb)
+                    && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] == x_for_object_match(gb)
+                {
+                    st = DS_OBJ_FETCH_WAIT
+                } else {
+                    st = DS_ABORT_OBJ
+                }
+            }
+            107i32 => { // DS_OBJ_FETCH_WAIT
+                if gb.s.fetcher_state < FETCHER_GET_TILE_DATA_HIGH_T2 || gb.s.bg_fifo.size == 0u8 {
+                    cycles = advance_fetcher_state_machine(mut gb, cycles)
+                    gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                    if dsleep(mut gb, 27i32, 1i32) { return }
+                    st = 27i32
+                    continue
+                }
+                cycles = advance_fetcher_state_machine(mut gb, cycles)
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                if dsleep(mut gb, 41i32, 1i32) { return }
+                st = 41i32
+            }
+            27i32 => {
+                if gb.s.object_fetch_aborted {
+                    st = DS_ABORT_OBJ
+                    continue
+                }
+                st = DS_OBJ_FETCH_WAIT
+            }
+            41i32 => {
+                if gb.s.object_fetch_aborted {
+                    st = DS_ABORT_OBJ
+                    continue
+                }
+                cycles = advance_fetcher_state_machine(mut gb, cycles)
+                cycles = dma_sync(mut gb, cycles)
+                let obj: u8 = gb.s.visible_objs[gb.s.n_visible_objs.to_u64() - 1u64]
+                gb.s.mode2_y_bus = ppu_oam_read(gb, obj * 4u8 + 2u8)
+                gb.s.mode2_x_bus = ppu_oam_read(gb, obj * 4u8 + 3u8)
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                if dsleep(mut gb, 20i32, 2i32) { return }
+                st = 20i32
+            }
+            20i32 => {
+                if gb.s.object_fetch_aborted {
+                    st = DS_ABORT_OBJ
+                    continue
+                }
+                cycles = dma_sync(mut gb, cycles)
+                let n: u64 = gb.s.n_visible_objs.to_u64() - 1u64
+                gb.s.object_low_line_address = get_object_line_address(gb, gb.s.objects_y[n], gb.s.mode2_y_bus, gb.s.mode2_x_bus)
+                gb.s.object_tile_data[0u64] = ppu_vram_read(mut gb, gb.s.object_low_line_address)
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                if dsleep(mut gb, 39i32, 2i32) { return }
+                st = 39i32
+            }
+            39i32 => {
+                if gb.s.object_fetch_aborted {
+                    st = DS_ABORT_OBJ
+                    continue
+                }
+                gb.s.during_object_fetch = false
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                let n: u64 = gb.s.n_visible_objs.to_u64() - 1u64
+                gb.s.object_low_line_address = get_object_line_address(gb, gb.s.objects_y[n], gb.s.mode2_y_bus, gb.s.mode2_x_bus)
+                cycles = dma_sync(mut gb, cycles)
+                gb.s.object_tile_data[1u64] = ppu_vram_read(mut gb, gb.s.object_low_line_address + 1u16)
+                if dsleep(mut gb, 40i32, 1i32) { return }
+                st = 40i32
+            }
+            40i32 => {
+                let flags: u8 = gb.s.mode2_x_bus
+                let palette: u8 = if gb.s.cgb_mode {
+                    flags & 0x7u8
+                } else if (flags & 0x10u8) != 0u8 {
+                    1u8
+                } else {
+                    0u8
+                }
+                let n: u64 = gb.s.n_visible_objs.to_u64() - 1u64
+                let priority: u8 = if gb.s.object_priority == gbrun.gb.OBJECT_PRIORITY_INDEX { gb.s.visible_objs[n] } else { 0u8 }
+                let d0: u8 = gb.s.object_tile_data[0u64]
+                let d1: u8 = gb.s.object_tile_data[1u64]
+                fifo_overlay_object_row(mut gb.s.oam_fifo, d0, d1, palette, (flags & 0x80u8) != 0u8, priority, (flags & 0x20u8) != 0u8)
+                gb.s.data_for_sel_glitch = if gb.s.vram_ppu_blocked {
+                    0xFFu8
+                } else {
+                    gb.vram[gb.s.object_low_line_address.to_u64() + 1u64]
+                }
+                gb.s.n_visible_objs = gb.s.n_visible_objs - 1u8
+                st = DS_OBJ_LOOP
+            }
+            108i32 => { // DS_ABORT_OBJ
+                gb.s.object_fetch_aborted = false
+                gb.s.during_object_fetch = false
+                render_pixel_if_possible(mut gb)
+                cycles = advance_fetcher_state_machine(mut gb, cycles)
+                if gb.s.position_in_line == 160u8 {
+                    st = DS_SKIP_SLOW_MODE3
+                    continue
+                }
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                if dsleep(mut gb, 21i32, 1i32) { return }
+                st = 21i32
+            }
+            21i32 => {
+                if gb.s.wx_166_interrupt_glitch {
+                    gb.s.mode_for_interrupt = 0u8
+                    stat_update(mut gb)
+                }
+                st = DS_MODE3_LOOP
+            }
+            109i32 => { // DS_SKIP_SLOW_MODE3
+                gb.s.position_in_line = 240u8
+                gb.s.line_has_fractional_scrolling = false
+                if gb.s.fetcher_state == FETCHER_GET_TILE_DATA_HIGH_T1 || gb.s.fetcher_state == FETCHER_GET_TILE_DATA_HIGH_T2 {
+                    gb.s.current_tile_data[1u64] = gb.s.current_tile_data[0u64]
+                }
+                while gb.s.lcd_x != 160u8 {
+                    let dest: u64 = screen_index(gb)
+                    gb.screen[dest] = if gb.s.lcd_x == 0u8 { gb.background_palettes_rgb[0u64] } else { gb.screen[dest - 1u64] }
+                    gb.s.lcd_x = gb.s.lcd_x + 1u8
+                }
+                if gb.s.current_line == 143u8 {
+                    gb.s.window_y = 0xFFu8
+                }
+                if !gb.is_cgb && gb.s.wy_triggered && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8 && gb.s.io[gbrun.gb.IO_WX] == 166u8 {
+                    gb.s.wx_triggered = true
+                    gb.s.window_tile_x = 1u8
+                    gb.s.window_y = gb.s.window_y + 1u8
+                } else {
+                    gb.s.wx_triggered = false
+                }
+                if !gb.s.cgb_double_speed {
+                    gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+                    gb.s.mode_for_interrupt = 0u8
+                    gb.s.oam_read_blocked = gb.s.model >= gbrun.gb.MODEL_CGB_D
+                    gb.s.vram_read_blocked = false
+                    gb.s.oam_write_blocked = false
+                    gb.s.vram_write_blocked = false
+                }
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                if dsleep(mut gb, 22i32, 1i32) { return }
+                st = 22i32
+            }
+            22i32 => {
+                gb.s.io[gbrun.gb.IO_STAT] = gb.s.io[gbrun.gb.IO_STAT] & (~3u8)
+                gb.s.mode_for_interrupt = 0u8
+                gb.s.oam_read_blocked = false
+                gb.s.vram_read_blocked = false
+                gb.s.oam_write_blocked = false
+                gb.s.vram_write_blocked = false
+                stat_update(mut gb)
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                if dsleep(mut gb, 33i32, 2i32) { return }
+                st = 33i32
+            }
+            33i32 => {
+                gb.s.cgb_palettes_blocked = !gb.s.cgb_double_speed
+                if gb.s.hdma_on_hblank && !gb.s.halted && !gb.s.stopped {
+                    gb.s.hdma_on = true
+                }
+                gb.s.cycles_for_line = gb.s.cycles_for_line + 2u16
+                if dsleep(mut gb, 36i32, 2i32) { return }
+                st = 36i32
+            }
+            36i32 => {
+                gb.s.cgb_palettes_blocked = false
+                if gb.s.cycles_for_line.to_i32() > (LINE_LENGTH - 2i32) {
+                    gb.s.cycles_for_line = 0u16
+                    if dsleep(mut gb, 43i32, LINE_LENGTH) { return }
+                    st = 43i32
+                    continue
+                }
+                let cfl: i32 = gb.s.cycles_for_line.to_i32()
+                gb.s.cycles_for_line = 0u16
+                if dsleep(mut gb, 11i32, LINE_LENGTH - cfl - 2i32) { return }
+                st = 11i32
+            }
+            43i32 => {
+                st = DS_DISPLAY9
+            }
+            11i32 => {
+                gb.s.cycles_for_line = 0u16
+                if dsleep(mut gb, 31i32, 2i32) { return }
+                st = 31i32
+            }
+            31i32 => {
+                if gb.s.current_line != (LINES - 1u8) {
+                    gb.s.mode_for_interrupt = 2u8
+                }
+                gb.s.current_lcd_line = gb.s.current_lcd_line + 1u8
+                gb.s.current_line = gb.s.current_line + 1u8
+                st = DS_LINE_LOOP
+            }
+            110i32 => { // DS_VBLANK_LOOP
+                if gb.s.current_line >= (VIRTUAL_LINES - 1u8) {
+                    st = DS_LINE153
+                    continue
+                }
+                gb.s.ly_for_comparison = 0xFFFFu16
+                stat_update(mut gb)
+                if dsleep(mut gb, 26i32, 2i32) { return }
+                st = 26i32
+            }
+            26i32 => {
+                gb.s.io[gbrun.gb.IO_LY] = gb.s.current_line
+                if gb.s.current_line == LINES && !gb.s.stat_interrupt_line && (gb.s.io[gbrun.gb.IO_STAT] & 0x20u8) != 0u8 {
+                    gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 2u8
+                }
+                if dsleep(mut gb, 12i32, 2i32) { return }
+                st = 12i32
+            }
+            12i32 => {
+                if gb.s.delayed_glitch_hblank_interrupt {
+                    gb.s.delayed_glitch_hblank_interrupt = false
+                    gb.s.mode_for_interrupt = 0u8
+                }
+                gb.s.ly_for_comparison = gb.s.current_line.to_u16()
+                stat_update(mut gb)
+                if dsleep(mut gb, 24i32, 1i32) { return }
+                st = 24i32
+            }
+            24i32 => {
+                if gb.s.current_line == LINES {
+                    gb.s.io[gbrun.gb.IO_STAT] = (gb.s.io[gbrun.gb.IO_STAT] & (~3u8)) | 1u8
+                    gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 1u8
+                    if !gb.s.stat_interrupt_line && (gb.s.io[gbrun.gb.IO_STAT] & 0x20u8) != 0u8 {
+                        gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 2u8
+                    }
+                    gb.s.mode_for_interrupt = 1u8
+                    stat_update(mut gb)
+                    if gb.s.frame_skip_state == gbrun.gb.FRAMESKIP_LCD_TURNED_ON {
+                        if !gb.is_cgb {
+                            update_frame_parity(mut gb)
+                        }
+                        display_vblank(mut gb, gbrun.gb.VBLANK_NORMAL)
+                        gb.s.frame_skip_state = gbrun.gb.FRAMESKIP_FIRST_FRAME_RENDERED
+                    } else {
+                        update_frame_parity(mut gb)
+                        display_vblank(mut gb, gbrun.gb.VBLANK_NORMAL)
+                    }
+                }
+                gb.s.frame_repeat_countdown = LINES.to_u32() * LINE_LENGTH.to_u32() * 2u32 + 3640u32
+                if gb.s.display_cycles.to_u32() < gb.s.frame_repeat_countdown {
+                    gb.s.frame_repeat_countdown = gb.s.frame_repeat_countdown - gb.s.display_cycles.to_u32()
+                } else {
+                    gb.s.frame_repeat_countdown = 0u32
+                }
+                if dsleep(mut gb, 13i32, LINE_LENGTH - 5i32) { return }
+                st = 13i32
+            }
+            13i32 => {
+                gb.s.current_line = gb.s.current_line + 1u8
+                st = DS_VBLANK_LOOP
+            }
+            111i32 => { // DS_LINE153
+                gb.s.ly_for_comparison = 0xFFFFu16
+                stat_update(mut gb)
+                if dsleep(mut gb, 19i32, 2i32) { return }
+                st = 19i32
+            }
+            19i32 => {
+                gb.s.io[gbrun.gb.IO_LY] = 153u8
+                if dsleep(mut gb, 14i32, if gb.s.model > gbrun.gb.MODEL_CGB_C { 2i32 } else { 4i32 }) { return }
+                st = 14i32
+            }
+            14i32 => {
+                if gb.s.model <= gbrun.gb.MODEL_CGB_C && !gb.s.cgb_double_speed {
+                    gb.s.io[gbrun.gb.IO_LY] = 0u8
+                }
+                gb.s.ly_for_comparison = 153u16
+                stat_update(mut gb)
+                if dsleep(mut gb, 15i32, if gb.s.model > gbrun.gb.MODEL_CGB_C { 4i32 } else { 2i32 }) { return }
+                st = 15i32
+            }
+            15i32 => {
+                gb.s.io[gbrun.gb.IO_LY] = 0u8
+                gb.s.ly_for_comparison = if gb.s.model > gbrun.gb.MODEL_CGB_C || gb.s.cgb_double_speed { 153u16 } else { 0xFFFFu16 }
+                stat_update(mut gb)
+                if dsleep(mut gb, 16i32, 4i32) { return }
+                st = 16i32
+            }
+            16i32 => {
+                gb.s.ly_for_comparison = 0u16
+                stat_update(mut gb)
+                if dsleep(mut gb, 29i32, 12i32) { return }
+                st = 29i32
+            }
+            29i32 => {
+                if dsleep(mut gb, 17i32, LINE_LENGTH - 24i32) { return }
+                st = 17i32
+            }
+            17i32 => {
+                gb.s.current_line = 0u8
+                gb.s.wy_triggered = false
+                gb.s.current_lcd_line = 0u8
+                st = DS_LINE_LOOP
+            }
+            _ => {
+                assert false
+            }
+        }
+    }
+}

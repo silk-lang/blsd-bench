@@ -1,0 +1,49 @@
+// Errors carry the exit code and the stderr line after "rayb: error: ".
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+
+pub const EXIT_USAGE: i32 = 2
+pub const EXIT_PARSE: i32 = 3
+pub const EXIT_IO: i32 = 4
+
+pub struct Fail {
+  pub code: i32,
+  pub msg: ByteBuf,
+}
+
+/// `usage: <text>`
+pub fn usageFail(a: AllocRef, text: str) -> Fail {
+  var m = ByteBuf.new(a)
+  _ = m.pushStr("usage: ")
+  _ = m.pushStr(text)
+  return { .code = EXIT_USAGE, .msg = m }
+}
+
+/// `usage: <text><arg>`
+pub fn usageFailArg(a: AllocRef, text: str, arg: str) -> Fail {
+  var f = usageFail(a, text)
+  _ = f.msg.pushStr(arg)
+  return f
+}
+
+/// `io: <path>: <text>`
+pub fn ioFail(a: AllocRef, path: str, text: str) -> Fail {
+  var m = ByteBuf.new(a)
+  _ = m.pushStr("io: ")
+  _ = m.pushStr(path)
+  _ = m.pushStr(": ")
+  _ = m.pushStr(text)
+  return { .code = EXIT_IO, .msg = m }
+}
+
+/// `parse: <path>:<line>: <text>`
+pub fn parseFail(a: AllocRef, path: str, line: u64, text: str) -> Fail {
+  var m = ByteBuf.new(a)
+  _ = m.pushStr("parse: ")
+  _ = m.pushStr(path)
+  _ = m.push(':')
+  _ = m.pushU64(line)
+  _ = m.pushStr(": ")
+  _ = m.pushStr(text)
+  return { .code = EXIT_PARSE, .msg = m }
+}

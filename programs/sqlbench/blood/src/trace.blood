@@ -1,0 +1,215 @@
+namespace sqlb
+
+// The `trace` command (spec/m4.md section 2).
+
+pub struct TraceOutcome {
+    digest: u64,
+    rows: u64,
+    ops: u64,
+    batch_ns: u64,
+    lat: Vec<u64>,
+    stats: Stats,
+}
+
+fn bad_op(line: u64) -> SqlbError {
+    let b = std.bytes.Bytes.new()
+    b.push_str("trace at line ")
+    b.push_u64(line)
+    b.push_str(": bad op")
+    let s: str = try { b.to_str()? } catch { std.Malformed { .. } => "trace bad op" }
+    fail_err(2i32, move s)
+}
+
+fn parse_trace_key(s: [u8]) -> Option<i64> {
+    if s.len() == 0u64 {
+        return Option.None
+    }
+    let neg: bool = s[0u64] == 45u8
+    let i: u64 = if neg { 1u64 } else { 0u64 }
+    if i >= s.len() {
+        return Option.None
+    }
+    let v: i64 = 0i64
+    while i < s.len() {
+        let c: u8 = s[i]
+        if !is_ascii_digit(c) {
+            return Option.None
+        }
+        let d: i64 = (c - 48u8).to_i64()
+        let m: i64 = try { v.checked_mul(10i64)? } catch { std.Overflow { .. } => { return Option.None } }
+        v = if neg {
+            try { m.checked_sub(d)? } catch { std.Overflow { .. } => { return Option.None } }
+        } else {
+            try { m.checked_add(d)? } catch { std.Overflow { .. } => { return Option.None } }
+        }
+        i = i + 1u64
+    }
+    Option.Some(v)
+}
+
+fn slice_eq_str(a: [u8], b: str) -> bool {
+    let bb: [u8] = b
+    if a.len() != bb.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != bb[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+fn next_space_field(line: [u8], mut pos: u64, mut end_out: u64) -> Option<(u64, u64)> {
+    if pos > line.len() {
+        return Option.None
+    }
+    let start: u64 = pos
+    let i: u64 = pos
+    while i < line.len() && line[i] != 32u8 {
+        i = i + 1u64
+    }
+    end_out = i
+    if i < line.len() {
+        pos = i + 1u64
+    } else {
+        pos = line.len() + 1u64
+    }
+    Option.Some((start, end_out))
+}
+
+fn parse_access_op(line: [u8]) -> Option<(u64, Access)> {
+    let pos: u64 = 0u64
+    let e: u64 = 0u64
+    let f0 = next_space_field(line, mut pos, mut e)
+    let .Some(op_sp) = f0 else { return Option.None }
+    let op: [u8] = line[op_sp.0..op_sp.1]
+
+    let f1 = next_space_field(line, mut pos, mut e)
+    let .Some(tbl_sp) = f1 else { return Option.None }
+    let tbl_b: [u8] = line[tbl_sp.0..tbl_sp.1]
+    let t: u64 = if slice_eq_str(tbl_b, "customers") {
+        CUSTOMERS
+    } else if slice_eq_str(tbl_b, "orders") {
+        ORDERS
+    } else {
+        return Option.None
+    }
+
+    if slice_eq_str(op, "L") {
+        let f2 = next_space_field(line, mut pos, mut e)
+        let .Some(k_sp) = f2 else { return Option.None }
+        if pos <= line.len() {
+            return Option.None
+        }
+        let .Some(k) = parse_trace_key(line[k_sp.0..k_sp.1]) else { return Option.None }
+        Option.Some((t, Access.Lookup(k)))
+    } else if slice_eq_str(op, "R") {
+        let f2 = next_space_field(line, mut pos, mut e)
+        let .Some(lo_sp) = f2 else { return Option.None }
+        let f3 = next_space_field(line, mut pos, mut e)
+        let .Some(hi_sp) = f3 else { return Option.None }
+        if pos <= line.len() {
+            return Option.None
+        }
+        let .Some(lo) = parse_trace_key(line[lo_sp.0..lo_sp.1]) else { return Option.None }
+        let .Some(hi) = parse_trace_key(line[hi_sp.0..hi_sp.1]) else { return Option.None }
+        Option.Some((t, Access.Range { lo, hi }))
+    } else {
+        Option.None
+    }
+}
+
+pub fn trace_check_text(text: [u8]) fails { SqlbError } {
+    if text.len() > 0u64 && text[text.len() - 1u64] != 10u8 {
+        fail bad_op(1u64)
+    }
+}
+
+pub fn run_trace(move db: Db, text: [u8], latencies: bool) -> TraceOutcome needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } fails { SqlbError } {
+    let ops: u64 = 0u64
+    let ci: u64 = 0u64
+    while ci < text.len() {
+        if text[ci] == 10u8 {
+            ops = ops + 1u64
+        }
+        ci = ci + 1u64
+    }
+    let lat: Vec<u64> = if latencies { Vec.with_capacity<u64>(ops) } else { Vec.new<u64>() }
+    let eng: Engine = engine_new(move db, out_fnv())
+    errdefer eng.db.close()
+    let start: u64 = std.perf.now_ns()
+    let prev: u64 = start
+    let pos: u64 = 0u64
+    let line_no: u64 = 0u64
+    while pos < text.len() {
+        let end: u64 = pos
+        while end < text.len() && text[end] != 10u8 {
+            end = end + 1u64
+        }
+        line_no = line_no + 1u64
+        let line: [u8] = text[pos..end]
+        if line.len() >= 2u64 && line[0u64] == 81u8 && line[1u64] == 32u8 {
+            let sql_bytes: [u8] = line[2u64..line.len()]
+            let sql: str = try {
+                std.text.from_utf8_slice(sql_bytes)?
+            } catch {
+                std.Malformed { .. } => {
+                    fail bad_op(line_no)
+                }
+            }
+            let stmts: Vec<Stmt> = try {
+                parse_script(sql)?
+            } catch {
+                SqlbError { code, msg } => {
+                    if code == 1i32 {
+                        let b = std.bytes.Bytes.new()
+                        b.push_str("trace at line ")
+                        b.push_u64(line_no)
+                        b.push_str(": ")
+                        b.push_str(msg)
+                        let s: str = try { b.to_str()? } catch { std.Malformed { .. } => "trace error" }
+                        fail fail_err(1i32, move s)
+                    }
+                    fail fail_err(code, move msg)
+                }
+            }
+            try {
+                eng.exec(stmts)?
+            } catch {
+                SqlbError { code, msg } => {
+                    if code == 1i32 {
+                        let b = std.bytes.Bytes.new()
+                        b.push_str("trace at line ")
+                        b.push_u64(line_no)
+                        b.push_str(": ")
+                        b.push_str(msg)
+                        let s: str = try { b.to_str()? } catch { std.Malformed { .. } => "trace error" }
+                        fail fail_err(1i32, move s)
+                    }
+                    fail fail_err(code, move msg)
+                }
+            }
+        } else {
+            let .Some(op) = parse_access_op(line) else { fail bad_op(line_no) }
+            eng.access_out(op.0, op.1)?
+        }
+        eng.out.flush_buf()
+        if latencies {
+            let now: u64 = std.perf.now_ns()
+            lat.push(now - prev)
+            prev = now
+        }
+        pos = end + 1u64
+    }
+    let finish_ns: u64 = if latencies { prev } else { std.perf.now_ns() }
+    let batch_ns: u64 = finish_ns - start
+    eng.out.flush_buf()
+    let digest: u64 = eng.out.fnv_hash
+    let rows: u64 = eng.out.fnv_lines
+    let stats: Stats = eng.db.pager.stats
+    eng.db.close()
+    TraceOutcome { digest, rows, ops, batch_ns, lat: move lat, stats }
+}

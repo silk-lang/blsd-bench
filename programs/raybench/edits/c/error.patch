@@ -1,0 +1,11 @@
+--- a/sampling.c
++++ b/sampling.c
+@@ -12,7 +12,7 @@ uint64_t rb_mix64(uint64_t z)
+ uint64_t rb_rand_u64(uint64_t seed, uint64_t pixel, uint64_t sample, uint64_t dim)
+ {
+     uint64_t h = rb_mix64(seed + UINT64_C(0x9e3779b97f4a7c15));
+-    h = rb_mix64(h ^ pixel);
++    h = rb_mix64(h ^ (double)pixel);
+     return rb_mix64(h ^ ((sample << 8) | dim));
+ }
+ 

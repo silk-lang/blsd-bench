@@ -1,0 +1,227 @@
+namespace siteb.page
+
+// Per-page phase: validate, parse into a block tree and derive page facts.
+
+pub struct TocEntry {
+    pub level: u8,
+    pub slug: Vec<u8>,
+    pub plain: Vec<u8>,
+}
+
+pub struct Page {
+    pub rel: Vec<u8>,
+    pub source: Vec<u8>,
+    pub url: Vec<u8>,
+    pub depth: u64,
+    pub title: Vec<u8>,
+    pub weight: i32,
+    pub tags: Vec<Vec<u8>>,
+    pub draft: bool,
+    pub template: u64,
+    pub template_off: Option<u64>,
+    pub blocks: Vec<siteb.blocks.Block>,
+    pub anchors: Map<Vec<u8>, bool>,
+    pub toc: Vec<TocEntry>,
+    pub links: Vec<siteb.inline.LinkFact>,
+    pub terms: Vec<(Vec<u8>, u32)>,
+}
+
+/// Every directory name and the file name without `.md` match `[a-z0-9_-]+`.
+pub fn valid_page_path(rel: [u8]) -> bool {
+    if rel.len() < 11u64 {
+        return false
+    }
+    let inner: [u8] = rel[8u64..rel.len() - 3u64]
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < inner.len() {
+        if inner[i] == 47u8 {
+            if !siteb.text.is_name(inner[start..i]) {
+                return false
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    siteb.text.is_name(inner[start..inner.len()])
+}
+
+struct Anchors {
+    used: Map<Vec<u8>, bool>,
+    next_suffix: Map<Vec<u8>, u64>,
+    toc: Vec<TocEntry>,
+}
+
+fn Anchors.assign(mut a: Anchors, mut blocks: [siteb.blocks.Block], links: [siteb.inline.LinkFact]) {
+    let bi: u64 = 0u64
+    let bn = blocks.len()
+    while bi < bn {
+        let b = std.mem.replace(mut blocks[bi], .Quote(Vec.new<siteb.blocks.Block>()))
+        let updated: siteb.blocks.Block = match b {
+            .Heading { level, inl, .. } => {
+                let plain = Vec.new<u8>()
+                siteb.inline.plain_text(mut plain, inl.text.view_of(), inl.nodes.view_of(), links)
+                let base = Vec.new<u8>()
+                siteb.slug.slug_into(mut base, plain.view_of())
+                let s = siteb.text.clone_bytes(base.view_of())
+                if a.used.index_of_slice_opt(s.view_of()) is .Some(_) {
+                    let k: u64 = match a.next_suffix.index_of_slice_opt(base.view_of()) {
+                        .Some(idx) => a.next_suffix.values_view()[idx],
+                        .None => 2u64,
+                    }
+                    loop {
+                        s.truncate(base.len())
+                        s.push_byte(45u8)
+                        s.push_u64(k)
+                        k = k + 1u64
+                        if a.used.index_of_slice_opt(s.view_of()) is .None {
+                            break
+                        }
+                    }
+                    match a.next_suffix.index_of_slice_opt(base.view_of()) {
+                        .Some(idx) => { a.next_suffix.with_value_mut(idx) { mut v => v = k } }
+                        .None => { a.next_suffix.insert(move base, k) }
+                    }
+                }
+                a.used.insert(siteb.text.clone_bytes(s.view_of()), true)
+                if level == 2u8 || level == 3u8 {
+                    a.toc.push(TocEntry { level, slug: siteb.text.clone_bytes(s.view_of()), plain: move plain })
+                }
+                .Heading { level, inl, slug: move s }
+            }
+            .Quote(children) => {
+                a.assign(mut children.view_of_mut(), links)
+                .Quote(move children)
+            }
+            .List { ordered, start, items } => {
+                let ii: u64 = 0u64
+                while ii < items.len() {
+                    a.assign(mut items[ii].view_of_mut(), links)
+                    ii = ii + 1u64
+                }
+                .List { ordered, start, items }
+            }
+            other => other,
+        }
+        blocks[bi] = move updated
+        bi = bi + 1u64
+    }
+}
+
+@inline
+fn is_word_byte(c: u8) -> bool {
+    siteb.text.is_ascii_alnum(c) || c >= 128u8
+}
+
+fn count_inline_terms(
+    inl: siteb.inline.InlineBlock,
+    mut counts: Map<Vec<u8>, u32>,
+    mut text: Vec<u8>,
+    mut word: Vec<u8>,
+) {
+    text.clear()
+    siteb.inline.search_text(mut text, inl.nodes.view_of())
+    text.push_byte(32u8)
+    let tv: [u8] = text.view_of()
+    let i: u64 = 0u64
+    let n = tv.len()
+    while i < n {
+        let c = tv[i]
+        if is_word_byte(c) {
+            word.push_byte(siteb.text.to_ascii_lower(c))
+        } else {
+            if word.len() >= 2u64 {
+                match counts.index_of_slice_opt(word.view_of()) {
+                    .Some(idx) => {
+                        counts.with_value_mut(idx) { mut v => v = v + 1u32 }
+                    }
+                    .None => {
+                        counts.insert(siteb.text.clone_bytes(word.view_of()), 1u32)
+                    }
+                }
+            }
+            word.clear()
+        }
+        i = i + 1u64
+    }
+}
+
+fn collect_terms(
+    blocks: [siteb.blocks.Block],
+    mut counts: Map<Vec<u8>, u32>,
+    mut text: Vec<u8>,
+    mut word: Vec<u8>,
+) {
+    for b in blocks {
+        match b {
+            .Heading { inl, .. } => { count_inline_terms(inl, mut counts, mut text, mut word) }
+            .Para(inl) => { count_inline_terms(inl, mut counts, mut text, mut word) }
+            .Code { .. } => {}
+            .Quote(children) => { collect_terms(children.view_of(), mut counts, mut text, mut word) }
+            .List { items, .. } => {
+                for item in items {
+                    collect_terms(item.view_of(), mut counts, mut text, mut word)
+                }
+            }
+        }
+    }
+}
+
+fn count_terms(blocks: [siteb.blocks.Block]) -> Vec<(Vec<u8>, u32)> {
+    let counts = Map.new<Vec<u8>, u32>()
+    let text = Vec.new<u8>()
+    let word = Vec.new<u8>()
+    collect_terms(blocks, mut counts, mut text, mut word)
+    Map.into_entries(move counts)
+}
+
+pub fn parse_page(move rel: Vec<u8>, move source: Vec<u8>, tpls: siteb.template.Templates) -> Page fails { siteb.diag.SiteError } {
+    let data: [u8] = source.view_of()
+    match siteb.text.invalid_utf8_offset(data) {
+        .Some(off) => { fail siteb.diag.make_err(.BadUtf8, rel.view_of(), off) }
+        .None => {}
+    }
+    let lines = siteb.text.split_lines(data)
+    let fm = siteb.frontmatter.parse(data, lines.view_of(), rel.view_of(), tpls)?
+    let links = Vec.new<siteb.inline.LinkFact>()
+    let body_lines: [siteb.text.Span] = lines.view_of()[fm.body_line..lines.len()]
+    let blocks = siteb.blocks.parse(data, rel.view_of(), body_lines, 0u64, mut links)?
+
+    let anchors = Anchors {
+        used: Map.new<Vec<u8>, bool>(),
+        next_suffix: Map.new<Vec<u8>, u64>(),
+        toc: Vec.new<TocEntry>(),
+    }
+    anchors.assign(mut blocks.view_of_mut(), links.view_of())
+    let terms = count_terms(blocks.view_of())
+
+    let rel_v: [u8] = rel.view_of()
+    let stem: [u8] = rel_v[8u64..rel_v.len() - 3u64]
+    let url = Vec.with_capacity<u8>(stem.len() + 5u64)
+    url.push_bytes(stem)
+    url.push_str(".html")
+    let depth: u64 = 0u64
+    let i: u64 = 0u64
+    while i < stem.len() {
+        if stem[i] == 47u8 { depth = depth + 1u64 }
+        i = i + 1u64
+    }
+    let template = tpls.index(fm.template.view_of()) ?? 0u64
+    Page {
+        rel,
+        source,
+        url,
+        depth,
+        title: fm.title,
+        weight: fm.weight,
+        tags: fm.tags,
+        draft: fm.draft,
+        template,
+        template_off: fm.template_off,
+        blocks,
+        anchors: anchors.used,
+        toc: anchors.toc,
+        links,
+        terms,
+    }
+}

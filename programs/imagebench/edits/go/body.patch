@@ -1,0 +1,11 @@
+--- a/internal/kernels/kernels.go
++++ b/internal/kernels/kernels.go
+@@ -9,7 +9,7 @@ import "imgb/internal/view"
+ const (
+ 	GrayR uint32 = 77
+ 	GrayG uint32 = 150
+-	GrayB uint32 = 29
++	GrayB uint32 = 28
+ )
+ 
+ func luma(r, g, b byte) uint32 {

@@ -1,0 +1,132 @@
+namespace imgb
+
+// PAM subset reader and writer (spec/m1.md section 1).
+
+pub const MAX_DIM: u64 = 16384u64
+pub const MAX_AREA: u64 = 64000000u64
+
+pub struct PamImage {
+    file: Vec<u8>,
+    width: u64,
+    height: u64,
+    offset: u64,
+}
+
+pub enum PamError {
+    Input { path: str, msg: str },
+    Io { path: str, msg: str },
+}
+
+fn match_lit(d: [u8], pos: u64, s: str) -> Option<u64> {
+    let slen = s.len()
+    if d.len - pos < slen { return .None }
+    for i in 0u64..slen {
+        if d[pos + i] != s.byte(i) { return .None }
+    }
+    .Some(pos + slen)
+}
+
+// Value field: "0" or 1..9 digits without leading zero, then LF.
+fn match_value(d: [u8], start: u64) -> Option<(u64, u64)> {
+    let p = start
+    let v: u64 = 0u64
+    let dlen = d.len
+    while p < dlen && d[p] >= 48u8 && d[p] <= 57u8 {
+        if p - start >= 9u64 { return .None }
+        v = v * 10u64 + (d[p] - 48u8).to_u64()
+        p = p + 1u64
+    }
+    let nd = p - start
+    if nd == 0u64 || p >= dlen || d[p] != 10u8 { return .None }
+    if nd > 1u64 && d[start] == 48u8 { return .None }
+    .Some((v, p + 1u64))
+}
+
+const E_OK: u32 = 0u32
+const E_MAGIC: u32 = 1u32
+const E_HEADER: u32 = 2u32
+const E_DIM: u32 = 3u32
+const E_AREA: u32 = 4u32
+const E_TRUNC: u32 = 5u32
+const E_TRAIL: u32 = 6u32
+
+fn pam_err_msg(code: u32) -> str {
+    if code == E_MAGIC { return "not a PAM file" }
+    if code == E_HEADER { return "unsupported header" }
+    if code == E_DIM { return "dimension out of range" }
+    if code == E_AREA { return "image too large" }
+    if code == E_TRUNC { return "truncated pixel data" }
+    "trailing data"
+}
+
+fn parse_pam(d: [u8]) -> (u32, u64, u64, u64) {
+    let .Some(p1) = match_lit(d, 0u64, "P7\n") else { return (E_MAGIC, 0u64, 0u64, 0u64) }
+    let .Some(p2) = match_lit(d, p1, "WIDTH ") else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some((w, p3)) = match_value(d, p2) else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some(p4) = match_lit(d, p3, "HEIGHT ") else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some((h, p5)) = match_value(d, p4) else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some(p6) = match_lit(d, p5, "DEPTH 4\n") else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some(p7) = match_lit(d, p6, "MAXVAL 255\n") else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some(p8) = match_lit(d, p7, "TUPLTYPE RGB_ALPHA\n") else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    let .Some(p9) = match_lit(d, p8, "ENDHDR\n") else { return (E_HEADER, 0u64, 0u64, 0u64) }
+    if w == 0u64 || w > MAX_DIM || h == 0u64 || h > MAX_DIM {
+        return (E_DIM, 0u64, 0u64, 0u64)
+    }
+    if w * h > MAX_AREA {
+        return (E_AREA, 0u64, 0u64, 0u64)
+    }
+    let need = w * h * 4u64
+    let rem = d.len - p9
+    if rem < need { return (E_TRUNC, 0u64, 0u64, 0u64) }
+    if rem > need { return (E_TRAIL, 0u64, 0u64, 0u64) }
+    (E_OK, w, h, p9)
+}
+
+pub fn read_pam(path: str) -> PamImage needs { std.sys.Fs } fails { PamError } {
+    let data = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => fail PamError.Io { path: path.clone(), msg: "cannot read" },
+    }
+    let (code, w, h, off) = parse_pam(data.view_of())
+    if code != E_OK {
+        fail PamError.Input { path: path.clone(), msg: pam_err_msg(code) }
+    }
+    PamImage { file: move data, width: w, height: h, offset: off }
+}
+
+pub fn write_parts(path: str, head: [u8], body: [u8]) needs { std.sys.Fs } fails { PamError } {
+    let fd = try {
+        std.sys.Fs.open(path, .Truncate)?
+    } catch {
+        std.sys.IoError { .. } => fail PamError.Io { path: path.clone(), msg: "cannot write" },
+    }
+    let write_ok = try {
+        std.sys.Fs.write_all(fd, head)?
+        if body.len > 0u64 {
+            std.sys.Fs.write_all(fd, body)?
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let close_ok = try {
+        std.sys.Fs.close(move fd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !write_ok || !close_ok {
+        fail PamError.Io { path: path.clone(), msg: "cannot write" }
+    }
+}
+
+pub fn write_pam(path: str, width: u64, height: u64, px: [u8]) needs { std.sys.Fs } fails { PamError } {
+    let hd = std.bytes.Bytes.with_capacity(64u64)
+    hd.push_str("P7\nWIDTH ")
+    hd.push_u64(width)
+    hd.push_str("\nHEIGHT ")
+    hd.push_u64(height)
+    hd.push_str("\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
+    write_parts(path, hd.view_of(), px)?
+}

@@ -1,0 +1,339 @@
+// Command line parsing (spec m1.2, m2.2, m3.2, m4.1) and error reporting.
+namespace rayb.cli
+
+pub const EXIT_USAGE: u8 = 2u8
+pub const EXIT_PARSE: u8 = 3u8
+pub const EXIT_IO: u8 = 4u8
+
+pub enum CliError {
+    Usage { msg: std.bytes.Bytes }
+    Parse { path: std.bytes.Bytes, line: u64, msg: str }
+    Io { path: std.bytes.Bytes, msg: str }
+}
+
+pub fn CliError.exit_code(e: CliError) -> u8 {
+    match e {
+        .Usage { .. } => EXIT_USAGE,
+        .Parse { .. } => EXIT_PARSE,
+        .Io { .. } => EXIT_IO,
+    }
+}
+
+pub fn CliError.format_line(e: CliError) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    match e {
+        .Usage { msg } => {
+            out.push_str("rayb: error: usage: ")
+            out.push_bytes(msg.view_of())
+        },
+        .Parse { path, line, msg } => {
+            out.push_str("rayb: error: parse: ")
+            out.push_bytes(path.view_of())
+            out.push_byte(58u8)
+            out.push_u64(line)
+            out.push_str(": ")
+            out.push_str(msg)
+        },
+        .Io { path, msg } => {
+            out.push_str("rayb: error: io: ")
+            out.push_bytes(path.view_of())
+            out.push_str(": ")
+            out.push_str(msg)
+        },
+    }
+    out.push_byte(10u8)
+    out
+}
+
+pub struct RenderArgs {
+    scene: std.bytes.Bytes
+    out: std.bytes.Bytes
+    workers: u32
+    spp: u32
+    depth: u32
+    seed: u64
+    stats: bool
+    timings: bool
+}
+
+pub struct BuildArgs {
+    scene: std.bytes.Bytes
+    out: std.bytes.Bytes
+    stats: bool
+    timings: bool
+}
+
+pub struct TraceArgs {
+    scene: std.bytes.Bytes
+    rays: std.bytes.Bytes
+    out: std.bytes.Bytes
+    brute: bool
+    stats: bool
+    timings: bool
+}
+
+pub enum Command {
+    Render { args: RenderArgs }
+    Build { args: BuildArgs }
+    Trace { args: TraceArgs }
+}
+
+pub fn clone_bytes(b: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    out.push_bytes(b)
+    out
+}
+
+pub fn bytes_eq_str(b: [u8], s: str) -> bool {
+    let sb: [u8] = s
+    if b.len != sb.len {
+        return false
+    }
+    for i in 0u64..b.len {
+        if b[i] != sb[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn starts_with_dash_dash(b: [u8]) -> bool {
+    b.len >= 2u64 && b[0] == 45u8 && b[1] == 45u8
+}
+
+fn usage_err<T>(msg: str) -> Result<T, CliError> {
+    let b = std.bytes.Bytes.new()
+    b.push_str(msg)
+    .Err(.Usage { msg: move b })
+}
+
+fn usage_err_bytes<T>(prefix: str, tail: [u8]) -> Result<T, CliError> {
+    let b = std.bytes.Bytes.new()
+    b.push_str(prefix)
+    b.push_bytes(tail)
+    .Err(.Usage { msg: move b })
+}
+
+/// ASCII decimal digits only, at most 20, range-checked (without overflow).
+fn parse_uint(b: [u8], lo: u64, hi: u64, opt: str) -> Result<u64, CliError> {
+    if b.len == 0u64 || b.len > 20u64 {
+        return usage_err_bytes("bad value for ", opt)
+    }
+    let v = 0u64
+    let overflow = false
+    for i in 0u64..b.len {
+        let c = b[i]
+        if c < 48u8 || c > 57u8 {
+            return usage_err_bytes("bad value for ", opt)
+        }
+        let d = (c - 48u8).to_u64()
+        if !overflow {
+            let max_q = 1844674407370955161u64
+            if v > max_q || (v == max_q && d > 5u64) {
+                overflow = true
+            } else {
+                v = v * 10u64 + d
+            }
+        }
+    }
+    if overflow || v < lo || v > hi {
+        return usage_err_bytes("value out of range for ", opt)
+    }
+    .Ok(v)
+}
+
+@derive(Copy, Eq)
+enum OptKind {
+    Path
+    Flag
+    Uint { lo: u64, hi: u64 }
+    Mode
+}
+
+struct OptSpec {
+    name: str
+    kind: OptKind
+}
+
+fn options_for(cmd: u8) -> Vec<OptSpec> {
+    // 0 = render, 1 = build, 2 = trace
+    if cmd == 0u8 {
+        [
+            OptSpec { name: "--out", kind: .Path },
+            OptSpec { name: "--workers", kind: .Uint { lo: 1u64, hi: 64u64 } },
+            OptSpec { name: "--spp", kind: .Uint { lo: 1u64, hi: 1024u64 } },
+            OptSpec { name: "--depth", kind: .Uint { lo: 0u64, hi: 16u64 } },
+            OptSpec { name: "--seed", kind: .Uint { lo: 0u64, hi: 0xffffffffffffffffu64 } },
+            OptSpec { name: "--stats", kind: .Flag },
+            OptSpec { name: "--timings", kind: .Flag },
+        ]
+    } else if cmd == 1u8 {
+        [
+            OptSpec { name: "--out", kind: .Path },
+            OptSpec { name: "--stats", kind: .Flag },
+            OptSpec { name: "--timings", kind: .Flag },
+        ]
+    } else {
+        [
+            OptSpec { name: "--out", kind: .Path },
+            OptSpec { name: "--mode", kind: .Mode },
+            OptSpec { name: "--stats", kind: .Flag },
+            OptSpec { name: "--timings", kind: .Flag },
+        ]
+    }
+}
+
+fn find_opt(specs: [OptSpec], arg: [u8]) -> Option<u64> {
+    for i in 0u64..specs.len {
+        if bytes_eq_str(arg, specs[i].name) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn parse_args(argv: [std.bytes.Bytes]) -> Result<Command, CliError> {
+    if argv.len == 0u64 {
+        return usage_err("rayb render|build|trace ...")
+    }
+    let c0 = argv[0].view_of()
+    let cmd_id: u8 = if bytes_eq_str(c0, "render") {
+        0u8
+    } else if bytes_eq_str(c0, "build") {
+        1u8
+    } else if bytes_eq_str(c0, "trace") {
+        2u8
+    } else {
+        return usage_err_bytes("unknown command ", c0)
+    }
+    let npos: u64 = if cmd_id == 2u8 { 2u64 } else { 1u64 }
+    if argv.len < 1u64 + npos {
+        return usage_err("missing path argument(s)")
+    }
+    for p in 0u64..npos {
+        if starts_with_dash_dash(argv[1u64 + p].view_of()) {
+            return usage_err("missing path argument(s)")
+        }
+    }
+
+    let specs = options_for(cmd_id)
+    let seen = Vec.filled<bool>(specs.len(), false)
+    let has_out = false
+    let out_idx = 0u64
+    let workers = 1u64
+    let spp = 1u64
+    let depth = 0u64
+    let seed = 1u64
+    let brute = false
+    let stats = false
+    let timings = false
+
+    let i = 1u64 + npos
+    loop {
+        if i >= argv.len {
+            break
+        }
+        let k = argv[i].view_of()
+        let slot = match find_opt(specs.view_of(), k) {
+            .Some(s) => s,
+            .None => return usage_err_bytes("unknown option ", k),
+        }
+        if seen[slot] {
+            return usage_err_bytes("duplicate option ", k)
+        }
+        seen[slot] = true
+        let sp = specs[slot]
+        match sp.kind {
+            .Flag => {
+                if bytes_eq_str(k, "--stats") {
+                    stats = true
+                } else {
+                    timings = true
+                }
+                i = i + 1u64
+            },
+            .Path => {
+                if i + 1u64 >= argv.len {
+                    return usage_err_bytes("missing value for ", k)
+                }
+                has_out = true
+                out_idx = i + 1u64
+                i = i + 2u64
+            },
+            .Uint { lo, hi } => {
+                if i + 1u64 >= argv.len {
+                    return usage_err_bytes("missing value for ", k)
+                }
+                let val = match parse_uint(argv[i + 1u64].view_of(), lo, hi, sp.name) {
+                    .Ok(v) => v,
+                    .Err(e) => return .Err(move e),
+                }
+                if bytes_eq_str(k, "--workers") {
+                    workers = val
+                } else if bytes_eq_str(k, "--spp") {
+                    spp = val
+                } else if bytes_eq_str(k, "--depth") {
+                    depth = val
+                } else {
+                    seed = val
+                }
+                i = i + 2u64
+            },
+            .Mode => {
+                if i + 1u64 >= argv.len {
+                    return usage_err_bytes("missing value for ", k)
+                }
+                let mv = argv[i + 1u64].view_of()
+                if bytes_eq_str(mv, "bvh") {
+                    brute = false
+                } else if bytes_eq_str(mv, "brute") {
+                    brute = true
+                } else {
+                    return usage_err("bad value for --mode")
+                }
+                i = i + 2u64
+            },
+        }
+    }
+
+    if !has_out {
+        return usage_err("--out is required")
+    }
+    let scene = clone_bytes(argv[1u64].view_of())
+    let out = clone_bytes(argv[out_idx].view_of())
+    if cmd_id == 0u8 {
+        .Ok(.Render {
+            args: RenderArgs {
+                scene: move scene,
+                out: move out,
+                workers: workers.to_u32(),
+                spp: spp.to_u32(),
+                depth: depth.to_u32(),
+                seed,
+                stats,
+                timings,
+            },
+        })
+    } else if cmd_id == 1u8 {
+        .Ok(.Build {
+            args: BuildArgs {
+                scene: move scene,
+                out: move out,
+                stats,
+                timings,
+            },
+        })
+    } else {
+        let rays = clone_bytes(argv[2u64].view_of())
+        .Ok(.Trace {
+            args: TraceArgs {
+                scene: move scene,
+                rays: move rays,
+                out: move out,
+                brute,
+                stats,
+                timings,
+            },
+        })
+    }
+}

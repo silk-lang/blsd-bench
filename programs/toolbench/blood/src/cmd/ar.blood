@@ -1,0 +1,249 @@
+// ar KEY ARCHIVE [FILE]... (spec/full.md 8)
+namespace toolb.cmd.ar
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn member_name(f: [u8]) -> [u8] from { f } {
+    let start: u64 = 0u64
+    for i in 0..f.len() {
+        if f[i] == 47u8 {
+            start = i + 1u64
+        }
+    }
+    f[start..f.len()]
+}
+
+fn write_archive(archive: [u8], members: [toolb.shared.archive.ArMember], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc } {
+    let blob = toolb.shared.archive.ar_serialize(members)
+    let fd = match toolb.shared.fsx.open_write(archive, true, 438u32, 0) {
+        .Ok(f) => f,
+        .Err(err) => {
+            let _ = toolb.shared.stream.fail_err(mut d, archive, err)
+            return false
+        },
+    }
+    let res = toolb.shared.stream.write_fd_all(fd, blob.view_of())
+    toolb.shared.fsx.close_fd(fd)
+    match res {
+        .Ok(()) => true,
+        .Err(err) => {
+            let _ = toolb.shared.stream.fail_err(mut d, archive, err)
+            false
+        },
+    }
+}
+
+fn not_found(mut d: toolb.shared.diag.Diag, name: [u8]) needs { std.os.Libc } {
+    let msg = std.bytes.Bytes.new()
+    msg.push_bytes(name)
+    msg.push_str(": not found")
+    d.error(msg.view_of())
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let key = p.operand(0u64)
+    if key.len() == 0u64 {
+        return toolb.shared.opts.invalid_argument(mut d, key)
+    }
+    let op = key[0u64]
+    if op != 114u8 && op != 100u8 && op != 116u8 && op != 120u8 && op != 112u8 {
+        return toolb.shared.opts.invalid_argument(mut d, key)
+    }
+    let verbose = false
+    for i in 1..key.len() {
+        let c = key[i]
+        if c == 118u8 {
+            verbose = true
+        } else if c != 99u8 {
+            return toolb.shared.opts.invalid_argument(mut d, key)
+        }
+    }
+    if !p.check_operands(2u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let archive = p.operand(1u64)
+    let nnames = p.operand_count() - 2u64
+
+    let data = match toolb.shared.stream.open_raw(archive) {
+        .Ok(inp) => {
+            let r = toolb.shared.stream.read_all(inp)
+            inp.close()
+            match r {
+                .Ok(b) => move b,
+                .Err(err) => { return toolb.shared.stream.fail_err(mut d, archive, err) },
+            }
+        },
+        .Err(err) => {
+            if err == std.os.ENOENT && op == 114u8 {
+                let m = std.bytes.Bytes.new()
+                m.push_str("!<arch>\n")
+                move m
+            } else {
+                return toolb.shared.stream.fail_err(mut d, archive, err)
+            }
+        },
+    }
+
+    let .Some(members) = toolb.shared.archive.ar_parse(data.view_of()) else {
+        return d.data_error(archive)
+    }
+    let failed = false
+
+    if op == 114u8 {
+        for i in 0..nnames {
+            let f = p.operand(2u64 + i)
+            let mname = member_name(f)
+            if mname.len() > 15u64 {
+                let msg = std.bytes.Bytes.new()
+                msg.push_bytes(f)
+                msg.push_str(": name too long")
+                d.error(msg.view_of())
+                failed = true
+                continue
+            }
+            let body = match toolb.shared.fsx.read_file(f) {
+                .Ok(b) => move b,
+                .Err(err) => {
+                    d.file_error(f, toolb.shared.diag.reason(err))
+                    failed = true
+                    continue
+                },
+            }
+            let found_mi = members.len()
+            for mi in 0..members.len() {
+                if eq_bytes(members[mi].name.view_of(), mname) {
+                    found_mi = mi
+                    break
+                }
+            }
+            if found_mi < members.len() {
+                members[found_mi].body = move body
+            } else {
+                members.push(toolb.shared.archive.ArMember {
+                    name: toolb.shared.stream.dup_bytes(mname),
+                    body: move body,
+                })
+            }
+            if verbose {
+                o.out("a - ")
+                o.out(mname)
+                o.out_byte(10u8)
+            }
+        }
+        if !write_archive(archive, members.view_of(), mut d) {
+            return 2
+        }
+        return if failed { 2 } else { 0 }
+    }
+
+    if op == 100u8 {
+        for i in 0..nnames {
+            let nm = p.operand(2u64 + i)
+            let found_idx: u64 = members.len()
+            for mi in 0..members.len() {
+                if eq_bytes(members[mi].name.view_of(), nm) {
+                    found_idx = mi
+                    break
+                }
+            }
+            if found_idx == members.len() {
+                not_found(mut d, nm)
+                failed = true
+            } else {
+                let next_members: Vec<toolb.shared.archive.ArMember> = []
+                for mi in 0..members.len() {
+                    if mi != found_idx {
+                        next_members.push(toolb.shared.archive.ArMember {
+                            name: toolb.shared.stream.dup_bytes(members[mi].name.view_of()),
+                            body: toolb.shared.stream.dup_bytes(members[mi].body.view_of()),
+                        })
+                    }
+                }
+                members = move next_members
+                if verbose {
+                    o.out("d - ")
+                    o.out(nm)
+                    o.out_byte(10u8)
+                }
+            }
+        }
+        if !write_archive(archive, members.view_of(), mut d) {
+            return 2
+        }
+        return if failed { 2 } else { 0 }
+    }
+
+    // t, p, x
+    let chosen: Vec<u64> = []
+    if nnames == 0u64 {
+        for mi in 0..members.len() {
+            chosen.push(mi)
+        }
+    } else {
+        for i in 0..nnames {
+            let nm = p.operand(2u64 + i)
+            let before = chosen.len()
+            for mi in 0..members.len() {
+                if eq_bytes(members[mi].name.view_of(), nm) {
+                    chosen.push(mi)
+                }
+            }
+            if chosen.len() == before {
+                not_found(mut d, nm)
+                failed = true
+            }
+        }
+    }
+
+    for ci in 0..chosen.len() {
+        let idx = chosen[ci]
+        let name: [u8] = members[idx].name.view_of()
+        let body: [u8] = members[idx].body.view_of()
+        if op == 116u8 {
+            if verbose {
+                o.out("rw-r--r-- 0/0 ")
+                o.out_u64(body.len())
+                o.out_byte(32u8)
+            }
+            o.out(name)
+            o.out_byte(10u8)
+        } else if op == 112u8 {
+            o.out(body)
+        } else {
+            let fd = match toolb.shared.fsx.open_write(name, true, 438u32, 0) {
+                .Ok(f) => f,
+                .Err(err) => {
+                    d.file_error(name, toolb.shared.diag.reason(err))
+                    failed = true
+                    continue
+                },
+            }
+            let wres = toolb.shared.stream.write_fd_all(fd, body)
+            toolb.shared.fsx.close_fd(fd)
+            match wres {
+                .Ok(()) => {
+                    if verbose {
+                        o.out("x - ")
+                        o.out(name)
+                        o.out_byte(10u8)
+                    }
+                },
+                .Err(err) => {
+                    d.file_error(name, toolb.shared.diag.reason(err))
+                    failed = true
+                },
+            }
+        }
+    }
+    if failed { 2 } else { 0 }
+}

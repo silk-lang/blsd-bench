@@ -1,0 +1,50 @@
+--- a/include/sb_page.h
++++ b/include/sb_page.h
+@@ -70,6 +70,7 @@ typedef struct {
+ struct sb_block {
+     sb_block_kind kind;
+     int level;         /* heading */
++    size_t line;       /* heading: 1-based line in the page file */
+     sb_inline_src inl; /* heading, paragraph */
+     sb_slice slug;     /* heading: final unique slug */
+     sb_slice lang;     /* code */
+--- a/src/blocks.c
++++ b/src/blocks.c
+@@ -40,6 +40,18 @@ static sb_block *push_block(block_vec *v, sb_block_kind kind) {
+ 
+ static sb_slice line_at(const ctx *c, sb_line l) { return sb_line_slice(c->page->data, l); }
+ 
++/* 1-based number of the file line containing offset `at`. */
++static size_t line_number(const ctx *c, size_t at) {
++    const sb_lines *ls = &c->page->lines;
++    size_t lo = 0, hi = ls->count;
++    while (hi - lo > 1) {
++        size_t mid = lo + (hi - lo) / 2;
++        if (ls->items[mid].start <= at) lo = mid;
++        else hi = mid;
++    }
++    return lo + 1;
++}
++
+ static size_t fence_of(sb_slice line) {
+     size_t n = 0;
+     while (n < line.len && line.ptr[n] == '`') n++;
+@@ -242,6 +254,7 @@ static int parse_blocks(ctx *c, const sb_line *lines, size_t n, int depth, sb_bl
+         if (level) {
+             sb_block *b = push_block(&v, SB_BLOCK_HEADING);
+             b->level = level;
++            b->line = line_number(c, ln.start);
+             set_inline_single(c, &b->inl, ln.start + text_at, htext);
+             i++;
+             continue;
+--- a/src/render.c
++++ b/src/render.c
+@@ -87,6 +87,8 @@ static void render_block(emitter *em, const sb_block *b) {
+         sb_buf_byte(out, lv);
+         sb_buf_str(out, " id=\"");
+         sb_buf_slice(out, b->slug);
++        sb_buf_str(out, "\" data-line=\"");
++        sb_buf_uint(out, b->line);
+         sb_buf_str(out, "\">");
+         render_inline(em, b->inl.nodes, b->inl.nnodes);
+         sb_buf_str(out, "</h");

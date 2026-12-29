@@ -1,0 +1,7 @@
+--- a/src/scene.blood
++++ b/src/scene.blood
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ // Scene file and OBJ parser (spec m1.2, m2.2, m3.2). Mirrors reference/scene.py
+ // check order.
+ namespace rayb.scene

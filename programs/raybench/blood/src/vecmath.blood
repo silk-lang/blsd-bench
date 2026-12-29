@@ -1,0 +1,74 @@
+// Binary64 vector math in exactly the order spec m1.2 prescribes.
+// Never use fma or any libm call other than sqrt here.
+namespace rayb.vecmath
+
+pub const PI: f64 = 3.141592653589793
+pub const TMIN: f64 = 1e-9
+pub const TMAX: f64 = 1e30
+
+@derive(Copy, Eq)
+pub struct Vec3 {
+    x: f64
+    y: f64
+    z: f64
+}
+
+@inline
+pub fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+@inline
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+@inline
+pub fn dot(a: Vec3, b: Vec3) -> f64 {
+    (a.x * b.x + a.y * b.y) + a.z * b.z
+}
+
+@inline
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+@inline
+pub fn length(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+@inline
+pub fn normalize(a: Vec3) -> Vec3 {
+    let l = length(a)
+    Vec3 { x: a.x / l, y: a.y / l, z: a.z / l }
+}
+
+/// tan(fov/2) without libm: fixed Taylor series, Horner order (spec m1.2).
+pub fn tan_half_fov(fov: f64) -> f64 {
+    let x = fov * (PI / 360.0)
+    let x2 = x * x
+    let sa: [f64; 11] = [0.0; 11]
+    let ca: [f64; 11] = [0.0; 11]
+    sa[0] = 1.0
+    ca[0] = 1.0
+    for k in 1u64..11u64 {
+        let ki = k.to_i64()
+        let ds = -((2i64 * ki) * (2i64 * ki + 1i64))
+        let dc = -((2i64 * ki - 1i64) * (2i64 * ki))
+        sa[k] = sa[k - 1u64] / ds.to_f64()
+        ca[k] = ca[k - 1u64] / dc.to_f64()
+    }
+    let ps = sa[10]
+    let pc = ca[10]
+    for step in 0u64..10u64 {
+        let k = 9u64 - step
+        ps = ps * x2 + sa[k]
+        pc = pc * x2 + ca[k]
+    }
+    (x * ps) / pc
+}

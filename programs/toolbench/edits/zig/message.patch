@@ -1,0 +1,50 @@
+--- a/src/lib/diag.zig
++++ b/src/lib/diag.zig
+@@ -1,4 +1,4 @@
+-//! Diagnostics (spec/m1.md 1.4). Every line is "toolb: " + text + LF,
++//! Diagnostics (spec/m1.md 1.4). Every line is "toolb: error: " + text + LF,
+ //! written to stderr with a single write(2). Also owns the errno-to-REASON
+ //! mapping and the process-wide allocator.
+ const std = @import("std");
+@@ -75,27 +75,27 @@ fn emit(parts: []const []const u8) void {
+     _ = writeAll(2, line);
+ }
+ 
+-/// "toolb: " + text
++/// "toolb: error: " + text
+ pub fn plain(text: []const u8) void {
+-    emit(&.{ "toolb: ", text });
++    emit(&.{ "toolb: error: ", text });
+ }
+ 
+ /// "toolb: CMD: " + text
+ pub fn say(text: []const u8) void {
+-    emit(&.{ "toolb: ", command, ": ", text });
++    emit(&.{ "toolb: error: ", command, ": ", text });
+ }
+ 
+ /// "toolb: CMD: " + the concatenation of parts (at most 8).
+ pub fn sayParts(parts: []const []const u8) void {
+     var all: [11][]const u8 = undefined;
+-    all[0..3].* = .{ "toolb: ", command, ": " };
++    all[0..3].* = .{ "toolb: error: ", command, ": " };
+     @memcpy(all[3..][0..parts.len], parts);
+     emit(all[0 .. 3 + parts.len]);
+ }
+ 
+ /// "toolb: CMD: " + what + arg; returns 2.
+ pub fn usage(what: []const u8, arg: []const u8) u8 {
+-    emit(&.{ "toolb: ", command, ": ", what, arg });
++    emit(&.{ "toolb: error: ", command, ": ", what, arg });
+     return 2;
+ }
+ 
+@@ -105,7 +105,7 @@ pub fn usageMsg(msg: []const u8) u8 {
+ 
+ /// "toolb: CMD: OPERAND: TEXT"
+ pub fn fileMsg(operand: []const u8, text: []const u8) void {
+-    emit(&.{ "toolb: ", command, ": ", operand, ": ", text });
++    emit(&.{ "toolb: error: ", command, ": ", operand, ": ", text });
+ }
+ 
+ /// "toolb: CMD: OPERAND: REASON"

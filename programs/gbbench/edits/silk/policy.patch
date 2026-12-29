@@ -1,0 +1,16 @@
+--- a/core.silk
++++ b/core.silk
+@@ -3371,7 +3371,12 @@ pub fn emulateTimerGlitch(gb: &mut GB, oldTac: u8, newTac: u8) {
+   // The bit used for overflow testing must have been 1
+   if (gb.divCounter & oldClocks) {
+     // And now either the timer must be disabled, or the new bit used for overflow testing be 0.
+-    if (!(newTac & 4) || !(gb.divCounter & newClocks)) {
++    var falls: bool = !(newTac & 4) || !(gb.divCounter & newClocks)
++    if (isCgb(gb)) {
++      // A CGB only reacts to a new clock select, not to the timer being switched off.
++      falls = (newTac & 4) && !(gb.divCounter & newClocks)
++    }
++    if (falls) {
+       increaseTima(gb)
+     }
+   }

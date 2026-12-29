@@ -1,0 +1,105 @@
+--- a/cli/main.c
++++ b/cli/main.c
+@@ -6,7 +6,7 @@
+ #include <time.h>
+ 
+ static const char USAGE[] =
+-    "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SQL | "
++    "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SQL | "
+     "get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]";
+ 
+ static int finish(const sqlb_err *e) {
+@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
+     if (!parse_table(a[2], &t) || !parse_key(a[3], &lo) || !parse_key(a[4], &hi)) goto usage;
+     out.sink = stdout;
+     if (sqlb_pager_open(&p, a[1], 0, &e) != 0) return done(&p, 0, 0, 0, &e);
+-    sqlb_range_init(&r, &p, t, lo, hi);
++    sqlb_range_init(&r, &p, t, lo, hi, 3);
+     while ((rc = sqlb_range_next(&r, row, &e)) == 1) sqlb_format_row(&out, row, SQLB_COLS[t]);
+     ok = rc == 0;
+     if (ok) {
+--- a/include/sqlb.h
++++ b/include/sqlb.h
+@@ -131,8 +131,11 @@ typedef struct {
+   const unsigned char *leaf;
+   uint32_t n, i;
+   uint64_t hops;
++  uint64_t max_rows, taken;
+ } sqlb_rangeit;
+-void sqlb_range_init(sqlb_rangeit *r, sqlb_pager *p, uint32_t table, int64_t lo, int64_t hi);
++#define SQLB_NO_LIMIT UINT64_MAX
++/* Pulls at most max_rows rows (SQLB_NO_LIMIT for all). */
++void sqlb_range_init(sqlb_rangeit *r, sqlb_pager *p, uint32_t table, int64_t lo, int64_t hi, uint64_t max_rows);
+ /* Returns 1 with the row's columns in row, 0 at the end, -1 on error. */
+ int sqlb_range_next(sqlb_rangeit *r, int64_t *row, sqlb_err *e);
+ /* Formats a row as query prints it: decimal columns, commas, LF. */
+--- a/src/btree.c
++++ b/src/btree.c
+@@ -202,11 +202,11 @@ int sqlb_insert(sqlb_pager *p, uint32_t table, const int64_t *row, sqlb_err *e)
+     t->rows++;
+     return 0;
+   }
+-  /* Leaf split (step 4): form LC + 1 rows, left keeps the first half. */
++  /* Leaf split (step 4): form LC + 1 rows, left keeps floor(3 LC / 4). */
+   memcpy(tmp, d + LEAF_ROWS, (size_t)rowb * i);
+   sqlb_encode_row(tmp + rowb * i, row, table);
+   memcpy(tmp + rowb * (i + 1u), d + LEAF_ROWS + rowb * i, (size_t)rowb * (n - i));
+-  half = (lc + 1u) / 2u;
++  half = 3u * lc / 4u;
+   memcpy(d + LEAF_ROWS, tmp, (size_t)rowb * half);
+   memset(d + LEAF_ROWS + rowb * half, 0, SQLB_PAGE_SIZE - LEAF_ROWS - rowb * half);
+   sqlb_put_u32(d + 8, half);
+@@ -247,7 +247,7 @@ int sqlb_update_in_place(sqlb_pager *p, uint32_t table, const int64_t *row, sqlb
+   return 0;
+ }
+ 
+-void sqlb_range_init(sqlb_rangeit *r, sqlb_pager *p, uint32_t table, int64_t lo, int64_t hi) {
++void sqlb_range_init(sqlb_rangeit *r, sqlb_pager *p, uint32_t table, int64_t lo, int64_t hi, uint64_t max_rows) {
+   memset(r, 0, sizeof *r);
+   r->p = p;
+   r->table = table;
+@@ -255,11 +255,16 @@ void sqlb_range_init(sqlb_rangeit *r, sqlb_pager *p, uint32_t table, int64_t lo,
+   r->rowb = 8u * r->ncols;
+   r->lo = lo;
+   r->hi = hi;
++  r->max_rows = max_rows;
+ }
+ 
+ int sqlb_range_next(sqlb_rangeit *r, int64_t *row, sqlb_err *e) {
+   const unsigned char *src;
+   if (r->state == 2) return 0;
++  if (r->taken == r->max_rows) {
++    r->state = 2;
++    return 0;
++  }
+   if (r->state == 0) {
+     sqlb_frame *leaf;
+     r->state = 2;
+@@ -294,6 +299,7 @@ int sqlb_range_next(sqlb_rangeit *r, int64_t *row, sqlb_err *e) {
+   }
+   sqlb_decode_row(row, src, r->table);
+   r->i++;
++  r->taken++;
+   r->p->st.rows_visited++;
+   return 1;
+ }
+--- a/src/exec.c
++++ b/src/exec.c
+@@ -163,7 +163,7 @@ static void acc_open(access_it *a, engine *g, txn *tx, uint32_t table, const sql
+   if (acc->kind == ACC_SCAN)
+     sqlb_scan_init(&a->scan, g->p, table);
+   else
+-    sqlb_range_init(&a->range, g->p, table, acc->lo, acc->hi);
++    sqlb_range_init(&a->range, g->p, table, acc->lo, acc->hi, SQLB_NO_LIMIT);
+   if (tx && tx->t[table].n > 0) {
+     wbuf *w = &tx->t[table];
+     int64_t lo = acc->kind == ACC_SCAN ? INT64_MIN : acc->lo, hi = acc->kind == ACC_SCAN ? INT64_MAX : acc->hi;
+@@ -228,7 +228,7 @@ static int passes(const int64_t *r, const sqlb_access *acc) {
+       case OP_LT: ok = v < k; break;
+       case OP_LE: ok = v <= k; break;
+       case OP_GT: ok = v > k; break;
+-      default: ok = v >= k; break;
++      default: ok = v > k; break;
+     }
+     if (!ok) return 0;
+   }

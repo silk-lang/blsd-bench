@@ -1,0 +1,423 @@
+namespace sqlb
+
+// Page file with a 4096-frame LRU page cache and diagnostic counters
+// (spec/format.md sections 2, 7 and 8).
+
+pub const CACHE_FRAMES: u64 = 4096u64
+const NIL: u32 = 4294967295u32
+
+@derive(Copy)
+pub struct TableDesc {
+    root: u64,
+    rows: u64,
+    depth: u32,
+    first: u64,
+}
+
+pub fn empty_desc() -> TableDesc {
+    TableDesc { root: 0u64, rows: 0u64, depth: 0u32, first: 0u64 }
+}
+
+@derive(Copy)
+pub struct Header {
+    page_count: u64,
+    t0: TableDesc,
+    t1: TableDesc,
+}
+
+pub fn header_get_table(h: Header, t: u64) -> TableDesc {
+    if t == 0u64 { h.t0 } else { h.t1 }
+}
+
+pub fn header_set_table(h: Header, t: u64, d: TableDesc) -> Header {
+    if t == 0u64 {
+        Header { page_count: h.page_count, t0: d, t1: h.t1 }
+    } else {
+        Header { page_count: h.page_count, t0: h.t0, t1: d }
+    }
+}
+
+pub fn header_encode(h: Header) -> Vec<u8> {
+    let b: Vec<u8> = Vec.filled<u8>(PAGE_SIZE, 0u8)
+    write_magic(mut b)
+    put_u32_le(mut b, 8u64, VERSION)
+    put_u32_le(mut b, 12u64, PAGE_SIZE.to_u32())
+    put_u64_le(mut b, 16u64, h.page_count)
+    put_u32_le(mut b, 24u64, TABLE_COUNT)
+    let t: u64 = 0u64
+    while t < 2u64 {
+        let d: TableDesc = header_get_table(h, t)
+        let o: u64 = 32u64 + 32u64 * t
+        put_u64_le(mut b, o, d.root)
+        put_u64_le(mut b, o + 8u64, d.rows)
+        put_u32_le(mut b, o + 16u64, table_cols(t).to_u32())
+        put_u32_le(mut b, o + 20u64, d.depth)
+        put_u64_le(mut b, o + 24u64, d.first)
+        t = t + 1u64
+    }
+    b
+}
+
+pub fn header_decode(b: [u8], file_size: u64) -> Header fails { SqlbError } {
+    if !has_magic(b) {
+        fail format_err("bad magic")
+    }
+    if get_u32_le(b, 8u64) != VERSION {
+        fail format_err("unsupported version")
+    }
+    if get_u32_le(b, 12u64) != PAGE_SIZE.to_u32() || get_u32_le(b, 24u64) != TABLE_COUNT {
+        fail format_err("bad page size or table count")
+    }
+    let pc: u64 = get_u64_le(b, 16u64)
+    if pc == 0u64 || pc > file_size / PAGE_SIZE || file_size != pc * PAGE_SIZE {
+        fail format_err("file size does not match page count")
+    }
+    let h: Header = Header { page_count: pc, t0: empty_desc(), t1: empty_desc() }
+    let t: u64 = 0u64
+    while t < 2u64 {
+        let o: u64 = 32u64 + 32u64 * t
+        if get_u32_le(b, o + 16u64).to_u64() != table_cols(t) {
+            fail format_err("bad column count")
+        }
+        let d: TableDesc = TableDesc {
+            root: get_u64_le(b, o),
+            rows: get_u64_le(b, o + 8u64),
+            depth: get_u32_le(b, o + 20u64),
+            first: get_u64_le(b, o + 24u64),
+        }
+        if d.root == 0u64 {
+            if d.rows != 0u64 || d.depth != 0u32 || d.first != 0u64 {
+                fail format_err("bad empty table descriptor")
+            }
+        } else {
+            if !(d.root >= 1u64 && d.root < pc && d.first >= 1u64 && d.first < pc && d.depth >= 1u32 && d.depth <= MAX_DEPTH) {
+                fail format_err("bad table descriptor")
+            }
+        }
+        h = header_set_table(h, t, d)
+        t = t + 1u64
+    }
+    h
+}
+
+@derive(Copy)
+pub struct Stats {
+    page_reads: u64,
+    cache_hits: u64,
+    page_writes: u64,
+    page_allocs: u64,
+    leaf_splits: u64,
+    internal_splits: u64,
+    root_splits: u64,
+    rows_visited: u64,
+}
+
+pub fn empty_stats() -> Stats {
+    Stats {
+        page_reads: 0u64,
+        cache_hits: 0u64,
+        page_writes: 0u64,
+        page_allocs: 0u64,
+        leaf_splits: 0u64,
+        internal_splits: 0u64,
+        root_splits: 0u64,
+        rows_visited: 0u64,
+    }
+}
+
+pub fn stats_line(s: Stats) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("stats page_reads=")
+    b.push_u64(s.page_reads)
+    b.push_str(" cache_hits=")
+    b.push_u64(s.cache_hits)
+    b.push_str(" page_writes=")
+    b.push_u64(s.page_writes)
+    b.push_str(" page_allocs=")
+    b.push_u64(s.page_allocs)
+    b.push_str(" leaf_splits=")
+    b.push_u64(s.leaf_splits)
+    b.push_str(" internal_splits=")
+    b.push_u64(s.internal_splits)
+    b.push_str(" root_splits=")
+    b.push_u64(s.root_splits)
+    b.push_str(" rows_visited=")
+    b.push_u64(s.rows_visited)
+    try { b.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+fn fd_read_exact_at(raw_fd: i32, mut buf: [u8], offset: u64, eof_msg: str) needs { std.os.Libc } fails { SqlbError } {
+    let need: u64 = buf.len()
+    let got: u64 = 0u64
+    let fd: std.os.Fd = std.os.from_raw(raw_fd)
+    while got < need {
+        let n: u64 = try {
+            fd.pread(mut buf[got..need], offset + got)?
+        } catch {
+            std.os.Errno { .. } => {
+                let _ = std.os.into_raw(move fd)
+                fail fail_err(2i32, "io: cannot read page")
+            }
+        }
+        if n == 0u64 {
+            let _ = std.os.into_raw(move fd)
+            fail format_err(eof_msg)
+        }
+        got = got + n
+    }
+    let _ = std.os.into_raw(move fd)
+}
+
+fn fd_write_all_at(raw_fd: i32, buf: [u8], offset: u64, err_msg: str) needs { std.os.Libc } fails { SqlbError } {
+    let total: u64 = buf.len()
+    let done: u64 = 0u64
+    let fd: std.os.Fd = std.os.from_raw(raw_fd)
+    while done < total {
+        let n: u64 = try {
+            fd.pwrite_non_append(buf[done..total], offset + done)?
+        } catch {
+            std.os.Errno { .. } => {
+                let _ = std.os.into_raw(move fd)
+                fail fail_err(2i32, err_msg.clone())
+            }
+        }
+        if n == 0u64 {
+            let _ = std.os.into_raw(move fd)
+            fail fail_err(2i32, err_msg.clone())
+        }
+        done = done + n
+    }
+    let _ = std.os.into_raw(move fd)
+}
+
+fn fd_file_size(raw_fd: i32, path: str) -> u64 needs { std.os.Libc } fails { SqlbError } {
+    let fd: std.os.Fd = std.os.from_raw(raw_fd)
+    let st: std.sys.CStat = try {
+        fd.fstat()?
+    } catch {
+        std.os.Errno { .. } => {
+            let _ = std.os.into_raw(move fd)
+            fail io_err("io: cannot stat ", path)
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    std.sys.stat_size(st).to_u64()
+}
+
+pub fn fd_close_raw(raw_fd: i32) needs { std.sys.Fs } {
+    if raw_fd >= 0i32 {
+        let fd: std.os.Fd = std.os.from_raw(raw_fd)
+        std.sys.Fs.close_quiet(move fd)
+    }
+}
+
+pub struct Pager {
+    raw_fd: i32,
+    header: Header,
+    stats: Stats,
+    frames: Vec<Vec<u8>>,
+    frame_page: Vec<u64>,
+    dirty: Vec<bool>,
+    prev: Vec<u32>,
+    next: Vec<u32>,
+    head: u32,
+    tail: u32,
+    map: Map<u64, u32>,
+}
+
+pub fn pager_new(raw_fd: i32, header: Header, header_read: bool) -> Pager {
+    let s: Stats = empty_stats()
+    if header_read {
+        s.page_reads = 1u64
+    }
+    Pager {
+        raw_fd,
+        header,
+        stats: s,
+        frames: Vec.new<Vec<u8>>(),
+        frame_page: Vec.new<u64>(),
+        dirty: Vec.new<bool>(),
+        prev: Vec.new<u32>(),
+        next: Vec.new<u32>(),
+        head: NIL,
+        tail: NIL,
+        map: Map.new<u64, u32>(),
+    }
+}
+
+pub fn pager_create(path: str) -> Pager needs { std.sys.Fs } fails { SqlbError } {
+    let fd: std.os.Fd = try {
+        std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreateTrunc)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail io_err("io: cannot create ", path)
+        }
+    }
+    let raw: i32 = std.os.into_raw(move fd)
+    let h: Header = Header { page_count: 1u64, t0: empty_desc(), t1: empty_desc() }
+    pager_new(raw, h, false)
+}
+
+pub fn pager_open(path: str, write: bool) -> Pager needs { std.sys.Fs, std.os.Libc } fails { SqlbError } {
+    let how: std.sys.OpenHow = if write { std.sys.OpenHow.ReadWrite } else { std.sys.OpenHow.Read }
+    let fd: std.os.Fd = try {
+        std.sys.Fs.open(path, how)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail io_err("io: cannot open ", path)
+        }
+    }
+    let raw: i32 = std.os.into_raw(move fd)
+    errdefer fd_close_raw(raw)
+    let b: Vec<u8> = Vec.filled<u8>(PAGE_SIZE, 0u8)
+    fd_read_exact_at(raw, mut b, 0u64, "truncated header page")?
+    let size: u64 = fd_file_size(raw, path)?
+    let h: Header = header_decode(b, size)?
+    pager_new(raw, h, true)
+}
+
+pub fn Pager.close(mut p: Pager) needs { std.sys.Fs } {
+    if p.raw_fd >= 0i32 {
+        fd_close_raw(p.raw_fd)
+        p.raw_fd = -1i32
+    }
+}
+
+fn Pager.unlink(mut p: Pager, fi: u32) {
+    let idx: u64 = fi.to_u64()
+    let pr: u32 = p.prev[idx]
+    let nx: u32 = p.next[idx]
+    if pr == NIL {
+        p.head = nx
+    } else {
+        p.next[pr.to_u64()] = nx
+    }
+    if nx == NIL {
+        p.tail = pr
+    } else {
+        p.prev[nx.to_u64()] = pr
+    }
+}
+
+fn Pager.push_front(mut p: Pager, fi: u32) {
+    let idx: u64 = fi.to_u64()
+    p.prev[idx] = NIL
+    p.next[idx] = p.head
+    if p.head == NIL {
+        p.tail = fi
+    } else {
+        p.prev[p.head.to_u64()] = fi
+    }
+    p.head = fi
+}
+
+fn Pager.write_page(mut p: Pager, page: u64, fi: u64) needs { std.os.Libc } fails { SqlbError } {
+    fd_write_all_at(p.raw_fd, p.frames[fi], page * PAGE_SIZE, "io: cannot write page")?
+    p.stats.page_writes = p.stats.page_writes + 1u64
+}
+
+fn Pager.take_frame(mut p: Pager) -> u32 needs { std.os.Libc } fails { SqlbError } {
+    if p.frames.len() < CACHE_FRAMES {
+        let fi: u32 = p.frames.len().to_u32()
+        p.frames.push(Vec.filled<u8>(PAGE_SIZE, 0u8))
+        p.frame_page.push(0u64)
+        p.dirty.push(false)
+        p.prev.push(NIL)
+        p.next.push(NIL)
+        return fi
+    }
+    let fi: u32 = p.tail
+    let idx: u64 = fi.to_u64()
+    p.unlink(fi)
+    let page: u64 = p.frame_page[idx]
+    let _ = p.map.remove(page)
+    if p.dirty[idx] {
+        p.dirty[idx] = false
+        p.write_page(page, idx)?
+    }
+    fi
+}
+
+pub fn Pager.fetch(mut p: Pager, pg: u64, table: u64, kind: u32) -> u64 needs { std.os.Libc } fails { SqlbError } {
+    let fi: u64 = match p.map.get_view(pg) {
+        Option.Some(v) => {
+            let f32: u32 = v.to_owned()
+            p.stats.cache_hits = p.stats.cache_hits + 1u64
+            if p.head != f32 {
+                p.unlink(f32)
+                p.push_front(f32)
+            }
+            f32.to_u64()
+        }
+        Option.None => {
+            let f32: u32 = p.take_frame()?
+            let f: u64 = f32.to_u64()
+            fd_read_exact_at(p.raw_fd, mut p.frames[f], pg * PAGE_SIZE, "truncated page")?
+            p.stats.page_reads = p.stats.page_reads + 1u64
+            validate_page(p.frames[f], p.header.page_count)?
+            p.frame_page[f] = pg
+            p.dirty[f] = false
+            p.map.insert(pg, f32)
+            p.push_front(f32)
+            f
+        }
+    }
+    if page_kind(p.frames[fi]) != kind || page_table(p.frames[fi]).to_u64() != table {
+        fail format_err("unexpected page kind or table")
+    }
+    fi
+}
+
+pub fn Pager.allocate(mut p: Pager) -> (u64, u64) needs { std.os.Libc } fails { SqlbError } {
+    let f32: u32 = p.take_frame()?
+    let f: u64 = f32.to_u64()
+    let pg: u64 = p.header.page_count
+    p.header.page_count = pg + 1u64
+    fill_zero(mut p.frames[f], 0u64, PAGE_SIZE)
+    p.frame_page[f] = pg
+    p.dirty[f] = true
+    p.map.insert(pg, f32)
+    p.push_front(f32)
+    p.stats.page_allocs = p.stats.page_allocs + 1u64
+    (pg, f)
+}
+
+@derive(Copy)
+struct DirtyEntry {
+    page: u64,
+    frame: u64,
+}
+
+pub fn Pager.flush(mut p: Pager) needs { std.os.Libc } fails { SqlbError } {
+    let dirty_list: Vec<DirtyEntry> = Vec.new<DirtyEntry>()
+    let f: u64 = 0u64
+    while f < p.frames.len() {
+        if p.dirty[f] {
+            dirty_list.push(DirtyEntry { page: p.frame_page[f], frame: f })
+        }
+        f = f + 1u64
+    }
+    dirty_list.sort_by { (a: DirtyEntry, b: DirtyEntry) -> Ordering =>
+        if a.page < b.page {
+            Ordering.Less
+        } else if a.page > b.page {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+    let i: u64 = 0u64
+    while i < dirty_list.len() {
+        let e: DirtyEntry = dirty_list[i]
+        p.write_page(e.page, e.frame)?
+        p.dirty[e.frame] = false
+        i = i + 1u64
+    }
+    let h: Vec<u8> = header_encode(p.header)
+    fd_write_all_at(p.raw_fd, h, 0u64, "io: cannot write header")?
+    p.stats.page_writes = p.stats.page_writes + 1u64
+}
+
+pub fn Pager.read_raw(p: Pager, pg: u64, mut buf: [u8]) needs { std.os.Libc } fails { SqlbError } {
+    fd_read_exact_at(p.raw_fd, mut buf, pg * PAGE_SIZE, "truncated page")?
+}

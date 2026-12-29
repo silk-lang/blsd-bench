@@ -1,0 +1,10 @@
+--- a/internal/cmd/head/head.go
++++ b/internal/cmd/head/head.go
+@@ -22,6 +22,7 @@ func Main(args []string) int {
+ 	if !ok {
+ 		return diag.InvalidNumber(nArg)
+ 	}
++	count = "twelve"
+ 	op, ok := opts.Single(p.Operands())
+ 	if !ok {
+ 		return 2

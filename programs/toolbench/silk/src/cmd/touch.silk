@@ -1,0 +1,55 @@
+// touch [-c] [-d @EPOCH] FILE... (spec/full.md section 2).
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var noCreate = false
+  var haveD = false
+  var dArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "cd:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'c') noCreate = true
+    if (c == 'd') {
+      haveD = true
+      dArg = o.arg
+    }
+  }
+  var sec: i64 = 0
+  var nsec: i64 = -1
+  if (haveD) {
+    var v: i64 = 0
+    if (dArg.len < 1 || dArg[0] != '@' || !numconv.parseInt(dArg[1..dArg.len], &mut v)) return diag.usage("invalid number: ", dArg)
+    sec = v
+    nsec = 0
+  }
+  if (args.len - o.index < 1) return diag.usageMsg("missing operand")
+  var failed = false
+  var k = o.index
+  while (k < args.len) {
+    var f: &[u8] = args[k]
+    k++
+    var r = fsx.setTimes(f, sec, nsec, true)
+    if (r == fsx.ENOENT) {
+      if (noCreate) continue
+      var err: i32 = 0
+      var fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
+      if (fd < 0) {
+        r = err
+      } else {
+        fsx.close(fd)
+        r = fsx.setTimes(f, sec, nsec, true)
+      }
+    }
+    if (r != 0) {
+      diag.fileError(f, diag.reason(r))
+      failed = true
+    }
+  }
+  return failed ? 2 : 0
+}

@@ -1,0 +1,375 @@
+// patch [-p N] [-R] [-i PATCHFILE] [FILE] (spec/full.md section 7): applies
+// a unified diff.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+struct Hunk {
+  s1: i64,
+  c1: i64,
+  s2: i64,
+  c2: i64,
+  oldL: Vec<ByteBuf>,
+  newL: Vec<ByteBuf>,
+}
+
+struct Section {
+  oldName: ByteBuf,
+  newName: ByteBuf,
+  hunks: Vec<Hunk>,
+}
+
+fn bytes(a: AllocRef, b: &[u8]) -> ByteBuf {
+  var r = ByteBuf.new(a)
+  _ = r.pushBytes(b)
+  return r
+}
+
+fn startsWith(s: &[u8], p: str) -> bool {
+  return s.len >= p.len && s[0..p.len] == p
+}
+
+/// Name after `--- ` / `+++ `: up to the first tab, without the LF.
+fn patchName(rest: &[u8]) -> &[u8] {
+  var c = lines.chomp(rest)
+  var i: usize = 0
+  while (i < c.len && c[i] != '\t') i++
+  return c[0..i]
+}
+
+fn isDigit(c: u8) -> bool {
+  return c >= '0' && c <= '9'
+}
+
+/// Digits (1-18) at *i: the value, or -1.
+fn num(l: &[u8], i: &mut usize) -> i64 {
+  var s = *i
+  var v: i64 = 0
+  while (*i < l.len && isDigit(l[*i])) {
+    if (*i - s < 18) v = v * 10 + @cast<i64>(l[*i] - '0')
+    *i = *i + 1
+  }
+  var n = *i - s
+  if (n < 1 || n > 18) return -1
+  return v
+}
+
+/// `@@ -S1[,C1] +S2[,C2] @@[ ...]` with an optional LF.
+fn hunkHeader(l: &[u8], h: &mut Hunk) -> bool {
+  if (!startsWith(l, "@@ -")) return false
+  var i: usize = 4
+  h.s1 = num(l, &mut i)
+  if (h.s1 < 0) return false
+  h.c1 = 1
+  if (i < l.len && l[i] == ',') {
+    i++
+    h.c1 = num(l, &mut i)
+    if (h.c1 < 0) return false
+  }
+  if (!(i + 2 <= l.len && l[i] == ' ' && l[i + 1] == '+')) return false
+  i = i + 2
+  h.s2 = num(l, &mut i)
+  if (h.s2 < 0) return false
+  h.c2 = 1
+  if (i < l.len && l[i] == ',') {
+    i++
+    h.c2 = num(l, &mut i)
+    if (h.c2 < 0) return false
+  }
+  if (!(i + 3 <= l.len && l[i] == ' ' && l[i + 1] == '@' && l[i + 2] == '@')) return false
+  i = i + 3
+  var rest = l[i..l.len]
+  if (rest.len == 0 || (rest.len == 1 && rest[0] == '\n')) return true
+  if (rest[0] != ' ') return false
+  var j: usize = 1
+  while (j < rest.len) {
+    if (rest[j] == '\n' && j != rest.len - 1) return false
+    j++
+  }
+  return true
+}
+
+fn dropLast(v: &mut Vec<ByteBuf>) {
+  var s = v.asMutSlice()
+  var b = &mut s[s.len - 1]
+  var n = b.len()
+  if (n > 0) b.truncate(n - 1)
+}
+
+fn parse(a: AllocRef, d: &[u8], ls: &Vec<usize>, out: &mut Vec<Section>) -> bool {
+  var idx = ls.asSlice()
+  var nl = idx.len - 1
+  var i: usize = 0
+  while (i < nl) {
+    var l = d[idx[i]..idx[i + 1]]
+    if (!(startsWith(l, "--- ") && i + 1 < nl && startsWith(d[idx[i + 1]..idx[i + 2]], "+++ "))) {
+      i++
+      continue
+    }
+    var sec: Section = { .oldName = bytes(a, patchName(l[4..l.len])), .newName = bytes(a, patchName(d[idx[i + 1] + 4..idx[i + 2]])), .hunks = Vec<Hunk>.new(a) }
+    i = i + 2
+    while (i < nl && startsWith(d[idx[i]..idx[i + 1]], "@@")) {
+      var h: Hunk = { .s1 = 0, .c1 = 0, .s2 = 0, .c2 = 0, .oldL = Vec<ByteBuf>.new(a), .newL = Vec<ByteBuf>.new(a) }
+      if (!hunkHeader(d[idx[i]..idx[i + 1]], &mut h)) return false
+      var needO = h.c1
+      var needN = h.c2
+      var last: i32 = 0 // 0 none, 1 both, 2 old, 3 new
+      i++
+      while (needO > 0 || needN > 0) {
+        if (i >= nl) return false
+        var ln = d[idx[i]..idx[i + 1]]
+        var mark: u8 = ln.len > 0 ? ln[0] : 0
+        var text = ByteBuf.new(a)
+        _ = text.pushBytes(lines.chomp(ln[1..ln.len]))
+        _ = text.push('\n')
+        if (mark == ' ' && needO > 0 && needN > 0) {
+          _ = h.oldL.push(bytes(a, text.asBytes()))
+          _ = h.newL.push(text)
+          needO--
+          needN--
+          last = 1
+        } else if (mark == '-' && needO > 0) {
+          _ = h.oldL.push(text)
+          needO--
+          last = 2
+        } else if (mark == '+' && needN > 0) {
+          _ = h.newL.push(text)
+          needN--
+          last = 3
+        } else if (mark == '\\') {
+          if (last == 0) return false
+          if (last != 3) dropLast(&mut h.oldL)
+          if (last != 2) dropLast(&mut h.newL)
+          last = 0
+        } else {
+          return false
+        }
+        i++
+      }
+      if (i < nl && startsWith(d[idx[i]..idx[i + 1]], "\\")) {
+        if (last == 0) return false
+        if (last != 3) dropLast(&mut h.oldL)
+        if (last != 2) dropLast(&mut h.newL)
+        i++
+      }
+      _ = sec.hunks.push(h)
+    }
+    if (sec.hunks.len() == 0) return false
+    _ = out.push(sec)
+  }
+  return out.len() > 0
+}
+
+fn stripComponents(name: &[u8], n: i64) -> &[u8] {
+  var s = name
+  var k: i64 = 0
+  while (k < n) {
+    var j: usize = 0
+    while (j < s.len && s[j] != '/') j++
+    if (j >= s.len) return s[0..0]
+    while (j < s.len && s[j] == '/') j++
+    s = s[j..s.len]
+    k++
+  }
+  return s
+}
+
+fn matchAt(text: &Vec<ByteBuf>, at: usize, old: &Vec<ByteBuf>) -> bool {
+  var t = text.asSlice()
+  var o = old.asSlice()
+  var k: usize = 0
+  while (k < o.len) {
+    if (!(t[at + k].asBytes() == o[k].asBytes())) return false
+    k++
+  }
+  return true
+}
+
+fn say(a: AllocRef, p1: &[u8], p2: &[u8], p3: &[u8], p4: &[u8], p5: &[u8]) {
+  var b = ByteBuf.new(a)
+  _ = b.pushBytes(p1)
+  _ = b.pushBytes(p2)
+  _ = b.pushBytes(p3)
+  _ = b.pushBytes(p4)
+  _ = b.pushBytes(p5)
+  stream.write(b.asBytes())
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var rev = false
+  var haveP = false
+  var pArg: &'static [u8] = ""
+  var pop: &'static [u8] = "-"
+  while (true) {
+    var c = opts.next(&mut o, args, "Rp:i:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'R') rev = true
+    if (c == 'p') {
+      haveP = true
+      pArg = o.arg
+    }
+    if (c == 'i') pop = o.arg
+  }
+  var strip: i64 = 0
+  if (haveP) {
+    strip = numconv.parseCount(pArg)
+    if (strip < 0) return diag.usage("invalid number: ", pArg)
+  }
+  var nops = args.len - o.index
+  if (nops > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(pop, &mut data)) return 2
+  var d = data.asBytes()
+  var ls = Vec<usize>.new(a)
+  lines.index(d, &mut ls)
+  var sections = Vec<Section>.new(a)
+  if (!parse(a, d, &ls, &mut sections)) {
+    diag.dataError(pop)
+    return 2
+  }
+  var failed = false
+  var missing = false
+  var content = ByteBuf.new(a)
+  var numb = ByteBuf.new(a)
+  var numb2 = ByteBuf.new(a)
+  var tl = Vec<usize>.new(a)
+  var ss = sections.asSlice()
+  var si: usize = 0
+  while (si < ss.len) {
+    var sec = &ss[si]
+    si++
+    var oldN = sec.oldName.asBytes()
+    var newN = sec.newName.asBytes()
+    var target: &[u8] = nops > 0 ? args[o.index] : stripComponents(newN == "/dev/null" ? oldN : newN, strip)
+    content.clear()
+    var r = stream.readFile(target, &mut content)
+    var text = Vec<ByteBuf>.new(a)
+    if (r != 0) {
+      if (!(r == fsx.ENOENT && oldN == "/dev/null")) {
+        diag.fileError(target, diag.reason(r))
+        missing = true
+        continue
+      }
+    } else {
+      var cd = content.asBytes()
+      lines.index(cd, &mut tl)
+      var t = tl.asSlice()
+      var k: usize = 0
+      while (k + 1 < t.len) {
+        _ = text.push(bytes(a, cd[t[k]..t[k + 1]]))
+        k++
+      }
+    }
+    say(a, "patching file ", target, "\n", "", "")
+    var delta: i64 = 0
+    var lastOff: i64 = 0
+    var hs = sec.hunks.asSlice()
+    var hk: usize = 0
+    while (hk < hs.len) {
+      var h = &hs[hk]
+      hk++
+      var s1 = rev ? h.s2 : h.s1
+      var c1 = rev ? h.c2 : h.c1
+      var old = rev ? &h.newL : &h.oldL
+      var newv = rev ? &h.oldL : &h.newL
+      var stated = c1 > 0 ? s1 : s1 + 1
+      var base = stated + delta
+      var guess = base + lastOff
+      var hi = @cast<i64>(text.len()) - @cast<i64>(old.len()) + 1
+      var found: i64 = -1
+      var dd: i64 = 0
+      while (guess + dd <= hi || guess - dd >= 1) {
+        var cand: i64 = guess + dd
+        var tries: i32 = dd == 0 ? 1 : 2
+        var tr: i32 = 0
+        while (tr < tries) {
+          cand = tr == 0 ? guess + dd : guess - dd
+          tr++
+          if (cand >= 1 && cand <= hi && matchAt(&text, @cast<usize>(cand - 1), old)) {
+            found = cand
+            break
+          }
+        }
+        if (found >= 0) break
+        dd++
+      }
+      numb.clear()
+      numconv.pushRadix(&mut numb, @cast<u64>(hk), 10, 0, false)
+      if (found < 0) {
+        numb2.clear()
+        numconv.pushInt(&mut numb2, s1)
+        say(a, "Hunk #", numb.asBytes(), " FAILED at ", numb2.asBytes(), ".\n")
+        failed = true
+        continue
+      }
+      var off = found - base
+      if (off != 0) {
+        numb2.clear()
+        numconv.pushInt(&mut numb2, found)
+        _ = numb2.pushStr(" (offset ")
+        numconv.pushInt(&mut numb2, off)
+        _ = numb2.pushStr(off == 1 || off == -1 ? " line).\n" : " lines).\n")
+        say(a, "Hunk #", numb.asBytes(), " succeeded at ", numb2.asBytes(), "")
+      }
+      // splice
+      var nt = Vec<ByteBuf>.new(a)
+      var tv = text.asSlice()
+      var at = @cast<usize>(found - 1)
+      var k: usize = 0
+      while (k < at) {
+        _ = nt.push(bytes(a, tv[k].asBytes()))
+        k++
+      }
+      var nv = newv.asSlice()
+      k = 0
+      while (k < nv.len) {
+        _ = nt.push(bytes(a, nv[k].asBytes()))
+        k++
+      }
+      k = at + old.len()
+      while (k < tv.len) {
+        _ = nt.push(bytes(a, tv[k].asBytes()))
+        k++
+      }
+      text = nt
+      delta = delta + @cast<i64>(newv.len()) - @cast<i64>(old.len())
+      lastOff = off
+    }
+    content.clear()
+    var tv = text.asSlice()
+    var k: usize = 0
+    while (k < tv.len) {
+      _ = content.pushBytes(tv[k].asBytes())
+      k++
+    }
+    if (newN == "/dev/null" && content.len() == 0) {
+      r = fsx.unlink(target)
+      if (r != 0) {
+        diag.fileError(target, diag.reason(r))
+        missing = true
+      }
+    } else {
+      var err: i32 = 0
+      var fd = fsx.create(target, 0o666, &mut err)
+      if (fd >= 0) {
+        err = fsx.writeAll(fd, content.asBytes())
+        fsx.close(fd)
+      }
+      if (err != 0) {
+        diag.fileError(target, diag.reason(err))
+        missing = true
+      }
+    }
+  }
+  return missing ? 2 : (failed ? 1 : 0)
+}

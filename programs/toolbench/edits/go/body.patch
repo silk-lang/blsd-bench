@@ -1,0 +1,11 @@
+--- a/internal/cmd/head/head.go
++++ b/internal/cmd/head/head.go
+@@ -10,7 +10,7 @@ import (
+ )
+ 
+ func Main(args []string) int {
+-	nArg := "10"
++	nArg := "12"
+ 	p := opts.New(args, "n:")
+ 	for p.Next() {
+ 		nArg = p.Arg

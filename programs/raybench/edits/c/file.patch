@@ -1,0 +1,53 @@
+--- a/build.txt
++++ b/build.txt
+@@ -16,3 +16,4 @@ scene.c
+ shade.c
+ texture.c
+ vec.c
++checksum.c
+--- /dev/null
++++ b/checksum.c
+@@ -0,0 +1,12 @@
++#include "rb_common.h"
++
++#include "rb_checksum.h"
++
++uint64_t rb_checksum(const unsigned char *data, size_t n)
++{
++    uint64_t h = 0xcbf29ce484222325ull;
++    size_t i;
++    for (i = 0; i < n; i++)
++        h = (h ^ data[i]) * 0x100000001b3ull;
++    return h;
++}
+--- /dev/null
++++ b/include/rb_checksum.h
+@@ -0,0 +1,9 @@
++#ifndef RB_CHECKSUM_H
++#define RB_CHECKSUM_H
++
++#include "rb_common.h"
++
++/* FNV-1a of the bytes, to compare two images without their files. */
++uint64_t rb_checksum(const unsigned char *data, size_t n);
++
++#endif
+--- a/main.c
++++ b/main.c
+@@ -12,6 +12,7 @@
+ #include <time.h>
+ 
+ #include "rb_bvh.h"
++#include "rb_checksum.h"
+ #include "rb_fileio.h"
+ #include "rb_hit.h"
+ #include "rb_ppm.h"
+@@ -235,6 +236,8 @@ static int cmd_render(int argc, char **argv)
+         for (w = 0; w < st.workers; w++)
+             fprintf(stderr, " %llu", (unsigned long long)st.tiles[w]);
+         fputc('\n', stderr);
++        fprintf(stderr, "checksum %llu\n",
++                (unsigned long long)rb_checksum(rgb, (size_t)sc.width * (size_t)sc.height * 3u));
+     }
+     if (opts[R_TIMINGS].seen)
+         timings_print(&tm);

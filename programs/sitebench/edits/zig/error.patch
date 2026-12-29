@@ -1,0 +1,11 @@
+--- a/src/page.zig
++++ b/src/page.zig
+@@ -158,7 +158,7 @@ const Facts = struct {
+             return base;
+         }
+         const next = try f.next_suffix.getOrPut(f.tmp, base);
+-        var k: u32 = if (next.found_existing) next.value_ptr.* else 2;
++        var k: u32 = if (next.found_existing) next.value_ptr.* else "2";
+         while (true) : (k += 1) {
+             buf.clearRetainingCapacity();
+             try buf.print(f.tmp, "{s}-{d}", .{ base, k });

@@ -1,0 +1,44 @@
+// dirname NAME (spec/standard.md)
+namespace toolb.cmd.dirname
+
+fn trim_slashes(s: [u8]) -> [u8] from { s } {
+    let end = s.len()
+    while end > 0u64 && s[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    s[0u64..end]
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(1u64, 1u64, mut d) { return 2 }
+    let name = p.operand(0u64)
+    let trimmed = trim_slashes(name)
+    if name.len() > 0u64 && trimmed.len() == 0u64 {
+        o.out("/\n")
+        return 0
+    }
+    let found = false
+    let slash: u64 = 0u64
+    let i = trimmed.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if trimmed[i] == 47u8 {
+            found = true
+            slash = i
+            break
+        }
+    }
+    if !found {
+        o.out(".\n")
+        return 0
+    }
+    let dir = trim_slashes(trimmed[0u64..slash])
+    if dir.len() == 0u64 {
+        o.out("/\n")
+    } else {
+        o.out(dir)
+        o.out_byte(10u8)
+    }
+    0
+}

@@ -1,0 +1,7 @@
+--- a/src/shared/digest.rs
++++ b/src/shared/digest.rs
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ //! Checksums and hash functions, implemented here (no library crypto):
+ //! the POSIX cksum CRC, CRC-32 (zlib), the BSD and System V sums, MD5,
+ //! SHA-1, SHA-256, SHA-512 and BLAKE2b-512.

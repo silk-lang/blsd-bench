@@ -1,0 +1,11 @@
+--- a/src/kernels.blood
++++ b/src/kernels.blood
+@@ -5,7 +5,7 @@ namespace imgb
+ // Luma coefficients shared by the portable and vector kernels (spec/m1.md).
+ pub const GRAY_R: u32 = 77u32
+ pub const GRAY_G: u32 = 150u32
+-pub const GRAY_B: u32 = 29u32
++pub const GRAY_B: u32 = 28u32
+ 
+ pub fn luma(r: u8, g: u8, b: u8) -> u32 {
+     (GRAY_R * r.to_u32() + GRAY_G * g.to_u32() + GRAY_B * b.to_u32() + 128u32) >> 8u32

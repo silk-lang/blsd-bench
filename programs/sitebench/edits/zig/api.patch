@@ -1,0 +1,58 @@
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -19,20 +19,22 @@ pub const Renderer = struct {
+     /// Receives a slot per cross-reference label (spec/m3.md section 3).
+     slots: *std.ArrayList(Slot),
+ 
+-    /// Blocks rendered and joined with LF.
+-    pub fn body(r: Renderer, bs: []const Block) error{OutOfMemory}!void {
++    /// Blocks rendered and joined with LF. With `self_link`, every heading
++    /// starts with an anchor linking to itself.
++    pub fn body(r: Renderer, bs: []const Block, self_link: bool) error{OutOfMemory}!void {
+         for (bs, 0..) |b, i| {
+             if (i > 0) try r.out.append(r.gpa, '\n');
+-            try r.block(b);
++            try r.block(b, self_link);
+         }
+     }
+ 
+-    fn block(r: Renderer, b: Block) error{OutOfMemory}!void {
++    fn block(r: Renderer, b: Block, self_link: bool) error{OutOfMemory}!void {
+         const gpa = r.gpa;
+         const out = r.out;
+         switch (b) {
+             .heading => |h| {
+                 try out.print(gpa, "<h{d} id=\"{s}\">", .{ h.level, h.slug });
++                if (self_link) try out.print(gpa, "<a class=\"anchor\" href=\"#{s}\">#</a>", .{h.slug});
+                 try r.nodes(h.inl.nodes);
+                 try out.print(gpa, "</h{d}>", .{h.level});
+             },
+@@ -56,7 +58,7 @@ pub const Renderer = struct {
+             .quote => |children| {
+                 if (children.len == 0) return out.appendSlice(gpa, "<blockquote></blockquote>");
+                 try out.appendSlice(gpa, "<blockquote>\n");
+-                try r.body(children);
++                try r.body(children, self_link);
+                 try out.appendSlice(gpa, "\n</blockquote>");
+             },
+             .list => |l| {
+@@ -72,7 +74,7 @@ pub const Renderer = struct {
+                         if (k > 0) try out.append(gpa, '\n');
+                         if (k == 0 and child == .paragraph) {
+                             try r.nodes(child.paragraph.nodes);
+-                        } else try r.block(child);
++                        } else try r.block(child, self_link);
+                     }
+                     try out.appendSlice(gpa, "</li>");
+                 }
+--- a/src/site.zig
++++ b/src/site.zig
+@@ -209,7 +209,7 @@ pub fn build(gpa: std.mem.Allocator, io: Io, opts: Options, d: *Diag) Error!Stat
+             body.clearRetainingCapacity();
+             slots.clearRetainingCapacity();
+             const r: render.Renderer = .{ .gpa = gpa, .out = &body, .resolved = resolved[pi], .slots = &slots };
+-            try r.body(f.page.?.blocks);
++            try r.body(f.page.?.blocks, true);
+             f.body = .{ .html = try gpa.dupe(u8, body.items), .slots = try gpa.dupe(facts_mod.Slot, slots.items) };
+         }
+         const b = f.body.?;

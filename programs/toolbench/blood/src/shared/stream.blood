@@ -1,0 +1,293 @@
+// Opening inputs, buffered standard output, and whole-file reads (spec/m1.md 1.1, 1.4, 1.6).
+namespace toolb.shared.stream
+
+pub const OUT_CAP: u64 = 65536u64
+pub const CHUNK: u64 = 65536u64
+
+pub struct Out {
+    buf: std.bytes.Bytes
+    cmd: std.bytes.Bytes
+}
+
+pub fn Out.new() -> Out {
+    Out {
+        buf: std.bytes.Bytes.with_capacity(OUT_CAP),
+        cmd: std.bytes.Bytes.new(),
+    }
+}
+
+pub fn Out.set_command(mut o: Out, name: [u8]) {
+    o.cmd.clear()
+    o.cmd.push_bytes(name)
+}
+
+fn write_error_and_exit(cmd: [u8]) needs { std.os.Libc } {
+    let line = toolb.shared.diag.start_line()
+    line.push_bytes(cmd)
+    line.push_str(": write error\n")
+    toolb.shared.diag.emit_line(line.view_of())
+    std.os.exit(2u8)
+}
+
+fn drain_raw(bytes: [u8], cmd: [u8]) needs { std.os.Libc } {
+    if bytes.len() == 0u64 {
+        return
+    }
+    if !toolb.shared.diag.write_all_fd(1, bytes) {
+        write_error_and_exit(cmd)
+    }
+}
+
+pub fn Out.out(mut o: Out, bytes: [u8]) needs { std.os.Libc } {
+    if o.buf.len() + bytes.len() > OUT_CAP {
+        drain_raw(o.buf.view_of(), o.cmd.view_of())
+        o.buf.clear()
+    }
+    if bytes.len() >= OUT_CAP {
+        drain_raw(bytes, o.cmd.view_of())
+    } else {
+        o.buf.push_bytes(bytes)
+    }
+}
+
+pub fn Out.out_byte(mut o: Out, b: u8) needs { std.os.Libc } {
+    if o.buf.len() + 1u64 > OUT_CAP {
+        drain_raw(o.buf.view_of(), o.cmd.view_of())
+        o.buf.clear()
+    }
+    o.buf.push_byte(b)
+}
+
+pub fn Out.out_repeat(mut o: Out, b: u8, count: u64) needs { std.os.Libc } {
+    if count == 0u64 {
+        return
+    }
+    let block = std.bytes.Bytes.zeroed(256u64)
+    if b != 0u8 {
+        for i in 0..256u64 {
+            block.set(i, b)
+        }
+    }
+    let rem = count
+    while rem > 0u64 {
+        let k = if rem < 256u64 { rem } else { 256u64 }
+        o.out(block.view_range(0u64, k))
+        rem = rem - k
+    }
+}
+
+pub fn Out.out_u64(mut o: Out, v: u64) needs { std.os.Libc } {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    tmp.push_u64(v)
+    o.out(tmp.view_of())
+}
+
+pub fn Out.out_i64(mut o: Out, v: i64) needs { std.os.Libc } {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    tmp.push_i64(v)
+    o.out(tmp.view_of())
+}
+
+pub fn Out.out_u64_width(mut o: Out, v: u64, width: u64) needs { std.os.Libc } {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    tmp.push_u64(v)
+    let dlen = tmp.len()
+    if width > dlen {
+        o.out_repeat(32u8, width - dlen)
+    }
+    o.out(tmp.view_of())
+}
+
+pub fn Out.flush(mut o: Out) needs { std.os.Libc } {
+    drain_raw(o.buf.view_of(), o.cmd.view_of())
+    o.buf.clear()
+}
+
+pub struct Input {
+    fd: i32
+    is_stdin: bool
+}
+
+pub fn is_dash(operand: [u8]) -> bool {
+    operand.len() == 1u64 && operand[0u64] == 45u8
+}
+
+/// Open an operand for reading; '-' is standard input (fd 0, never closed).
+/// Returns Ok(Input) or Err(errno).
+pub fn open_raw(operand: [u8]) -> Result<Input, i32> needs { std.os.Libc } {
+    if is_dash(operand) {
+        return .Ok(Input { fd: 0, is_stdin: true })
+    }
+    provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_bytes(operand)? } catch {
+            _ => { return .Err(std.os.ENOENT) }
+        }
+        let fd = try { std.os.Libc.open_cstr(cpath, std.os.O_RDONLY, 0u32)? } catch {
+            e => { return .Err(e.code) }
+        }
+        .Ok(Input { fd: fd, is_stdin: false })
+    }
+}
+
+/// Read up to buf.len() bytes, retrying EINTR. Returns bytes read (0 on EOF) or Err(errno).
+pub fn Input.read_buf(inp: Input, mut buf: [u8]) -> Result<u64, i32> needs { std.os.Libc } {
+    loop {
+        let got = try { std.os.Libc.read(inp.fd, mut buf)? } catch {
+            e => {
+                if e.code == std.os.EINTR {
+                    continue
+                }
+                return .Err(e.code)
+            }
+        }
+        if got < 0i64 {
+            return .Err(std.os.EIO)
+        }
+        break .Ok(got.to_u64())
+    }
+}
+
+pub fn Input.close(mut inp: Input) needs { std.os.Libc } {
+    if !inp.is_stdin && inp.fd >= 0 {
+        let raw = inp.fd
+        inp.fd = -1
+        let _ = try { std.os.close(std.os.from_raw(raw))? } catch { _ => () }
+    }
+}
+
+pub fn Input.raw_fd(inp: Input) -> i32 {
+    inp.fd
+}
+
+pub fn fail_err(mut d: toolb.shared.diag.Diag, operand: [u8], errno: i32) -> i32 needs { std.os.Libc } {
+    d.file_error(operand, toolb.shared.diag.reason(errno))
+    2
+}
+
+pub fn open_input(operand: [u8], mut d: toolb.shared.diag.Diag) -> Option<Input> needs { std.os.Libc } {
+    match open_raw(operand) {
+        .Ok(inp) => .Some(inp),
+        .Err(err) => {
+            let _ = fail_err(mut d, operand, err)
+            .None
+        },
+    }
+}
+
+/// Read an entire open Input into a Bytes buffer. Returns Ok(Bytes) or Err(errno).
+pub fn read_all(inp: Input) -> Result<std.bytes.Bytes, i32> needs { std.os.Libc } {
+    let out = std.bytes.Bytes.new()
+    let scratch = std.bytes.Bytes.zeroed(CHUNK)
+    loop {
+        let dst = scratch.slice_mut(0u64, CHUNK)
+        let n = inp.read_buf(mut dst)?
+        if n == 0u64 {
+            break .Ok(move out)
+        }
+        out.push_bytes(scratch.view_range(0u64, n))
+    }
+}
+
+/// Read the entire contents of operand, reporting any failure to d.
+pub fn read_input(operand: [u8], mut d: toolb.shared.diag.Diag) -> Option<std.bytes.Bytes> needs { std.os.Libc } {
+    let .Some(inp) = open_input(operand, mut d) else { return .None }
+    let res = read_all(inp)
+    inp.close()
+    match res {
+        .Ok(data) => .Some(move data),
+        .Err(err) => {
+            let _ = fail_err(mut d, operand, err)
+            .None
+        },
+    }
+}
+
+/// Write bytes to an open raw fd, retrying EINTR. Returns Ok(()) or Err(errno).
+pub fn write_fd_all(fd: i32, data: [u8]) -> Result<(), i32> needs { std.os.Libc } {
+    let off: u64 = 0u64
+    while off < data.len() {
+        let got = try { std.os.Libc.write(fd, data[off..data.len()])? } catch {
+            e => {
+                if e.code == std.os.EINTR {
+                    continue
+                }
+                return .Err(e.code)
+            }
+        }
+        if got <= 0i64 {
+            return .Err(std.os.EIO)
+        }
+        off = off + got.to_u64()
+    }
+    .Ok(())
+}
+
+/// Helper: copy raw [u8] bytes into a fresh Bytes.
+pub fn dup_bytes(src: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(src.len())
+    b.push_bytes(src)
+    b
+}
+
+/// Helper for 16-byte dump lines (od, hexdump) with '*' duplicate suppression.
+pub struct Dump {
+    line: std.bytes.Bytes
+    prev: std.bytes.Bytes
+    has_prev: bool
+    starred: bool
+    offset: u64
+}
+
+pub fn Dump.new() -> Dump {
+    Dump {
+        line: std.bytes.Bytes.with_capacity(16u64),
+        prev: std.bytes.Bytes.with_capacity(16u64),
+        has_prev: false,
+        starred: false,
+        offset: 0u64,
+    }
+}
+
+pub fn Dump.feed_byte(mut dm: Dump, b: u8) -> Option<(u64, std.bytes.Bytes, bool)> {
+    // Returns Some((offset, bytes, print_star_only)) when a 16-byte block completes.
+    dm.line.push_byte(b)
+    if dm.line.len() < 16u64 {
+        return .None
+    }
+    let same = dm.has_prev && dm.prev.len() == 16u64
+    if same {
+        for i in 0..16u64 {
+            if dm.line.byte(i) != dm.prev.byte(i) { same = false; break }
+        }
+    }
+    let off = dm.offset
+    dm.offset = dm.offset + 16u64
+    if same {
+        dm.line.clear()
+        if !dm.starred {
+            dm.starred = true
+            return .Some((off, std.bytes.Bytes.new(), true))
+        }
+        return .None
+    }
+    dm.starred = false
+    dm.prev.clear()
+    dm.prev.push_bytes(dm.line.view_of())
+    dm.has_prev = true
+    let out = dup_bytes(dm.line.view_of())
+    dm.line.clear()
+    .Some((off, move out, false))
+}
+
+pub fn Dump.finish(mut dm: Dump) -> (Option<(u64, std.bytes.Bytes)>, u64) {
+    let total = dm.offset + dm.line.len()
+    if dm.line.len() == 0u64 {
+        return (.None, total)
+    }
+    let off = dm.offset
+    dm.offset = total
+    let out = dup_bytes(dm.line.view_of())
+    dm.line.clear()
+    (.Some((off, move out)), total)
+}
+

@@ -1,0 +1,515 @@
+namespace sqlb
+
+// Name resolution and planning (spec/m3.md sections 4 and 5).
+
+pub const SLOTS: u64 = 7u64
+
+@derive(Copy, Eq)
+pub struct RCol {
+    table: u64,
+    col: u64,
+}
+
+pub fn slot(rc: RCol) -> u64 {
+    if rc.table == CUSTOMERS {
+        rc.col
+    } else {
+        2u64 + rc.col
+    }
+}
+
+fn plan_msg(cat: str) -> str {
+    if cat == "unknown_table" { "no such table" }
+    else if cat == "unknown_column" { "no such column" }
+    else if cat == "ambiguous_column" { "ambiguous column" }
+    else if cat == "semantic" { "invalid query" }
+    else if cat == "constraint" { "constraint violated" }
+    else if cat == "txn" { "invalid transaction state" }
+    else if cat == "overflow" { "integer overflow in SUM" }
+    else { "error" }
+}
+
+pub fn plan_err(cat: str, off: u64) -> SqlbError {
+    query_err(cat, off, plan_msg(cat))
+}
+
+pub fn table_of(n: Name) -> u64 fails { SqlbError } {
+    if eq_ignore_case_str(n.text, "customers") {
+        CUSTOMERS
+    } else if eq_ignore_case_str(n.text, "orders") {
+        ORDERS
+    } else {
+        fail plan_err("unknown_table", n.off)
+    }
+}
+
+pub fn col_index(t: u64, name: str) -> Option<u64> {
+    if t == CUSTOMERS {
+        if eq_ignore_case_str(name, "id") { return Option.Some(0u64) }
+        if eq_ignore_case_str(name, "region") { return Option.Some(1u64) }
+        Option.None
+    } else {
+        if eq_ignore_case_str(name, "id") { return Option.Some(0u64) }
+        if eq_ignore_case_str(name, "customer_id") { return Option.Some(1u64) }
+        if eq_ignore_case_str(name, "day") { return Option.Some(2u64) }
+        if eq_ignore_case_str(name, "amount_cents") { return Option.Some(3u64) }
+        if eq_ignore_case_str(name, "status") { return Option.Some(4u64) }
+        Option.None
+    }
+}
+
+fn contains_table(tables: [u64], t: u64) -> bool {
+    let i: u64 = 0u64
+    while i < tables.len() {
+        if tables[i] == t {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn resolve_col(c: ColRef, tables: [u64]) -> RCol fails { SqlbError } {
+    if c.has_qual {
+        let qt: u64 = try {
+            table_of(c.qual)?
+        } catch {
+            SqlbError { .. } => { fail plan_err("unknown_table", c.qual.off) }
+        }
+        if !contains_table(tables, qt) {
+            fail plan_err("unknown_table", c.qual.off)
+        }
+        match col_index(qt, c.name.text) {
+            Option.Some(idx) => { return RCol { table: qt, col: idx } }
+            Option.None => { fail plan_err("unknown_column", c.name.off) }
+        }
+    }
+    let found: bool = false
+    let hit: RCol = RCol { table: 0u64, col: 0u64 }
+    let i: u64 = 0u64
+    while i < tables.len() {
+        let t: u64 = tables[i]
+        match col_index(t, c.name.text) {
+            Option.Some(idx) => {
+                if found {
+                    fail plan_err("ambiguous_column", c.name.off)
+                }
+                found = true
+                hit = RCol { table: t, col: idx }
+            }
+            Option.None => {}
+        }
+        i = i + 1u64
+    }
+    if found {
+        hit
+    } else {
+        fail plan_err("unknown_column", c.name.off)
+    }
+}
+
+@derive(Copy)
+pub struct RItem {
+    kind: Kind,
+    has_rc: bool,
+    rc: RCol,
+    off: u64,
+    desc: bool,
+}
+
+@derive(Copy)
+pub struct Filter {
+    col: u64,
+    op: Op,
+    val: i64,
+}
+
+@derive(Copy)
+pub struct RPred {
+    rc: RCol,
+    op: Op,
+    val: i64,
+}
+
+@derive(Copy)
+pub enum Access {
+    Scan,
+    Lookup(i64),
+    Range { lo: i64, hi: i64 },
+}
+
+pub struct TablePlan {
+    table: u64,
+    access: Access,
+    filt: Vec<Filter>,
+}
+
+pub fn TablePlan.passes(tp: TablePlan, r: Row) -> bool {
+    let i: u64 = 0u64
+    while i < tp.filt.len() {
+        let f: Filter = tp.filt[i]
+        if !op_test(f.op, r.c[f.col], f.val) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+fn format_table_plan(tp: TablePlan, mut out: std.bytes.Bytes) {
+    match tp.access {
+        Access.Scan => { out.push_str("scan") }
+        Access.Lookup(k) => {
+            out.push_str("lookup ")
+            out.push_i64(k)
+        }
+        Access.Range { lo, hi } => {
+            out.push_str("range ")
+            out.push_i64(lo)
+            out.push_byte(32u8)
+            out.push_i64(hi)
+        }
+    }
+    if !tp.filt.is_empty() {
+        out.push_str(" filter ")
+        out.push_u64(tp.filt.len())
+    }
+}
+
+fn max_i64(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
+fn min_i64(a: i64, b: i64) -> i64 {
+    if a < b { a } else { b }
+}
+
+pub fn access_for(table: u64, preds: [RPred]) -> TablePlan {
+    let lo: i64 = std.i64.MIN
+    let hi: i64 = std.i64.MAX
+    let narrowed: bool = false
+    let i: u64 = 0u64
+    while i < preds.len() {
+        let p: RPred = preds[i]
+        if p.rc.table == table && p.rc.col == 0u64 {
+            match p.op {
+                Op.Eq => {
+                    lo = max_i64(lo, p.val)
+                    hi = min_i64(hi, p.val)
+                    narrowed = true
+                }
+                Op.Ge => {
+                    lo = max_i64(lo, p.val)
+                    narrowed = true
+                }
+                Op.Gt => {
+                    narrowed = true
+                    if p.val == std.i64.MAX {
+                        lo = std.i64.MAX
+                        hi = std.i64.MIN
+                    } else {
+                        lo = max_i64(lo, p.val + 1i64)
+                    }
+                }
+                Op.Le => {
+                    hi = min_i64(hi, p.val)
+                    narrowed = true
+                }
+                Op.Lt => {
+                    narrowed = true
+                    if p.val == std.i64.MIN {
+                        lo = std.i64.MAX
+                        hi = std.i64.MIN
+                    } else {
+                        hi = min_i64(hi, p.val - 1i64)
+                    }
+                }
+                Op.Ne => {}
+            }
+        }
+        i = i + 1u64
+    }
+    let filt: Vec<Filter> = Vec.new<Filter>()
+    let j: u64 = 0u64
+    while j < preds.len() {
+        let p: RPred = preds[j]
+        if p.rc.table == table {
+            filt.push(Filter { col: p.rc.col, op: p.op, val: p.val })
+        }
+        j = j + 1u64
+    }
+    let access: Access = if !narrowed {
+        Access.Scan
+    } else if lo == hi {
+        Access.Lookup(lo)
+    } else {
+        Access.Range { lo, hi }
+    }
+    TablePlan { table, access, filt: move filt }
+}
+
+pub fn resolve_preds(preds: [Pred], tables: [u64]) -> Vec<RPred> fails { SqlbError } {
+    let out: Vec<RPred> = Vec.new<RPred>()
+    let i: u64 = 0u64
+    while i < preds.len() {
+        let rc: RCol = resolve_col(preds[i].col, tables)?
+        out.push(RPred { rc, op: preds[i].op, val: preds[i].val })
+        i = i + 1u64
+    }
+    out
+}
+
+pub struct QueryPlan {
+    joined: bool,
+    items: Vec<RItem>,
+    group: Vec<RCol>,
+    aggregating: bool,
+    has_limit: bool,
+    limit: u64,
+    drive: TablePlan,
+    build: Option<TablePlan>,
+    has_sort: bool,
+    sort_keys: Vec<RItem>,
+}
+
+fn colref_matches(c: ColRef, q: str, n: str) -> bool {
+    c.has_qual && eq_ignore_case_str(c.qual.text, q) && eq_ignore_case_str(c.name.text, n)
+}
+
+fn contains_rcol(xs: [RCol], target: RCol) -> bool {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == target {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+fn resolve_item(it: Item, tables: [u64]) -> RItem fails { SqlbError } {
+    if it.has_col {
+        let rc: RCol = resolve_col(it.col, tables)?
+        RItem { kind: it.kind, has_rc: true, rc, off: it.off, desc: it.desc }
+    } else {
+        RItem { kind: it.kind, has_rc: false, rc: RCol { table: 0u64, col: 0u64 }, off: it.off, desc: it.desc }
+    }
+}
+
+pub fn plan_select(s: SelectStmt) -> QueryPlan fails { SqlbError } {
+    let tables: Vec<u64> = Vec.new<u64>()
+    tables.push(table_of(s.from)?)
+    let joined: bool = false
+    match s.join {
+        Option.Some(j) => {
+            let jt: u64 = table_of(j.table)?
+            if !(tables[0u64] == ORDERS && jt == CUSTOMERS) {
+                fail plan_err("semantic", j.table.off)
+            }
+            tables.push(jt)
+            joined = true
+            let ok: bool = (colref_matches(j.a, "orders", "customer_id") && colref_matches(j.b, "customers", "id"))
+                || (colref_matches(j.b, "orders", "customer_id") && colref_matches(j.a, "customers", "id"))
+            if !ok {
+                fail plan_err("semantic", colref_off(j.a))
+            }
+        }
+        Option.None => {}
+    }
+
+    let items: Vec<RItem> = Vec.new<RItem>()
+    let i: u64 = 0u64
+    while i < s.items.len() {
+        items.push(resolve_item(s.items[i], tables)?)
+        i = i + 1u64
+    }
+    match s.join {
+        Option.Some(j) => {
+            let _ = resolve_col(j.a, tables)?
+            let _ = resolve_col(j.b, tables)?
+        }
+        Option.None => {}
+    }
+    let preds: Vec<RPred> = resolve_preds(s.preds, tables)?
+    let group: Vec<RCol> = Vec.new<RCol>()
+    let gi: u64 = 0u64
+    while gi < s.group.len() {
+        group.push(resolve_col(s.group[gi], tables)?)
+        gi = gi + 1u64
+    }
+    let order: Vec<RItem> = Vec.new<RItem>()
+    let oi: u64 = 0u64
+    while oi < s.order.len() {
+        order.push(resolve_item(s.order[oi], tables)?)
+        oi = oi + 1u64
+    }
+
+    let has_agg: bool = false
+    let ia: u64 = 0u64
+    while ia < items.len() {
+        if items[ia].kind != Kind.Col {
+            has_agg = true
+        }
+        ia = ia + 1u64
+    }
+    if !group.is_empty() {
+        let ig: u64 = 0u64
+        while ig < items.len() {
+            if items[ig].kind == Kind.Col && !contains_rcol(group, items[ig].rc) {
+                fail plan_err("semantic", items[ig].off)
+            }
+            ig = ig + 1u64
+        }
+    } else if has_agg {
+        let ig: u64 = 0u64
+        while ig < items.len() {
+            if items[ig].kind == Kind.Col {
+                fail plan_err("semantic", items[ig].off)
+            }
+            ig = ig + 1u64
+        }
+    }
+    let agg_only: bool = has_agg && group.is_empty()
+    let ko: u64 = 0u64
+    while ko < order.len() {
+        let k: RItem = order[ko]
+        if agg_only {
+            fail plan_err("semantic", k.off)
+        }
+        if k.kind != Kind.Col {
+            let found_agg: bool = false
+            let mi: u64 = 0u64
+            while mi < items.len() {
+                let it: RItem = items[mi]
+                if it.kind == k.kind && it.has_rc == k.has_rc && (!it.has_rc || it.rc == k.rc) {
+                    found_agg = true
+                }
+                mi = mi + 1u64
+            }
+            if !found_agg {
+                fail plan_err("semantic", k.off)
+            }
+        } else if !group.is_empty() && !contains_rcol(group, k.rc) {
+            fail plan_err("semantic", k.off)
+        }
+        ko = ko + 1u64
+    }
+    if s.has_limit && order.is_empty() {
+        fail plan_err("semantic", s.limit_off)
+    }
+
+    let aggregating: bool = has_agg || !group.is_empty()
+    let driving: u64 = tables[0u64]
+    let drive: TablePlan = access_for(driving, preds)
+    let build: Option<TablePlan> = if joined {
+        Option.Some(access_for(CUSTOMERS, preds))
+    } else {
+        Option.None
+    }
+    let sort_needed: bool = !order.is_empty()
+    if sort_needed && !aggregating {
+        let k0: RItem = order[0u64]
+        if k0.kind == Kind.Col && k0.has_rc && k0.rc.table == driving && k0.rc.col == 0u64 && !k0.desc {
+            sort_needed = false
+        }
+    }
+    let sort_keys: Vec<RItem> = Vec.new<RItem>()
+    if sort_needed {
+        let m: u64 = 0u64
+        while m < order.len() {
+            sort_keys.push(order[m])
+            m = m + 1u64
+        }
+        if aggregating {
+            let gm: u64 = 0u64
+            while gm < group.len() {
+                let gc: RCol = group[gm]
+                let exp: bool = false
+                let om: u64 = 0u64
+                while om < order.len() {
+                    if order[om].kind == Kind.Col && order[om].has_rc && order[om].rc == gc {
+                        exp = true
+                    }
+                    om = om + 1u64
+                }
+                if !exp {
+                    sort_keys.push(RItem { kind: Kind.Col, has_rc: true, rc: gc, off: 0u64, desc: false })
+                }
+                gm = gm + 1u64
+            }
+        } else {
+            let drv: RCol = RCol { table: driving, col: 0u64 }
+            let exp: bool = false
+            let om: u64 = 0u64
+            while om < order.len() {
+                if order[om].kind == Kind.Col && order[om].has_rc && order[om].rc == drv {
+                    exp = true
+                }
+                om = om + 1u64
+            }
+            if !exp {
+                sort_keys.push(RItem { kind: Kind.Col, has_rc: true, rc: drv, off: 0u64, desc: false })
+            }
+        }
+    }
+
+    QueryPlan {
+        joined,
+        items: move items,
+        group: move group,
+        aggregating,
+        has_limit: s.has_limit,
+        limit: s.limit_val,
+        drive: move drive,
+        build: move build,
+        has_sort: sort_needed,
+        sort_keys: move sort_keys,
+    }
+}
+
+pub fn explain_plan(q: QueryPlan) -> str {
+    let out = std.bytes.Bytes.new()
+    match q.build {
+        Option.Some(b) => {
+            out.push_str("build customers ")
+            format_table_plan(b, mut out)
+            out.push_str("\nprobe orders ")
+        }
+        Option.None => {
+            out.push_str("from ")
+            out.push_str(table_name(q.drive.table))
+            out.push_byte(32u8)
+        }
+    }
+    format_table_plan(q.drive, mut out)
+    out.push_byte(10u8)
+    if q.aggregating {
+        let aggs: u64 = 0u64
+        let i: u64 = 0u64
+        while i < q.items.len() {
+            if q.items[i].kind != Kind.Col {
+                aggs = aggs + 1u64
+            }
+            i = i + 1u64
+        }
+        out.push_str("aggregate keys=")
+        out.push_u64(q.group.len())
+        out.push_str(" aggs=")
+        out.push_u64(aggs)
+        out.push_byte(10u8)
+    }
+    if q.has_sort {
+        out.push_str("sort keys=")
+        out.push_u64(q.sort_keys.len())
+        out.push_byte(10u8)
+    }
+    if q.has_limit {
+        out.push_str("limit ")
+        out.push_u64(q.limit)
+        out.push_byte(10u8)
+    }
+    out.push_str("output columns=")
+    out.push_u64(q.items.len())
+    out.push_byte(10u8)
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}

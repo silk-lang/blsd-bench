@@ -1,0 +1,863 @@
+// File status, sorted directory listing, path joining, type names and mode
+// strings (spec/standard.md 1). Errors are returned as errno values.
+import std.collections { ByteBuf, Vec }
+import std.collections.slice
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import std.os.fs as os_fs
+import lib.diag
+
+static if (Target.arch == TargetArch.Aarch64) {
+  const OFF_MODE: usize = 16
+  const OFF_NLINK: usize = 20
+  const NLINK_IS_U32: bool = true
+} else {
+  const OFF_MODE: usize = 24
+  const OFF_NLINK: usize = 16
+  const NLINK_IS_U32: bool = false
+}
+const OFF_SIZE: usize = 48
+const OFF_MTIME: usize = 88
+const OFF_MTIME_NS: usize = 96
+const OFF_DEV: usize = 0
+const OFF_INO: usize = 8
+
+pub const S_IFMT: u32 = 0xF000
+pub const S_IFDIR: u32 = 0x4000
+pub const S_IFREG: u32 = 0x8000
+pub const S_IFLNK: u32 = 0xA000
+pub const S_IFIFO: u32 = 0x1000
+
+pub struct Stat {
+  pub mode: u32,
+  pub size: i64,
+  pub nlink: u64,
+  pub mtime: i64,
+  pub mtimeNs: i64,
+  pub dev: u64,
+  pub ino: u64,
+}
+
+pub fn emptyStat() -> Stat {
+  return { .mode = 0, .size = 0, .nlink = 0, .mtime = 0, .mtimeNs = 0, .dev = 0, .ino = 0 }
+}
+
+pub fn isDir(mode: u32) -> bool {
+  return (mode & S_IFMT) == S_IFDIR
+}
+
+pub fn isReg(mode: u32) -> bool {
+  return (mode & S_IFMT) == S_IFREG
+}
+
+pub fn isLnk(mode: u32) -> bool {
+  return (mode & S_IFMT) == S_IFLNK
+}
+
+pub fn isFifo(mode: u32) -> bool {
+  return (mode & S_IFMT) == S_IFIFO
+}
+
+fn errno() -> i32 {
+  return unsafe { os_fs.errno() }
+}
+
+/// A NUL-terminated copy of path in buf (path bytes never contain NUL).
+fn cpath(path: &[u8], buf: &mut ByteBuf) -> *const u8 {
+  buf.clear()
+  _ = buf.pushBytes(path)
+  return match buf.asCStr() {
+    .Ok(p) => p,
+    .Err(_) => nullptr,
+  }
+}
+
+unsafe fn rd32(p: *const u8, off: usize) -> u32 {
+  return *(@cast<*const u32>(p + off))
+}
+
+unsafe fn rd64(p: *const u8, off: usize) -> u64 {
+  return *(@cast<*const u64>(p + off))
+}
+
+fn decode(raw: &[256]u8, out: &mut Stat) {
+  unsafe {
+    var p: *const u8 = &raw[0]
+    out.mode = rd32(p, OFF_MODE)
+    static if (NLINK_IS_U32) {
+      out.nlink = @cast<u64>(rd32(p, OFF_NLINK))
+    } else {
+      out.nlink = rd64(p, OFF_NLINK)
+    }
+    out.size = @cast<i64>(rd64(p, OFF_SIZE))
+    out.mtime = @cast<i64>(rd64(p, OFF_MTIME))
+    out.mtimeNs = @cast<i64>(rd64(p, OFF_MTIME_NS))
+    out.dev = rd64(p, OFF_DEV)
+    out.ino = rd64(p, OFF_INO)
+  }
+}
+
+fn statImpl(path: &[u8], out: &mut Stat, follow: bool) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var b = ByteBuf.new(al)
+  var c = cpath(path, &mut b)
+  if (c == nullptr) return 12
+  var raw: [256]u8 = {}
+  var rc = unsafe { follow ? os_fs.stat(c, @cast<*void>(&mut raw[0])) : os_fs.lstat(c, @cast<*void>(&mut raw[0])) }
+  if (rc != 0) return errno()
+  decode(&raw, out)
+  return 0
+}
+
+/// fstat(2): 0, or the errno.
+pub fn fstat(fd: i32, out: &mut Stat) -> i32 {
+  var raw: [256]u8 = {}
+  var rc = unsafe { os_fs.fstat(fd, @cast<*void>(&mut raw[0])) }
+  if (rc != 0) return errno()
+  decode(&raw, out)
+  return 0
+}
+
+/// lstat(2): 0, or the errno.
+pub fn lstat(path: &[u8], out: &mut Stat) -> i32 {
+  return statImpl(path, out, false)
+}
+
+/// stat(2) (follows symbolic links): 0, or the errno.
+pub fn stat(path: &[u8], out: &mut Stat) -> i32 {
+  return statImpl(path, out, true)
+}
+
+/// lstat, reporting a failure with the file diagnostic; false then.
+pub fn lstatOrReport(path: &[u8], out: &mut Stat) -> bool {
+  var err = lstat(path, out)
+  if (err != 0) {
+    diag.fileError(path, diag.reason(err))
+    return false
+  }
+  return true
+}
+
+/// `regular file`, `directory`, `symbolic link`, `fifo` or `other`.
+pub fn typeName(mode: u32) -> str<'static> {
+  if (isReg(mode)) return "regular file"
+  if (isDir(mode)) return "directory"
+  if (isLnk(mode)) return "symbolic link"
+  if (isFifo(mode)) return "fifo"
+  return "other"
+}
+
+/// Appends the 10-byte mode string (type letter and rwxrwxrwx).
+pub fn modeString(mode: u32, out: &mut ByteBuf) {
+  var t: u8 = '?'
+  if (isReg(mode)) t = '-'
+  if (isDir(mode)) t = 'd'
+  if (isLnk(mode)) t = 'l'
+  if (isFifo(mode)) t = 'p'
+  _ = out.push(t)
+  var letters: str<'static> = "rwxrwxrwx"
+  var i: usize = 0
+  while (i < 9) {
+    var bit: u32 = 0o400 >> @cast<u32>(i)
+    _ = out.push((mode & bit) != 0 ? letters[i] : '-')
+    i = i + 1
+  }
+}
+
+/// Child path: parent, "/" unless parent already ends with "/", name.
+pub fn child(parent: &[u8], name: &[u8], out: &mut ByteBuf) {
+  out.clear()
+  _ = out.pushBytes(parent)
+  if (parent.len == 0 || parent[parent.len - 1] != '/') _ = out.push('/')
+  _ = out.pushBytes(name)
+}
+
+/// Entry names of directory path sorted by unsigned bytes, without "." and
+/// "..": 0, or the errno of opendir.
+pub fn listDir(a: AllocRef, path: &[u8], out: &mut Vec<ByteBuf>) -> i32 {
+  var b = ByteBuf.new(a)
+  var c = cpath(path, &mut b)
+  if (c == nullptr) return 12
+  var dir = unsafe { os_fs.opendir(c) }
+  if (dir == nullptr) return errno()
+  while (true) {
+    var ent = unsafe { os_fs.readdir(dir) }
+    if (ent == nullptr) break
+    var np = unsafe { os_fs.direntNamePtr(ent) }
+    var nl = unsafe { os_fs.direntNameLen(ent) }
+    if (nl == 1 && unsafe { *np } == '.') continue
+    if (nl == 2 && unsafe { *np } == '.' && unsafe { *(np + 1) } == '.') continue
+    var name = ByteBuf.new(a)
+    var i: usize = 0
+    while (i < nl) {
+      _ = name.push(unsafe { *(np + i) })
+      i = i + 1
+    }
+    _ = out.push(name)
+  }
+  _ = unsafe { os_fs.closedir(dir) }
+  slice.sortBy<ByteBuf>(out.asMutSlice(), slice.compareBytes)
+  return 0
+}
+
+/// Appends the target of symbolic link path: 0, or the errno.
+pub fn readLink(path: &[u8], out: &mut ByteBuf) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var b = ByteBuf.new(al)
+  var c = cpath(path, &mut b)
+  if (c == nullptr) return 12
+  var cap: usize = 4096
+  while (true) {
+    var tmp = ByteBuf.new(al)
+    _ = tmp.pushRepeated(0, cap)
+    var n = unsafe { os_fs.readlink(c, &mut tmp.asMutBytes()[0], cap) }
+    if (n < 0) return errno()
+    if (@cast<usize>(n) < cap) {
+      _ = out.pushBytes(tmp.asBytes()[0..@cast<usize>(n)])
+      return 0
+    }
+    cap = cap * 2
+  }
+  return 0
+}
+
+/// Appends the canonical absolute path (realpath(3)): 0, or the errno.
+pub fn realPath(path: &[u8], out: &mut ByteBuf) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var b = ByteBuf.new(al)
+  var c = cpath(path, &mut b)
+  if (c == nullptr) return 12
+  var tmp = ByteBuf.new(al)
+  _ = tmp.pushRepeated(0, 4097)
+  var r = unsafe { os_fs.realpath(c, &mut tmp.asMutBytes()[0]) }
+  if (r == nullptr) return errno()
+  var t = tmp.asBytes()
+  var n: usize = 0
+  while (n < t.len && t[n] != 0) n++
+  _ = out.pushBytes(t[0..n])
+  return 0
+}
+
+/// unlink(2); ignores failures.
+pub fn remove(path: &[u8]) {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var b = ByteBuf.new(al)
+  var c = cpath(path, &mut b)
+  if (c == nullptr) return
+  _ = unsafe { os_fs.unlink(c) }
+}
+
+// ---------------------------------------------------------------- full tier
+
+extern fn fchmod(fd: i32, mode: u32) -> i32
+extern fn utimensat(dirfd: i32, path: *const u8, times: *const void, flags: i32) -> i32
+extern fn truncate(path: *const u8, length: i64) -> i32
+extern fn mkfifo(path: *const u8, mode: u32) -> i32
+extern fn umask(mask: u32) -> u32
+
+const AT_FDCWD: i32 = -100
+const AT_SYMLINK_NOFOLLOW: i32 = 0x100
+
+pub const EXDEV: i32 = 18
+pub const EEXIST: i32 = 17
+pub const ENOENT: i32 = 2
+pub const EISDIR: i32 = 21
+pub const ENOTDIR: i32 = 20
+pub const EIO: i32 = 5
+
+/// A name that is absolute or has a `..` component (spec/full.md 1).
+pub fn unsafeName(name: &[u8]) -> bool {
+  if (name.len > 0 && name[0] == '/') return true
+  var s: usize = 0
+  while (s <= name.len) {
+    var e = s
+    while (e < name.len && name[e] != '/') e++
+    if (e - s == 2 && name[s] == '.' && name[s + 1] == '.') return true
+    s = e + 1
+  }
+  return false
+}
+
+/// The process umask (read without changing it).
+pub fn currentUmask() -> u32 {
+  var m = unsafe { umask(0o22) }
+  _ = unsafe { umask(m) }
+  return m
+}
+
+pub fn mkdir(path: &[u8], mode: u32) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { os_fs.mkdir(c, mode) } != 0) return errno()
+  return 0
+}
+
+pub fn rmdir(path: &[u8]) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { os_fs.rmdir(c) } != 0) return errno()
+  return 0
+}
+
+pub fn unlink(path: &[u8]) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { os_fs.unlink(c) } != 0) return errno()
+  return 0
+}
+
+pub fn chmod(path: &[u8], mode: u32) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { os_fs.chmod(c, mode) } != 0) return errno()
+  return 0
+}
+
+pub fn fdChmod(fd: i32, mode: u32) -> i32 {
+  if (unsafe { fchmod(fd, mode) } != 0) return errno()
+  return 0
+}
+
+pub fn mkfifoAt(path: &[u8], mode: u32) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { mkfifo(c, mode) } != 0) return errno()
+  return 0
+}
+
+pub fn truncateTo(path: &[u8], length: i64) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { truncate(c, length) } != 0) return errno()
+  return 0
+}
+
+fn twoPaths(op: i32, from: &[u8], to: &[u8]) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var b1 = ByteBuf.new(al)
+  var b2 = ByteBuf.new(al)
+  var c1 = cpath(from, &mut b1)
+  var c2 = cpath(to, &mut b2)
+  var rc: i32 = 0
+  if (op == 0) rc = unsafe { os_fs.rename(c1, c2) }
+  if (op == 1) rc = unsafe { os_fs.link(c1, c2) }
+  if (op == 2) rc = unsafe { os_fs.symlink(c1, c2) }
+  if (rc != 0) return errno()
+  return 0
+}
+
+pub fn rename(from: &[u8], to: &[u8]) -> i32 {
+  return twoPaths(0, from, to)
+}
+
+pub fn link(from: &[u8], to: &[u8]) -> i32 {
+  return twoPaths(1, from, to)
+}
+
+/// symlink(2): a link at path whose text is target.
+pub fn symlink(target: &[u8], path: &[u8]) -> i32 {
+  return twoPaths(2, target, path)
+}
+
+/// Sets access and modification time to sec + nsec (nsec < 0: now);
+/// follow false changes a symbolic link itself.
+pub fn setTimes(path: &[u8], sec: i64, nsec: i64, follow: bool) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  var ts: [4]i64 = {}
+  ts[0] = sec
+  ts[1] = nsec < 0 ? 1073741823 : nsec
+  ts[2] = ts[0]
+  ts[3] = ts[1]
+  if (unsafe { utimensat(AT_FDCWD, c, @cast<*const void>(&ts[0]), follow ? 0 : AT_SYMLINK_NOFOLLOW) } != 0) return errno()
+  return 0
+}
+
+/// Appends the current directory (getcwd): 0, or the errno.
+pub fn getCwd(out: &mut ByteBuf) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var cap: usize = 4096
+  while (true) {
+    var tmp = ByteBuf.new(al)
+    _ = tmp.pushRepeated(0, cap)
+    var r = unsafe { os_fs.getcwd(&mut tmp.asMutBytes()[0], cap) }
+    if (r != nullptr) {
+      var t = tmp.asBytes()
+      var n: usize = 0
+      while (n < t.len && t[n] != 0) n++
+      _ = out.pushBytes(t[0..n])
+      return 0
+    }
+    var e = errno()
+    if (e != 34) return e
+    cap = cap * 2
+  }
+  return 0
+}
+
+/// Opens path for writing (O_WRONLY|O_CREAT|O_TRUNC, mode before umask):
+/// the fd, or -1 with the errno in err.
+pub fn create(path: &[u8], mode: u32, err: &mut i32) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  while (true) {
+    var fd = unsafe { os_fs.open(c, os_fs.O_WRONLY | os_fs.O_CREAT | os_fs.O_TRUNC, mode) }
+    if (fd < 0) {
+      var e = errno()
+      if (e == os_fs.EINTR) continue
+      *err = e
+    }
+    return fd
+  }
+  return -1
+}
+
+/// Writes all of data to fd: 0, or the errno.
+pub fn writeAll(fd: i32, data: &[u8]) -> i32 {
+  var off: usize = 0
+  while (off < data.len) {
+    var w = unsafe { os_fs.write(fd, @cast<*const void>(data.ptr + off), data.len - off) }
+    if (w < 0) {
+      var e = errno()
+      if (e == os_fs.EINTR) continue
+      return e
+    }
+    off = off + @cast<usize>(w)
+  }
+  return 0
+}
+
+pub fn close(fd: i32) {
+  _ = unsafe { os_fs.close(fd) }
+}
+
+extern fn chdir(path: *const u8) -> i32
+
+/// chdir(2): 0, or the errno.
+pub fn changeDir(path: &[u8]) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  if (unsafe { chdir(c) } != 0) return errno()
+  return 0
+}
+
+/// stat(2) succeeds and names a directory.
+pub fn isDirPath(path: &[u8]) -> bool {
+  var st = emptyStat()
+  return stat(path, &mut st) == 0 && isDir(st.mode)
+}
+
+/// os.makedirs(path, 0777, exist_ok=True): 0, or the errno.
+pub fn makeDirs(path: &[u8]) -> i32 {
+  // split into head and tail as os.path.split does
+  var i = path.len
+  while (i > 0 && path[i - 1] != '/') i--
+  var tail = path[i..path.len]
+  var head = path[0..i]
+  if (tail.len == 0) {
+    var h = head
+    var e = h.len
+    while (e > 0 && h[e - 1] == '/') e--
+    if (e > 0) h = h[0..e]
+    var j = h.len
+    while (j > 0 && h[j - 1] != '/') j--
+    tail = h[j..h.len]
+    head = h[0..j]
+  }
+  var e2 = head.len
+  while (e2 > 0 && head[e2 - 1] == '/') e2--
+  if (e2 > 0) head = head[0..e2]
+  if (head.len > 0 && tail.len > 0) {
+    var st = emptyStat()
+    if (stat(head, &mut st) != 0) {
+      var r = makeDirs(head)
+      if (r != 0 && r != EEXIST) return r
+    }
+  }
+  if (tail.len == 1 && tail[0] == '.') return 0
+  var r = mkdir(path, 0o777)
+  if (r != 0 && !isDirPath(path)) return r
+  return 0
+}
+
+extern fn lseek(fd: i32, off: i64, whence: i32) -> i64
+extern fn ftruncate(fd: i32, length: i64) -> i32
+
+pub const O_RDONLY: i32 = 0
+pub const O_WRONLY: i32 = 1
+pub const O_CREAT: i32 = 64
+pub const O_TRUNC: i32 = 512
+pub const O_NONBLOCK: i32 = 2048
+
+/// open(2) with flags and mode: the fd, or -1 with the errno in err.
+pub fn openPath(path: &[u8], flags: i32, mode: u32, err: &mut i32) -> i32 {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var c = cpath(path, &mut b)
+  while (true) {
+    var fd = unsafe { os_fs.open(c, flags, mode) }
+    if (fd < 0) {
+      var e = errno()
+      if (e == os_fs.EINTR) continue
+      *err = e
+    }
+    return fd
+  }
+  return -1
+}
+
+/// lseek(fd, off, SEEK_CUR): 0, or the errno.
+pub fn seekCur(fd: i32, off: i64) -> i32 {
+  if (unsafe { lseek(fd, off, 1) } < 0) return errno()
+  return 0
+}
+
+pub fn fdTruncate(fd: i32, length: i64) -> i32 {
+  if (unsafe { ftruncate(fd, length) } != 0) return errno()
+  return 0
+}
+
+// ---------------------------------------------------------------- mode operands
+
+fn isOctal(s: &[u8]) -> bool {
+  if (s.len < 1 || s.len > 4) return false
+  var i: usize = 0
+  while (i < s.len) {
+    if (s[i] < '0' || s[i] > '7') return false
+    i++
+  }
+  return true
+}
+
+/// Mode operand check (spec/full.md section 1).
+pub fn modeValid(s: &[u8]) -> bool {
+  if (isOctal(s)) return true
+  var st: usize = 0
+  while (st <= s.len) {
+    var e = st
+    while (e < s.len && s[e] != ',') e++
+    var i = st
+    while (i < e && (s[i] == 'u' || s[i] == 'g' || s[i] == 'o' || s[i] == 'a')) i++
+    if (i >= e || !(s[i] == '+' || s[i] == '-' || s[i] == '=')) return false
+    i++
+    while (i < e) {
+      if (!(s[i] == 'r' || s[i] == 'w' || s[i] == 'x' || s[i] == 'X')) return false
+      i++
+    }
+    st = e + 1
+  }
+  return true
+}
+
+/// The mode that a valid mode operand s gives a file of mode cur.
+pub fn applyMode(s: &[u8], cur: u32, dir: bool) -> u32 {
+  if (isOctal(s)) {
+    var v: u32 = 0
+    var i: usize = 0
+    while (i < s.len) {
+      v = v * 8 + @cast<u32>(s[i] - '0')
+      i++
+    }
+    return v
+  }
+  var m = cur
+  var st: usize = 0
+  while (st <= s.len) {
+    var e = st
+    while (e < s.len && s[e] != ',') e++
+    var i = st
+    var who: u32 = 0
+    while (i < e && (s[i] == 'u' || s[i] == 'g' || s[i] == 'o' || s[i] == 'a')) {
+      if (s[i] == 'u') who = who | 0o700
+      if (s[i] == 'g') who = who | 0o070
+      if (s[i] == 'o') who = who | 0o007
+      if (s[i] == 'a') who = who | 0o777
+      i++
+    }
+    if (who == 0) who = 0o777
+    var op = s[i]
+    i++
+    var bits: u32 = 0
+    while (i < e) {
+      var c = s[i]
+      if (c == 'r') bits = bits | 0o444
+      if (c == 'w') bits = bits | 0o222
+      if (c == 'x') bits = bits | 0o111
+      if (c == 'X' && (dir || (m & 0o111) != 0)) bits = bits | 0o111
+      i++
+    }
+    bits = bits & who
+    if (op == '+') {
+      m = m | bits
+    } else if (op == '-') {
+      m = m & ~bits
+    } else {
+      m = (m & ~who) | bits
+    }
+    st = e + 1
+  }
+  return m
+}
+
+// ---------------------------------------------------------------- paths
+
+/// Last component: trailing slashes removed; "/" for all slashes.
+pub fn lastComponent(path: &[u8]) -> &[u8] {
+  var e = path.len
+  while (e > 0 && path[e - 1] == '/') e--
+  if (e == 0) return path.len > 0 ? path[0..1] : path
+  var s = e
+  while (s > 0 && path[s - 1] != '/') s--
+  return path[s..e]
+}
+
+/// os.path.realpath (non-strict): symbolic links in the existing part
+/// resolved, missing components kept.
+pub fn realPathLoose(path: &[u8], out: &mut ByteBuf) {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var rest = ByteBuf.new(al)
+  if (path.len == 0 || path[0] != '/') {
+    _ = getCwd(&mut rest)
+    _ = rest.push('/')
+  }
+  _ = rest.pushBytes(path)
+  out.clear()
+  var links: usize = 0
+  var pos: usize = 0
+  var tmp = ByteBuf.new(al)
+  while (pos < rest.len()) {
+    var r = rest.asBytes()
+    var e = pos
+    while (e < r.len && r[e] != '/') e++
+    var name = r[pos..e]
+    var next = e < r.len ? e + 1 : e
+    if (name.len == 0 || (name.len == 1 && name[0] == '.')) {
+      pos = next
+      continue
+    }
+    if (name.len == 2 && name[0] == '.' && name[1] == '.') {
+      var o = out.asBytes()
+      var k = o.len
+      while (k > 0 && o[k - 1] != '/') k--
+      if (k > 0) out.truncate(k - 1)
+      pos = next
+      continue
+    }
+    var base = out.len()
+    _ = out.push('/')
+    _ = out.pushBytes(name)
+    var st = emptyStat()
+    if (links < 40 && lstat(out.asBytes(), &mut st) == 0 && isLnk(st.mode)) {
+      tmp.clear()
+      if (readLink(out.asBytes(), &mut tmp) == 0) {
+        links++
+        out.truncate(base)
+        var t = tmp.asBytes()
+        if (t.len > 0 && t[0] == '/') out.clear()
+        var nr = ByteBuf.new(al)
+        _ = nr.pushBytes(t)
+        _ = nr.push('/')
+        _ = nr.pushBytes(rest.asBytes()[next..rest.len()])
+        rest = nr
+        pos = 0
+        continue
+      }
+    }
+    pos = next
+  }
+  if (out.len() == 0) _ = out.push('/')
+}
+
+// ---------------------------------------------------------------- copy, remove
+
+fn report(path: &[u8], err: i32, failed: &mut bool) {
+  diag.fileError(path, diag.reason(err))
+  *failed = true
+}
+
+/// Removes directory path and everything below it (not following links).
+/// Diagnostics as rm -r; failed is set when one is printed. False when
+/// anything was left.
+pub fn removeTree(a: AllocRef, path: &[u8], force: bool, failed: &mut bool) -> bool {
+  var names = Vec<ByteBuf>.new(a)
+  var r = listDir(a, path, &mut names)
+  if (r != 0) {
+    report(path, r, failed)
+    return false
+  }
+  var ok = true
+  var c = ByteBuf.new(a)
+  var i: usize = 0
+  while (i < names.len()) {
+    child(path, names.asSlice()[i].asBytes(), &mut c)
+    i++
+    var st = emptyStat()
+    r = lstat(c.asBytes(), &mut st)
+    if (r != 0) {
+      if (!(force && r == ENOENT)) {
+        report(c.asBytes(), r, failed)
+        ok = false
+      }
+      continue
+    }
+    if (isDir(st.mode)) {
+      var sub = ByteBuf.new(a)
+      _ = sub.pushBytes(c.asBytes())
+      if (!removeTree(a, sub.asBytes(), force, failed)) ok = false
+    } else {
+      r = unlink(c.asBytes())
+      if (r != 0) {
+        report(c.asBytes(), r, failed)
+        ok = false
+      }
+    }
+  }
+  r = rmdir(path)
+  if (r != 0) {
+    if (ok) report(path, r, failed)
+    return false
+  }
+  return ok
+}
+
+fn setAttrs(dst: &[u8], st: &Stat, failed: &mut bool) {
+  var r = chmod(dst, st.mode & 0o7777)
+  if (r == 0) r = setTimes(dst, st.mtime, st.mtimeNs, true)
+  if (r != 0) report(dst, r, failed)
+}
+
+fn startsWithDir(p: &[u8], dir: &[u8]) -> bool {
+  var e = dir.len
+  while (e > 0 && dir[e - 1] == '/') e--
+  return p.len > e && p[0..e] == dir[0..e] && p[e] == '/'
+}
+
+/// Appends everything left on fd: 0, or the errno.
+pub fn readAllFd(fd: i32, out: &mut ByteBuf) -> i32 {
+  var tmp: [65536]u8 = {}
+  while (true) {
+    var r = unsafe { os_fs.read(fd, @cast<*void>(&mut tmp[0]), 65536) }
+    if (r < 0) {
+      var e = errno()
+      if (e == os_fs.EINTR) continue
+      return e
+    }
+    if (r == 0) return 0
+    _ = out.pushBytes(tmp[0..@cast<usize>(r)])
+  }
+  return 0
+}
+
+/// Copies src to dst as cp does (rec: -r, keep: -p); failed is set when a
+/// diagnostic is printed.
+pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bool) {
+  var st = emptyStat()
+  var r = rec ? lstat(src, &mut st) : stat(src, &mut st)
+  if (r != 0) {
+    report(src, r, failed)
+    return
+  }
+  if (isDir(st.mode)) {
+    if (!rec) {
+      report(src, EISDIR, failed)
+      return
+    }
+    var rs = ByteBuf.new(a)
+    var rd = ByteBuf.new(a)
+    realPathLoose(src, &mut rs)
+    realPathLoose(dst, &mut rd)
+    if (rd.asBytes() == rs.asBytes() || startsWithDir(rd.asBytes(), rs.asBytes())) {
+      diag.fileError(src, "cannot copy a directory into itself")
+      *failed = true
+      return
+    }
+    r = mkdir(dst, st.mode & 0o777)
+    if (r != 0 && !(r == EEXIST && isDirPath(dst))) {
+      report(dst, r, failed)
+      return
+    }
+    var names = Vec<ByteBuf>.new(a)
+    r = listDir(a, src, &mut names)
+    if (r != 0) {
+      report(src, r, failed)
+    } else {
+      var i: usize = 0
+      while (i < names.len()) {
+        var s2 = ByteBuf.new(a)
+        var d2 = ByteBuf.new(a)
+        child(src, names.asSlice()[i].asBytes(), &mut s2)
+        child(dst, names.asSlice()[i].asBytes(), &mut d2)
+        copyEntry(a, s2.asBytes(), d2.asBytes(), rec, keep, failed)
+        i++
+      }
+    }
+    if (keep) setAttrs(dst, &st, failed)
+    return
+  }
+  if (isReg(st.mode)) {
+    var ds = emptyStat()
+    if (stat(dst, &mut ds) == 0 && ds.dev == st.dev && ds.ino == st.ino) {
+      diag.fileError(src, "same file")
+      *failed = true
+      return
+    }
+    var data = ByteBuf.new(a)
+    var fd = openPath(src, O_RDONLY, 0, &mut r)
+    if (fd < 0) {
+      report(src, r, failed)
+      return
+    }
+    r = readAllFd(fd, &mut data)
+    close(fd)
+    if (r != 0) {
+      report(src, r, failed)
+      return
+    }
+    fd = create(dst, 0o666, &mut r)
+    if (fd < 0) {
+      report(dst, r, failed)
+      return
+    }
+    r = writeAll(fd, data.asBytes())
+    close(fd)
+    if (r != 0) {
+      report(dst, r, failed)
+      return
+    }
+    if (keep) setAttrs(dst, &st, failed)
+    return
+  }
+  if (rec && isLnk(st.mode)) {
+    var t = ByteBuf.new(a)
+    r = readLink(src, &mut t)
+    if (r == 0) r = symlink(t.asBytes(), dst)
+    if (r != 0) report(dst, r, failed)
+    return
+  }
+  if (rec && isFifo(st.mode)) {
+    r = mkfifoAt(dst, 0o666)
+    if (r != 0) {
+      report(dst, r, failed)
+      return
+    }
+    if (keep) setAttrs(dst, &st, failed)
+    return
+  }
+  report(src, EIO, failed)
+}

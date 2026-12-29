@@ -1,0 +1,11 @@
+--- a/src/scan.blood
++++ b/src/scan.blood
+@@ -96,7 +96,7 @@ priv fn collect(mut b: Batch,mut scan: Scan,o: Options,dir: std.os.DirFd,parent:
+     }
+     let idx = b.rows.len().to_u32()
+     if need.target && row.kind == 10 && !row.failed {
+-        let target: [u8;4096] = [0;4096]
++        let target: [u8;4097] = [0;4097]
+         if (try std.os.readlinkat(dir,n,mut target)).ok() is .Some(len) {
+             b.targets.insert(idx,std.text.from_utf8_lossy(target[0..len]))
+         }

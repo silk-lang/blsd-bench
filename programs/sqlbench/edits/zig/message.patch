@@ -1,0 +1,11 @@
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -6,7 +6,7 @@ const sqlb = @import("sqlb");
+ const Pager = sqlb.pager.Pager;
+ const Table = sqlb.format.Table;
+ 
+-const usage = "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | " ++
++const usage = "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | " ++
+     "get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]";
+ 
+ fn finish(io: Io, d: *const sqlb.Diag) noreturn {

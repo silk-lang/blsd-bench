@@ -1,0 +1,39 @@
+// mkfifo [-m MODE] NAME... (spec/full.md 2)
+namespace toolb.cmd.mkfifo
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "m:", mut d) else { return 2 }
+    let mode: Option<toolb.shared.fsx.Mode> = match p.value(109u8) {
+        .Some(ms) => {
+            let .Some(m) = toolb.shared.fsx.parse_mode(ms, mut d) else { return 2 }
+            Option.Some(move m)
+        },
+        .None => Option.None,
+    }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let name = p.operand(idx)
+        match toolb.shared.fsx.make_fifo(name, 438u32) {
+            .Ok(()) => (),
+            .Err(e) => {
+                d.file_error(name, toolb.shared.diag.reason(e))
+                status = 2
+                continue
+            },
+        }
+        if mode is .Some(m) {
+            match toolb.shared.fsx.chmod(name, m.apply(438u32, false)) {
+                .Ok(()) => (),
+                .Err(e) => {
+                    d.file_error(name, toolb.shared.diag.reason(e))
+                    status = 2
+                },
+            }
+        }
+    }
+    status
+}

@@ -1,0 +1,59 @@
+// nl [-b STYLE] [-w WIDTH] [-s SEP] [FILE] (spec/small.md)
+namespace toolb.cmd.nl
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "b:w:s:", mut d) else { return 2 }
+    let all = false
+    if p.value(98u8) is .Some(v) {
+        if v.len() == 1u64 && v[0u64] == 116u8 {
+            all = false
+        } else if v.len() == 1u64 && v[0u64] == 97u8 {
+            all = true
+        } else {
+            return toolb.shared.opts.invalid_argument(mut d, v)
+        }
+    }
+    let width: u64 = 6u64
+    if p.value(119u8) is .Some(v) {
+        let .Some(w) = toolb.shared.numconv.parse_positive(v) else {
+            return toolb.shared.opts.invalid_number(mut d, v)
+        }
+        width = w
+    }
+    let sep = std.bytes.Bytes.new()
+    if p.value(115u8) is .Some(v) {
+        sep.push_bytes(v)
+    } else {
+        sep.push_byte(9u8)
+    }
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
+
+    let sep_v = sep.view_of()
+    let line = std.bytes.Bytes.new()
+    let n: u64 = 0u64
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                let lv = line.view_of()
+                let content = toolb.shared.lines.content(lv)
+                if all || content.len() > 0u64 {
+                    n = n + 1u64
+                    o.out_u64_width(n, width)
+                    o.out(sep_v)
+                } else {
+                    o.out_repeat(32u8, width + sep_v.len())
+                }
+                o.out(lv)
+            },
+        }
+    }
+    lr.close()
+    status
+}

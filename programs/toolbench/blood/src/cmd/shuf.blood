@@ -1,0 +1,101 @@
+// shuf [-n COUNT] [-s SEED] [-i LO-HI | FILE] (spec/full.md)
+namespace toolb.cmd.shuf
+
+struct Rng {
+    state: u64
+}
+
+@overflow(wrap)
+fn rng_next(mut r: Rng) -> u64 {
+    r.state = r.state + 0x9E3779B97F4A7C15u64
+    let z = r.state
+    z = (z ^ (z >> 30u64)) * 0xBF58476D1CE4E5B9u64
+    z = (z ^ (z >> 27u64)) * 0x94D049BB133111EBu64
+    z ^ (z >> 31u64)
+}
+
+fn find_dash(s: [u8]) -> Option<u64> {
+    for i in 0..s.len() {
+        if s[i] == 45u8 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "n:s:i:", mut d) else { return 2 }
+    let has_count = false
+    let count: u64 = 0u64
+    match p.value(110u8) {
+        .Some(v) => {
+            let .Some(c) = toolb.shared.numconv.parse_count(v) else { return toolb.shared.opts.invalid_number(mut d, v) }
+            has_count = true
+            count = c
+        },
+        .None => (),
+    }
+    let seed: u64 = match p.value(115u8) {
+        .Some(v) => {
+            let .Some(s) = toolb.shared.numconv.parse_count(v) else { return toolb.shared.opts.invalid_number(mut d, v) }
+            s
+        },
+        .None => std.perf.now_ns(),
+    }
+
+    let items: Vec<std.bytes.Bytes> = []
+    match p.value(105u8) {
+        .Some(range) => {
+            if !p.check_operands(0u64, 0u64, mut d) {
+                return 2
+            }
+            let .Some(dash) = find_dash(range) else { return toolb.shared.opts.invalid_argument(mut d, range) }
+            let .Some(lo) = toolb.shared.numconv.parse_count(range[0u64..dash]) else { return toolb.shared.opts.invalid_argument(mut d, range) }
+            let .Some(hi) = toolb.shared.numconv.parse_count(range[dash + 1u64..range.len()]) else { return toolb.shared.opts.invalid_argument(mut d, range) }
+            if lo > hi {
+                return toolb.shared.opts.invalid_argument(mut d, range)
+            }
+            let v = lo
+            loop {
+                let b = std.bytes.Bytes.new()
+                b.push_u64(v)
+                items.push(move b)
+                if v == hi { break }
+                v = v + 1u64
+            }
+        },
+        .None => {
+            let .Some(op_b) = p.single_input(mut d) else { return 2 }
+            let .Some(data_b) = toolb.shared.stream.read_input(op_b.view_of(), mut d) else { return 2 }
+            let data: [u8] = data_b.view_of()
+            let spans = toolb.shared.lines.split_spans(data)
+            for i in 0..spans.len() {
+                let (s, e) = spans[i]
+                let body = toolb.shared.lines.content(data[s..e])
+                items.push(toolb.shared.stream.dup_bytes(body))
+            }
+        },
+    }
+
+    let n = items.len()
+    let rng = Rng { state: seed }
+    let idx: Vec<u64> = []
+    for i in 0..n {
+        idx.push(i)
+    }
+    let i = n
+    while i > 1u64 {
+        i = i - 1u64
+        let j = rng_next(mut rng) % (i + 1u64)
+        let ti = idx[i]
+        let tj = idx[j]
+        idx[i] = tj
+        idx[j] = ti
+    }
+    let shown = if has_count && count < n { count } else { n }
+    for k in 0..shown {
+        o.out(items[idx[k]].view_of())
+        o.out_byte(10u8)
+    }
+    0
+}

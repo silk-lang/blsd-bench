@@ -1,0 +1,64 @@
+--- a/src/bvh.zig
++++ b/src/bvh.zig
+@@ -9,7 +9,7 @@ const Vec3 = vec.Vec3;
+ const scene = @import("scene.zig");
+ const isect = @import("intersect.zig");
+ 
+-pub const LEAF_MAX = 4;
++pub const LEAF_MAX = 2;
+ const ROBUST = isect.ROBUST;
+ 
+ /// Interior: count == 0, left child is the next node, `a` = right child.
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -15,7 +15,7 @@ const EXIT_PARSE: u8 = 3;
+ const EXIT_IO: u8 = 4;
+ 
+ fn die(io: Io, gpa: std.mem.Allocator, code: u8, comptime fmt: []const u8, args: anytype) noreturn {
+-    const line = std.fmt.allocPrint(gpa, "rayb: error: " ++ fmt ++ "\n", args) catch "rayb: error: out of memory\n";
++    const line = std.fmt.allocPrint(gpa, "rayb:_error: " ++ fmt ++ "\n", args) catch "rayb: error: out of memory\n";
+     Io.File.stderr().writeStreamingAll(io, line) catch {};
+     std.process.exit(code);
+ }
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -25,7 +25,7 @@ inline fn c255(c: [3]u8) Color {
+ }
+ 
+ /// Ambient term scale: `acc = (alb * amb) * AMBIENT_GAIN` per channel.
+-const AMBIENT_GAIN: f64 = 1.0;
++const AMBIENT_GAIN: f64 = 0.5;
+ 
+ /// The shared material (scene.Material) plus its color as floats.
+ const RMat = struct {
+@@ -104,8 +104,8 @@ const Worker = struct {
+             var sx: f64 = 0.5;
+             var sy: f64 = 0.5;
+             if (spp != 1) {
+-                sx = sampling.rand01(sh.set.seed, pix, s, 0);
+-                sy = sampling.rand01(sh.set.seed, pix, s, 1);
++                sx = sampling.rand01(sh.set.seed, 1, pix, s, 0);
++                sy = sampling.rand01(sh.set.seed, 1, pix, s, 1);
+             }
+             const r = sh.cam.ray(i, j, sx, sy);
+             w.st.primary += 1;
+--- a/src/sampling.zig
++++ b/src/sampling.zig
+@@ -11,13 +11,14 @@ pub inline fn mix64(z0: u64) u64 {
+     return z ^ (z >> 31);
+ }
+ 
+-pub fn randU64(seed: u64, pixel: u64, sample: u64, dim: u64) u64 {
++pub fn randU64(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) u64 {
+     var h = mix64(seed +% GOLDEN);
++    h = mix64(h ^ stream);
+     h = mix64(h ^ pixel);
+     h = mix64(h ^ ((sample << 8) | dim));
+     return h;
+ }
+ 
+-pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) f64 {
+-    return @as(f64, @floatFromInt(randU64(seed, pixel, sample, dim) >> 11)) * INV53;
++pub fn rand01(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) f64 {
++    return @as(f64, @floatFromInt(randU64(seed, stream, pixel, sample, dim) >> 11)) * INV53;
+ }

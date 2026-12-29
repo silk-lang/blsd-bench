@@ -1,0 +1,43 @@
+--- a/build.txt
++++ b/build.txt
+@@ -20,3 +20,4 @@ src/slug.c
+ src/stats.c
+ src/template.c
+ src/text.c
++src/percent.c
+--- /dev/null
++++ b/include/sb_percent.h
+@@ -0,0 +1,7 @@
++#ifndef SB_PERCENT_H
++#define SB_PERCENT_H
++
++/* Part of whole in percent, rounded down; 0 when there is nothing. */
++unsigned long long sb_percent(unsigned long long part, unsigned long long whole);
++
++#endif
+--- /dev/null
++++ b/src/percent.c
+@@ -0,0 +1,5 @@
++#include "sb_percent.h"
++
++unsigned long long sb_percent(unsigned long long part, unsigned long long whole) {
++    return whole ? part * 100 / whole : 0;
++}
+--- a/src/stats.c
++++ b/src/stats.c
+@@ -1,6 +1,7 @@
+ #include "sb_stats.h"
+ #include "sb_buf.h"
+ #include "sb_fs.h"
++#include "sb_percent.h"
+ 
+ #include <stdlib.h>
+ 
+@@ -24,6 +25,7 @@ int sb_stats_write(const sb_stats *s, const char *path) {
+     line(&b, "terms_changed", s->terms_changed);
+     line(&b, "cache_used", s->cache_used);
+     line(&b, "cache_bytes", s->cache_bytes);
++    line(&b, "rendered_percent", sb_percent(s->pages_rendered, s->files_discovered));
+     int rc = sb_write_file(path, b.data, b.len);
+     sb_buf_free(&b);
+     return rc;

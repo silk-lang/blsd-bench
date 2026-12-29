@@ -1,0 +1,1976 @@
+--- a/src/cmd/ar.zig
++++ b/src/cmd/ar.zig
+@@ -64,12 +64,12 @@ fn write(path: []const u8, ms: []const Member) bool {
+         if (m.body.len & 1 != 0) out.append(gpa, '\n') catch diag.oom();
+     }
+     const fd = fsx.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o666) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return false;
+     };
+     defer fsx.close(fd);
+     fsx.writeAll(fd, out.items) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return false;
+     };
+     return true;
+@@ -97,7 +97,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(path, &data) catch |e| {
+         if (!(e == error.NoEnt and op == 'r')) {
+-            diag.fileError(path, e);
++            diag.fileError(path, 1, e);
+             return 2;
+         }
+         data.clearRetainingCapacity();
+@@ -119,7 +119,7 @@ pub fn main(args: []const []const u8) u8 {
+                 }
+                 var body: std.ArrayList(u8) = .empty;
+                 stream.readOperand(f, &body) catch |e| {
+-                    diag.fileError(f, e);
++                    diag.fileError(f, diag.lineAfter(body.items), e);
+                     failed = true;
+                     continue;
+                 };
+--- a/src/cmd/b2sum.zig
++++ b/src/cmd/b2sum.zig
+@@ -49,7 +49,7 @@ fn checkList(op: []const u8) u8 {
+     var text: std.ArrayList(u8) = .empty;
+     defer text.deinit(diag.gpa);
+     stream.readOperand(op, &text) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(text.items), e);
+         return 2;
+     };
+     var bad: usize = 0;
+@@ -69,7 +69,7 @@ fn checkList(op: []const u8) u8 {
+         var got: [hexlen]u8 = undefined;
+         prefix(c.name);
+         hexOf(c.name, &got) catch |e| {
+-            diag.fileError(c.name, e);
++            diag.fileError(c.name, 1, e);
+             writeName(c.name);
+             stream.write(": FAILED open or read\n");
+             unread += 1;
+@@ -106,7 +106,7 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         var hex: [hexlen]u8 = undefined;
+         hexOf(op, &hex) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/base32.zig
++++ b/src/cmd/base32.zig
+@@ -22,7 +22,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     if (decode) {
+--- a/src/cmd/base64.zig
++++ b/src/cmd/base64.zig
+@@ -22,7 +22,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     if (decode) {
+--- a/src/cmd/cat.zig
++++ b/src/cmd/cat.zig
+@@ -1,4 +1,5 @@
+ //! cat [FILE]... (spec/m1.md)
++const std = @import("std");
+ const diag = @import("../lib/diag.zig");
+ const opts = @import("../lib/opts.zig");
+ const stream = @import("../lib/stream.zig");
+@@ -12,18 +13,20 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |op| {
+         const fd = stream.openInput(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+         defer stream.closeInput(fd);
++        var lfs: u64 = 0;
+         while (true) {
+             const got = stream.read(fd, &buf) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1 + lfs, e);
+                 status = 2;
+                 break;
+             };
+             if (got == 0) break;
++            lfs += std.mem.count(u8, buf[0..got], "\n");
+             stream.write(buf[0..got]);
+         }
+     }
+--- a/src/cmd/chmod.zig
++++ b/src/cmd/chmod.zig
+@@ -8,14 +8,14 @@ var status: u8 = 0;
+ 
+ fn one(path: []const u8, s: fsx.Stat, mode: fsx.Mode) void {
+     fsx.chmod(path, mode.apply(s.mode & 0o7777, s.isDir())) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         status = 2;
+     };
+ }
+ 
+ fn below(path: []const u8, mode: fsx.Mode) void {
+     var l = fsx.listDir(path) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         status = 2;
+         return;
+     };
+@@ -24,7 +24,7 @@ fn below(path: []const u8, mode: fsx.Mode) void {
+         const c = fsx.child(path, n);
+         defer diag.gpa.free(c);
+         const s = fsx.lstat(c) catch |e| {
+-            diag.fileError(c, e);
++            diag.fileError(c, 1, e);
+             status = 2;
+             continue;
+         };
+@@ -43,7 +43,7 @@ pub fn main(args: []const []const u8) u8 {
+     const mode = fsx.parseMode(ops[0]) orelse return diag.usage("invalid argument: ", ops[0]);
+     for (ops[1..]) |p| {
+         const s = fsx.stat(p) catch |e| {
+-            diag.fileError(p, e);
++            diag.fileError(p, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/cksum.zig
++++ b/src/cmd/cksum.zig
+@@ -25,7 +25,7 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |op| {
+         const ck = sum(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/cmp.zig
++++ b/src/cmd/cmp.zig
+@@ -7,7 +7,7 @@ const stream = @import("../lib/stream.zig");
+ fn readOrNull(op: []const u8) ?[]const u8 {
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return null;
+     };
+     return data.items;
+--- a/src/cmd/colrm.zig
++++ b/src/cmd/colrm.zig
+@@ -24,7 +24,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand("-", &data) catch |e| {
+-        diag.fileError("-", e);
++        diag.fileError("-", diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const s = start orelse {
+--- a/src/cmd/column.zig
++++ b/src/cmd/column.zig
+@@ -31,7 +31,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var entries: std.ArrayList([]const u8) = .empty;
+--- a/src/cmd/comm.zig
++++ b/src/cmd/comm.zig
+@@ -24,7 +24,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 2) return diag.usage("extra operand: ", ops[2]);
+     var data: [2]std.ArrayList(u8) = .{ .empty, .empty };
+     for (ops, &data) |op, *d| stream.readOperand(op, d) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(d.items), e);
+         return 2;
+     };
+     var a = lines.Splitter.init(data[0].items);
+--- a/src/cmd/cpio.zig
++++ b/src/cmd/cpio.zig
+@@ -40,7 +40,7 @@ fn create(verbose: bool) u8 {
+     var list: std.ArrayList(u8) = .empty;
+     defer list.deinit(gpa);
+     stream.readOperand("-", &list) catch |e| {
+-        diag.fileError("-", e);
++        diag.fileError("-", diag.lineAfter(list.items), e);
+         return 2;
+     };
+     var out: std.ArrayList(u8) = .empty;
+@@ -54,13 +54,13 @@ fn create(verbose: bool) u8 {
+         const name = lines.content(raw);
+         body.clearRetainingCapacity();
+         const s = fsx.lstat(name) catch |e| {
+-            diag.fileError(name, e);
++            diag.fileError(name, 1, e);
+             failed = true;
+             continue;
+         };
+         const r = if (s.isReg()) fsx.readFile(name, &body) else if (s.isLink()) fsx.readLink(name, &body) else {};
+         r catch |e| {
+-            diag.fileError(name, e);
++            diag.fileError(name, diag.lineAfter(body.items), e);
+             failed = true;
+             continue;
+         };
+@@ -114,7 +114,7 @@ fn readArchive(extract: bool, parents: bool, verbose: bool) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(gpa);
+     stream.readOperand("-", &data) catch |e| {
+-        diag.fileError("-", e);
++        diag.fileError("-", diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var x = archive.Extractor{ .make_parents = parents };
+@@ -144,7 +144,7 @@ fn readArchive(extract: bool, parents: bool, verbose: bool) u8 {
+             continue;
+         }
+         x.extract(.{ .name = m.name, .kind = kind, .mode = m.mode, .mtime = @intCast(m.mtime), .data = m.body, .link = m.body }) catch |e| {
+-            diag.fileError(m.name, e);
++            diag.fileError(m.name, 1, e);
+             failed = true;
+             continue;
+         };
+--- a/src/cmd/crc32.zig
++++ b/src/cmd/crc32.zig
+@@ -24,7 +24,7 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |op| {
+         const v = crcOf(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/csplit.zig
++++ b/src/cmd/csplit.zig
+@@ -24,12 +24,12 @@ fn emit(starts: []const usize, data: []const u8, p: usize, q: usize) bool {
+     while (pad > 0) : (pad -= 1) name.append(gpa, '0') catch diag.oom();
+     name.appendSlice(gpa, num) catch diag.oom();
+     const fd = stream.openOutput(name.items, false) catch |e| {
+-        diag.fileError(name.items, e);
++        diag.fileError(name.items, 1, e);
+         return false;
+     };
+     defer stream.closeInput(fd);
+     stream.writeFd(fd, piece) catch |e| {
+-        diag.fileError(name.items, e);
++        diag.fileError(name.items, 1, e);
+         return false;
+     };
+     created.append(gpa, name.items) catch diag.oom();
+@@ -66,7 +66,7 @@ pub fn main(args: []const []const u8) u8 {
+     }
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(ops[0], &data) catch |e| {
+-        diag.fileError(ops[0], e);
++        diag.fileError(ops[0], diag.lineAfter(data.items), e);
+         return 2;
+     };
+     // starts[k] is the offset of line k; starts[nlines] is the end of input.
+--- a/src/cmd/cut.zig
++++ b/src/cmd/cut.zig
+@@ -71,14 +71,14 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+     var r = lines.Reader.init(fd);
+     defer r.deinit();
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |l| {
+         const line = lines.content(l);
+--- a/src/cmd/dc.zig
++++ b/src/cmd/dc.zig
+@@ -22,7 +22,7 @@ const Source = struct {
+             s.buf.clearRetainingCapacity();
+             s.pos = 0;
+             stream.readOperand(op, &s.buf) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(s.buf.items), e);
+                 s.failed = true;
+                 s.buf.clearRetainingCapacity();
+             };
+--- a/src/cmd/dd.zig
++++ b/src/cmd/dd.zig
+@@ -71,43 +71,45 @@ pub fn main(args: []const []const u8) u8 {
+     const gpa = diag.gpa;
+     var ifd: linux.fd_t = 0;
+     if (iname) |n| ifd = fsx.open(n, .{ .ACCMODE = .RDONLY }, 0) catch |e| {
+-        diag.fileError(n, e);
++        diag.fileError(n, 1, e);
+         return 2;
+     };
+     var ofd: linux.fd_t = 1;
+     const oshown = oname orelse "-";
+     if (oname) |n| ofd = fsx.open(n, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o666) catch |e| {
+-        diag.fileError(n, e);
++        diag.fileError(n, 1, e);
+         return 2;
+     };
+     const off128 = @as(u128, seek) * bs;
+     if (off128 > std.math.maxInt(i64)) {
+-        diag.fileError(oshown, error.Io);
++        diag.fileError(oshown, 1, error.Io);
+         return 2;
+     }
+     const off: u64 = @intCast(off128);
+     if (off > 0) {
+         const rc = linux.lseek(ofd, @intCast(off), linux.SEEK.CUR);
+         if (linux.errno(rc) != .SUCCESS) {
+-            diag.fileError(oshown, diag.fromErrno(linux.errno(rc)));
++            diag.fileError(oshown, 1, diag.fromErrno(linux.errno(rc)));
+             return 2;
+         }
+     }
+     if (oname != null and !notrunc) fsx.ftruncate(ofd, off) catch |e| {
+-        diag.fileError(oshown, e);
++        diag.fileError(oshown, 1, e);
+         return 2;
+     };
+     const ishown = iname orelse "-";
+     const buf = gpa.alloc(u8, @intCast(bs)) catch diag.oom();
+     defer gpa.free(buf);
+     var left = @as(u128, skip) * bs;
++    var lfs: u64 = 0;
+     while (left > 0) {
+         const want: usize = @intCast(@min(left, bs));
+         const got = stream.read(ifd, buf[0..want]) catch |e| {
+-            diag.fileError(ishown, e);
++            diag.fileError(ishown, 1 + lfs, e);
+             return 2;
+         };
+         if (got == 0) break;
++        lfs += std.mem.count(u8, buf[0..got], "\n");
+         left -= got;
+     }
+     var full: u64 = 0;
+@@ -115,10 +117,11 @@ pub fn main(args: []const []const u8) u8 {
+     var total: u64 = 0;
+     while (count == null or full + part < count.?) {
+         const got = stream.read(ifd, buf) catch |e| {
+-            diag.fileError(ishown, e);
++            diag.fileError(ishown, 1 + lfs, e);
+             return 2;
+         };
+         if (got == 0) break;
++        lfs += std.mem.count(u8, buf[0..got], "\n");
+         if (got == bs) full += 1 else part += 1;
+         const b = buf[0..got];
+         if (ucase) {
+@@ -127,7 +130,7 @@ pub fn main(args: []const []const u8) u8 {
+             for (b) |*c| c.* = std.ascii.toLower(c.*);
+         }
+         fsx.writeAll(ofd, b) catch |e| {
+-            diag.fileError(oshown, e);
++            diag.fileError(oshown, 1, e);
+             return 2;
+         };
+         total += got;
+--- a/src/cmd/diff.zig
++++ b/src/cmd/diff.zig
+@@ -191,7 +191,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops_.len > 2) return diag.usage("extra operand: ", ops_[2]);
+     var data: [2]std.ArrayList(u8) = .{ .empty, .empty };
+     for (ops_, &data) |op, *d| stream.readOperand(op, d) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(d.items), e);
+         return 2;
+     };
+     const a = splitLines(data[0].items);
+--- a/src/cmd/dos2unix.zig
++++ b/src/cmd/dos2unix.zig
+@@ -13,7 +13,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/du.zig
++++ b/src/cmd/du.zig
+@@ -30,14 +30,14 @@ fn walk(path: *std.ArrayList(u8), s: fsx.Stat, top: bool) u64 {
+             const old = fsx.pushChild(path, n);
+             defer path.shrinkRetainingCapacity(old);
+             const cs = fsx.lstat(path.items) catch |e| {
+-                diag.fileError(path.items, e);
++                diag.fileError(path.items, 1, e);
+                 status = 2;
+                 continue;
+             };
+             total += walk(path, cs, false);
+         }
+     } else |e| {
+-        diag.fileError(path.items, e);
++        diag.fileError(path.items, 1, e);
+         status = 2;
+     }
+     if (top or !summary) put(total, path.items);
+@@ -56,7 +56,7 @@ pub fn main(args: []const []const u8) u8 {
+     var path: std.ArrayList(u8) = .empty;
+     for (ops) |op| {
+         const s = fsx.lstat(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/expand.zig
++++ b/src/cmd/expand.zig
+@@ -1,4 +1,5 @@
+ //! expand [-t N] [FILE] (spec/small.md): tabs to spaces.
++const std = @import("std");
+ const diag = @import("../lib/diag.zig");
+ const numconv = @import("../lib/numconv.zig");
+ const opts = @import("../lib/opts.zig");
+@@ -16,17 +17,19 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+     var col: u64 = 0;
++    var lfs: u64 = 0;
+     while (true) {
+         const got = stream.read(fd, &buf) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1 + lfs, e);
+             return 2;
+         };
+         if (got == 0) break;
++        lfs += std.mem.count(u8, buf[0..got], "\n");
+         var start: usize = 0;
+         for (buf[0..got], 0..) |b, i| {
+             switch (b) {
+--- a/src/cmd/factor.zig
++++ b/src/cmd/factor.zig
+@@ -110,7 +110,7 @@ pub fn main(args: []const []const u8) u8 {
+         words.appendSlice(diag.gpa, o.operands()) catch diag.oom();
+     } else {
+         stream.readOperand("-", &input) catch |e| {
+-            diag.fileError("-", e);
++            diag.fileError("-", diag.lineAfter(input.items), e);
+             return 2;
+         };
+         var i: usize = 0;
+--- a/src/cmd/find.zig
++++ b/src/cmd/find.zig
+@@ -102,7 +102,7 @@ fn visit(path: *std.ArrayList(u8), name: []const u8, s: fsx.Stat, depth: u64) vo
+     }
+     if (!s.isDir() or (maxdepth != null and depth >= maxdepth.?)) return;
+     var l = fsx.listDir(path.items) catch |e| {
+-        diag.fileError(path.items, e);
++        diag.fileError(path.items, 1, e);
+         status = 2;
+         return;
+     };
+@@ -111,7 +111,7 @@ fn visit(path: *std.ArrayList(u8), name: []const u8, s: fsx.Stat, depth: u64) vo
+         const old = fsx.pushChild(path, n);
+         defer path.shrinkRetainingCapacity(old);
+         const cs = fsx.lstat(path.items) catch |e| {
+-            diag.fileError(path.items, e);
++            diag.fileError(path.items, 1, e);
+             status = 2;
+             continue;
+         };
+@@ -151,7 +151,7 @@ pub fn main(args: []const []const u8) u8 {
+     var path: std.ArrayList(u8) = .empty;
+     for (paths) |p| {
+         const s = fsx.lstat(p) catch |e| {
+-            diag.fileError(p, e);
++            diag.fileError(p, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/fmt.zig
++++ b/src/cmd/fmt.zig
+@@ -26,7 +26,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var it = lines.Splitter.init(data.items);
+--- a/src/cmd/fold.zig
++++ b/src/cmd/fold.zig
+@@ -21,14 +21,14 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+     var r = lines.Reader.init(fd);
+     defer r.deinit();
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         var body = lines.content(line);
+--- a/src/cmd/grep.zig
++++ b/src/cmd/grep.zig
+@@ -22,7 +22,7 @@ pub fn main(args: []const []const u8) u8 {
+     const pat = ops[0];
+     const op = if (ops.len > 1) ops[1] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+@@ -31,7 +31,7 @@ pub fn main(args: []const []const u8) u8 {
+     var lineno: u64 = 0;
+     var selected: u64 = 0;
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         lineno += 1;
+--- a/src/cmd/gunzip.zig
++++ b/src/cmd/gunzip.zig
+@@ -15,21 +15,21 @@ const prog = "gunzip";
+ fn writeTarget(target: []const u8, data: []const u8, s: fsx.Stat) bool {
+     {
+         const fd = fsx.open(target, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+         defer fsx.close(fd);
+         fsx.writeAll(fd, data) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+         fsx.fchmod(fd, s.mode & 0o7777) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+     }
+     fsx.setTimes(target, s.mtime_exact) catch |e| {
+-        diag.fileError(target, e);
++        diag.fileError(target, 1, e);
+         return false;
+     };
+     return true;
+@@ -66,24 +66,24 @@ pub fn main(args: []const []const u8) u8 {
+         var st: ?fsx.Stat = null;
+         if (stdin) {
+             stream.readAll(0, &data) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(data.items), e);
+                 status = 2;
+                 continue;
+             };
+         } else {
+             const fd = fsx.open(op, .{ .ACCMODE = .RDONLY }, 0) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1, e);
+                 status = 2;
+                 continue;
+             };
+             defer fsx.close(fd);
+             st = fsx.fstat(fd) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1, e);
+                 status = 2;
+                 continue;
+             };
+             stream.readAll(fd, &data) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(data.items), e);
+                 status = 2;
+                 continue;
+             };
+@@ -113,7 +113,7 @@ pub fn main(args: []const []const u8) u8 {
+             continue;
+         }
+         if (!keep) fsx.unlink(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/gzip.zig
++++ b/src/cmd/gzip.zig
+@@ -15,21 +15,21 @@ const prog = "gzip";
+ fn writeTarget(target: []const u8, data: []const u8, s: fsx.Stat) bool {
+     {
+         const fd = fsx.open(target, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+         defer fsx.close(fd);
+         fsx.writeAll(fd, data) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+         fsx.fchmod(fd, s.mode & 0o7777) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+     }
+     fsx.setTimes(target, s.mtime_exact) catch |e| {
+-        diag.fileError(target, e);
++        diag.fileError(target, 1, e);
+         return false;
+     };
+     return true;
+@@ -66,24 +66,24 @@ pub fn main(args: []const []const u8) u8 {
+         var st: ?fsx.Stat = null;
+         if (stdin) {
+             stream.readAll(0, &data) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(data.items), e);
+                 status = 2;
+                 continue;
+             };
+         } else {
+             const fd = fsx.open(op, .{ .ACCMODE = .RDONLY }, 0) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1, e);
+                 status = 2;
+                 continue;
+             };
+             defer fsx.close(fd);
+             st = fsx.fstat(fd) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1, e);
+                 status = 2;
+                 continue;
+             };
+             stream.readAll(fd, &data) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(data.items), e);
+                 status = 2;
+                 continue;
+             };
+@@ -113,7 +113,7 @@ pub fn main(args: []const []const u8) u8 {
+             continue;
+         }
+         if (!keep) fsx.unlink(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/head.zig
++++ b/src/cmd/head.zig
+@@ -15,7 +15,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+@@ -25,7 +25,7 @@ pub fn main(args: []const []const u8) u8 {
+     var k: u64 = 0;
+     while (k < count) : (k += 1) {
+         const line = r.next() catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, r.lineNumber(), e);
+             return 2;
+         } orelse break;
+         stream.write(line);
+--- a/src/cmd/hex.zig
++++ b/src/cmd/hex.zig
+@@ -14,7 +14,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     if (decode) {
+--- a/src/cmd/hexdump.zig
++++ b/src/cmd/hexdump.zig
+@@ -21,7 +21,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/iconv.zig
++++ b/src/cmd/iconv.zig
+@@ -167,7 +167,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var cps: Cps = .empty;
+--- a/src/cmd/join.zig
++++ b/src/cmd/join.zig
+@@ -99,7 +99,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 2) return diag.usage("extra operand: ", ops[2]);
+     var data: [2]std.ArrayList(u8) = .{ .empty, .empty };
+     for (ops, &data) |op, *d| stream.readOperand(op, d) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(d.items), e);
+         return 2;
+     };
+     const a = records(data[0].items, fields[0]);
+--- a/src/cmd/link.zig
++++ b/src/cmd/link.zig
+@@ -10,7 +10,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len < 2) return diag.usageMsg("missing operand");
+     if (ops.len > 2) return diag.usage("extra operand: ", ops[2]);
+     fsx.link(ops[0], ops[1]) catch |e| {
+-        diag.fileError(if (e == error.Exist) ops[1] else ops[0], e);
++        diag.fileError(if (e == error.Exist) ops[1] else ops[0], 1, e);
+         return 2;
+     };
+     return 0;
+--- a/src/cmd/ln.zig
++++ b/src/cmd/ln.zig
+@@ -21,12 +21,12 @@ pub fn main(args: []const []const u8) u8 {
+         if (force) {
+             if (fsx.lstat(p.dst)) |s| {
+                 if (s.isDir()) {
+-                    diag.fileError(p.dst, error.IsDir);
++                    diag.fileError(p.dst, 1, error.IsDir);
+                     status = 2;
+                     continue;
+                 }
+                 fsx.unlink(p.dst) catch |e| {
+-                    diag.fileError(p.dst, e);
++                    diag.fileError(p.dst, 1, e);
+                     status = 2;
+                     continue;
+                 };
+@@ -34,7 +34,7 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         const r = if (soft) fsx.symlink(p.src, p.dst) else fsx.link(p.src, p.dst);
+         r catch |e| {
+-            diag.fileError(if (soft or e == error.Exist) p.dst else p.src, e);
++            diag.fileError(if (soft or e == error.Exist) p.dst else p.src, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/look.zig
++++ b/src/cmd/look.zig
+@@ -16,7 +16,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(ops[1], &data) catch |e| {
+-        diag.fileError(ops[1], e);
++        diag.fileError(ops[1], diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var found = false;
+--- a/src/cmd/ls.zig
++++ b/src/cmd/ls.zig
+@@ -52,7 +52,7 @@ pub fn main(args: []const []const u8) u8 {
+     var dirs: std.ArrayList([]const u8) = .empty;
+     for (ops) |op| {
+         const s = fsx.lstat(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+@@ -76,7 +76,7 @@ pub fn main(args: []const []const u8) u8 {
+             stream.write(":\n");
+         }
+         var l = fsx.listDir(d) catch |e| {
+-            diag.fileError(d, e);
++            diag.fileError(d, 1, e);
+             status = 2;
+             continue;
+         };
+@@ -87,7 +87,7 @@ pub fn main(args: []const []const u8) u8 {
+             path.appendSlice(gpa, d) catch diag.oom();
+             _ = fsx.pushChild(&path, name);
+             const s = fsx.lstat(path.items) catch |e| {
+-                diag.fileError(path.items, e);
++                diag.fileError(path.items, 1, e);
+                 status = 2;
+                 continue;
+             };
+--- a/src/cmd/md5sum.zig
++++ b/src/cmd/md5sum.zig
+@@ -49,7 +49,7 @@ fn checkList(op: []const u8) u8 {
+     var text: std.ArrayList(u8) = .empty;
+     defer text.deinit(diag.gpa);
+     stream.readOperand(op, &text) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(text.items), e);
+         return 2;
+     };
+     var bad: usize = 0;
+@@ -69,7 +69,7 @@ fn checkList(op: []const u8) u8 {
+         var got: [hexlen]u8 = undefined;
+         prefix(c.name);
+         hexOf(c.name, &got) catch |e| {
+-            diag.fileError(c.name, e);
++            diag.fileError(c.name, 1, e);
+             writeName(c.name);
+             stream.write(": FAILED open or read\n");
+             unread += 1;
+@@ -106,7 +106,7 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         var hex: [hexlen]u8 = undefined;
+         hexOf(op, &hex) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/mkdir.zig
++++ b/src/cmd/mkdir.zig
+@@ -24,7 +24,7 @@ pub fn main(args: []const []const u8) u8 {
+                 if (std.mem.trim(u8, d[i..], "/").len == 0) continue;
+                 fsx.mkdir(d[0..i], 0o777) catch |e| {
+                     if (e == error.Exist) continue;
+-                    diag.fileError(d, e);
++                    diag.fileError(d, 1, e);
+                     status = 2;
+                     continue :next;
+                 };
+@@ -32,12 +32,12 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         fsx.mkdir(d, 0o777) catch |e| {
+             if (parents and e == error.Exist and fsx.isDir(d)) continue;
+-            diag.fileError(d, e);
++            diag.fileError(d, 1, e);
+             status = 2;
+             continue;
+         };
+         if (mode) |m| fsx.chmod(d, m.apply(0o777, true)) catch |e| {
+-            diag.fileError(d, e);
++            diag.fileError(d, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/mkfifo.zig
++++ b/src/cmd/mkfifo.zig
+@@ -14,12 +14,12 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |n| {
+         fsx.mkfifo(n, 0o666) catch |e| {
+-            diag.fileError(n, e);
++            diag.fileError(n, 1, e);
+             status = 2;
+             continue;
+         };
+         if (mode) |m| fsx.chmod(n, m.apply(0o666, false)) catch |e| {
+-            diag.fileError(n, e);
++            diag.fileError(n, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/mv.zig
++++ b/src/cmd/mv.zig
+@@ -12,7 +12,7 @@ pub fn main(args: []const []const u8) u8 {
+     for (pairs) |p| {
+         fsx.rename(p.src, p.dst) catch |e| {
+             if (e != error.CrossDevice) {
+-                diag.fileError(p.src, @errorCast(e));
++                diag.fileError(p.src, 1, @errorCast(e));
+                 status = 2;
+                 continue;
+             }
+@@ -21,14 +21,14 @@ pub fn main(args: []const []const u8) u8 {
+                 continue;
+             }
+             const s = fsx.lstat(p.src) catch |e2| {
+-                diag.fileError(p.src, e2);
++                diag.fileError(p.src, 1, e2);
+                 status = 2;
+                 continue;
+             };
+             if (s.isDir()) {
+                 if (!fsx.removeTree(p.src, false)) status = 2;
+             } else fsx.unlink(p.src) catch |e2| {
+-                diag.fileError(p.src, e2);
++                diag.fileError(p.src, 1, e2);
+                 status = 2;
+             };
+         };
+--- a/src/cmd/nl.zig
++++ b/src/cmd/nl.zig
+@@ -25,7 +25,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+@@ -33,7 +33,7 @@ pub fn main(args: []const []const u8) u8 {
+     defer r.deinit();
+     var n: u64 = 0;
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         if (all or lines.content(line).len > 0) {
+--- a/src/cmd/numfmt.zig
++++ b/src/cmd/numfmt.zig
+@@ -126,7 +126,7 @@ pub fn main(args: []const []const u8) u8 {
+         words.appendSlice(diag.gpa, o.operands()) catch diag.oom();
+     } else {
+         stream.readOperand("-", &input) catch |e| {
+-            diag.fileError("-", e);
++            diag.fileError("-", diag.lineAfter(input.items), e);
+             return 2;
+         };
+         var it = lines.Splitter.init(input.items);
+--- a/src/cmd/od.zig
++++ b/src/cmd/od.zig
+@@ -74,7 +74,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/paste.zig
++++ b/src/cmd/paste.zig
+@@ -53,7 +53,7 @@ pub fn main(args: []const []const u8) u8 {
+     var failed = false;
+     for (ops, fds) |op, *fd| {
+         fd.* = stream.openInput(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             failed = true;
+             fd.* = -1;
+             continue;
+@@ -64,7 +64,7 @@ pub fn main(args: []const []const u8) u8 {
+     for (ops, fds, files) |op, fd, *f| {
+         var data: std.ArrayList(u8) = .empty;
+         stream.readAll(fd, &data) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, diag.lineAfter(data.items), e);
+             return 2;
+         };
+         stream.closeInput(fd);
+--- a/src/cmd/patch.zig
++++ b/src/cmd/patch.zig
+@@ -187,7 +187,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(input, &data) catch |e| {
+-        diag.fileError(input, e);
++        diag.fileError(input, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const sections = parsePatch(data.items) catch {
+@@ -204,7 +204,7 @@ pub fn main(args: []const []const u8) u8 {
+             text = splitLines(file.items);
+         } else |e| {
+             if (!(e == error.NoEnt and std.mem.eql(u8, sec.old, "/dev/null"))) {
+-                diag.fileError(target, e);
++                diag.fileError(target, diag.lineAfter(file.items), e);
+                 missing = true;
+                 continue;
+             }
+@@ -266,7 +266,7 @@ pub fn main(args: []const []const u8) u8 {
+         for (text.items) |t| result.appendSlice(gpa, t) catch diag.oom();
+         if (std.mem.eql(u8, sec.new, "/dev/null") and result.items.len == 0) {
+             fsx.unlink(target) catch |e| {
+-                diag.fileError(target, e);
++                diag.fileError(target, 1, e);
+                 missing = true;
+             };
+         } else if (!fsx.putFile(target, result.items)) missing = true;
+--- a/src/cmd/realpath.zig
++++ b/src/cmd/realpath.zig
+@@ -14,7 +14,7 @@ pub fn main(args: []const []const u8) u8 {
+     var out: std.ArrayList(u8) = .empty;
+     for (ops) |op| {
+         fsx.realPath(op, &out) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/rev.zig
++++ b/src/cmd/rev.zig
+@@ -12,7 +12,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+@@ -21,7 +21,7 @@ pub fn main(args: []const []const u8) u8 {
+     var tmp: std.ArrayList(u8) = .empty;
+     defer tmp.deinit(diag.gpa);
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         tmp.clearRetainingCapacity();
+--- a/src/cmd/rm.zig
++++ b/src/cmd/rm.zig
+@@ -27,14 +27,14 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         const s = fsx.lstat(p) catch |e| {
+             if (!(force and e == error.NoEnt)) {
+-                diag.fileError(p, e);
++                diag.fileError(p, 1, e);
+                 status = 2;
+             }
+             continue;
+         };
+         if (s.isDir()) {
+             if (!rec) {
+-                diag.fileError(p, error.IsDir);
++                diag.fileError(p, 1, error.IsDir);
+                 status = 2;
+                 continue;
+             }
+@@ -42,7 +42,7 @@ pub fn main(args: []const []const u8) u8 {
+             continue;
+         }
+         fsx.unlink(p) catch |e| {
+-            diag.fileError(p, e);
++            diag.fileError(p, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/rmdir.zig
++++ b/src/cmd/rmdir.zig
+@@ -14,7 +14,7 @@ pub fn main(args: []const []const u8) u8 {
+     for (ops) |d| {
+         if (!parents) {
+             fsx.rmdir(d) catch |e| {
+-                diag.fileError(d, e);
++                diag.fileError(d, 1, e);
+                 status = 2;
+             };
+             continue;
+@@ -23,7 +23,7 @@ pub fn main(args: []const []const u8) u8 {
+         if (path.len == 0) path = d;
+         while (true) {
+             fsx.rmdir(path) catch |e| {
+-                diag.fileError(path, e);
++                diag.fileError(path, 1, e);
+                 status = 2;
+                 break;
+             };
+--- a/src/cmd/sed.zig
++++ b/src/cmd/sed.zig
+@@ -252,7 +252,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var ps: std.ArrayList(u8) = .empty;
+--- a/src/cmd/sha1sum.zig
++++ b/src/cmd/sha1sum.zig
+@@ -49,7 +49,7 @@ fn checkList(op: []const u8) u8 {
+     var text: std.ArrayList(u8) = .empty;
+     defer text.deinit(diag.gpa);
+     stream.readOperand(op, &text) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(text.items), e);
+         return 2;
+     };
+     var bad: usize = 0;
+@@ -69,7 +69,7 @@ fn checkList(op: []const u8) u8 {
+         var got: [hexlen]u8 = undefined;
+         prefix(c.name);
+         hexOf(c.name, &got) catch |e| {
+-            diag.fileError(c.name, e);
++            diag.fileError(c.name, 1, e);
+             writeName(c.name);
+             stream.write(": FAILED open or read\n");
+             unread += 1;
+@@ -106,7 +106,7 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         var hex: [hexlen]u8 = undefined;
+         hexOf(op, &hex) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/sha256sum.zig
++++ b/src/cmd/sha256sum.zig
+@@ -49,7 +49,7 @@ fn checkList(op: []const u8) u8 {
+     var text: std.ArrayList(u8) = .empty;
+     defer text.deinit(diag.gpa);
+     stream.readOperand(op, &text) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(text.items), e);
+         return 2;
+     };
+     var bad: usize = 0;
+@@ -69,7 +69,7 @@ fn checkList(op: []const u8) u8 {
+         var got: [hexlen]u8 = undefined;
+         prefix(c.name);
+         hexOf(c.name, &got) catch |e| {
+-            diag.fileError(c.name, e);
++            diag.fileError(c.name, 1, e);
+             writeName(c.name);
+             stream.write(": FAILED open or read\n");
+             unread += 1;
+@@ -106,7 +106,7 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         var hex: [hexlen]u8 = undefined;
+         hexOf(op, &hex) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/sha512sum.zig
++++ b/src/cmd/sha512sum.zig
+@@ -49,7 +49,7 @@ fn checkList(op: []const u8) u8 {
+     var text: std.ArrayList(u8) = .empty;
+     defer text.deinit(diag.gpa);
+     stream.readOperand(op, &text) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(text.items), e);
+         return 2;
+     };
+     var bad: usize = 0;
+@@ -69,7 +69,7 @@ fn checkList(op: []const u8) u8 {
+         var got: [hexlen]u8 = undefined;
+         prefix(c.name);
+         hexOf(c.name, &got) catch |e| {
+-            diag.fileError(c.name, e);
++            diag.fileError(c.name, 1, e);
+             writeName(c.name);
+             stream.write(": FAILED open or read\n");
+             unread += 1;
+@@ -106,7 +106,7 @@ pub fn main(args: []const []const u8) u8 {
+         }
+         var hex: [hexlen]u8 = undefined;
+         hexOf(op, &hex) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/shuf.zig
++++ b/src/cmd/shuf.zig
+@@ -72,7 +72,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var items: std.ArrayList([]const u8) = .empty;
+--- a/src/cmd/sort.zig
++++ b/src/cmd/sort.zig
+@@ -118,7 +118,7 @@ pub fn main(args: []const []const u8) u8 {
+     for (ops) |op| {
+         var data: std.ArrayList(u8) = .empty;
+         stream.readOperand(op, &data) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, diag.lineAfter(data.items), e);
+             failed = true;
+             continue;
+         };
+--- a/src/cmd/split.zig
++++ b/src/cmd/split.zig
+@@ -9,12 +9,12 @@ const stream = @import("../lib/stream.zig");
+ /// Writes data to a new file `name` (mode 0666 before the umask); false after a diagnostic.
+ fn writeFile(name: []const u8, data: []const u8) bool {
+     const fd = stream.openOutput(name, false) catch |e| {
+-        diag.fileError(name, e);
++        diag.fileError(name, 1, e);
+         return false;
+     };
+     defer stream.closeInput(fd);
+     stream.writeFd(fd, data) catch |e| {
+-        diag.fileError(name, e);
++        diag.fileError(name, 1, e);
+         return false;
+     };
+     return true;
+@@ -59,7 +59,7 @@ pub fn main(args: []const []const u8) u8 {
+     const prefix = if (ops.len > 1) ops[1] else "x";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/stat.zig
++++ b/src/cmd/stat.zig
+@@ -19,7 +19,7 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |op| {
+         const s = (if (follow) fsx.stat(op) else fsx.lstat(op)) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/strings.zig
++++ b/src/cmd/strings.zig
+@@ -20,7 +20,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/sum.zig
++++ b/src/cmd/sum.zig
+@@ -42,7 +42,7 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |op| {
+         const v = sumOf(op, s) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+--- a/src/cmd/tac.zig
++++ b/src/cmd/tac.zig
+@@ -13,7 +13,7 @@ pub fn main(args: []const []const u8) u8 {
+     const op = if (ops.len > 0) ops[0] else "-";
+     var data: std.ArrayList(u8) = .empty;
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var starts: std.ArrayList(usize) = .empty;
+--- a/src/cmd/tail.zig
++++ b/src/cmd/tail.zig
+@@ -18,7 +18,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+@@ -34,7 +34,7 @@ pub fn main(args: []const []const u8) u8 {
+     var r = lines.Reader.init(fd);
+     defer r.deinit();
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         if (ring.items.len < count) {
+--- a/src/cmd/tar.zig
++++ b/src/cmd/tar.zig
+@@ -21,7 +21,7 @@ fn rawLine(text: []const u8) void {
+ fn enterDir(dir: ?[]const u8) bool {
+     const d = dir orelse return true;
+     fsx.chdir(d) catch |e| {
+-        diag.fileError(d, e);
++        diag.fileError(d, 1, e);
+         return false;
+     };
+     return true;
+@@ -79,7 +79,7 @@ const Creator = struct {
+ 
+     fn add(c: *Creator, path: []const u8) void {
+         const s = fsx.lstat(path) catch |e| {
+-            diag.fileError(path, e);
++            diag.fileError(path, 1, e);
+             c.failed = true;
+             return;
+         };
+@@ -100,18 +100,18 @@ const Creator = struct {
+         } else if (s.isLink()) {
+             typ = '2';
+             fsx.readLink(path, &link) catch |e| {
+-                diag.fileError(path, e);
++                diag.fileError(path, 1, e);
+                 c.failed = true;
+                 return;
+             };
+         } else if (s.isReg()) {
+             fsx.readFile(path, &body) catch |e| {
+-                diag.fileError(path, e);
++                diag.fileError(path, diag.lineAfter(body.items), e);
+                 c.failed = true;
+                 return;
+             };
+         } else {
+-            diag.fileError(path, error.Io);
++            diag.fileError(path, 1, error.Io);
+             c.failed = true;
+             return;
+         }
+@@ -126,7 +126,7 @@ const Creator = struct {
+         }
+         if (typ != '5') return;
+         var l = fsx.listDir(path) catch |e| {
+-            diag.fileError(path, e);
++            diag.fileError(path, 1, e);
+             c.failed = true;
+             return;
+         };
+@@ -143,7 +143,7 @@ fn create(file: []const u8, dir: ?[]const u8, ops: []const []const u8, verbose:
+     var fd: ?linux.fd_t = null;
+     if (!std.mem.eql(u8, file, "-")) {
+         fd = fsx.open(file, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o666) catch |e| {
+-            diag.fileError(file, e);
++            diag.fileError(file, 1, e);
+             return 2;
+         };
+     }
+@@ -156,7 +156,7 @@ fn create(file: []const u8, dir: ?[]const u8, ops: []const []const u8, verbose:
+     c.out.appendNTimes(gpa, 0, (10240 - c.out.items.len % 10240) % 10240) catch diag.oom();
+     if (fd) |f| {
+         fsx.writeAll(f, c.out.items) catch |e| {
+-            diag.fileError(file, e);
++            diag.fileError(file, 1, e);
+             return 2;
+         };
+     } else stream.write(c.out.items);
+@@ -223,7 +223,7 @@ fn readMembers(file: []const u8, dir: ?[]const u8, ops: []const []const u8, extr
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(gpa);
+     stream.readOperand(file, &data) catch |e| {
+-        diag.fileError(file, e);
++        diag.fileError(file, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     if (!enterDir(dir)) return 2;
+@@ -290,7 +290,7 @@ fn readMembers(file: []const u8, dir: ?[]const u8, ops: []const []const u8, extr
+         const name = gpa.dupe(u8, m.name) catch diag.oom();
+         names.append(gpa, name) catch diag.oom();
+         x.extract(.{ .name = name, .kind = kind, .mode = m.mode, .mtime = @bitCast(m.mtime), .data = m.body, .link = m.link }) catch |e| {
+-            diag.fileError(name, e);
++            diag.fileError(name, 1, e);
+             failed = true;
+             continue;
+         };
+--- a/src/cmd/tee.zig
++++ b/src/cmd/tee.zig
+@@ -1,4 +1,5 @@
+ //! tee [-a] [FILE]... (spec/small.md)
++const std = @import("std");
+ const diag = @import("../lib/diag.zig");
+ const opts = @import("../lib/opts.zig");
+ const stream = @import("../lib/stream.zig");
+@@ -15,19 +16,21 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |op| {
+         fds[n] = stream.openOutput(op, append) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+             continue;
+         };
+         n += 1;
+     }
+     defer for (fds[0..n]) |fd| stream.closeInput(fd);
++    var lfs: u64 = 0;
+     while (true) {
+         const got = stream.read(0, &buf) catch |e| {
+-            diag.fileError("-", e);
++            diag.fileError("-", 1 + lfs, e);
+             return 2;
+         };
+         if (got == 0) break;
++        lfs += std.mem.count(u8, buf[0..got], "\n");
+         stream.write(buf[0..got]);
+         stream.flush();
+         // A failing FILE does not stop the copy to stdout and the others.
+--- a/src/cmd/touch.zig
++++ b/src/cmd/touch.zig
+@@ -23,19 +23,19 @@ pub fn main(args: []const []const u8) u8 {
+     for (ops) |f| {
+         fsx.setTimes(f, t) catch |e| {
+             if (e != error.NoEnt) {
+-                diag.fileError(f, e);
++                diag.fileError(f, 1, e);
+                 status = 2;
+                 continue;
+             }
+             if (no_create) continue;
+             const fd = fsx.open(f, .{ .ACCMODE = .WRONLY, .CREAT = true, .NONBLOCK = true }, 0o666) catch |e2| {
+-                diag.fileError(f, e2);
++                diag.fileError(f, 1, e2);
+                 status = 2;
+                 continue;
+             };
+             fsx.close(fd);
+             fsx.setTimes(f, t) catch |e2| {
+-                diag.fileError(f, e2);
++                diag.fileError(f, 1, e2);
+                 status = 2;
+             };
+         };
+--- a/src/cmd/tr.zig
++++ b/src/cmd/tr.zig
+@@ -113,12 +113,14 @@ pub fn main(args: []const []const u8) u8 {
+     if (!squeeze) sq = @splat(false);
+ 
+     var last: ?u8 = null;
++    var lfs: u64 = 0;
+     while (true) {
+         const got = stream.read(0, &in_buf) catch |e| {
+-            diag.fileError("-", e);
++            diag.fileError("-", 1 + lfs, e);
+             return 2;
+         };
+         if (got == 0) break;
++        lfs += std.mem.count(u8, in_buf[0..got], "\n");
+         var n: usize = 0;
+         for (in_buf[0..got]) |b| {
+             if (del[b]) continue;
+--- a/src/cmd/truncate.zig
++++ b/src/cmd/truncate.zig
+@@ -16,13 +16,13 @@ pub fn main(args: []const []const u8) u8 {
+     var status: u8 = 0;
+     for (ops) |f| {
+         const fd = fsx.open(f, .{ .ACCMODE = .WRONLY, .CREAT = true, .NONBLOCK = true }, 0o666) catch |e| {
+-            diag.fileError(f, e);
++            diag.fileError(f, 1, e);
+             status = 2;
+             continue;
+         };
+         defer fsx.close(fd);
+         const s = fsx.fstat(fd) catch |e| {
+-            diag.fileError(f, e);
++            diag.fileError(f, 1, e);
+             status = 2;
+             continue;
+         };
+@@ -32,7 +32,7 @@ pub fn main(args: []const []const u8) u8 {
+             else => size,
+         };
+         fsx.ftruncate(fd, new) catch |e| {
+-            diag.fileError(f, e);
++            diag.fileError(f, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/cmd/tsort.zig
++++ b/src/cmd/tsort.zig
+@@ -29,7 +29,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     var toks: std.ArrayList(Tok) = .empty;
+--- a/src/cmd/unexpand.zig
++++ b/src/cmd/unexpand.zig
+@@ -24,14 +24,14 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+     var r = lines.Reader.init(fd);
+     defer r.deinit();
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         var col: u64 = 0;
+--- a/src/cmd/uniq.zig
++++ b/src/cmd/uniq.zig
+@@ -31,7 +31,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+@@ -41,7 +41,7 @@ pub fn main(args: []const []const u8) u8 {
+     defer prev.deinit(diag.gpa);
+     var n: u64 = 0;
+     while (r.next() catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, r.lineNumber(), e);
+         return 2;
+     }) |line| {
+         const content = lines.content(line);
+--- a/src/cmd/unix2dos.zig
++++ b/src/cmd/unix2dos.zig
+@@ -13,7 +13,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/unlink.zig
++++ b/src/cmd/unlink.zig
+@@ -10,7 +10,7 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len < 1) return diag.usageMsg("missing operand");
+     if (ops.len > 1) return diag.usage("extra operand: ", ops[1]);
+     fsx.unlink(ops[0]) catch |e| {
+-        diag.fileError(ops[0], e);
++        diag.fileError(ops[0], 1, e);
+         return 2;
+     };
+     return 0;
+--- a/src/cmd/unvis.zig
++++ b/src/cmd/unvis.zig
+@@ -17,7 +17,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     const d = data.items;
+--- a/src/cmd/uudecode.zig
++++ b/src/cmd/uudecode.zig
+@@ -34,7 +34,7 @@ pub fn main(args: []const []const u8) u8 {
+     var text: std.ArrayList(u8) = .empty;
+     defer text.deinit(diag.gpa);
+     stream.readOperand(op, &text) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(text.items), e);
+         return 2;
+     };
+     var it = lines.Splitter.init(text.items);
+@@ -75,16 +75,16 @@ pub fn main(args: []const []const u8) u8 {
+     };
+     const path = target orelse begin.name;
+     const fd = fsx.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o666) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return 2;
+     };
+     defer fsx.close(fd);
+     fsx.fchmod(fd, begin.mode) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return 2;
+     };
+     fsx.writeAll(fd, out.items) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return 2;
+     };
+     return 0;
+--- a/src/cmd/uuencode.zig
++++ b/src/cmd/uuencode.zig
+@@ -22,22 +22,22 @@ pub fn main(args: []const []const u8) u8 {
+     if (ops.len == 2 and !std.mem.eql(u8, ops[0], "-")) {
+         const src = ops[0];
+         const fd = fsx.open(src, .{ .ACCMODE = .RDONLY }, 0) catch |e| {
+-            diag.fileError(src, e);
++            diag.fileError(src, 1, e);
+             return 2;
+         };
+         defer fsx.close(fd);
+         const s = fsx.fstat(fd) catch |e| {
+-            diag.fileError(src, e);
++            diag.fileError(src, 1, e);
+             return 2;
+         };
+         mode = s.mode & 0o777;
+         stream.readAll(fd, &data) catch |e| {
+-            diag.fileError(src, e);
++            diag.fileError(src, diag.lineAfter(data.items), e);
+             return 2;
+         };
+     } else {
+         stream.readAll(0, &data) catch |e| {
+-            diag.fileError("-", e);
++            diag.fileError("-", diag.lineAfter(data.items), e);
+             return 2;
+         };
+     }
+--- a/src/cmd/vis.zig
++++ b/src/cmd/vis.zig
+@@ -14,7 +14,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     for (data.items) |b| {
+--- a/src/cmd/wc.zig
++++ b/src/cmd/wc.zig
+@@ -1,4 +1,5 @@
+ //! wc [-lwc] [FILE] (spec/m1.md)
++const std = @import("std");
+ const diag = @import("../lib/diag.zig");
+ const numconv = @import("../lib/numconv.zig");
+ const opts = @import("../lib/opts.zig");
+@@ -27,18 +28,20 @@ pub fn main(args: []const []const u8) u8 {
+     if (!want[0] and !want[1] and !want[2]) want = .{ true, true, true };
+     const op = if (ops.len > 0) ops[0] else "-";
+     const fd = stream.openInput(op) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, 1, e);
+         return 2;
+     };
+     defer stream.closeInput(fd);
+     var counts = [3]u64{ 0, 0, 0 };
+     var inword = false;
++    var lfs: u64 = 0;
+     while (true) {
+         const got = stream.read(fd, &buf) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1 + lfs, e);
+             return 2;
+         };
+         if (got == 0) break;
++        lfs += std.mem.count(u8, buf[0..got], "\n");
+         counts[2] += got;
+         for (buf[0..got]) |b| {
+             if (b == '\n') counts[0] += 1;
+--- a/src/cmd/xxd.zig
++++ b/src/cmd/xxd.zig
+@@ -61,7 +61,7 @@ pub fn main(args: []const []const u8) u8 {
+     var data: std.ArrayList(u8) = .empty;
+     defer data.deinit(diag.gpa);
+     stream.readOperand(op, &data) catch |e| {
+-        diag.fileError(op, e);
++        diag.fileError(op, diag.lineAfter(data.items), e);
+         return 2;
+     };
+     if (rev) return reverse(op, data.items, plain);
+--- a/src/cmd/zcat.zig
++++ b/src/cmd/zcat.zig
+@@ -15,21 +15,21 @@ const prog = "zcat";
+ fn writeTarget(target: []const u8, data: []const u8, s: fsx.Stat) bool {
+     {
+         const fd = fsx.open(target, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o600) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+         defer fsx.close(fd);
+         fsx.writeAll(fd, data) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+         fsx.fchmod(fd, s.mode & 0o7777) catch |e| {
+-            diag.fileError(target, e);
++            diag.fileError(target, 1, e);
+             return false;
+         };
+     }
+     fsx.setTimes(target, s.mtime_exact) catch |e| {
+-        diag.fileError(target, e);
++        diag.fileError(target, 1, e);
+         return false;
+     };
+     return true;
+@@ -66,24 +66,24 @@ pub fn main(args: []const []const u8) u8 {
+         var st: ?fsx.Stat = null;
+         if (stdin) {
+             stream.readAll(0, &data) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(data.items), e);
+                 status = 2;
+                 continue;
+             };
+         } else {
+             const fd = fsx.open(op, .{ .ACCMODE = .RDONLY }, 0) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1, e);
+                 status = 2;
+                 continue;
+             };
+             defer fsx.close(fd);
+             st = fsx.fstat(fd) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, 1, e);
+                 status = 2;
+                 continue;
+             };
+             stream.readAll(fd, &data) catch |e| {
+-                diag.fileError(op, e);
++                diag.fileError(op, diag.lineAfter(data.items), e);
+                 status = 2;
+                 continue;
+             };
+@@ -113,7 +113,7 @@ pub fn main(args: []const []const u8) u8 {
+             continue;
+         }
+         if (!keep) fsx.unlink(op) catch |e| {
+-            diag.fileError(op, e);
++            diag.fileError(op, 1, e);
+             status = 2;
+         };
+     }
+--- a/src/lib/diag.zig
++++ b/src/lib/diag.zig
+@@ -108,9 +108,24 @@ pub fn fileMsg(operand: []const u8, text: []const u8) void {
+     emit(&.{ "toolb: ", command, ": ", operand, ": ", text });
+ }
+ 
+-/// "toolb: CMD: OPERAND: REASON"
+-pub fn fileError(operand: []const u8, err: SysError) void {
+-    fileMsg(operand, reason(err));
++/// "toolb: CMD: OPERAND:LINE: REASON"; line is 1 + the number of LF bytes
++/// consumed from the operand before the failure (1 for open failures).
++pub fn fileError(operand: []const u8, line: u64, err: SysError) void {
++    var buf: [20]u8 = undefined;
++    var i: usize = buf.len;
++    var v = line;
++    while (true) {
++        i -= 1;
++        buf[i] = '0' + @as(u8, @intCast(v % 10));
++        v /= 10;
++        if (v == 0) break;
++    }
++    emit(&.{ "toolb: ", command, ": ", operand, ":", buf[i..], ": ", reason(err) });
++}
++
++/// The line number for a failure after `consumed` was read from an operand.
++pub fn lineAfter(consumed: []const u8) u64 {
++    return 1 + std.mem.count(u8, consumed, "\n");
+ }
+ 
+ pub fn oom() noreturn {
+--- a/src/lib/fsx.zig
++++ b/src/lib/fsx.zig
+@@ -490,12 +490,12 @@ pub fn readFile(path: []const u8, out: *std.ArrayList(u8)) SysError!void {
+ /// failures are reported as `path: REASON`. True on success.
+ pub fn putFile(path: []const u8, data: []const u8) bool {
+     const fd = open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o666) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return false;
+     };
+     defer close(fd);
+     writeAll(fd, data) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return false;
+     };
+     return true;
+@@ -575,7 +575,7 @@ fn ioError() SysError {
+ /// when anything was reported.
+ pub fn removeTree(path: []const u8, force: bool) bool {
+     var l = listDir(path) catch |e| {
+-        diag.fileError(path, e);
++        diag.fileError(path, 1, e);
+         return false;
+     };
+     defer l.deinit();
+@@ -588,7 +588,7 @@ pub fn removeTree(path: []const u8, force: bool) bool {
+         _ = pushChild(&c, n);
+         const s = lstat(c.items) catch |e| {
+             if (!(force and e == error.NoEnt)) {
+-                diag.fileError(c.items, e);
++                diag.fileError(c.items, 1, e);
+                 ok = false;
+             }
+             continue;
+@@ -597,13 +597,13 @@ pub fn removeTree(path: []const u8, force: bool) bool {
+             ok = removeTree(c.items, force) and ok;
+         } else {
+             unlink(c.items) catch |e| {
+-                diag.fileError(c.items, e);
++                diag.fileError(c.items, 1, e);
+                 ok = false;
+             };
+         }
+     }
+     rmdir(path) catch |e| {
+-        if (ok) diag.fileError(path, e);
++        if (ok) diag.fileError(path, 1, e);
+         return false;
+     };
+     return ok;
+@@ -611,11 +611,11 @@ pub fn removeTree(path: []const u8, force: bool) bool {
+ 
+ fn setAttrs(dst: []const u8, s: Stat) bool {
+     chmod(dst, s.mode & 0o7777) catch |e| {
+-        diag.fileError(dst, e);
++        diag.fileError(dst, 1, e);
+         return false;
+     };
+     setTimes(dst, s.mtime_exact) catch |e| {
+-        diag.fileError(dst, e);
++        diag.fileError(dst, 1, e);
+         return false;
+     };
+     return true;
+@@ -626,12 +626,12 @@ fn setAttrs(dst: []const u8, s: Stat) bool {
+ pub fn copyEntry(src: []const u8, dst: []const u8, rec: bool, keep: bool) bool {
+     const gpa = diag.gpa;
+     const s = (if (rec) lstat(src) else stat(src)) catch |e| {
+-        diag.fileError(src, e);
++        diag.fileError(src, 1, e);
+         return false;
+     };
+     if (s.isDir()) {
+         if (!rec) {
+-            diag.fileError(src, error.IsDir);
++            diag.fileError(src, 1, error.IsDir);
+             return false;
+         }
+         var rs: std.ArrayList(u8) = .empty;
+@@ -649,7 +649,7 @@ pub fn copyEntry(src: []const u8, dst: []const u8, rec: bool, keep: bool) bool {
+         }
+         mkdir(dst, s.mode & 0o777) catch |e| {
+             if (!(e == error.Exist and isDir(dst))) {
+-                diag.fileError(dst, e);
++                diag.fileError(dst, 1, e);
+                 return false;
+             }
+         };
+@@ -671,7 +671,7 @@ pub fn copyEntry(src: []const u8, dst: []const u8, rec: bool, keep: bool) bool {
+                 ok = copyEntry(cs.items, cd.items, rec, keep) and ok;
+             }
+         } else |e| {
+-            diag.fileError(src, e);
++            diag.fileError(src, 1, e);
+             ok = false;
+         }
+         if (keep) ok = setAttrs(dst, s) and ok;
+@@ -687,7 +687,7 @@ pub fn copyEntry(src: []const u8, dst: []const u8, rec: bool, keep: bool) bool {
+         var data: std.ArrayList(u8) = .empty;
+         defer data.deinit(gpa);
+         readFile(src, &data) catch |e| {
+-            diag.fileError(src, e);
++            diag.fileError(src, diag.lineAfter(data.items), e);
+             return false;
+         };
+         if (!putFile(dst, data.items)) return false;
+@@ -697,23 +697,23 @@ pub fn copyEntry(src: []const u8, dst: []const u8, rec: bool, keep: bool) bool {
+         var t: std.ArrayList(u8) = .empty;
+         defer t.deinit(gpa);
+         readLink(src, &t) catch |e| {
+-            diag.fileError(dst, e);
++            diag.fileError(dst, 1, e);
+             return false;
+         };
+         symlink(t.items, dst) catch |e| {
+-            diag.fileError(dst, e);
++            diag.fileError(dst, 1, e);
+             return false;
+         };
+         return true;
+     }
+     if (rec and s.isFifo()) {
+         mkfifo(dst, 0o666) catch |e| {
+-            diag.fileError(dst, e);
++            diag.fileError(dst, 1, e);
+             return false;
+         };
+         return if (keep) setAttrs(dst, s) else true;
+     }
+-    diag.fileError(src, ioError());
++    diag.fileError(src, 1, ioError());
+     return false;
+ }
+ 
+@@ -754,7 +754,7 @@ pub fn destPairs(ops: []const []const u8) ?[]Pair {
+         return pairs;
+     }
+     if (srcs.len > 1) {
+-        diag.fileError(dest, error.NotDir);
++        diag.fileError(dest, 1, error.NotDir);
+         return null;
+     }
+     pairs[0] = .{ .src = srcs[0], .dst = dest };
+--- a/src/lib/lines.zig
++++ b/src/lib/lines.zig
+@@ -34,6 +34,8 @@ pub const Reader = struct {
+     start: usize = 0,
+     end: usize = 0,
+     eof: bool = false,
++    /// LF bytes read from fd so far.
++    lfs: u64 = 0,
+ 
+     pub fn init(fd: stream.Fd) Reader {
+         return .{ .fd = fd, .buf = diag.gpa.alloc(u8, 65536) catch diag.oom() };
+@@ -43,6 +45,11 @@ pub const Reader = struct {
+         diag.gpa.free(self.buf);
+     }
+ 
++    /// The line number for a read failure now: 1 + the LF bytes read so far.
++    pub fn lineNumber(self: *const Reader) u64 {
++        return 1 + self.lfs;
++    }
++
+     /// The next line (valid until the next call), or null at end of input.
+     pub fn next(self: *Reader) stream.SysError!?[]const u8 {
+         var scan = self.start;
+@@ -69,6 +76,7 @@ pub const Reader = struct {
+             scan = self.end;
+             const got = try stream.read(self.fd, self.buf[self.end..]);
+             if (got == 0) self.eof = true;
++            self.lfs += std.mem.count(u8, self.buf[self.end..][0..got], "\n");
+             self.end += got;
+         }
+     }

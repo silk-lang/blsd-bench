@@ -1,0 +1,57 @@
+// vis [-o] [FILE] (spec/full.md section 5).
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var octal = false
+  while (true) {
+    var c = opts.next(&mut o, args, "o")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'o') octal = true
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  var i: usize = 0
+  while (i < d.len) {
+    var b = d[i]
+    i++
+    if (b == '\\') {
+      stream.byte('\\')
+      stream.byte('\\')
+      continue
+    }
+    if ((b >= 0x20 && b <= 0x7E) || b == '\t' || b == '\n') {
+      stream.byte(b)
+      continue
+    }
+    if (!octal) {
+      var e: u8 = 0
+      if (b == 0x07) e = 'a'
+      if (b == 0x08) e = 'b'
+      if (b == 0x0C) e = 'f'
+      if (b == 0x0B) e = 'v'
+      if (b == 0x0D) e = 'r'
+      if (e != 0) {
+        stream.byte('\\')
+        stream.byte(e)
+        continue
+      }
+    }
+    stream.byte('\\')
+    stream.byte('0' + (b >> 6))
+    stream.byte('0' + ((b >> 3) & 7))
+    stream.byte('0' + (b & 7))
+  }
+  return 0
+}

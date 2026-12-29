@@ -1,0 +1,11 @@
+--- a/src/page.blood
++++ b/src/page.blood
+@@ -71,7 +71,7 @@ fn Anchors.assign(mut a: Anchors, mut blocks: [siteb.blocks.Block], links: [site
+                     }
+                     loop {
+                         s.truncate(base.len())
+-                        s.push_byte(45u8)
++                        s.push_byte(95u8)
+                         s.push_u64(k)
+                         k = k + 1u64
+                         if a.used.index_of_slice_opt(s.view_of()) is .None {

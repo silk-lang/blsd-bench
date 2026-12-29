@@ -1,0 +1,23 @@
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -113,7 +113,7 @@ const Worker = struct {
+             inline for (0..3) |a| acc[a] = acc[a] + c[a];
+         }
+         const n: f64 = @floatFromInt(spp);
+-        inline for (0..3) |a| out[a] = quantize(acc[a] / n);
++        inline for (0..3) |a| out[a] = quantize(tone(acc[a] / n));
+     }
+ 
+     inline fn closest(w: *Worker, o: Vec3, d: Vec3, tlim: f64) isect.Hit {
+@@ -230,6 +230,11 @@ fn texel(tex: *const scene.Texture, s: f64, t: f64) Color {
+     return c255(tex.data[k..][0..3].*);
+ }
+ 
++/// Rolls bright values off instead of clipping them; 0 and 1 stay.
++inline fn tone(x: f64) f64 {
++    return x * 1.25 / (x + 0.25);
++}
++
+ inline fn quantize(x: f64) u8 {
+     const y = if (x < 0.0) 0.0 else if (x > 1.0) 1.0 else x;
+     return @intFromFloat(@floor(255.0 * y + 0.5));

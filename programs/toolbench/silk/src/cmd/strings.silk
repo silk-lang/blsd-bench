@@ -1,0 +1,53 @@
+// strings [-n MIN] [FILE] (spec/standard.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn printable(c: u8) -> bool {
+  return (c >= 0x20 && c <= 0x7e) || c == '\t'
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveN = false
+  var nArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "n:")
+    if (c == -1) break
+    if (c == '?') return 2
+    haveN = true
+    nArg = o.arg
+  }
+  var least: usize = 4
+  if (haveN) {
+    var v = numconv.parsePositive(nArg)
+    if (v < 0) return diag.usage("invalid number: ", nArg)
+    least = @cast<usize>(v)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var buf = ByteBuf.new(al)
+  if (!stream.readOrReport(op, &mut buf)) return 2
+  var d = buf.asBytes()
+  var i: usize = 0
+  while (i < d.len) {
+    if (!printable(d[i])) {
+      i = i + 1
+      continue
+    }
+    var j = i
+    while (j < d.len && printable(d[j])) j++
+    if (j - i >= least) {
+      stream.write(d[i..j])
+      stream.byte('\n')
+    }
+    i = j
+  }
+  return 0
+}

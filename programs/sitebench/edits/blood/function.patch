@@ -1,0 +1,29 @@
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -19,6 +19,17 @@ pub fn render_blocks(
+     }
+ }
+ 
++/// The language of a code block under the name that syntax highlighters use for it.
++fn render_lang(mut out: Vec<u8>, lang: [u8]) {
++    if siteb.text.bytes_eq(lang, "console") {
++        out.push_str("shell-session")
++    } else if siteb.text.bytes_eq(lang, "sh") {
++        out.push_str("bash")
++    } else {
++        siteb.escape.escape_into(mut out, lang)
++    }
++}
++
+ fn render_block(
+     mut out: Vec<u8>,
+     data: [u8],
+@@ -47,7 +58,7 @@ fn render_block(
+             out.push_str("<pre><code")
+             if !lang.is_empty() {
+                 out.push_str(" class=\"language-")
+-                siteb.escape.escape_into(mut out, lang.of(data))
++                render_lang(mut out, lang.of(data))
+                 out.push_byte(34u8)
+             }
+             out.push_byte(62u8)

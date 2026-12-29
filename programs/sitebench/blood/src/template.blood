@@ -1,0 +1,653 @@
+namespace siteb.template
+
+// Templates (spec/m2.md section 8): compiled once per build into a node tree,
+// checked against the scope schemas, rendered with a scope stack.
+
+pub enum TNode {
+    Lit(siteb.text.Span),
+    Var { name: Vec<u8>, off: u64 },
+    If { name: Vec<u8>, off: u64, then_b: Vec<TNode>, else_b: Vec<TNode> },
+    Each { name: Vec<u8>, off: u64, body: Vec<TNode> },
+    Partial { name: Vec<u8>, off: u64, target: Option<u64> },
+}
+
+pub struct Template {
+    pub name: Vec<u8>,
+    pub path: Vec<u8>,
+    pub source: Vec<u8>,
+    pub nodes: Vec<TNode>,
+}
+
+pub fn Template.is_partial(t: Template) -> bool {
+    t.name.len() > 0u64 && t.name[0u64] == 95u8
+}
+
+fn is_ident(s: [u8]) -> bool {
+    let n = s.len()
+    if n == 0u64 {
+        return false
+    }
+    let c0 = s[0u64]
+    if !siteb.text.is_ascii_lower(c0) && c0 != 95u8 {
+        return false
+    }
+    let i: u64 = 1u64
+    while i < n {
+        let c = s[i]
+        if !siteb.text.is_ascii_lower(c) && !siteb.text.is_ascii_digit(c) && c != 95u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+struct OpenFrame {
+    is_if: bool,
+    name: Vec<u8>,
+    off: u64,
+    then_b: Vec<TNode>,
+    in_else: bool,
+    nodes: Vec<TNode>,
+}
+
+fn push_frame_node(mut root: Vec<TNode>, mut stack: Vec<OpenFrame>, move nd: TNode) {
+    let sn = stack.len()
+    if sn > 0u64 {
+        stack[sn - 1u64].nodes.push(move nd)
+    } else {
+        root.push(move nd)
+    }
+}
+
+pub fn parse(move source: Vec<u8>, move name: Vec<u8>, move path: Vec<u8>) -> Template fails { siteb.diag.SiteError } {
+    let data: [u8] = source.view_of()
+    let stack = Vec.new<OpenFrame>()
+    let root = Vec.new<TNode>()
+    let pos: u64 = 0u64
+    loop {
+        let .Some(i) = siteb.text.find_two(data, 123u8, 123u8, pos) else {
+            break
+        }
+        let .Some(k) = siteb.text.find_two(data, 125u8, 125u8, i + 2u64) else {
+            fail siteb.diag.make_err(.Template, path.view_of(), i)
+        }
+        let s: [u8] = siteb.text.trim_spaces(data[i + 2u64..k])
+        if pos < i {
+            push_frame_node(mut root, mut stack, .Lit(siteb.text.span_new(pos, i)))
+        }
+        if siteb.text.bytes_eq(s, "else") {
+            let sn = stack.len()
+            if sn == 0u64 {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            if !stack[sn - 1u64].is_if || stack[sn - 1u64].in_else {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            let taken = std.mem.take(mut stack[sn - 1u64].nodes)
+            stack[sn - 1u64].then_b = move taken
+            stack[sn - 1u64].in_else = true
+        } else if siteb.text.bytes_eq(s, "/if") {
+            let sn = stack.len()
+            if sn == 0u64 || !stack[sn - 1u64].is_if {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            let .Ok(frame) = try stack.pop() else {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            let nd: TNode = if frame.in_else {
+                .If { name: frame.name, off: frame.off, then_b: frame.then_b, else_b: frame.nodes }
+            } else {
+                .If { name: frame.name, off: frame.off, then_b: frame.nodes, else_b: Vec.new<TNode>() }
+            }
+            push_frame_node(mut root, mut stack, move nd)
+        } else if siteb.text.bytes_eq(s, "/each") {
+            let sn = stack.len()
+            if sn == 0u64 || stack[sn - 1u64].is_if {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            let .Ok(frame) = try stack.pop() else {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            push_frame_node(mut root, mut stack, .Each { name: frame.name, off: frame.off, body: frame.nodes })
+        } else if siteb.text.bytes_starts_with(s, "#if ") {
+            let nm: [u8] = siteb.text.trim_spaces(s[4u64..s.len()])
+            if !is_ident(nm) {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            stack.push(OpenFrame {
+                is_if: true,
+                name: siteb.text.clone_bytes(nm),
+                off: i,
+                then_b: Vec.new<TNode>(),
+                in_else: false,
+                nodes: Vec.new<TNode>(),
+            })
+        } else if siteb.text.bytes_starts_with(s, "#each ") {
+            let nm: [u8] = siteb.text.trim_spaces(s[6u64..s.len()])
+            if !is_ident(nm) {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            stack.push(OpenFrame {
+                is_if: false,
+                name: siteb.text.clone_bytes(nm),
+                off: i,
+                then_b: Vec.new<TNode>(),
+                in_else: false,
+                nodes: Vec.new<TNode>(),
+            })
+        } else if s.len() > 0u64 && s[0u64] == 62u8 {
+            let pname: [u8] = siteb.text.trim_spaces(s[1u64..s.len()])
+            if !siteb.text.is_name(pname) {
+                fail siteb.diag.make_err(.Template, path.view_of(), i)
+            }
+            push_frame_node(mut root, mut stack, .Partial {
+                name: siteb.text.clone_bytes(pname),
+                off: i,
+                target: .None,
+            })
+        } else if is_ident(s) {
+            push_frame_node(mut root, mut stack, .Var { name: siteb.text.clone_bytes(s), off: i })
+        } else {
+            fail siteb.diag.make_err(.Template, path.view_of(), i)
+        }
+        pos = k + 2u64
+    }
+    if stack.len() > 0u64 {
+        let off = stack[stack.len() - 1u64].off
+        fail siteb.diag.make_err(.Template, path.view_of(), off)
+    }
+    if pos < data.len() {
+        root.push(.Lit(siteb.text.span_new(pos, data.len())))
+    }
+    Template { name, path, source, nodes: root }
+}
+
+// ---------------------------------------------------------------- schemas
+
+@derive(Copy, Eq)
+pub enum ScopeKind {
+    Page,
+    Nav,
+    NavItem,
+    TagItem,
+}
+
+@derive(Copy, Eq)
+enum Ty {
+    Str,
+    Frag,
+    List(ScopeKind),
+}
+
+fn scope_lookup(kind: ScopeKind, name: [u8]) -> Option<Ty> {
+    match kind {
+        .TagItem => {
+            if siteb.text.bytes_eq(name, "name") { .Some(.Str) } else { .None }
+        }
+        .Page => {
+            if siteb.text.bytes_eq(name, "site_title")
+                || siteb.text.bytes_eq(name, "base_url")
+                || siteb.text.bytes_eq(name, "root")
+                || siteb.text.bytes_eq(name, "url")
+                || siteb.text.bytes_eq(name, "title")
+                || siteb.text.bytes_eq(name, "weight") {
+                .Some(.Str)
+            } else if siteb.text.bytes_eq(name, "body") || siteb.text.bytes_eq(name, "toc") {
+                .Some(.Frag)
+            } else if siteb.text.bytes_eq(name, "tags") {
+                .Some(.List(.TagItem))
+            } else {
+                .None
+            }
+        }
+        .NavItem => {
+            if siteb.text.bytes_eq(name, "title")
+                || siteb.text.bytes_eq(name, "url")
+                || siteb.text.bytes_eq(name, "depth")
+                || siteb.text.bytes_eq(name, "weight") {
+                .Some(.Str)
+            } else if siteb.text.bytes_eq(name, "tags") {
+                .Some(.List(.TagItem))
+            } else {
+                .None
+            }
+        }
+        .Nav => {
+            if siteb.text.bytes_eq(name, "site_title")
+                || siteb.text.bytes_eq(name, "base_url")
+                || siteb.text.bytes_eq(name, "root") {
+                .Some(.Str)
+            } else if siteb.text.bytes_eq(name, "pages") {
+                .Some(.List(.NavItem))
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+fn lookup_ty(scopes: [ScopeKind], name: [u8]) -> Option<Ty> {
+    let i = scopes.len()
+    while i > 0u64 {
+        i = i - 1u64
+        match scope_lookup(scopes[i], name) {
+            .Some(ty) => { return .Some(ty) }
+            .None => {}
+        }
+    }
+    .None
+}
+
+pub struct Templates {
+    pub list: Vec<Template>,
+    pub by_name: Map<Vec<u8>, u64>,
+}
+
+fn resolve_nodes(mut nodes: [TNode], by_name: Map<Vec<u8>, u64>) {
+    let i: u64 = 0u64
+    let n = nodes.len()
+    while i < n {
+        let nd = std.mem.replace(mut nodes[i], .Lit(siteb.text.span_new(0u64, 0u64)))
+        let updated: TNode = match nd {
+            .If { name, off, then_b, else_b } => {
+                resolve_nodes(mut then_b.view_of_mut(), by_name)
+                resolve_nodes(mut else_b.view_of_mut(), by_name)
+                .If { name, off, then_b, else_b }
+            }
+            .Each { name, off, body } => {
+                resolve_nodes(mut body.view_of_mut(), by_name)
+                .Each { name, off, body }
+            }
+            .Partial { name, off, .. } => {
+                let target: Option<u64> = match by_name.index_of_slice_opt(name.view_of()) {
+                    .Some(idx) => .Some(by_name.values_view()[idx]),
+                    .None => .None,
+                }
+                .Partial { name, off, target }
+            }
+            other => other,
+        }
+        nodes[i] = move updated
+        i = i + 1u64
+    }
+}
+
+pub fn new_templates(move list: Vec<Template>) -> Templates {
+    let by_name = Map.new<Vec<u8>, u64>()
+    let i: u64 = 0u64
+    while i < list.len() {
+        by_name.insert(siteb.text.clone_bytes(list[i].name.view_of()), i)
+        i = i + 1u64
+    }
+    for t in mut list {
+        resolve_nodes(mut t.nodes.view_of_mut(), by_name)
+    }
+    Templates { list, by_name }
+}
+
+pub fn Templates.index(ts: Templates, name: [u8]) -> Option<u64> {
+    match ts.by_name.index_of_slice_opt(name) {
+        .Some(idx) => .Some(ts.by_name.values_view()[idx]),
+        .None => .None,
+    }
+}
+
+pub fn Templates.is_page_template(ts: Templates, name: [u8]) -> bool {
+    if siteb.text.bytes_eq(name, "nav") {
+        return false
+    }
+    if name.len() > 0u64 && name[0u64] == 95u8 {
+        return false
+    }
+    ts.by_name.index_of_slice_opt(name) is .Some(_)
+}
+
+pub fn Templates.check(ts: Templates) fails { siteb.diag.SiteError } {
+    let i: u64 = 0u64
+    while i < ts.list.len() {
+        if ts.list[i].is_partial() {
+            i = i + 1u64
+            continue
+        }
+        let scope: ScopeKind = if siteb.text.bytes_eq(ts.list[i].name.view_of(), "nav") {
+            .Nav
+        } else {
+            .Page
+        }
+        let scopes = Vec.new<ScopeKind>()
+        scopes.push(scope)
+        let chain = Vec.new<u64>()
+        chain.push(i)
+        ts.check_nodes(i, ts.list[i].nodes.view_of(), mut scopes, mut chain)?
+        i = i + 1u64
+    }
+}
+
+fn Templates.check_nodes(
+    ts: Templates,
+    ti: u64,
+    nodes: [TNode],
+    mut scopes: Vec<ScopeKind>,
+    mut chain: Vec<u64>,
+) fails { siteb.diag.SiteError } {
+    let path: [u8] = ts.list[ti].path.view_of()
+    for nd in nodes {
+        match nd {
+            .Lit(_) => {}
+            .Var { name, off } => {
+                match lookup_ty(scopes.view_of(), name.view_of()) {
+                    .Some(.Str) => {}
+                    .Some(.Frag) => {}
+                    _ => { fail siteb.diag.make_err(.Template, path, off) }
+                }
+            }
+            .If { name, off, then_b, else_b } => {
+                if lookup_ty(scopes.view_of(), name.view_of()) is .None {
+                    fail siteb.diag.make_err(.Template, path, off)
+                }
+                ts.check_nodes(ti, then_b.view_of(), mut scopes, mut chain)?
+                ts.check_nodes(ti, else_b.view_of(), mut scopes, mut chain)?
+            }
+            .Each { name, off, body } => {
+                let .Some(.List(item)) = lookup_ty(scopes.view_of(), name.view_of()) else {
+                    fail siteb.diag.make_err(.Template, path, off)
+                }
+                scopes.push(item)
+                let res = try ts.check_nodes(ti, body.view_of(), mut scopes, mut chain)
+                let _ = try scopes.pop()
+                match res {
+                    .Ok(_) => {}
+                    .Err(e) => { fail e }
+                }
+            }
+            .Partial { off, target, .. } => {
+                let .Some(t) = target else {
+                    fail siteb.diag.make_err(.Template, path, off)
+                }
+                let in_chain = false
+                for cid in chain {
+                    if cid == t { in_chain = true }
+                }
+                if in_chain {
+                    fail siteb.diag.make_err(.TemplateCycle, path, off)
+                }
+                chain.push(t)
+                let res = try ts.check_nodes(t, ts.list[t].nodes.view_of(), mut scopes, mut chain)
+                let _ = try chain.pop()
+                match res {
+                    .Ok(_) => {}
+                    .Err(e) => { fail e }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- rendering
+
+pub struct RenderTag {
+    pub name: Vec<u8>,
+}
+
+pub struct RenderNavItem {
+    pub title: Vec<u8>,
+    pub url: Vec<u8>,
+    pub depth: Vec<u8>,
+    pub weight: Vec<u8>,
+    pub tags: Vec<RenderTag>,
+}
+
+pub struct PageCtx {
+    pub site_title: Vec<u8>,
+    pub base_url: Vec<u8>,
+    pub root: Vec<u8>,
+    pub url: Vec<u8>,
+    pub title: Vec<u8>,
+    pub weight: Vec<u8>,
+    pub body: Vec<u8>,
+    pub toc: Vec<u8>,
+    pub tags: Vec<RenderTag>,
+}
+
+pub struct NavCtx {
+    pub site_title: Vec<u8>,
+    pub base_url: Vec<u8>,
+    pub items: Vec<RenderNavItem>,
+}
+
+@derive(Copy)
+enum ActiveScope {
+    Page,
+    Nav,
+    NavItem(u64),
+    PageTag(u64),
+    NavItemTag(u64, u64),
+}
+
+fn render_var_page(ctx: PageCtx, scopes: [ActiveScope], name: [u8], mut out: Vec<u8>) {
+    let i = scopes.len()
+    while i > 0u64 {
+        i = i - 1u64
+        match scopes[i] {
+            .PageTag(ti) => {
+                if siteb.text.bytes_eq(name, "name") {
+                    siteb.escape.escape_into(mut out, ctx.tags[ti].name.view_of())
+                    return
+                }
+            }
+            .Page => {
+                if siteb.text.bytes_eq(name, "site_title") {
+                    siteb.escape.escape_into(mut out, ctx.site_title.view_of()); return
+                } else if siteb.text.bytes_eq(name, "base_url") {
+                    siteb.escape.escape_into(mut out, ctx.base_url.view_of()); return
+                } else if siteb.text.bytes_eq(name, "root") {
+                    siteb.escape.escape_into(mut out, ctx.root.view_of()); return
+                } else if siteb.text.bytes_eq(name, "url") {
+                    siteb.escape.escape_into(mut out, ctx.url.view_of()); return
+                } else if siteb.text.bytes_eq(name, "title") {
+                    siteb.escape.escape_into(mut out, ctx.title.view_of()); return
+                } else if siteb.text.bytes_eq(name, "weight") {
+                    siteb.escape.escape_into(mut out, ctx.weight.view_of()); return
+                } else if siteb.text.bytes_eq(name, "body") {
+                    out.push_bytes(ctx.body.view_of()); return
+                } else if siteb.text.bytes_eq(name, "toc") {
+                    out.push_bytes(ctx.toc.view_of()); return
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn render_if_page(ctx: PageCtx, scopes: [ActiveScope], name: [u8]) -> bool {
+    let i = scopes.len()
+    while i > 0u64 {
+        i = i - 1u64
+        match scopes[i] {
+            .PageTag(ti) => {
+                if siteb.text.bytes_eq(name, "name") {
+                    return ctx.tags[ti].name.len() > 0u64
+                }
+            }
+            .Page => {
+                if siteb.text.bytes_eq(name, "site_title") { return ctx.site_title.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "base_url") { return ctx.base_url.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "root") { return ctx.root.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "url") { return ctx.url.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "title") { return ctx.title.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "weight") { return ctx.weight.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "body") { return ctx.body.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "toc") { return ctx.toc.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "tags") { return ctx.tags.len() > 0u64 }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn render_var_nav(ctx: NavCtx, scopes: [ActiveScope], name: [u8], mut out: Vec<u8>) {
+    let i = scopes.len()
+    while i > 0u64 {
+        i = i - 1u64
+        match scopes[i] {
+            .NavItemTag(ii, ti) => {
+                if siteb.text.bytes_eq(name, "name") {
+                    siteb.escape.escape_into(mut out, ctx.items[ii].tags[ti].name.view_of())
+                    return
+                }
+            }
+            .NavItem(ii) => {
+                if siteb.text.bytes_eq(name, "title") {
+                    siteb.escape.escape_into(mut out, ctx.items[ii].title.view_of()); return
+                } else if siteb.text.bytes_eq(name, "url") {
+                    siteb.escape.escape_into(mut out, ctx.items[ii].url.view_of()); return
+                } else if siteb.text.bytes_eq(name, "depth") {
+                    siteb.escape.escape_into(mut out, ctx.items[ii].depth.view_of()); return
+                } else if siteb.text.bytes_eq(name, "weight") {
+                    siteb.escape.escape_into(mut out, ctx.items[ii].weight.view_of()); return
+                }
+            }
+            .Nav => {
+                if siteb.text.bytes_eq(name, "site_title") {
+                    siteb.escape.escape_into(mut out, ctx.site_title.view_of()); return
+                } else if siteb.text.bytes_eq(name, "base_url") {
+                    siteb.escape.escape_into(mut out, ctx.base_url.view_of()); return
+                } else if siteb.text.bytes_eq(name, "root") {
+                    return
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn render_if_nav(ctx: NavCtx, scopes: [ActiveScope], name: [u8]) -> bool {
+    let i = scopes.len()
+    while i > 0u64 {
+        i = i - 1u64
+        match scopes[i] {
+            .NavItemTag(ii, ti) => {
+                if siteb.text.bytes_eq(name, "name") {
+                    return ctx.items[ii].tags[ti].name.len() > 0u64
+                }
+            }
+            .NavItem(ii) => {
+                if siteb.text.bytes_eq(name, "title") { return ctx.items[ii].title.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "url") { return ctx.items[ii].url.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "depth") { return ctx.items[ii].depth.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "weight") { return ctx.items[ii].weight.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "tags") { return ctx.items[ii].tags.len() > 0u64 }
+            }
+            .Nav => {
+                if siteb.text.bytes_eq(name, "site_title") { return ctx.site_title.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "base_url") { return ctx.base_url.len() > 0u64 }
+                if siteb.text.bytes_eq(name, "root") { return false }
+                if siteb.text.bytes_eq(name, "pages") { return ctx.items.len() > 0u64 }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn render_page_nodes(ts: Templates, ti: u64, nodes: [TNode], ctx: PageCtx, mut scopes: Vec<ActiveScope>, mut out: Vec<u8>) {
+    let src: [u8] = ts.list[ti].source.view_of()
+    for nd in nodes {
+        match nd {
+            .Lit(s) => { out.push_bytes(s.of(src)) }
+            .Var { name, .. } => { render_var_page(ctx, scopes.view_of(), name.view_of(), mut out) }
+            .If { name, then_b, else_b, .. } => {
+                if render_if_page(ctx, scopes.view_of(), name.view_of()) {
+                    render_page_nodes(ts, ti, then_b.view_of(), ctx, mut scopes, mut out)
+                } else {
+                    render_page_nodes(ts, ti, else_b.view_of(), ctx, mut scopes, mut out)
+                }
+            }
+            .Each { name, body, .. } => {
+                if siteb.text.bytes_eq(name.view_of(), "tags") {
+                    let idx: u64 = 0u64
+                    while idx < ctx.tags.len() {
+                        scopes.push(.PageTag(idx))
+                        render_page_nodes(ts, ti, body.view_of(), ctx, mut scopes, mut out)
+                        let _ = try scopes.pop()
+                        idx = idx + 1u64
+                    }
+                }
+            }
+            .Partial { target, .. } => {
+                match target {
+                    .Some(pt) => {
+                        render_page_nodes(ts, pt, ts.list[pt].nodes.view_of(), ctx, mut scopes, mut out)
+                    }
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+pub fn Templates.render_page(ts: Templates, ti: u64, ctx: PageCtx, mut out: Vec<u8>) {
+    let scopes = Vec.new<ActiveScope>()
+    scopes.push(.Page)
+    render_page_nodes(ts, ti, ts.list[ti].nodes.view_of(), ctx, mut scopes, mut out)
+}
+
+fn render_nav_nodes(ts: Templates, ti: u64, nodes: [TNode], ctx: NavCtx, mut scopes: Vec<ActiveScope>, mut out: Vec<u8>) {
+    let src: [u8] = ts.list[ti].source.view_of()
+    for nd in nodes {
+        match nd {
+            .Lit(s) => { out.push_bytes(s.of(src)) }
+            .Var { name, .. } => { render_var_nav(ctx, scopes.view_of(), name.view_of(), mut out) }
+            .If { name, then_b, else_b, .. } => {
+                if render_if_nav(ctx, scopes.view_of(), name.view_of()) {
+                    render_nav_nodes(ts, ti, then_b.view_of(), ctx, mut scopes, mut out)
+                } else {
+                    render_nav_nodes(ts, ti, else_b.view_of(), ctx, mut scopes, mut out)
+                }
+            }
+            .Each { name, body, .. } => {
+                if siteb.text.bytes_eq(name.view_of(), "pages") {
+                    let idx: u64 = 0u64
+                    while idx < ctx.items.len() {
+                        scopes.push(.NavItem(idx))
+                        render_nav_nodes(ts, ti, body.view_of(), ctx, mut scopes, mut out)
+                        let _ = try scopes.pop()
+                        idx = idx + 1u64
+                    }
+                } else if siteb.text.bytes_eq(name.view_of(), "tags") {
+                    let sn = scopes.len()
+                    if sn > 0u64 {
+                        match scopes[sn - 1u64] {
+                            .NavItem(ii) => {
+                                let idx: u64 = 0u64
+                                while idx < ctx.items[ii].tags.len() {
+                                    scopes.push(.NavItemTag(ii, idx))
+                                    render_nav_nodes(ts, ti, body.view_of(), ctx, mut scopes, mut out)
+                                    let _ = try scopes.pop()
+                                    idx = idx + 1u64
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            .Partial { target, .. } => {
+                match target {
+                    .Some(pt) => {
+                        render_nav_nodes(ts, pt, ts.list[pt].nodes.view_of(), ctx, mut scopes, mut out)
+                    }
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+pub fn Templates.render_nav(ts: Templates, ti: u64, ctx: NavCtx, mut out: Vec<u8>) {
+    let scopes = Vec.new<ActiveScope>()
+    scopes.push(.Nav)
+    render_nav_nodes(ts, ti, ts.list[ti].nodes.view_of(), ctx, mut scopes, mut out)
+}

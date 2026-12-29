@@ -1,0 +1,7 @@
+.{
+    .name = .imgb,
+    .version = "0.1.0",
+    .fingerprint = 0xae65c2f25a078977,
+    .minimum_zig_version = "0.17.0",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

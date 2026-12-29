@@ -1,0 +1,10 @@
+--- a/src/escape.rs
++++ b/src/escape.rs
+@@ -9,6 +9,7 @@ fn escape_with(out: &mut Vec<u8>, text: &[u8], apos: bool) {
+             b'>' => b"&gt;",
+             b'"' => b"&quot;",
+             b'\'' if apos => b"&apos;",
++            b'\'' => b"&#39;",
+             _ => continue,
+         };
+         out.extend_from_slice(&text[last..i]);

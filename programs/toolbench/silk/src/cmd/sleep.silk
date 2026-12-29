@@ -1,0 +1,59 @@
+// sleep SECONDS (spec/standard.md): 1-18 digits, optional "." and 1-9 digits.
+import lib.diag
+import lib.opts
+import lib.stream
+
+struct Timespec {
+  sec: i64,
+  nsec: i64,
+}
+
+extern fn nanosleep(req: *const void, rem: *void) -> i32
+
+fn digits(s: &[u8]) -> bool {
+  var i: usize = 0
+  while (i < s.len) {
+    if (s[i] < '0' || s[i] > '9') return false
+    i = i + 1
+  }
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var s = args[o.index]
+  var dot: usize = 0
+  while (dot < s.len && s[dot] != '.') dot++
+  var whole = s[0..dot]
+  var ok = whole.len >= 1 && whole.len <= 18 && digits(whole)
+  var frac: &[u8] = ""
+  if (dot < s.len) {
+    frac = s[dot + 1..s.len]
+    ok = ok && frac.len >= 1 && frac.len <= 9 && digits(frac)
+  }
+  if (!ok) return diag.usage("invalid number: ", s)
+  var sec: i64 = 0
+  var i: usize = 0
+  while (i < whole.len) {
+    sec = sec * 10 + @cast<i64>(whole[i] - '0')
+    i = i + 1
+  }
+  var nsec: i64 = 0
+  i = 0
+  while (i < 9) {
+    nsec = nsec * 10 + (i < frac.len ? @cast<i64>(frac[i] - '0') : 0)
+    i = i + 1
+  }
+  stream.flush()
+  var req: Timespec = { .sec = sec, .nsec = nsec }
+  var rem: Timespec = { .sec = 0, .nsec = 0 }
+  while (unsafe { nanosleep(@cast<*const void>(&req), @cast<*void>(&mut rem)) } != 0) {
+    if (stream.errno() != 4) break
+    req = rem
+  }
+  return 0
+}

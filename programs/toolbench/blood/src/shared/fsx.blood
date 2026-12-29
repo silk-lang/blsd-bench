@@ -1,0 +1,893 @@
+// File status, sorted directory listings, path joining, file types, mode strings,
+// recursive copy/remove (spec/standard.md 1, spec/full.md 1).
+namespace toolb.shared.fsx
+
+pub const AT_FDCWD: i32 = -100
+pub const PATH_MAX: u64 = 4096u64
+pub const O_NONBLOCK_LINUX: i32 = 2048
+
+pub struct Meta {
+    raw: std.sys.CStat
+}
+
+pub fn Meta.mode(m: Meta) -> u32 { std.sys.stat_mode(m.raw).to_u32() }
+pub fn Meta.mode_bits(m: Meta) -> u32 { std.sys.stat_mode(m.raw).to_u32() & 4095u32 }
+pub fn Meta.ino(m: Meta) -> u64 { std.sys.stat_ino(m.raw) }
+pub fn Meta.dev(m: Meta) -> u64 { std.sys.stat_dev(m.raw) }
+pub fn Meta.nlink(m: Meta) -> u64 { std.sys.stat_nlink(m.raw) }
+pub fn Meta.uid(m: Meta) -> u32 { std.sys.stat_uid(m.raw) }
+pub fn Meta.gid(m: Meta) -> u32 { std.sys.stat_gid(m.raw) }
+pub fn Meta.size(m: Meta) -> i64 { std.sys.stat_size(m.raw) }
+pub fn Meta.blocks(m: Meta) -> i64 { std.sys.stat_blocks(m.raw) }
+pub fn Meta.mtime_sec(m: Meta) -> i64 { std.sys.stat_mtime(m.raw).sec }
+pub fn Meta.mtime_nsec(m: Meta) -> i64 { std.sys.stat_mtime(m.raw).nsec }
+pub fn Meta.mtime_secs_trunc(m: Meta) -> i64 {
+    let t = std.sys.stat_mtime(m.raw)
+    t.sec + (if t.sec < 0i64 && t.nsec > 0i64 { 1i64 } else { 0i64 })
+}
+
+pub fn stat(p: [u8]) -> Result<Meta, i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let st = std.sys.zero_stat()
+        let _ = try { toolb.posix.Posix.stat(c, mut st)? } catch { e => { return .Err(e.code) } }
+        .Ok(Meta { raw: st })
+    }
+}
+
+pub fn lstat(p: [u8]) -> Result<Meta, i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let st = std.sys.zero_stat()
+        let _ = try { toolb.posix.Posix.lstat(c, mut st)? } catch { e => { return .Err(e.code) } }
+        .Ok(Meta { raw: st })
+    }
+}
+
+pub fn fstat(fd: i32) -> Result<Meta, i32> needs { std.os.Libc } {
+    let st = std.sys.zero_stat()
+    let _ = try { std.os.Libc.fstat(fd, mut st)? } catch { e => { return .Err(e.code) } }
+    .Ok(Meta { raw: st })
+}
+
+pub fn lstat_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Meta> needs { std.os.Libc, toolb.posix.Posix } {
+    match lstat(p) {
+        .Ok(m) => .Some(m),
+        .Err(err) => {
+            d.file_error(p, toolb.shared.diag.reason(err))
+            .None
+        },
+    }
+}
+
+pub enum Kind {
+    Regular
+    Directory
+    Symlink
+    Fifo
+    Other
+}
+
+pub fn kind_of_mode(mode: u32) -> Kind {
+    let t = mode & 61440u32
+    if t == 32768u32 { return .Regular }
+    if t == 16384u32 { return .Directory }
+    if t == 40960u32 { return .Symlink }
+    if t == 4096u32 { return .Fifo }
+    .Other
+}
+
+pub fn kind(m: Meta) -> Kind { kind_of_mode(m.mode()) }
+pub fn is_dir_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 16384u32 }
+pub fn is_reg_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 32768u32 }
+pub fn is_link_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 40960u32 }
+pub fn is_fifo_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 4096u32 }
+
+pub fn is_dir(p: [u8]) -> bool needs { toolb.posix.Posix } {
+    match stat(p) {
+        .Ok(m) => is_dir_meta(m),
+        .Err(_) => false,
+    }
+}
+
+pub fn type_name(m: Meta) -> str {
+    match kind(m) {
+        .Regular => "regular file",
+        .Directory => "directory",
+        .Symlink => "symbolic link",
+        .Fifo => "fifo",
+        .Other => "other",
+    }
+}
+
+pub fn mode_string_bits(mode: u32) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(10u64)
+    let t = mode & 61440u32
+    let first: u8 = if t == 32768u32 { 45u8 }
+        else if t == 16384u32 { 100u8 }
+        else if t == 40960u32 { 108u8 }
+        else if t == 4096u32 { 112u8 }
+        else { 63u8 }
+    b.push_byte(first)
+    for i in 0..9u32 {
+        let bit = 256u32 >> i
+        let ch: u8 = if (i % 3u32) == 0u32 { 114u8 } else if (i % 3u32) == 1u32 { 119u8 } else { 120u8 }
+        b.push_byte(if (mode & bit) != 0u32 { ch } else { 45u8 })
+    }
+    b
+}
+
+pub fn mode_string(m: Meta) -> std.bytes.Bytes {
+    mode_string_bits(m.mode())
+}
+
+fn bytes_less(a: [u8], b: [u8]) -> bool {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    a.len() < b.len()
+}
+
+fn sort_names(mut names: Vec<std.bytes.Bytes>) {
+    let n = names.len()
+    if n < 2u64 { return }
+    let gap = n / 2u64
+    while gap > 0u64 {
+        for i in gap..n {
+            let j = i
+            while j >= gap && bytes_less(names[j].view_of(), names[j - gap].view_of()) {
+                let a = std.bytes.Bytes.new()
+                a.push_bytes(names[j].view_of())
+                let b = std.bytes.Bytes.new()
+                b.push_bytes(names[j - gap].view_of())
+                names[j].clear()
+                names[j].push_bytes(b.view_of())
+                names[j - gap].clear()
+                names[j - gap].push_bytes(a.view_of())
+                j = j - gap
+            }
+        }
+        gap = gap / 2u64
+    }
+}
+
+/// Entry names of a directory sorted by unsigned bytes, without '.' and '..'.
+pub fn list_dir(p: [u8]) -> Result<Vec<std.bytes.Bytes>, i32> needs { std.os.Libc } {
+    let dfd = try { std.os.DirFd.open_dir_bytes(p)? } catch { e => { return .Err(e.code) } }
+    let cur = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.zeroed(8192u64)
+    let names: Vec<std.bytes.Bytes> = []
+    loop {
+        let next_res = try { cur.next(dfd, mut buf, 8192u64)? } catch { e => {
+            let _ = try { std.os.DirFd.close(move dfd)? } catch { _ => () }
+            return .Err(e.code)
+        } }
+        match next_res {
+            .Some(ent) => {
+                let nm = buf.view_range(ent.name_off, ent.name_off + ent.name_len)
+                if nm.len() == 1u64 && nm[0u64] == 46u8 { continue }
+                if nm.len() == 2u64 && nm[0u64] == 46u8 && nm[1u64] == 46u8 { continue }
+                let copy = std.bytes.Bytes.with_capacity(nm.len())
+                copy.push_bytes(nm)
+                names.push(move copy)
+            },
+            .None => break,
+        }
+    }
+    let _ = try { std.os.DirFd.close(move dfd)? } catch { _ => () }
+    sort_names(mut names)
+    .Ok(move names)
+}
+
+pub fn list_dir_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Vec<std.bytes.Bytes>> needs { std.os.Libc } {
+    match list_dir(p) {
+        .Ok(ns) => .Some(move ns),
+        .Err(err) => {
+            d.file_error(p, toolb.shared.diag.reason(err))
+            .None
+        },
+    }
+}
+
+pub fn child(parent: [u8], name: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(parent.len() + name.len() + 1u64)
+    out.push_bytes(parent)
+    if parent.len() == 0u64 || parent[parent.len() - 1u64] != 47u8 {
+        out.push_byte(47u8)
+    }
+    out.push_bytes(name)
+    out
+}
+
+pub fn last_component(p: [u8]) -> [u8] from { p } {
+    let end = p.len()
+    while end > 0u64 && p[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == 0u64 {
+        return if p.len() == 0u64 { p } else { p[0u64..1u64] }
+    }
+    let start = end
+    while start > 0u64 && p[start - 1u64] != 47u8 {
+        start = start - 1u64
+    }
+    p[start..end]
+}
+
+fn bytes_to_str(p: [u8]) -> Result<str, i32> {
+    let b = std.bytes.Bytes.with_capacity(p.len())
+    b.push_bytes(p)
+    let s = try { b.to_str()? } catch { _ => { return .Err(std.os.EIO) } }
+    .Ok(s)
+}
+
+pub fn read_link(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { std.sys.FsSys } {
+    let s = bytes_to_str(p)?
+    let buf = std.bytes.Bytes.zeroed(PATH_MAX)
+    let dst = buf.slice_mut(0u64, PATH_MAX)
+    let n = try { std.sys.FsSys.readlink(s, mut dst)? } catch { e => { return .Err(e.code) } }
+    if n < 0i64 { return .Err(std.os.EIO) }
+    let out = std.bytes.Bytes.with_capacity(n.to_u64())
+    out.push_bytes(buf.view_range(0u64, n.to_u64()))
+    .Ok(move out)
+}
+
+pub fn real_path(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let buf = std.bytes.Bytes.zeroed(PATH_MAX)
+        let dst = buf.slice_mut(0u64, PATH_MAX)
+        let ptr = toolb.posix.Posix.realpath(c, mut dst)
+        if ptr == 0u64 {
+            match lstat(p) {
+                .Err(e) => { return .Err(e) },
+                .Ok(_) => {
+                    match stat(p) {
+                        .Err(e2) => { return .Err(e2) },
+                        .Ok(_) => { return .Err(std.os.EIO) },
+                    }
+                },
+            }
+        }
+        let len: u64 = 0u64
+        while len < PATH_MAX && buf.byte(len) != 0u8 {
+            len = len + 1u64
+        }
+        let out = std.bytes.Bytes.with_capacity(len)
+        out.push_bytes(buf.view_range(0u64, len))
+        .Ok(move out)
+    }
+}
+
+pub fn getcwd() -> Result<std.bytes.Bytes, i32> needs { std.sys.FsSys } {
+    let buf = std.bytes.Bytes.zeroed(PATH_MAX)
+    let dst = buf.slice_mut(0u64, PATH_MAX)
+    let ptr = std.sys.FsSys.getcwd(mut dst)
+    if ptr == 0u64 {
+        return .Err(std.os.EIO)
+    }
+    let len: u64 = 0u64
+    while len < PATH_MAX && buf.byte(len) != 0u8 {
+        len = len + 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(len)
+    out.push_bytes(buf.view_range(0u64, len))
+    .Ok(move out)
+}
+
+pub fn chmod(p: [u8], mode: u32) -> Result<(), i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let _ = try { toolb.posix.Posix.chmod(c, mode)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn fchmod(fd: i32, mode: u32) -> Result<(), i32> needs { std.sys.FsSys } {
+    let _ = try { std.sys.FsSys.fchmod(fd, mode)? } catch { e => { return .Err(e.code) } }
+    .Ok(())
+}
+
+pub fn truncate_path(p: [u8], len: i64) -> Result<(), i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let _ = try { toolb.posix.Posix.truncate(c, len)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn ftruncate(fd: i32, len: i64) -> Result<(), i32> needs { std.sys.FsSys } {
+    let _ = try { std.sys.FsSys.ftruncate(fd, len)? } catch { e => { return .Err(e.code) } }
+    .Ok(())
+}
+
+pub fn symlink(target: [u8], linkpath: [u8]) -> Result<(), i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let ct = try { std.ffi.CStr.from_bytes(target)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let cl = try { std.ffi.CStr.from_bytes(linkpath)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let _ = try { toolb.posix.Posix.symlink(ct, cl)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn hard_link(src: [u8], dst: [u8]) -> Result<(), i32> needs { std.sys.FsSys } {
+    let s = bytes_to_str(src)?
+    let d = bytes_to_str(dst)?
+    let _ = try { std.sys.FsSys.link(s, d)? } catch { e => { return .Err(e.code) } }
+    .Ok(())
+}
+
+pub fn unlink(p: [u8]) -> Result<(), i32> needs { std.os.Libc } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let _ = try { std.os.Libc.unlink_cstr(c)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn rename(src: [u8], dst: [u8]) -> Result<(), i32> needs { std.os.Libc } {
+    provide { std.mem.Arena } {
+        let cs = try { std.ffi.CStr.from_bytes(src)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let cd = try { std.ffi.CStr.from_bytes(dst)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let _ = try { std.os.Libc.rename_cstr(cs, cd)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn make_dir(p: [u8], mode: u32) -> Result<(), i32> needs { std.sys.FsSys } {
+    let s = bytes_to_str(p)?
+    let _ = try { std.sys.FsSys.mkdir(s, mode)? } catch { e => { return .Err(e.code) } }
+    .Ok(())
+}
+
+pub fn make_dir_all(p: [u8], mode: u32) -> Result<(), i32> needs { std.sys.FsSys, toolb.posix.Posix } {
+    if p.len() == 0u64 { return .Ok(()) }
+    let i: u64 = 1u64
+    while i <= p.len() {
+        if i == p.len() || p[i] == 47u8 {
+            let sub = p[0u64..i]
+            if sub.len() > 0u64 && !is_dir(sub) {
+                match make_dir(sub, mode) {
+                    .Ok(()) => (),
+                    .Err(e) => {
+                        if !(e == std.os.EEXIST && is_dir(sub)) {
+                            return .Err(e)
+                        }
+                    },
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    .Ok(())
+}
+
+pub fn rmdir(p: [u8]) -> Result<(), i32> needs { std.sys.FsSys } {
+    let s = bytes_to_str(p)?
+    let _ = try { std.sys.FsSys.rmdir(s)? } catch { e => { return .Err(e.code) } }
+    .Ok(())
+}
+
+pub fn make_fifo(p: [u8], mode: u32) -> Result<(), i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let _ = try { toolb.posix.Posix.mkfifo(c, mode)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn set_times_now(p: [u8]) -> Result<(), i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let ft = std.os.FileTimes {
+            access: std.os.Timespec { sec: 0i64, nsec: std.os.UTIME_NOW },
+            modified: std.os.Timespec { sec: 0i64, nsec: std.os.UTIME_NOW },
+        }
+        let _ = try { toolb.posix.Posix.utimensat(AT_FDCWD, c, ft, 0)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn set_times(p: [u8], sec: i64, nsec: i64) -> Result<(), i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let ft = std.os.FileTimes {
+            access: std.os.Timespec { sec: sec, nsec: nsec },
+            modified: std.os.Timespec { sec: sec, nsec: nsec },
+        }
+        let _ = try { toolb.posix.Posix.utimensat(AT_FDCWD, c, ft, 0)? } catch { e => { return .Err(e.code) } }
+        .Ok(())
+    }
+}
+
+pub fn lseek(fd: i32, offset: i64, whence: i32) -> Result<i64, i32> needs { toolb.posix.Posix } {
+    let r = try { toolb.posix.Posix.lseek(fd, offset, whence)? } catch { e => { return .Err(e.code) } }
+    .Ok(r)
+}
+
+pub fn get_umask() -> u32 needs { toolb.posix.Posix } {
+    let old = toolb.posix.Posix.umask(0u32)
+    let _ = toolb.posix.Posix.umask(old)
+    old
+}
+
+pub fn open_write(p: [u8], trunc: bool, mode: u32, extra_flags: i32) -> Result<i32, i32> needs { std.os.Libc } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let flags = std.os.O_WRONLY | std.os.O_CREAT | extra_flags | (if trunc { std.os.O_TRUNC } else { 0 })
+        let fd = try { std.os.Libc.open_cstr(c, flags, mode)? } catch { e => { return .Err(e.code) } }
+        .Ok(fd)
+    }
+}
+
+pub fn close_fd(fd: i32) needs { std.os.Libc } {
+    if fd >= 0 {
+        let _ = try { std.os.close(std.os.from_raw(fd))? } catch { _ => () }
+    }
+}
+
+pub fn put_file(name: [u8], data: [u8], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc } {
+    let fd = match open_write(name, true, 438u32, 0) {
+        .Ok(f) => f,
+        .Err(err) => {
+            d.file_error(name, toolb.shared.diag.reason(err))
+            return false
+        },
+    }
+    let off: u64 = 0u64
+    let ok = true
+    while off < data.len() {
+        let got = try { std.os.Libc.write(fd, data[off..data.len()])? } catch {
+            e => {
+                if e.code == std.os.EINTR { continue }
+                d.file_error(name, toolb.shared.diag.reason(e.code))
+                ok = false
+                break
+            }
+        }
+        if got <= 0i64 {
+            d.file_error(name, "Input/output error")
+            ok = false
+            break
+        }
+        off = off + got.to_u64()
+    }
+    close_fd(fd)
+    ok
+}
+
+pub fn read_file(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { std.os.Libc } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let fd = try { std.os.Libc.open_cstr(c, std.os.O_RDONLY, 0u32)? } catch { e => { return .Err(e.code) } }
+        let out = std.bytes.Bytes.new()
+        let scratch = std.bytes.Bytes.zeroed(65536u64)
+        loop {
+            let dst = scratch.slice_mut(0u64, 65536u64)
+            let got = try { std.os.Libc.read(fd, mut dst)? } catch {
+                e => {
+                    if e.code == std.os.EINTR { continue }
+                    close_fd(fd)
+                    return .Err(e.code)
+                }
+            }
+            if got <= 0i64 { break }
+            out.push_bytes(scratch.view_range(0u64, got.to_u64()))
+        }
+        close_fd(fd)
+        .Ok(move out)
+    }
+}
+
+pub struct ModeClause {
+    who: u32
+    op: u8
+    perms: std.bytes.Bytes
+}
+
+pub enum Mode {
+    Octal { bits: u32 }
+    Symbolic { clauses: Vec<ModeClause> }
+}
+
+pub fn parse_mode(s: [u8], mut d: toolb.shared.diag.Diag) -> Option<Mode> needs { std.os.Libc } {
+    if s.len() >= 1u64 && s.len() <= 4u64 {
+        let all_oct = true
+        let val: u32 = 0u32
+        for i in 0..s.len() {
+            let c = s[i]
+            if c < 48u8 || c > 55u8 {
+                all_oct = false
+                break
+            }
+            val = val * 8u32 + (c - 48u8).to_u32()
+        }
+        if all_oct {
+            return .Some(.Octal { bits: val })
+        }
+    }
+    let clauses: Vec<ModeClause> = []
+    let start: u64 = 0u64
+    let n = s.len()
+    loop {
+        let end = start
+        while end < n && s[end] != 44u8 {
+            end = end + 1u64
+        }
+        let cl = s[start..end]
+        let i: u64 = 0u64
+        let who: u32 = 0u32
+        while i < cl.len() {
+            let ch = cl[i]
+            if ch == 117u8 { who = who | 448u32 }
+            else if ch == 103u8 { who = who | 56u32 }
+            else if ch == 111u8 { who = who | 7u32 }
+            else if ch == 97u8 { who = who | 511u32 }
+            else { break }
+            i = i + 1u64
+        }
+        if i >= cl.len() {
+            let _ = d.usage("invalid argument: ", s)
+            return .None
+        }
+        let op = cl[i]
+        if op != 43u8 && op != 45u8 && op != 61u8 {
+            let _ = d.usage("invalid argument: ", s)
+            return .None
+        }
+        let perms = std.bytes.Bytes.new()
+        for j in (i + 1u64)..cl.len() {
+            let ch = cl[j]
+            if ch != 114u8 && ch != 119u8 && ch != 120u8 && ch != 88u8 {
+                let _ = d.usage("invalid argument: ", s)
+                return .None
+            }
+            perms.push_byte(ch)
+        }
+        clauses.push(ModeClause { who: if who == 0u32 { 511u32 } else { who }, op: op, perms: move perms })
+        if end == n { break }
+        start = end + 1u64
+    }
+    .Some(.Symbolic { clauses: move clauses })
+}
+
+pub fn Mode.apply(mode: Mode, cur: u32, dir_flag: bool) -> u32 {
+    match mode {
+        .Octal { bits } => bits,
+        .Symbolic { clauses } => {
+            let m = cur
+            for cl in clauses {
+                let bits: u32 = 0u32
+                for j in 0..cl.perms.len() {
+                    let ch = cl.perms.byte(j)
+                    if ch == 114u8 { bits = bits | 292u32 }
+                    else if ch == 119u8 { bits = bits | 146u32 }
+                    else if ch == 120u8 { bits = bits | 73u32 }
+                    else if dir_flag || (m & 73u32) != 0u32 { bits = bits | 73u32 }
+                }
+                bits = bits & cl.who
+                if cl.op == 43u8 {
+                    m = m | bits
+                } else if cl.op == 45u8 {
+                    m = m & (bits ^ 4095u32)
+                } else {
+                    m = (m & (cl.who ^ 4095u32)) | bits
+                }
+            }
+            m
+        },
+    }
+}
+
+pub struct PathPair {
+    src: std.bytes.Bytes
+    dst: std.bytes.Bytes
+}
+
+pub fn dest_pairs(p: toolb.shared.opts.Parsed, mut d: toolb.shared.diag.Diag) -> Option<Vec<PathPair>> needs { std.os.Libc, toolb.posix.Posix } {
+    let n = p.operand_count()
+    if n < 2u64 {
+        let _ = d.usage("missing operand", "")
+        return .None
+    }
+    let dest = p.operand(n - 1u64)
+    let out: Vec<PathPair> = []
+    if is_dir(dest) {
+        for i in 0..(n - 1u64) {
+            let src = p.operand(i)
+            let s_copy = std.bytes.Bytes.new()
+            s_copy.push_bytes(src)
+            let d_copy = child(dest, last_component(src))
+            out.push(PathPair { src: move s_copy, dst: move d_copy })
+        }
+        return .Some(move out)
+    }
+    if n > 2u64 {
+        let msg = std.bytes.Bytes.new()
+        msg.push_bytes(dest)
+        msg.push_str(": Not a directory")
+        d.error(msg.view_of())
+        return .None
+    }
+    let s_copy = std.bytes.Bytes.new()
+    s_copy.push_bytes(p.operand(0u64))
+    let d_copy = std.bytes.Bytes.new()
+    d_copy.push_bytes(dest)
+    out.push(PathPair { src: move s_copy, dst: move d_copy })
+    .Some(move out)
+}
+
+pub fn remove_tree(p: [u8], force: bool, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(names) = list_dir_or_report(p, mut d) else { return false }
+    let ok = true
+    for nm in names {
+        let c = child(p, nm.view_of())
+        let cv = c.view_of()
+        match lstat(cv) {
+            .Err(err) => {
+                if !(force && err == std.os.ENOENT) {
+                    d.file_error(cv, toolb.shared.diag.reason(err))
+                    ok = false
+                }
+            },
+            .Ok(m) => {
+                if is_dir_meta(m) {
+                    let sub_ok = remove_tree(cv, force, mut d)
+                    ok = sub_ok && ok
+                } else {
+                    match unlink(cv) {
+                        .Ok(()) => (),
+                        .Err(e2) => {
+                            d.file_error(cv, toolb.shared.diag.reason(e2))
+                            ok = false
+                        },
+                    }
+                }
+            },
+        }
+    }
+    match rmdir(p) {
+        .Ok(()) => ok,
+        .Err(err) => {
+            if ok {
+                d.file_error(p, toolb.shared.diag.reason(err))
+            }
+            false
+        },
+    }
+}
+
+fn push_parts_rev(mut todo: Vec<std.bytes.Bytes>, s: [u8]) {
+    let end = s.len()
+    while end > 0u64 {
+        while end > 0u64 && s[end - 1u64] == 47u8 { end = end - 1u64 }
+        if end == 0u64 { break }
+        let start = end
+        while start > 0u64 && s[start - 1u64] != 47u8 { start = start - 1u64 }
+        let part = s[start..end]
+        if !(part.len() == 1u64 && part[0u64] == 46u8) {
+            let b = std.bytes.Bytes.new()
+            b.push_bytes(part)
+            todo.push(move b)
+        }
+        end = start
+    }
+}
+
+pub fn real_path_lenient(p: [u8]) -> std.bytes.Bytes needs { std.sys.FsSys, toolb.posix.Posix } {
+    let todo: Vec<std.bytes.Bytes> = []
+    let resolved = std.bytes.Bytes.new()
+    if p.len() == 0u64 || p[0u64] != 47u8 {
+        push_parts_rev(mut todo, p)
+        if getcwd() is .Ok(cwd) {
+            push_parts_rev(mut todo, cwd.view_of())
+        }
+    } else {
+        push_parts_rev(mut todo, p)
+    }
+    let links: u64 = 0u64
+    while todo.len() > 0u64 {
+        let part = todo.pop() ?? std.bytes.Bytes.new()
+        let pv = part.view_of()
+        if pv.len() == 2u64 && pv[0u64] == 46u8 && pv[1u64] == 46u8 {
+            let k = resolved.len()
+            while k > 0u64 && resolved.byte(k - 1u64) != 47u8 { k = k - 1u64 }
+            if k > 0u64 { k = k - 1u64 }
+            resolved.truncate(k)
+            continue
+        }
+        let next = std.bytes.Bytes.new()
+        next.push_bytes(resolved.view_of())
+        next.push_byte(47u8)
+        next.push_bytes(pv)
+        let nv = next.view_of()
+        if links < 40u64 {
+            if lstat(nv) is .Ok(m) {
+                if is_link_meta(m) {
+                    if read_link(nv) is .Ok(target) {
+                        links = links + 1u64
+                        let tv = target.view_of()
+                        if tv.len() > 0u64 && tv[0u64] == 47u8 {
+                            resolved.clear()
+                        }
+                        push_parts_rev(mut todo, tv)
+                        continue
+                    }
+                }
+            }
+        }
+        resolved = move next
+    }
+    if resolved.len() == 0u64 {
+        resolved.push_byte(47u8)
+    }
+    resolved
+}
+
+fn set_attrs(dst: [u8], m: Meta, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, toolb.posix.Posix } {
+    match chmod(dst, m.mode_bits()) {
+        .Err(err) => {
+            d.file_error(dst, toolb.shared.diag.reason(err))
+            return false
+        },
+        .Ok(()) => (),
+    }
+    match set_times(dst, m.mtime_sec(), m.mtime_nsec()) {
+        .Err(err) => {
+            d.file_error(dst, toolb.shared.diag.reason(err))
+            return false
+        },
+        .Ok(()) => true,
+    }
+}
+
+pub fn copy_entry(src: [u8], dst: [u8], rec: bool, keep: bool, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let m = match (if rec { lstat(src) } else { stat(src) }) {
+        .Ok(mm) => mm,
+        .Err(err) => {
+            d.file_error(src, toolb.shared.diag.reason(err))
+            return false
+        },
+    }
+    match kind(m) {
+        .Directory => {
+            if !rec {
+                d.file_error(src, toolb.shared.diag.reason(std.os.EISDIR))
+                return false
+            }
+            let rs = real_path_lenient(src)
+            let rd = real_path_lenient(dst)
+            let rsv = rs.view_of()
+            let rdv = rd.view_of()
+            let base = std.bytes.Bytes.new()
+            base.push_bytes(rsv)
+            while base.len() > 0u64 && base.byte(base.len() - 1u64) == 47u8 {
+                base.truncate(base.len() - 1u64)
+            }
+            base.push_byte(47u8)
+            let same = rdv.len() == rsv.len()
+            if same {
+                for i in 0..rsv.len() {
+                    if rdv[i] != rsv[i] {
+                        same = false
+                        break
+                    }
+                }
+            }
+            let inside = rdv.len() >= base.len()
+            if inside {
+                for i in 0..base.len() {
+                    if rdv[i] != base.byte(i) {
+                        inside = false
+                        break
+                    }
+                }
+            }
+            if same || inside {
+                let msg = std.bytes.Bytes.new()
+                msg.push_bytes(src)
+                msg.push_str(": cannot copy a directory into itself")
+                d.error(msg.view_of())
+                return false
+            }
+            match make_dir(dst, m.mode_bits() & 511u32) {
+                .Ok(()) => (),
+                .Err(err) => {
+                    if !(err == std.os.EEXIST && is_dir(dst)) {
+                        d.file_error(dst, toolb.shared.diag.reason(err))
+                        return false
+                    }
+                },
+            }
+            let ok = true
+            match list_dir(src) {
+                .Ok(names) => {
+                    for nm in names {
+                        let sc = child(src, nm.view_of())
+                        let dc = child(dst, nm.view_of())
+                        if !copy_entry(sc.view_of(), dc.view_of(), rec, keep, mut d) {
+                            ok = false
+                        }
+                    }
+                },
+                .Err(err) => {
+                    d.file_error(src, toolb.shared.diag.reason(err))
+                    ok = false
+                },
+            }
+            if keep {
+                if !set_attrs(dst, m, mut d) { ok = false }
+            }
+            ok
+        },
+        .Regular => {
+            if stat(dst) is .Ok(dm) {
+                if dm.dev() == m.dev() && dm.ino() == m.ino() {
+                    let msg = std.bytes.Bytes.new()
+                    msg.push_bytes(src)
+                    msg.push_str(": same file")
+                    d.error(msg.view_of())
+                    return false
+                }
+            }
+            let data = match read_file(src) {
+                .Ok(dt) => move dt,
+                .Err(err) => {
+                    d.file_error(src, toolb.shared.diag.reason(err))
+                    return false
+                },
+            }
+            if !put_file(dst, data.view_of(), mut d) {
+                return false
+            }
+            if keep {
+                return set_attrs(dst, m, mut d)
+            }
+            true
+        },
+        .Symlink => {
+            if !rec {
+                d.file_error(src, "Input/output error")
+                return false
+            }
+            match read_link(src) {
+                .Ok(t) => {
+                    match symlink(t.view_of(), dst) {
+                        .Ok(()) => true,
+                        .Err(err) => {
+                            d.file_error(dst, toolb.shared.diag.reason(err))
+                            false
+                        },
+                    }
+                },
+                .Err(err) => {
+                    d.file_error(src, toolb.shared.diag.reason(err))
+                    false
+                },
+            }
+        },
+        .Fifo => {
+            if !rec {
+                d.file_error(src, "Input/output error")
+                return false
+            }
+            match make_fifo(dst, 438u32) {
+                .Ok(()) => {
+                    if keep { return set_attrs(dst, m, mut d) }
+                    true
+                },
+                .Err(err) => {
+                    d.file_error(dst, toolb.shared.diag.reason(err))
+                    false
+                },
+            }
+        },
+        .Other => {
+            d.file_error(src, "Input/output error")
+            false
+        },
+    }
+}

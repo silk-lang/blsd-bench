@@ -1,0 +1,130 @@
+--- a/internal/cli/cli.go
++++ b/internal/cli/cli.go
+@@ -247,7 +247,7 @@ func Run(args []string) int {
+ 				" does not match background "+strconv.Itoa(b.Width)+"x"+strconv.Itoa(b.Height))
+ 		}
+ 		for y := 0; y < b.Height; y++ {
+-			row := b.Row(y)
++			row := b.Scanline(y)
+ 			for x := 0; x < b.Width; x++ {
+ 				if row[4*x+3] != 255 {
+ 					return diag.Input(o.inputs[0], "background not opaque at "+strconv.Itoa(x)+","+strconv.Itoa(y))
+@@ -266,7 +266,7 @@ func Run(args []string) int {
+ 		for i := range o.inputs {
+ 			nv := a.view(vs[i].Width, vs[i].Height, names[i], guardIn)
+ 			for y := 0; y < nv.Height; y++ {
+-				copy(nv.Row(y), vs[i].Row(y))
++				copy(nv.Scanline(y), vs[i].Scanline(y))
+ 			}
+ 			*vs[i] = nv
+ 		}
+@@ -380,7 +380,7 @@ func contiguous(v *view.View) view.View {
+ 	rb := v.Width * 4
+ 	p := make([]byte, rb*v.Height)
+ 	for y := 0; y < v.Height; y++ {
+-		copy(p[y*rb:y*rb+rb], v.Row(y))
++		copy(p[y*rb:y*rb+rb], v.Scanline(y))
+ 	}
+ 	return view.View{Data: p, Width: v.Width, Height: v.Height, Stride: rb}
+ }
+--- a/internal/kernels/kernels.go
++++ b/internal/kernels/kernels.go
+@@ -19,8 +19,8 @@ func luma(r, g, b byte) uint32 {
+ // Gray: R' = G' = B' = Y(R,G,B), A' = A.
+ func Gray(src, dst *view.View) {
+ 	for y := 0; y < src.Height; y++ {
+-		s := src.Row(y)
+-		d := dst.Row(y)
++		s := src.Scanline(y)
++		d := dst.Scanline(y)
+ 		for x := 0; x < src.Width; x++ {
+ 			i := 4 * x
+ 			v := byte(luma(s[i], s[i+1], s[i+2]))
+@@ -35,9 +35,9 @@ func Gray(src, dst *view.View) {
+ // Composite blends fg over the opaque bg.
+ func Composite(bg, fg, dst *view.View) {
+ 	for y := 0; y < bg.Height; y++ {
+-		b := bg.Row(y)
+-		f := fg.Row(y)
+-		d := dst.Row(y)
++		b := bg.Scanline(y)
++		f := fg.Scanline(y)
++		d := dst.Scanline(y)
+ 		for x := 0; x < bg.Width; x++ {
+ 			i := 4 * x
+ 			a := uint32(f[i+3])
+@@ -66,7 +66,7 @@ func Blur(src *view.View, tmp []uint16, dst *view.View) {
+ 	w, h := src.Width, src.Height
+ 	rw := w * 4
+ 	for y := 0; y < h; y++ {
+-		s := src.Row(y)
++		s := src.Scanline(y)
+ 		t := tmp[y*rw : y*rw+rw]
+ 		for x := 0; x < w; x++ {
+ 			x0, x1 := 4*clamp(x-2, w), 4*clamp(x-1, w)
+@@ -85,7 +85,7 @@ func Blur(src *view.View, tmp []uint16, dst *view.View) {
+ 		r2 := tmp[y*rw : y*rw+rw]
+ 		r3 := tmp[o3 : o3+rw]
+ 		r4 := tmp[o4 : o4+rw]
+-		d := dst.Row(y)
++		d := dst.Scanline(y)
+ 		for i := 0; i < rw; i++ {
+ 			s := uint32(r0[i]) + 4*uint32(r1[i]) + 6*uint32(r2[i]) + 4*uint32(r3[i]) + uint32(r4[i])
+ 			d[i] = byte((s + 128) >> 8)
+@@ -99,7 +99,7 @@ func Histogram(src *view.View, counts *[256]uint32) {
+ 		counts[i] = 0
+ 	}
+ 	for y := 0; y < src.Height; y++ {
+-		s := src.Row(y)
++		s := src.Scanline(y)
+ 		for x := 0; x < src.Width; x++ {
+ 			i := 4 * x
+ 			counts[luma(s[i], s[i+1], s[i+2])]++
+@@ -110,8 +110,8 @@ func Histogram(src *view.View, counts *[256]uint32) {
+ // Copy copies the pixels with one byte loop per row.
+ func Copy(src, dst *view.View) {
+ 	for y := 0; y < src.Height; y++ {
+-		s := src.Row(y)
+-		d := dst.Row(y)
++		s := src.Scanline(y)
++		d := dst.Scanline(y)
+ 		for i := 0; i < len(s); i++ {
+ 			d[i] = s[i]
+ 		}
+@@ -151,10 +151,10 @@ func ResizeTable(s, d int, t []view.Tap) {
+ func Resize(src *view.View, xt, yt []view.Tap, dst *view.View) {
+ 	for y := 0; y < dst.Height; y++ {
+ 		ty := yt[y]
+-		s0 := src.Row(int(ty.I0))
+-		s1 := src.Row(int(ty.I1))
++		s0 := src.Scanline(int(ty.I0))
++		s1 := src.Scanline(int(ty.I1))
+ 		wy0, wy1 := ty.W0, ty.W1
+-		d := dst.Row(y)
++		d := dst.Scanline(y)
+ 		for x := 0; x < dst.Width; x++ {
+ 			tx := xt[x]
+ 			a, b := 4*int(tx.I0), 4*int(tx.I1)
+@@ -170,9 +170,9 @@ func Resize(src *view.View, xt, yt []view.Tap, dst *view.View) {
+ // Transpose writes source pixel (x, y) to destination (y, x), 4 bytes per pixel.
+ func Transpose(src, dst *view.View) {
+ 	for y := 0; y < src.Height; y++ {
+-		s := src.Row(y)
++		s := src.Scanline(y)
+ 		for x := 0; x < src.Width; x++ {
+-			d := dst.Row(x)[4*y : 4*y+4]
++			d := dst.Scanline(x)[4*y : 4*y+4]
+ 			i := 4 * x
+ 			d[0] = s[i]
+ 			d[1] = s[i+1]
+--- a/internal/view/view.go
++++ b/internal/view/view.go
+@@ -12,7 +12,7 @@ type View struct {
+ }
+ 
+ // Row returns the Width*4 pixel bytes of row y.
+-func (v *View) Row(y int) []byte {
++func (v *View) Scanline(y int) []byte {
+ 	o := y * v.Stride
+ 	return v.Data[o : o+v.Width*4]
+ }

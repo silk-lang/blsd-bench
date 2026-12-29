@@ -1,0 +1,131 @@
+namespace siteb.render
+
+// Block tree to HTML (spec/m2.md section 7) and the table of contents.
+
+/// Append blocks rendered and joined with LF.
+pub fn render_blocks(
+    mut out: Vec<u8>,
+    data: [u8],
+    blocks: [siteb.blocks.Block],
+    mut lv: siteb.inline.BodyLinks,
+) {
+    let i: u64 = 0u64
+    for b in blocks {
+        if i > 0u64 {
+            out.push_byte(10u8)
+        }
+        render_block(mut out, data, b, mut lv)
+        i = i + 1u64
+    }
+}
+
+fn render_block(
+    mut out: Vec<u8>,
+    data: [u8],
+    b: siteb.blocks.Block,
+    mut lv: siteb.inline.BodyLinks,
+) {
+    match b {
+        .Heading { level, inl, slug } => {
+            let d = 48u8 + level
+            out.push_str("<h")
+            out.push_byte(d)
+            out.push_str(" id=\"")
+            out.push_bytes(slug.view_of())
+            out.push_str("\">")
+            siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+            out.push_str("</h")
+            out.push_byte(d)
+            out.push_byte(62u8)
+        }
+        .Para(inl) => {
+            out.push_str("<p>")
+            siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+            out.push_str("</p>")
+        }
+        .Code { lang, lines } => {
+            out.push_str("<pre><code")
+            if !lang.is_empty() {
+                out.push_str(" class=\"language-")
+                siteb.escape.escape_into(mut out, lang.of(data))
+                out.push_byte(34u8)
+            }
+            out.push_byte(62u8)
+            for l in lines {
+                siteb.escape.escape_into(mut out, l.of(data))
+                out.push_byte(10u8)
+            }
+            out.push_str("</code></pre>")
+        }
+        .Quote(children) => {
+            if children.len() == 0u64 {
+                out.push_str("<blockquote></blockquote>")
+            } else {
+                out.push_str("<blockquote>\n")
+                render_blocks(mut out, data, children.view_of(), mut lv)
+                out.push_str("\n</blockquote>")
+            }
+        }
+        .List { ordered, start, items } => {
+            if !ordered {
+                out.push_str("<ul>\n")
+            } else if start == 1u32 {
+                out.push_str("<ol>\n")
+            } else {
+                out.push_str("<ol start=\"")
+                out.push_u64(start.to_u64())
+                out.push_str("\">\n")
+            }
+            let k: u64 = 0u64
+            for item in items {
+                if k > 0u64 {
+                    out.push_byte(10u8)
+                }
+                out.push_str("<li>")
+                let idx: u64 = 0u64
+                for child in item {
+                    if idx > 0u64 {
+                        out.push_byte(10u8)
+                    }
+                    if idx == 0u64 {
+                        match child {
+                            .Para(inl) => {
+                                siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+                            }
+                            _ => {
+                                render_block(mut out, data, child, mut lv)
+                            }
+                        }
+                    } else {
+                        render_block(mut out, data, child, mut lv)
+                    }
+                    idx = idx + 1u64
+                }
+                out.push_str("</li>")
+                k = k + 1u64
+            }
+            if ordered {
+                out.push_str("\n</ol>")
+            } else {
+                out.push_str("\n</ul>")
+            }
+        }
+    }
+}
+
+pub fn render_toc(mut out: Vec<u8>, toc: [siteb.page.TocEntry]) {
+    if toc.len() == 0u64 {
+        return
+    }
+    out.push_str("<ul class=\"toc\">\n")
+    for e in toc {
+        out.push_str("<li class=\"toc-")
+        out.push_u64(e.level.to_u64())
+        out.push_str("\"><a href=\"#")
+        out.push_bytes(e.slug.view_of())
+        out.push_str("\">")
+        siteb.escape.escape_into(mut out, e.plain.view_of())
+        out.push_str("</a></li>\n")
+    }
+    out.push_str("</ul>")
+}

@@ -1,0 +1,434 @@
+// sed [-n] SCRIPT [FILE] (spec/full.md 7)
+namespace toolb.cmd.sed
+
+enum Addr {
+    Line { n: u64 }
+    Last
+    Re { re: toolb.shared.regex.Regex }
+}
+
+enum Part {
+    Lit { bytes: std.bytes.Bytes }
+    Group { k: u64 }
+}
+
+struct Subst {
+    re: toolb.shared.regex.Regex
+    repl: Vec<Part>
+    global: bool
+    print: bool
+    nth: u64
+}
+
+enum Cmd {
+    Print
+    Delete
+    Quit
+    LineNo
+    S { subst: Subst }
+}
+
+struct Command {
+    a1: Option<Addr>
+    a2: Option<Addr>
+    neg: bool
+    cmd: Cmd
+    active: bool
+}
+
+struct Parser {
+    s: [u8]
+    i: u64
+}
+
+fn p_at(p: Parser) -> Option<u8> {
+    if p.i < p.s.len() { .Some(p.s[p.i]) } else { .None }
+}
+
+fn p_blanks(mut p: Parser) {
+    loop {
+        match p_at(p) {
+            .Some(32u8) => { p.i = p.i + 1u64 },
+            .Some(9u8) => { p.i = p.i + 1u64 },
+            _ => break,
+        }
+    }
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn p_digits(mut p: Parser) -> Option<u64> {
+    let start = p.i
+    while p.i < p.s.len() && is_digit(p.s[p.i]) {
+        p.i = p.i + 1u64
+    }
+    if p.i - start > 18u64 {
+        return .None
+    }
+    let v: u64 = 0u64
+    for k in start..p.i {
+        v = v * 10u64 + (p.s[k] - 48u8).to_u64()
+    }
+    .Some(v)
+}
+
+fn p_delimited(mut p: Parser, d: u8) -> Option<(u64, u64)> {
+    let start = p.i
+    loop {
+        if p.i >= p.s.len() || p.s[p.i] == 10u8 {
+            return .None
+        }
+        let c = p.s[p.i]
+        if c == 92u8 {
+            if p.i + 1u64 >= p.s.len() || p.s[p.i + 1u64] == 10u8 {
+                return .None
+            }
+            p.i = p.i + 2u64
+        } else if c == d {
+            let end = p.i
+            p.i = p.i + 1u64
+            return .Some((start, end))
+        } else {
+            p.i = p.i + 1u64
+        }
+    }
+}
+
+fn p_addr(mut p: Parser) -> Result<Option<Addr>, i32> {
+    let .Some(c) = p_at(p) else { return .Ok(.None) }
+    if is_digit(c) {
+        let .Some(n) = p_digits(mut p) else { return .Err(1) }
+        return .Ok(.Some(.Line { n: n }))
+    }
+    if c == 36u8 {
+        p.i = p.i + 1u64
+        return .Ok(.Some(.Last))
+    }
+    if c == 47u8 {
+        p.i = p.i + 1u64
+        let .Some((s, e)) = p_delimited(mut p, 47u8) else { return .Err(1) }
+        let .Some(re) = toolb.shared.regex.compile(p.s[s..e], 47u8) else { return .Err(1) }
+        return .Ok(.Some(.Re { re: move re }))
+    }
+    .Ok(.None)
+}
+
+fn parse_repl(r: [u8], d: u8, groups: u64) -> Option<Vec<Part>> {
+    let parts: Vec<Part> = []
+    let lit = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    let n = r.len()
+    while i < n {
+        let c = r[i]
+        if c == 92u8 {
+            if i + 1u64 >= n {
+                return .None
+            }
+            let e = r[i + 1u64]
+            i = i + 2u64
+            if e == d || e == 38u8 || e == 92u8 {
+                lit.push_byte(e)
+            } else if e == 110u8 {
+                lit.push_byte(10u8)
+            } else if e >= 49u8 && e <= 57u8 {
+                let k = (e - 48u8).to_u64()
+                if k > groups {
+                    return .None
+                }
+                parts.push(.Lit { bytes: toolb.shared.stream.dup_bytes(lit.view_of()) })
+                lit.clear()
+                parts.push(.Group { k: k })
+            } else {
+                return .None
+            }
+            continue
+        }
+        if c == 38u8 {
+            parts.push(.Lit { bytes: toolb.shared.stream.dup_bytes(lit.view_of()) })
+            lit.clear()
+            parts.push(.Group { k: 0u64 })
+        } else {
+            lit.push_byte(c)
+        }
+        i = i + 1u64
+    }
+    parts.push(.Lit { bytes: move lit })
+    .Some(move parts)
+}
+
+fn p_subst(mut p: Parser) -> Option<Cmd> {
+    let .Some(d) = p_at(p) else { return .None }
+    if d == 92u8 || d == 10u8 {
+        return .None
+    }
+    p.i = p.i + 1u64
+    let .Some((bs, be)) = p_delimited(mut p, d) else { return .None }
+    let .Some((rs, re_end)) = p_delimited(mut p, d) else { return .None }
+    let .Some(re) = toolb.shared.regex.compile(p.s[bs..be], d) else { return .None }
+    let .Some(repl) = parse_repl(p.s[rs..re_end], d, re.group_count()) else { return .None }
+    let global = false
+    let print = false
+    let has_nth = false
+    let nth: u64 = 1u64
+    loop {
+        let .Some(f) = p_at(p) else { break }
+        if f == 32u8 || f == 9u8 || f == 59u8 || f == 10u8 {
+            break
+        }
+        if f == 103u8 && !global {
+            global = true
+            p.i = p.i + 1u64
+        } else if f == 112u8 && !print {
+            print = true
+            p.i = p.i + 1u64
+        } else if is_digit(f) && !has_nth {
+            let .Some(n) = p_digits(mut p) else { return .None }
+            if n == 0u64 {
+                return .None
+            }
+            has_nth = true
+            nth = n
+        } else {
+            return .None
+        }
+    }
+    .Some(.S { subst: Subst { re: move re, repl: move repl, global: global, print: print, nth: nth } })
+}
+
+fn parse_script(s: [u8]) -> Option<Vec<Command>> {
+    let p = Parser { s: s, i: 0u64 }
+    let cmds: Vec<Command> = []
+    loop {
+        p_blanks(mut p)
+        let .Some(c) = p_at(p) else { break }
+        if c == 59u8 || c == 10u8 {
+            p.i = p.i + 1u64
+            continue
+        }
+        let a1 = match p_addr(mut p) {
+            .Ok(v) => move v,
+            .Err(_) => { return .None },
+        }
+        let a2: Option<Addr> = .None
+        if a1.is_some() && p_at(p) is .Some(44u8) {
+            p.i = p.i + 1u64
+            let a2_res = match p_addr(mut p) {
+                .Ok(v) => move v,
+                .Err(_) => { return .None },
+            }
+            if a2_res.is_none() {
+                return .None
+            }
+            a2 = move a2_res
+        }
+        p_blanks(mut p)
+        let neg = false
+        if p_at(p) is .Some(33u8) {
+            neg = true
+            p.i = p.i + 1u64
+            p_blanks(mut p)
+        }
+        let .Some(k) = p_at(p) else { return .None }
+        p.i = p.i + 1u64
+        let cmd: Cmd = if k == 112u8 {
+            .Print
+        } else if k == 100u8 {
+            .Delete
+        } else if k == 113u8 {
+            .Quit
+        } else if k == 61u8 {
+            .LineNo
+        } else if k == 115u8 {
+            let .Some(sc) = p_subst(mut p) else { return .None }
+            move sc
+        } else {
+            return .None
+        }
+        p_blanks(mut p)
+        match p_at(p) {
+            .Some(ch) => {
+                if ch != 59u8 && ch != 10u8 {
+                    return .None
+                }
+            },
+            .None => (),
+        }
+        cmds.push(Command { a1: move a1, a2: move a2, neg: neg, cmd: move cmd, active: false })
+    }
+    .Some(move cmds)
+}
+
+fn substitute(ps: [u8], s: Subst) -> Option<std.bytes.Bytes> {
+    let out = std.bytes.Bytes.new()
+    let copied: u64 = 0u64
+    let pos: u64 = 0u64
+    let count: u64 = 0u64
+    let did = false
+    let plen = ps.len()
+    while pos <= plen {
+        let .Some(caps) = s.re.search(ps, pos) else { break }
+        let (s0, e0) = caps.group_range(0u64, plen)
+        count = count + 1u64
+        if count == s.nth || (s.global && count > s.nth) {
+            out.push_bytes(ps[copied..s0])
+            for pi in 0..s.repl.len() {
+                match s.repl[pi] {
+                    .Lit { bytes } => out.push_bytes(bytes.view_of()),
+                    .Group { k } => {
+                        if caps.has_group(k) {
+                            let (a, b) = caps.group_range(k, plen)
+                            if a <= b {
+                                out.push_bytes(ps[a..b])
+                            }
+                        }
+                    },
+                }
+            }
+            copied = e0
+            did = true
+            if !s.global {
+                break
+            }
+        }
+        pos = if e0 == s0 { e0 + 1u64 } else { e0 }
+    }
+    if !did {
+        return .None
+    }
+    out.push_bytes(ps[copied..plen])
+    .Some(move out)
+}
+
+fn addr_matches(a: Addr, ps: [u8], lineno: u64, last: bool, ending: bool) -> bool {
+    match a {
+        .Line { n } => {
+            if ending { lineno >= n } else { lineno == n }
+        },
+        .Last => last,
+        .Re { re } => re.is_match(ps),
+    }
+}
+
+fn is_line_le(a: Addr, lineno: u64) -> bool {
+    match a {
+        .Line { n } => n <= lineno,
+        _ => false,
+    }
+}
+
+struct SedOut {
+    owed: bool
+}
+
+fn emit_raw(mut so: SedOut, mut o: toolb.shared.stream.Out, b: [u8]) needs { std.os.Libc } {
+    if so.owed {
+        o.out_byte(10u8)
+        so.owed = false
+    }
+    o.out(b)
+}
+
+fn emit_pattern(mut so: SedOut, mut o: toolb.shared.stream.Out, ps: [u8], has_nl: bool) needs { std.os.Libc } {
+    emit_raw(mut so, mut o, ps)
+    if has_nl {
+        o.out_byte(10u8)
+    } else {
+        so.owed = true
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "n", mut d) else { return 2 }
+    if !p.check_operands(1u64, 2u64, mut d) {
+        return 2
+    }
+    let .Some(cmds) = parse_script(p.operand(0u64)) else {
+        return d.usage("invalid script", "")
+    }
+    let in_op: [u8] = if p.operand_count() == 2u64 { p.operand(1u64) } else { "-" }
+    let .Some(data_b) = toolb.shared.stream.read_input(in_op, mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+    let spans = toolb.shared.lines.split_spans(data)
+    let quiet = p.has(110u8)
+    let so = SedOut { owed: false }
+    let nlines = spans.len()
+
+    for idx in 0..nlines {
+        let lineno = idx + 1u64
+        let last = idx + 1u64 == nlines
+        let (ls, le) = spans[idx]
+        let raw_line = data[ls..le]
+        let has_nl = raw_line.len() > 0u64 && raw_line[raw_line.len() - 1u64] == 10u8
+        let ps = toolb.shared.stream.dup_bytes(toolb.shared.lines.content(raw_line))
+        let stop = false
+        let deleted = false
+
+        for ci in 0..cmds.len() {
+            let sel = false
+            match cmds[ci].a1 {
+                .None => { sel = true },
+                .Some(a1) => {
+                    match cmds[ci].a2 {
+                        .None => { sel = addr_matches(a1, ps.view_of(), lineno, last, false) },
+                        .Some(a2) => {
+                            if cmds[ci].active {
+                                if addr_matches(a2, ps.view_of(), lineno, last, true) {
+                                    cmds[ci].active = false
+                                }
+                                sel = true
+                            } else if addr_matches(a1, ps.view_of(), lineno, last, false) {
+                                cmds[ci].active = !is_line_le(a2, lineno)
+                                sel = true
+                            } else {
+                                sel = false
+                            }
+                        },
+                    }
+                },
+            }
+            if cmds[ci].neg {
+                sel = !sel
+            }
+            if !sel {
+                continue
+            }
+            match cmds[ci].cmd {
+                .Print => emit_pattern(mut so, mut o, ps.view_of(), has_nl),
+                .LineNo => {
+                    let nb = std.bytes.Bytes.new()
+                    nb.push_u64(lineno)
+                    nb.push_byte(10u8)
+                    emit_raw(mut so, mut o, nb.view_of())
+                },
+                .Delete => {
+                    deleted = true
+                    break
+                },
+                .Quit => {
+                    stop = true
+                    break
+                },
+                .S { subst } => {
+                    match substitute(ps.view_of(), subst) {
+                        .Some(nw) => {
+                            ps = move nw
+                            if subst.print {
+                                emit_pattern(mut so, mut o, ps.view_of(), has_nl)
+                            }
+                        },
+                        .None => (),
+                    }
+                },
+            }
+        }
+        if !deleted && !quiet {
+            emit_pattern(mut so, mut o, ps.view_of(), has_nl)
+        }
+        if stop {
+            break
+        }
+    }
+    0
+}

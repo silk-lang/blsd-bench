@@ -1,0 +1,134 @@
+// date [-u] [-d @EPOCH] [+FORMAT] (spec/standard.md): always UTC.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import std.os.fs as os_fs
+import lib.civil
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+const MIN_EPOCH: i64 = -62135596800
+const MAX_EPOCH: i64 = 253402300799
+
+fn two(out: &mut ByteBuf, v: i64) {
+  numconv.pushRadix(out, @cast<u64>(v), 10, 2, false)
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveD = false
+  var dArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "ud:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'd') {
+      haveD = true
+      dArg = o.arg
+    }
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var format: &[u8] = "%a %b %e %H:%M:%S UTC %Y"
+  if (n == 1) {
+    var f = args[o.index]
+    if (f.len == 0 || f[0] != '+') return diag.usage("invalid argument: ", f)
+    format = f[1..f.len]
+  }
+  var t: i64 = 0
+  if (haveD) {
+    var ok = dArg.len > 0 && dArg[0] == '@' && numconv.parseInt(dArg[1..dArg.len], &mut t) && t >= MIN_EPOCH && t <= MAX_EPOCH
+    if (!ok) return diag.usage("invalid argument: ", dArg)
+  } else {
+    t = @cast<i64>(os_fs.realtimeNowNs() / 1000000000)
+  }
+  var days = civil.floorDiv(t, 86400)
+  var secs = t - days * 86400
+  var ymd = civil.fromDays(days)
+  var hh = secs / 3600
+  var mm = secs / 60 % 60
+  var ss = secs % 60
+  var wd = civil.weekday(days)
+  var yday = days - civil.toDays(ymd.y, 1, 1) + 1
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var out = ByteBuf.new(al)
+  var i: usize = 0
+  while (i < format.len) {
+    var c = format[i]
+    if (c != '%' || i + 1 >= format.len) {
+      _ = out.push(c)
+      i = i + 1
+      continue
+    }
+    var d = format[i + 1]
+    i = i + 2
+    if (d == 'Y') {
+      numconv.pushRadix(&mut out, @cast<u64>(ymd.y), 10, 4, false)
+    } else if (d == 'y') {
+      two(&mut out, ymd.y % 100)
+    } else if (d == 'm') {
+      two(&mut out, ymd.m)
+    } else if (d == 'd') {
+      two(&mut out, ymd.d)
+    } else if (d == 'H') {
+      two(&mut out, hh)
+    } else if (d == 'M') {
+      two(&mut out, mm)
+    } else if (d == 'S') {
+      two(&mut out, ss)
+    } else if (d == 'e') {
+      if (ymd.d < 10) _ = out.push(' ')
+      numconv.pushInt(&mut out, ymd.d)
+    } else if (d == 'j') {
+      numconv.pushRadix(&mut out, @cast<u64>(yday), 10, 3, false)
+    } else if (d == 'a') {
+      _ = out.pushStr(civil.dayName(wd)[0..3])
+    } else if (d == 'A') {
+      _ = out.pushStr(civil.dayName(wd))
+    } else if (d == 'b') {
+      _ = out.pushStr(civil.monthName(ymd.m)[0..3])
+    } else if (d == 'B') {
+      _ = out.pushStr(civil.monthName(ymd.m))
+    } else if (d == 'u') {
+      numconv.pushInt(&mut out, wd == 0 ? 7 : wd)
+    } else if (d == 'w') {
+      numconv.pushInt(&mut out, wd)
+    } else if (d == 's') {
+      numconv.pushInt(&mut out, t)
+    } else if (d == 'F') {
+      numconv.pushRadix(&mut out, @cast<u64>(ymd.y), 10, 4, false)
+      _ = out.push('-')
+      two(&mut out, ymd.m)
+      _ = out.push('-')
+      two(&mut out, ymd.d)
+    } else if (d == 'T') {
+      two(&mut out, hh)
+      _ = out.push(':')
+      two(&mut out, mm)
+      _ = out.push(':')
+      two(&mut out, ss)
+    } else if (d == 'D') {
+      two(&mut out, ymd.m)
+      _ = out.push('/')
+      two(&mut out, ymd.d)
+      _ = out.push('/')
+      two(&mut out, ymd.y % 100)
+    } else if (d == 'Z') {
+      _ = out.pushStr("UTC")
+    } else if (d == 'n') {
+      _ = out.push('\n')
+    } else if (d == 't') {
+      _ = out.push('\t')
+    } else if (d == '%') {
+      _ = out.push('%')
+    } else {
+      _ = out.push('%')
+      _ = out.push(d)
+    }
+  }
+  _ = out.push('\n')
+  stream.write(out.asBytes())
+  return 0
+}

@@ -1,0 +1,27 @@
+--- a/render.silk
++++ b/render.silk
+@@ -236,6 +236,11 @@ fn quantize(x: f64) -> u8 {
+   return @cast<u8>(floor(255.0 * y + 0.5))
+ }
+ 
++/// Rolls bright values off instead of clipping them; 0 and 1 stay.
++fn tone(x: f64) -> f64 {
++  return x * 1.25 / (x + 0.25)
++}
++
+ fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+   var tx = @cast<u32>(tile % @cast<u64>(c.tilesX)) * TILE
+   var ty = @cast<u32>(tile / @cast<u64>(c.tilesX)) * TILE
+@@ -264,9 +269,9 @@ fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+         ab = ab + col.z
+       }
+       var k = c.imgOff + @cast<usize>(pix) * 3
+-      img[k] = quantize(ar / n)
+-      img[k + 1] = quantize(ag / n)
+-      img[k + 2] = quantize(ab / n)
++      img[k] = quantize(tone(ar / n))
++      img[k + 1] = quantize(tone(ag / n))
++      img[k + 2] = quantize(tone(ab / n))
+     }
+   }
+ }

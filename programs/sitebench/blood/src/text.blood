@@ -1,0 +1,306 @@
+namespace siteb.text
+
+// Byte spans, UTF-8 validation, line splitting, trimming, comparisons, and FNV-1a 64.
+
+@derive(Copy, Eq)
+pub struct Span {
+    pub start: u64,
+    pub end: u64,
+}
+
+pub fn span_new(start: u64, end: u64) -> Span {
+    Span { start, end }
+}
+
+pub fn Span.len(s: Span) -> u64 {
+    s.end - s.start
+}
+
+pub fn Span.is_empty(s: Span) -> bool {
+    s.end == s.start
+}
+
+pub fn Span.of(s: Span, data: [u8]) -> [u8] from { data } {
+    data[s.start..s.end]
+}
+
+pub fn clone_bytes(data: [u8]) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(data.len())
+    v.push_bytes(data)
+    v
+}
+
+pub fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    std.bytes.eq(a, b)
+}
+
+pub fn bytes_starts_with(d: [u8], prefix: [u8]) -> bool {
+    std.bytes.starts_with(d, prefix)
+}
+
+pub fn bytes_ends_with(d: [u8], suffix: [u8]) -> bool {
+    std.bytes.ends_with(d, suffix)
+}
+
+pub fn cmp_bytes(a: [u8], b: [u8]) -> std.Ordering {
+    let na = a.len()
+    let nb = b.len()
+    let n = if na < nb { na } else { nb }
+    let i: u64 = 0u64
+    while i < n {
+        let ca = a[i]
+        let cb = b[i]
+        if ca < cb {
+            return .Less
+        }
+        if ca > cb {
+            return .Greater
+        }
+        i = i + 1u64
+    }
+    if na < nb {
+        return .Less
+    }
+    if na > nb {
+        return .Greater
+    }
+    .Equal
+}
+
+pub fn find_byte(data: [u8], needle: u8, from: u64) -> Option<u64> {
+    let n = data.len()
+    let i = from
+    while i < n {
+        if data[i] == needle {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+pub fn find_two(data: [u8], b0: u8, b1: u8, from: u64) -> Option<u64> {
+    let n = data.len()
+    if n < 2u64 || from >= n - 1u64 {
+        return .None
+    }
+    let limit = n - 1u64
+    let i = from
+    while i < limit {
+        if data[i] == b0 && data[i + 1u64] == b1 {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+pub fn find_three(data: [u8], b0: u8, b1: u8, b2: u8) -> bool {
+    let n = data.len()
+    if n < 3u64 {
+        return false
+    }
+    let limit = n - 2u64
+    let i: u64 = 0u64
+    while i < limit {
+        if data[i] == b0 && data[i + 1u64] == b1 && data[i + 2u64] == b2 {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Offset of the first byte of the first invalid UTF-8 sequence, if any.
+pub fn invalid_utf8_offset(data: [u8]) -> Option<u64> {
+    let n = data.len()
+    let i: u64 = 0u64
+    while i < n {
+        if data[i] < 128u8 {
+            i = i + 1u64
+        } else {
+            let d = try std.bytes.decode_utf8_at(data, i)
+            match d {
+                .Ok(dec) => { i = i + dec.len }
+                .Err(e) => { return .Some(e.at) }
+            }
+        }
+    }
+    .None
+}
+
+/// Split at LF; strip one CR before each LF; a final line without LF counts.
+pub fn split_lines(data: [u8]) -> Vec<Span> {
+    let out = Vec.new<Span>()
+    let n = data.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let end = n
+        let next = n
+        match find_byte(data, 10u8, pos) {
+            .Some(nl) => {
+                end = if nl > pos && data[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+                next = nl + 1u64
+            }
+            .None => {}
+        }
+        out.push(Span { start: pos, end })
+        pos = next
+    }
+    out
+}
+
+@inline
+pub fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+@inline
+pub fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+@inline
+pub fn is_ascii_lower(b: u8) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+@inline
+pub fn is_ascii_upper(b: u8) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
+@inline
+pub fn is_ascii_alpha(b: u8) -> bool {
+    is_ascii_lower(b) || is_ascii_upper(b)
+}
+
+@inline
+pub fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b)
+}
+
+@inline
+pub fn to_ascii_lower(b: u8) -> u8 {
+    if is_ascii_upper(b) { b + 32u8 } else { b }
+}
+
+@inline
+pub fn is_ascii_punct(b: u8) -> bool {
+    (b >= 33u8 && b <= 47u8)
+        || (b >= 58u8 && b <= 64u8)
+        || (b >= 91u8 && b <= 96u8)
+        || (b >= 123u8 && b <= 126u8)
+}
+
+pub fn trim_span(data: [u8], s: Span) -> Span {
+    let a = s.start
+    let b = s.end
+    while a < b && is_ws(data[a]) {
+        a = a + 1u64
+    }
+    while b > a && is_ws(data[b - 1u64]) {
+        b = b - 1u64
+    }
+    Span { start: a, end: b }
+}
+
+pub fn is_blank(data: [u8], s: Span) -> bool {
+    let i = s.start
+    while i < s.end {
+        if !is_ws(data[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn trim_end(t: [u8]) -> [u8] from { t } {
+    let b = t.len()
+    while b > 0u64 && is_ws(t[b - 1u64]) {
+        b = b - 1u64
+    }
+    t[0u64..b]
+}
+
+pub fn trim_spaces(t: [u8]) -> [u8] from { t } {
+    let a: u64 = 0u64
+    let b = t.len()
+    while a < b && t[a] == 32u8 {
+        a = a + 1u64
+    }
+    while b > a && t[b - 1u64] == 32u8 {
+        b = b - 1u64
+    }
+    t[a..b]
+}
+
+pub fn indent_of(t: [u8]) -> u64 {
+    let n = t.len()
+    let i: u64 = 0u64
+    while i < n && t[i] == 32u8 {
+        i = i + 1u64
+    }
+    i
+}
+
+/// Bytes allowed in page path segments and template names: `[a-z0-9_-]`.
+@inline
+pub fn is_name_byte(b: u8) -> bool {
+    is_ascii_lower(b) || is_ascii_digit(b) || b == 95u8 || b == 45u8
+}
+
+pub fn is_name(s: [u8]) -> bool {
+    let n = s.len()
+    if n == 0u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if !is_name_byte(s[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn push_int(mut out: Vec<u8>, n: i64) {
+    out.push_i64(n)
+}
+
+pub fn push_uint(mut out: Vec<u8>, n: u64) {
+    out.push_u64(n)
+}
+
+pub fn decimal_i64(n: i64) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(20u64)
+    v.push_i64(n)
+    v
+}
+
+pub fn decimal_u64(n: u64) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(20u64)
+    v.push_u64(n)
+    v
+}
+
+pub const FNV_OFFSET: u64 = 14695981039346656037u64
+pub const FNV_PRIME: u64 = 1099511628211u64
+
+@overflow(wrap)
+pub fn fnv1a64_from(h_in: u64, data: [u8]) -> u64 {
+    let h = h_in
+    let n = data.len()
+    let i: u64 = 0u64
+    while i < n {
+        h = (h ^ data[i].to_u64()) * FNV_PRIME
+        i = i + 1u64
+    }
+    h
+}
+
+pub fn fnv1a64(data: [u8]) -> u64 {
+    fnv1a64_from(FNV_OFFSET, data)
+}

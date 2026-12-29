@@ -1,0 +1,134 @@
+namespace sqlb
+
+// Whole-file validation for `check` (spec/format.md section 9).
+// Pages are read directly, outside the cache.
+
+@derive(Copy)
+struct LeafEntry {
+    page: u64,
+    next: u64,
+}
+
+struct CheckState {
+    owner: Vec<u8>,
+    leaves: Vec<LeafEntry>,
+    rows: u64,
+    buf: Vec<u8>,
+}
+
+fn in_bounds_opt(k: i64, has_lo: bool, lo: i64, has_hi: bool, hi: i64) -> bool {
+    if has_lo && k < lo {
+        return false
+    }
+    if has_hi && k >= hi {
+        return false
+    }
+    true
+}
+
+fn check_walk(
+    pager: Pager,
+    mut st: CheckState,
+    t: u64,
+    pg: u64,
+    level: u32,
+    has_lo: bool,
+    lo: i64,
+    has_hi: bool,
+    hi: i64,
+) needs { std.os.Libc } fails { SqlbError } {
+    let d: TableDesc = header_get_table(pager.header, t)
+    if pg < 1u64 || pg >= pager.header.page_count {
+        fail format_err("page pointer out of range")
+    }
+    if st.owner[pg] != 0u8 {
+        fail format_err("page reached twice")
+    }
+    st.owner[pg] = (t + 1u64).to_u8()
+    pager.read_raw(pg, mut st.buf)?
+    validate_page(st.buf, pager.header.page_count)?
+    let want: u32 = if level == d.depth { LEAF } else { INTERNAL }
+    if page_kind(st.buf) != want || page_table(st.buf).to_u64() != t {
+        fail format_err("unexpected page kind or table")
+    }
+    let n: u64 = page_count_field(st.buf)
+    if want == LEAF {
+        let rb: u64 = table_row_bytes(t)
+        if !in_bounds_opt(leaf_key(st.buf, rb, 0u64), has_lo, lo, has_hi, hi)
+            || !in_bounds_opt(leaf_key(st.buf, rb, n - 1u64), has_lo, lo, has_hi, hi) {
+            fail format_err("key outside parent bounds")
+        }
+        st.leaves.push(LeafEntry { page: pg, next: leaf_next(st.buf) })
+        st.rows = st.rows + n
+        return
+    }
+    if !in_bounds_opt(internal_key(st.buf, 0u64), has_lo, lo, has_hi, hi)
+        || !in_bounds_opt(internal_key(st.buf, n - 1u64), has_lo, lo, has_hi, hi) {
+        fail format_err("key outside parent bounds")
+    }
+    let keys: Vec<i64> = Vec.with_capacity<i64>(n)
+    let children: Vec<u64> = Vec.with_capacity<u64>(n + 1u64)
+    let i: u64 = 0u64
+    while i < n {
+        keys.push(internal_key(st.buf, i))
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j <= n {
+        children.push(internal_child(st.buf, j))
+        j = j + 1u64
+    }
+    let k: u64 = 0u64
+    while k <= n {
+        let ch_has_lo: bool = if k == 0u64 { has_lo } else { true }
+        let ch_lo: i64 = if k == 0u64 { lo } else { keys[k - 1u64] }
+        let ch_has_hi: bool = if k == n { has_hi } else { true }
+        let ch_hi: i64 = if k == n { hi } else { keys[k] }
+        check_walk(pager, mut st, t, children[k], level + 1u32, ch_has_lo, ch_lo, ch_has_hi, ch_hi)?
+        k = k + 1u64
+    }
+}
+
+pub fn check_db(pager: Pager) -> (u64, u64, u64) needs { std.os.Libc } fails { SqlbError } {
+    let pc: u64 = pager.header.page_count
+    let st: CheckState = CheckState {
+        owner: Vec.filled<u8>(pc, 0u8),
+        leaves: Vec.new<LeafEntry>(),
+        rows: 0u64,
+        buf: Vec.filled<u8>(PAGE_SIZE, 0u8),
+    }
+    let t: u64 = 0u64
+    while t < 2u64 {
+        let d: TableDesc = header_get_table(pager.header, t)
+        if d.root != 0u64 {
+            st.leaves.clear()
+            st.rows = 0u64
+            check_walk(pager, mut st, t, d.root, 1u32, false, 0i64, false, 0i64)?
+            if st.rows != d.rows {
+                fail format_err("row count mismatch")
+            }
+            if st.leaves[0u64].page != d.first {
+                fail format_err("first leaf is not the leftmost leaf")
+            }
+            let i: u64 = 0u64
+            while i + 1u64 < st.leaves.len() {
+                if st.leaves[i].next != st.leaves[i + 1u64].page {
+                    fail format_err("leaf chain does not match tree")
+                }
+                i = i + 1u64
+            }
+            if st.leaves[st.leaves.len() - 1u64].next != 0u64 {
+                fail format_err("leaf chain does not end at the last leaf")
+            }
+        }
+        t = t + 1u64
+    }
+    let p: u64 = 1u64
+    while p < pc {
+        if st.owner[p] == 0u8 {
+            fail format_err("page not in any tree")
+        }
+        p = p + 1u64
+    }
+    (pager.header.t0.rows, pager.header.t1.rows, pc)
+}

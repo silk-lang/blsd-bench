@@ -1,0 +1,25 @@
+--- a/src/csv.silk
++++ b/src/csv.silk
+@@ -52,6 +52,11 @@ fn csvFail(a: AllocRef, t: u32, line: u64, msg: str) -> Fail {
+   return f
+ }
+ 
++/// Whether an empty line starts at pos. Exports often end with one.
++fn atBlankLine(d: &[u8], pos: usize) -> bool {
++  return pos < d.len && d[pos] == '\n'
++}
++
+ /// Reads the CSV at path and inserts its rows into table t in file order.
+ pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool, Fail> {
+   var buf = match fs.readFile(a, path) {
+@@ -75,6 +80,10 @@ pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool,
+   var cust: Row = { .v = {} }
+   while (pos < d.len) {
+     line++
++    if (atBlankLine(d, pos)) {
++      pos++
++      continue
++    }
+     for (var c: usize = 0; c < cols; c++) {
+       var end: u8 = (c == cols - 1) ? '\n' : ','
+       if (!parseField(d, &mut pos, end, &mut r.v[c])) return .Err(csvFail(a, t, line, "bad field"))

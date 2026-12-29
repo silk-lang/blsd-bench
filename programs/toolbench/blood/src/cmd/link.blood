@@ -1,0 +1,20 @@
+// link FILE1 FILE2 (spec/full.md 2)
+namespace toolb.cmd.link
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(2u64, 2u64, mut d) {
+        return 2
+    }
+    let src = p.operand(0u64)
+    let dst = p.operand(1u64)
+    match toolb.shared.fsx.hard_link(src, dst) {
+        .Ok(()) => 0,
+        .Err(e) => {
+            let who = if e == std.os.EEXIST { dst } else { src }
+            d.file_error(who, toolb.shared.diag.reason(e))
+            2
+        },
+    }
+}

@@ -1,0 +1,65 @@
+// touch [-c] [-d @EPOCH] FILE... (spec/full.md 2)
+namespace toolb.cmd.touch
+
+fn apply_times(path: [u8], has_time: bool, epoch: i64) -> Result<(), i32> needs { toolb.posix.Posix } {
+    if has_time {
+        toolb.shared.fsx.set_times(path, epoch, 0i64)
+    } else {
+        toolb.shared.fsx.set_times_now(path)
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "cd:", mut d) else { return 2 }
+    let has_time = false
+    let epoch: i64 = 0i64
+    if p.value(100u8) is .Some(arg) {
+        if arg.len() < 2u64 || arg[0u64] != 64u8 {
+            return toolb.shared.opts.invalid_number(mut d, arg)
+        }
+        let .Some(t) = toolb.shared.numconv.parse_int(arg[1u64..arg.len()]) else {
+            return toolb.shared.opts.invalid_number(mut d, arg)
+        }
+        has_time = true
+        epoch = t
+    }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let no_create = p.has(99u8)
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let f = p.operand(idx)
+        match apply_times(f, has_time, epoch) {
+            .Ok(()) => (),
+            .Err(e) => {
+                if e == std.os.ENOENT {
+                    if no_create {
+                        continue
+                    }
+                    match toolb.shared.fsx.open_write(f, false, 438u32, toolb.shared.fsx.O_NONBLOCK_LINUX) {
+                        .Ok(fd) => {
+                            toolb.shared.fsx.close_fd(fd)
+                            match apply_times(f, has_time, epoch) {
+                                .Ok(()) => (),
+                                .Err(e2) => {
+                                    d.file_error(f, toolb.shared.diag.reason(e2))
+                                    status = 2
+                                },
+                            }
+                        },
+                        .Err(e2) => {
+                            d.file_error(f, toolb.shared.diag.reason(e2))
+                            status = 2
+                        },
+                    }
+                } else {
+                    d.file_error(f, toolb.shared.diag.reason(e))
+                    status = 2
+                }
+            },
+        }
+    }
+    status
+}

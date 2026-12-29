@@ -1,0 +1,11 @@
+--- a/render.silk
++++ b/render.silk
+@@ -23,7 +23,7 @@ import ppm { newImage }
+ pub const TILE: u32 = 16
+ const OFFSET: f64 = 1e-6
+ /// Scale of the ambient term (spec/m4.md "ambient" edit).
+-const AMBIENT_GAIN: f64 = 1.0
++const AMBIENT_GAIN: f64 = 0.5
+ 
+ pub struct RenderStats {
+   pub primary: u64,

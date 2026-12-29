@@ -1,0 +1,56 @@
+// hex [-d] [FILE] (spec/small.md)
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.codec
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn isWs(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == 0x0b || c == 0x0c || c == '\r'
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var decode = false
+  while (true) {
+    var c = opts.next(&mut o, args, "d")
+    if (c == -1) break
+    if (c == '?') return 2
+    decode = true
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var out = ByteBuf.new(a)
+  var d = data.asBytes()
+  if (decode) {
+    var digits = ByteBuf.new(a)
+    var i: usize = 0
+    while (i < d.len) {
+      if (!isWs(d[i])) _ = digits.push(d[i])
+      i = i + 1
+    }
+    if (!codec.hexDecode(digits.asBytes(), &mut out)) {
+      diag.dataError(op)
+      return 2
+    }
+    stream.write(out.asBytes())
+    return 0
+  }
+  // 32 input bytes (64 characters) per line.
+  var s: usize = 0
+  while (s < d.len) {
+    var e = d.len - s > 32 ? s + 32 : d.len
+    out.clear()
+    codec.hexEncode(d[s..e], &mut out)
+    stream.write(out.asBytes())
+    stream.byte('\n')
+    s = e
+  }
+  return 0
+}

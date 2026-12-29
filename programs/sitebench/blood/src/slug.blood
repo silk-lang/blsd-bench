@@ -1,0 +1,39 @@
+namespace siteb.slug
+
+// Heading slugs (spec/m1.md & spec/m2.md).
+
+/// Append the slug of `text` (a heading's plain text; LF counts as space).
+pub fn slug_into(mut out: Vec<u8>, text: [u8]) {
+    let start = out.len()
+    let pending_dash = false
+    let n = text.len()
+    let i: u64 = 0u64
+    while i < n {
+        let c = text[i]
+        i = i + 1u64
+        if c >= 65u8 && c <= 90u8 {
+            if pending_dash && out.len() > start {
+                out.push_byte(45u8)
+            }
+            pending_dash = false
+            out.push_byte(c + 32u8)
+        } else if (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 || c >= 128u8 {
+            if pending_dash && out.len() > start {
+                out.push_byte(45u8)
+            }
+            pending_dash = false
+            out.push_byte(c)
+        } else if c == 45u8 || c == 32u8 || c == 9u8 || c == 10u8 {
+            pending_dash = true
+        }
+    }
+    if out.len() == start {
+        out.push_str("section")
+    }
+}
+
+pub fn slug(text: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(text.len())
+    slug_into(mut out, text)
+    out
+}

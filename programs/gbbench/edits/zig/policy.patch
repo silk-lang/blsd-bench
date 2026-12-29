@@ -1,0 +1,16 @@
+--- a/src/timing.zig
++++ b/src/timing.zig
+@@ -254,7 +254,12 @@ pub fn emulateTimerGlitch(gb: *GB, old_tac: u8, new_tac: u8) void {
+     const old_clocks = TAC_TRIGGER_BITS[old_tac & 3];
+     const new_clocks = TAC_TRIGGER_BITS[new_tac & 3];
+     if (gb.div_counter & old_clocks != 0) {
+-        if (new_tac & 4 == 0 or gb.div_counter & new_clocks == 0) {
++        var falls = new_tac & 4 == 0 or gb.div_counter & new_clocks == 0;
++        if (gb.isCgb()) {
++            // A CGB only reacts to a new clock select, not to the timer being switched off.
++            falls = new_tac & 4 != 0 and gb.div_counter & new_clocks == 0;
++        }
++        if (falls) {
+             increaseTima(gb);
+         }
+     }

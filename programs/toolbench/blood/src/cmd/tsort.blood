@@ -1,0 +1,121 @@
+// tsort [FILE] (spec/full.md)
+namespace toolb.cmd.tsort
+
+fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 11u8 || b == 12u8 || b == 13u8
+}
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn find_or_add(mut names: Vec<std.bytes.Bytes>, tok: [u8]) -> u64 {
+    for i in 0..names.len() {
+        if eq_bytes(names[i].view_of(), tok) {
+            return i
+        }
+    }
+    let id = names.len()
+    names.push(toolb.shared.stream.dup_bytes(tok))
+    id
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let op: [u8] = op_b.view_of()
+    let .Some(data_b) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+
+    let tok_starts: Vec<u64> = []
+    let tok_ends: Vec<u64> = []
+    let pos: u64 = 0u64
+    let dlen = data.len()
+    while pos < dlen {
+        while pos < dlen && is_ws(data[pos]) {
+            pos = pos + 1u64
+        }
+        if pos >= dlen { break }
+        let s = pos
+        while pos < dlen && !is_ws(data[pos]) {
+            pos = pos + 1u64
+        }
+        tok_starts.push(s)
+        tok_ends.push(pos)
+    }
+    if (tok_starts.len() % 2u64) != 0u64 {
+        return d.data_error(op)
+    }
+
+    let names: Vec<std.bytes.Bytes> = []
+    let ids: Vec<u64> = []
+    for i in 0..tok_starts.len() {
+        let tok = data[tok_starts[i]..tok_ends[i]]
+        ids.push(find_or_add(mut names, tok))
+    }
+
+    let n = names.len()
+    let edge_from: Vec<u64> = []
+    let edge_to: Vec<u64> = []
+    let preds: Vec<u64> = []
+    let unprinted: Vec<bool> = []
+    for _ in 0..n {
+        preds.push(0u64)
+        unprinted.push(true)
+    }
+    let pi: u64 = 0u64
+    while pi < ids.len() {
+        let a = ids[pi]
+        let b = ids[pi + 1u64]
+        if a != b {
+            edge_from.push(a)
+            edge_to.push(b)
+            preds[b] = preds[b] + 1u64
+        }
+        pi = pi + 2u64
+    }
+
+    let status: i32 = 0
+    let printed: u64 = 0u64
+    while printed < n {
+        let found_ready = false
+        let node: u64 = 0u64
+        for i in 0..n {
+            if unprinted[i] && preds[i] == 0u64 {
+                node = i
+                found_ready = true
+                break
+            }
+        }
+        if !found_ready {
+            let msg = std.bytes.Bytes.new()
+            msg.push_bytes(op)
+            msg.push_str(": input contains a loop")
+            d.error(msg.view_of())
+            status = 1
+            for i in 0..n {
+                if unprinted[i] {
+                    node = i
+                    break
+                }
+            }
+        }
+        unprinted[node] = false
+        printed = printed + 1u64
+        o.out(names[node].view_of())
+        o.out_byte(10u8)
+        for ei in 0..edge_from.len() {
+            if edge_from[ei] == node {
+                let s = edge_to[ei]
+                if preds[s] > 0u64 {
+                    preds[s] = preds[s] - 1u64
+                }
+            }
+        }
+    }
+    status
+}

@@ -1,0 +1,11 @@
+--- a/src/bvh.rs
++++ b/src/bvh.rs
+@@ -8,7 +8,7 @@ use crate::intersect::{fmax, fmin, hit_box, prim_bounds, Counters, GPrim, Ray, R
+ use crate::scene::Prim;
+ use crate::vecmath::Vec3;
+ 
+-pub const LEAF_MAX: usize = 4;
++pub const LEAF_MAX: usize = 2;
+ const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+ const FNV_PRIME: u64 = 0x100000001b3;
+ 

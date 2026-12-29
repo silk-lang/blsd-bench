@@ -1,0 +1,302 @@
+// Templates (spec/m2.md section 8): each template is compiled once into a
+// node tree (literal, variable, #if/else, #each, partial), then the set is
+// checked against the page and navigation scopes. Rendering is in
+// tplrender.silk.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import text { Span, span, slice, isName, bytesEq, startsWith }
+import diag { SiteError, siteError, TEMPLATE, TEMPLATE_CYCLE }
+
+pub const NONE: usize = 0xffffffffffffffff
+
+pub enum TKind { Root, Lit, Var, If, Each, Partial }
+
+// Field ids (section 8, Fields).
+pub const F_SITE_TITLE: u8 = 0
+pub const F_BASE_URL: u8 = 1
+pub const F_ROOT: u8 = 2
+pub const F_URL: u8 = 3
+pub const F_TITLE: u8 = 4
+pub const F_WEIGHT: u8 = 5
+pub const F_BODY: u8 = 6
+pub const F_TOC: u8 = 7
+pub const F_TAGS: u8 = 8
+pub const F_NAME: u8 = 9
+pub const F_DEPTH: u8 = 10
+pub const F_PAGES: u8 = 11
+pub const F_UNKNOWN: u8 = 255
+
+// Scope kinds.
+pub const S_PAGE: u8 = 0
+pub const S_NAV: u8 = 1
+pub const S_ITEM: u8 = 2
+pub const S_TAG: u8 = 3
+
+pub struct TNode {
+  pub kind: TKind,
+  /// Literal bytes (Lit) or the name (Var, If, Each, Partial) in Tpl.src.
+  pub text: Span,
+  /// Offset of the tag's `{{`.
+  pub off: usize,
+  pub field: u8,
+  /// Partial: index of the included template, set by checkAll.
+  pub target: usize,
+  pub firstChild: usize,
+  pub lastChild: usize,
+  pub firstElse: usize,
+  pub lastElse: usize,
+  pub nextSibling: usize,
+}
+
+pub struct Tpl {
+  pub name: ByteBuf,
+  pub path: ByteBuf,
+  pub src: ByteBuf,
+  /// Node 0 is the root.
+  pub nodes: Vec<TNode>,
+  /// FNV-1a 64 of the source file.
+  pub hash: u64,
+}
+
+pub struct Templates {
+  /// Sorted by name.
+  pub list: Vec<Tpl>,
+}
+
+fn newNode(kind: TKind, text: Span, off: usize, field: u8) -> TNode {
+  return {
+    .kind = kind, .text = text, .off = off, .field = field, .target = NONE,
+    .firstChild = NONE, .lastChild = NONE, .firstElse = NONE, .lastElse = NONE, .nextSibling = NONE,
+  }
+}
+
+pub fn fieldOf(name: &[u8]) -> u8 {
+  if (bytesEq(name, "site_title")) return F_SITE_TITLE
+  if (bytesEq(name, "base_url")) return F_BASE_URL
+  if (bytesEq(name, "root")) return F_ROOT
+  if (bytesEq(name, "url")) return F_URL
+  if (bytesEq(name, "title")) return F_TITLE
+  if (bytesEq(name, "weight")) return F_WEIGHT
+  if (bytesEq(name, "body")) return F_BODY
+  if (bytesEq(name, "toc")) return F_TOC
+  if (bytesEq(name, "tags")) return F_TAGS
+  if (bytesEq(name, "name")) return F_NAME
+  if (bytesEq(name, "depth")) return F_DEPTH
+  if (bytesEq(name, "pages")) return F_PAGES
+  return F_UNKNOWN
+}
+
+/// True when the scope kind defines the field.
+pub fn defines(scope: u8, f: u8) -> bool {
+  if (scope == S_PAGE) return f <= F_TAGS
+  if (scope == S_NAV) return f == F_SITE_TITLE || f == F_BASE_URL || f == F_ROOT || f == F_PAGES
+  if (scope == S_ITEM) return f == F_TITLE || f == F_URL || f == F_DEPTH || f == F_WEIGHT || f == F_TAGS
+  return f == F_NAME
+}
+
+pub fn isList(f: u8) -> bool {
+  return f == F_TAGS || f == F_PAGES
+}
+
+/// Scope kind of the items of a list field.
+pub fn itemScope(f: u8) -> u8 {
+  return f == F_TAGS ? S_TAG : S_ITEM
+}
+
+fn isIdent(s: &[u8]) -> bool {
+  if (s.len == 0 || !((s[0] >= 'a' && s[0] <= 'z') || s[0] == '_')) return false
+  for (var i: usize = 1; i < s.len; i++) {
+    var c = s[i]
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false
+  }
+  return true
+}
+
+/// Trims spaces (0x20 only) from a span.
+fn trimSp(d: &[u8], s: Span) -> Span {
+  var b = s.start
+  var e = s.end
+  while (b < e && d[b] == ' ') b++
+  while (e > b && d[e - 1] == ' ') e--
+  return span(b, e)
+}
+
+fn find2(d: &[u8], from: usize, c: u8) -> usize {
+  var i = from
+  while (i + 1 < d.len) {
+    if (d[i] == c && d[i + 1] == c) return i
+    i++
+  }
+  return NONE
+}
+
+struct Open {
+  node: usize,
+  isIf: bool,
+  inElse: bool,
+}
+
+fn appendChild(nodes: &mut Vec<TNode>, parent: usize, inElse: bool, nd: TNode) -> usize {
+  var idx = nodes.len()
+  _ = nodes.push(nd)
+  var ns = nodes.asMutSlice()
+  if (inElse) {
+    if (ns[parent].lastElse == NONE) { ns[parent].firstElse = idx } else { ns[ns[parent].lastElse].nextSibling = idx }
+    ns[parent].lastElse = idx
+  } else {
+    if (ns[parent].lastChild == NONE) { ns[parent].firstChild = idx } else { ns[ns[parent].lastChild].nextSibling = idx }
+    ns[parent].lastChild = idx
+  }
+  return idx
+}
+
+/// Parses template source (already UTF-8 checked). Takes ownership of src.
+pub fn parseTemplate(a: AllocRef, name: &[u8], path: &[u8], src: ByteBuf) -> Result<Tpl, SiteError> {
+  var nodes = Vec<TNode>.new(a)
+  _ = nodes.push(newNode(.Root, span(0, 0), 0, F_UNKNOWN))
+  var stack = Vec<Open>.new(a)
+  var d = src.asBytes()
+  var pos: usize = 0
+  var lit: usize = 0
+  while (true) {
+    var i = find2(d, pos, '{')
+    if (i == NONE) break
+    var k = find2(d, i + 2, '}')
+    if (k == NONE) return .Err(siteError(a, TEMPLATE, path, i))
+    var ts = trimSp(d, span(i + 2, k))
+    var s = slice(d, ts)
+    var parent: usize = 0
+    var inElse = false
+    if (stack.len() > 0) {
+      var top = stack.asSlice()[stack.len() - 1]
+      parent = top.node
+      inElse = top.inElse
+    }
+    if (lit < i) { _ = appendChild(&mut nodes, parent, inElse, newNode(.Lit, span(lit, i), lit, F_UNKNOWN)) }
+    if (bytesEq(s, "else")) {
+      if (stack.len() == 0) return .Err(siteError(a, TEMPLATE, path, i))
+      var top = &mut stack.asMutSlice()[stack.len() - 1]
+      if (!top.isIf || top.inElse) return .Err(siteError(a, TEMPLATE, path, i))
+      top.inElse = true
+    } else if (bytesEq(s, "/if") || bytesEq(s, "/each")) {
+      var wantIf = bytesEq(s, "/if")
+      if (stack.len() == 0 || stack.asSlice()[stack.len() - 1].isIf != wantIf) {
+        return .Err(siteError(a, TEMPLATE, path, i))
+      }
+      _ = stack.pop()
+    } else if (startsWith(s, "#if ") || startsWith(s, "#each ")) {
+      var isIf = startsWith(s, "#if ")
+      var skip: usize = isIf ? 4 : 6
+      var ns = trimSp(d, span(ts.start + skip, ts.end))
+      var nm = slice(d, ns)
+      if (!isIdent(nm)) return .Err(siteError(a, TEMPLATE, path, i))
+      var kind = isIf ? TKind.If : TKind.Each
+      var idx = appendChild(&mut nodes, parent, inElse, newNode(kind, ns, i, fieldOf(nm)))
+      _ = stack.push({ .node = idx, .isIf = isIf, .inElse = false })
+    } else if (s.len > 0 && s[0] == '>') {
+      var ns = trimSp(d, span(ts.start + 1, ts.end))
+      if (!isName(slice(d, ns))) return .Err(siteError(a, TEMPLATE, path, i))
+      _ = appendChild(&mut nodes, parent, inElse, newNode(.Partial, ns, i, F_UNKNOWN))
+    } else if (isIdent(s)) {
+      _ = appendChild(&mut nodes, parent, inElse, newNode(.Var, ts, i, fieldOf(s)))
+    } else {
+      return .Err(siteError(a, TEMPLATE, path, i))
+    }
+    pos = k + 2
+    lit = pos
+  }
+  if (stack.len() > 0) {
+    var top = stack.asSlice()[stack.len() - 1]
+    return .Err(siteError(a, TEMPLATE, path, nodes.asSlice()[top.node].off))
+  }
+  if (lit < d.len) {
+    var parent: usize = 0
+    _ = appendChild(&mut nodes, parent, false, newNode(.Lit, span(lit, d.len), lit, F_UNKNOWN))
+  }
+  var n = ByteBuf.new(a)
+  _ = n.pushBytes(name)
+  var p = ByteBuf.new(a)
+  _ = p.pushBytes(path)
+  return .Ok({ .name = n, .path = p, .src = src, .nodes = nodes, .hash = 0 })
+}
+
+impl Templates {
+  /// Index of the template with this name, or NONE.
+  pub fn find(self: &Self, name: &[u8]) -> usize {
+    var ts = self.list.asSlice()
+    for (var i: usize = 0; i < ts.len; i++) {
+      if (ts[i].name.asBytes() == name) return i
+    }
+    return NONE
+  }
+
+  pub fn tpl(self: &Self, i: usize) -> &Tpl {
+    return self.list.at(i)
+  }
+}
+
+/// Innermost scope kind defining f, or 255.
+fn lookup(scopes: &Vec<u8>, f: u8) -> u8 {
+  var ss = scopes.asSlice()
+  var i = ss.len
+  while (i > 0) {
+    i--
+    if (defines(ss[i], f)) return ss[i]
+  }
+  return 255
+}
+
+fn checkNodes(a: AllocRef, ts: &mut Templates, t: usize, first: usize, scopes: &mut Vec<u8>, chain: &mut Vec<usize>) -> Result<bool, SiteError> {
+  var i = first
+  while (i != NONE) {
+    var nd = ts.list.asSlice()[t].nodes.asSlice()[i]
+    if (nd.kind == TKind.Var) {
+      if (lookup(scopes, nd.field) == 255 || isList(nd.field)) {
+        return .Err(siteError(a, TEMPLATE, ts.list.asSlice()[t].path.asBytes(), nd.off))
+      }
+    } else if (nd.kind == TKind.If) {
+      if (lookup(scopes, nd.field) == 255) return .Err(siteError(a, TEMPLATE, ts.list.asSlice()[t].path.asBytes(), nd.off))
+      _ = try checkNodes(a, ts, t, nd.firstChild, scopes, chain)
+      _ = try checkNodes(a, ts, t, nd.firstElse, scopes, chain)
+    } else if (nd.kind == TKind.Each) {
+      if (lookup(scopes, nd.field) == 255 || !isList(nd.field)) {
+        return .Err(siteError(a, TEMPLATE, ts.list.asSlice()[t].path.asBytes(), nd.off))
+      }
+      _ = scopes.push(itemScope(nd.field))
+      _ = try checkNodes(a, ts, t, nd.firstChild, scopes, chain)
+      _ = scopes.pop()
+    } else if (nd.kind == TKind.Partial) {
+      var tgt = ts.find(slice(ts.list.asSlice()[t].src.asBytes(), nd.text))
+      if (tgt == NONE) return .Err(siteError(a, TEMPLATE, ts.list.asSlice()[t].path.asBytes(), nd.off))
+      var cs = chain.asSlice()
+      for (var c: usize = 0; c < cs.len; c++) {
+        if (cs[c] == tgt) return .Err(siteError(a, TEMPLATE_CYCLE, ts.list.asSlice()[t].path.asBytes(), nd.off))
+      }
+      ts.list.asMutSlice()[t].nodes.asMutSlice()[i].target = tgt
+      _ = chain.push(tgt)
+      var sub = ts.list.asSlice()[tgt].nodes.asSlice()[0].firstChild
+      _ = try checkNodes(a, ts, tgt, sub, scopes, chain)
+      _ = chain.pop()
+    }
+    i = nd.nextSibling
+  }
+  return .Ok(true)
+}
+
+/// Section 8, Checking: every non-partial template in name order, `nav` in
+/// the navigation scope and the others in the page scope. Also resolves
+/// partial targets for rendering.
+pub fn checkAll(a: AllocRef, ts: &mut Templates) -> Result<bool, SiteError> {
+  var n = ts.list.len()
+  for (var t: usize = 0; t < n; t++) {
+    var nm = ts.list.asSlice()[t].name.asBytes()
+    if (nm.len > 0 && nm[0] == '_') continue
+    var scopes = Vec<u8>.new(a)
+    _ = scopes.push(bytesEq(nm, "nav") ? S_NAV : S_PAGE)
+    var chain = Vec<usize>.new(a)
+    _ = chain.push(t)
+    var first = ts.list.asSlice()[t].nodes.asSlice()[0].firstChild
+    _ = try checkNodes(a, ts, t, first, &mut scopes, &mut chain)
+  }
+  return .Ok(true)
+}

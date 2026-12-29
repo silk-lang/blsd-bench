@@ -1,0 +1,64 @@
+--- a/bvh.silk
++++ b/bvh.silk
+@@ -11,7 +11,7 @@ import vecmath { Vec3, v3, TMIN, TMAX, ROBUST }
+ import scene { Prim, PRIM_SPHERE }
+ import intersect { GPrim, Hit, Counters, hitPrim }
+ 
+-pub const LEAF_MAX: usize = 4
++pub const LEAF_MAX: usize = 2
+ 
+ /// Interior: cnt == 0, left child is the next node, right child at `right`.
+ /// Leaf: prims order[first..first+cnt].
+--- a/main.silk
++++ b/main.silk
+@@ -22,7 +22,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
+   match run(a, rest) {
+     .Ok(_) => { return 0 },
+     .Err(f) => {
+-      io.eprint("rayb: error: ")
++      io.eprint("rayb:_error: ")
+       io.eprintln(f.msg.asStr())
+       return f.code
+     },
+--- a/render.silk
++++ b/render.silk
+@@ -23,7 +23,7 @@ import ppm { newImage }
+ pub const TILE: u32 = 16
+ const OFFSET: f64 = 1e-6
+ /// Scale of the ambient term (spec/m4.md "ambient" edit).
+-const AMBIENT_GAIN: f64 = 1.0
++const AMBIENT_GAIN: f64 = 0.5
+ 
+ pub struct RenderStats {
+   pub primary: u64,
+@@ -253,8 +253,8 @@ fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+         var sx: f64 = 0.5
+         var sy: f64 = 0.5
+         if (spp != 1) {
+-          sx = rand01(c.seed, pix, s, 0)
+-          sy = rand01(c.seed, pix, s, 1)
++          sx = rand01(c.seed, 1, pix, s, 0)
++          sy = rand01(c.seed, 1, pix, s, 1)
+         }
+         var d = rayDir(&c.cam, i, j, sx, sy)
+         wk.primary += 1
+--- a/sampling.silk
++++ b/sampling.silk
+@@ -8,13 +8,14 @@ pub fn mix64(x: u64) -> u64 {
+   return z ^ (z >> 31)
+ }
+ 
+-pub fn randU64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
++pub fn randU64(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+   var h = mix64(seed + 0x9e3779b97f4a7c15u64)
++  h = mix64(h ^ stream)
+   h = mix64(h ^ pixel)
+   return mix64(h ^ ((sample << 8) | dim))
+ }
+ 
+ /// double(rand_u64 >> 11) * 2^-53
+-pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+-  return @cast<f64>(randU64(seed, pixel, sample, dim) >> 11) * (1.0 / 9007199254740992.0)
++pub fn rand01(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
++  return @cast<f64>(randU64(seed, stream, pixel, sample, dim) >> 11) * (1.0 / 9007199254740992.0)
+ }

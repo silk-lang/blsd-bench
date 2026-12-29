@@ -1,0 +1,190 @@
+// expr EXPRESSION (spec/standard.md): the whole expression is parsed into
+// a tree first, then evaluated left to right; values are kept as text.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.stream
+
+const LEAF: u8 = 0
+const OP: u8 = 1
+const LEVELS: usize = 5
+
+/// A tree node: a token (LEAF) or operator token tok over left and right.
+struct Node {
+  kind: u8,
+  tok: usize,
+  left: usize,
+  right: usize,
+}
+
+struct Parser {
+  pos: usize,
+  bad: bool,
+}
+
+fn atLevel(t: &[u8], level: usize) -> bool {
+  if (level == 0) return t == "|"
+  if (level == 1) return t == "&"
+  if (level == 2) return t == "=" || t == "!=" || t == "<" || t == "<=" || t == ">" || t == ">="
+  if (level == 3) return t == "+" || t == "-"
+  return t == "*" || t == "/" || t == "%"
+}
+
+fn parse(p: &mut Parser, toks: &[str<'static>], nodes: &mut Vec<Node>, level: usize) -> usize {
+  if (p.bad) return 0
+  if (level == LEVELS) {
+    if (p.pos >= toks.len || toks[p.pos] == ")") {
+      p.bad = true
+      return 0
+    }
+    var t = toks[p.pos]
+    p.pos = p.pos + 1
+    if (t == "(") {
+      var inner = parse(p, toks, nodes, 0)
+      if (p.bad) return 0
+      if (p.pos >= toks.len || toks[p.pos] != ")") {
+        p.bad = true
+        return 0
+      }
+      p.pos = p.pos + 1
+      return inner
+    }
+    _ = nodes.push({ .kind = LEAF, .tok = p.pos - 1, .left = 0, .right = 0 })
+    return nodes.len() - 1
+  }
+  var node = parse(p, toks, nodes, level + 1)
+  while (!p.bad && p.pos < toks.len && atLevel(toks[p.pos], level)) {
+    var op = p.pos
+    p.pos = p.pos + 1
+    var right = parse(p, toks, nodes, level + 1)
+    if (p.bad) return 0
+    _ = nodes.push({ .kind = OP, .tok = op, .left = node, .right = right })
+    node = nodes.len() - 1
+  }
+  return node
+}
+
+fn isNull(v: &[u8]) -> bool {
+  if (v.len == 0) return true
+  var x: i64 = 0
+  return numconv.parseInt(v, &mut x) && x == 0
+}
+
+fn cmpBytes(a: &[u8], b: &[u8]) -> i32 {
+  var n = a.len < b.len ? a.len : b.len
+  var i: usize = 0
+  while (i < n) {
+    if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1
+    i = i + 1
+  }
+  if (a.len == b.len) return 0
+  return a.len < b.len ? -1 : 1
+}
+
+/// Evaluates node into out; returns 0, or 2 after a diagnostic.
+fn ev(al: AllocRef, toks: &[str<'static>], nodes: &[Node], k: usize, out: &mut ByteBuf) -> i32 {
+  var nd = nodes[k]
+  if (nd.kind == LEAF) {
+    _ = out.pushBytes(toks[nd.tok])
+    return 0
+  }
+  var a = ByteBuf.new(al)
+  var b = ByteBuf.new(al)
+  if (ev(al, toks, nodes, nd.left, &mut a) != 0) return 2
+  if (ev(al, toks, nodes, nd.right, &mut b) != 0) return 2
+  var op = toks[nd.tok]
+  var x = a.asBytes()
+  var y = b.asBytes()
+  if (op == "|") {
+    if (!isNull(x)) {
+      _ = out.pushBytes(x)
+    } else if (!isNull(y)) {
+      _ = out.pushBytes(y)
+    } else {
+      _ = out.push('0')
+    }
+    return 0
+  }
+  if (op == "&") {
+    if (!isNull(x) && !isNull(y)) {
+      _ = out.pushBytes(x)
+    } else {
+      _ = out.push('0')
+    }
+    return 0
+  }
+  var iv: i64 = 0
+  var jv: i64 = 0
+  var bothInt = numconv.parseInt(x, &mut iv) && numconv.parseInt(y, &mut jv)
+  if (atLevel(op, 2)) {
+    var c: i32 = 0
+    if (bothInt) {
+      c = iv < jv ? -1 : (iv > jv ? 1 : 0)
+    } else {
+      c = cmpBytes(x, y)
+    }
+    var r = false
+    if (op == "=") r = c == 0
+    if (op == "!=") r = c != 0
+    if (op == "<") r = c < 0
+    if (op == "<=") r = c <= 0
+    if (op == ">") r = c > 0
+    if (op == ">=") r = c >= 0
+    _ = out.push(r ? '1' : '0')
+    return 0
+  }
+  if (!bothInt) {
+    diag.say("non-integer argument")
+    return 2
+  }
+  if ((op == "/" || op == "%") && jv == 0) {
+    diag.say("division by zero")
+    return 2
+  }
+  var v: i64 = 0
+  var overflow = false
+  if (op == "+") {
+    overflow = @addOverflow(iv, jv, &mut v)
+  } else if (op == "-") {
+    overflow = @subOverflow(iv, jv, &mut v)
+  } else if (op == "*") {
+    overflow = @mulOverflow(iv, jv, &mut v)
+  } else if (jv == -1) {
+    // Truncating division by -1: only the quotient can overflow.
+    if (op == "/") {
+      overflow = @subOverflow(@cast<i64>(0), iv, &mut v)
+    } else {
+      v = 0
+    }
+  } else if (op == "/") {
+    v = iv / jv
+  } else {
+    v = iv % jv
+  }
+  if (overflow) {
+    diag.say("integer overflow")
+    return 2
+  }
+  numconv.pushInt(out, v)
+  return 0
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var toks = args[1..args.len]
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var nodes = Vec<Node>.new(al)
+  var p: Parser = { .pos = 0, .bad = false }
+  var root = parse(&mut p, toks, &mut nodes, 0)
+  if (p.bad || p.pos != toks.len) {
+    diag.say("syntax error")
+    return 2
+  }
+  var res = ByteBuf.new(al)
+  if (ev(al, toks, nodes.asSlice(), root, &mut res) != 0) return 2
+  stream.write(res.asBytes())
+  stream.byte('\n')
+  return isNull(res.asBytes()) ? 1 : 0
+}

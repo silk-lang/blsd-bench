@@ -1,0 +1,66 @@
+// cmp [-s] FILE1 [FILE2] (spec/small.md)
+namespace toolb.cmd.cmp
+
+fn line_count(data: [u8]) -> u64 {
+    let count: u64 = 1u64
+    for i in 0..data.len() {
+        if data[i] == 10u8 {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "s", mut d) else { return 2 }
+    let silent = p.has(115u8)
+    if !p.check_operands(1u64, 2u64, mut d) {
+        return 2
+    }
+    let a_op = p.operand(0u64)
+    let b_op: [u8] = if p.operand_count() == 2u64 { p.operand(1u64) } else { "-" }
+    let .Some(a) = toolb.shared.stream.read_input(a_op, mut d) else { return 2 }
+    let .Some(b) = toolb.shared.stream.read_input(b_op, mut d) else { return 2 }
+    let av = a.view_of()
+    let bv = b.view_of()
+    let alen = av.len()
+    let blen = bv.len()
+    let lim = if alen < blen { alen } else { blen }
+    for i in 0..lim {
+        if av[i] != bv[i] {
+            if !silent {
+                o.out(a_op)
+                o.out_byte(32u8)
+                o.out(b_op)
+                o.out(" differ: char ")
+                o.out_u64(i + 1u64)
+                o.out(", line ")
+                o.out_u64(line_count(av[0u64..i]))
+                o.out_byte(10u8)
+            }
+            return 1
+        }
+    }
+    if alen == blen {
+        return 0
+    }
+    if !silent {
+        let msg = std.bytes.Bytes.new()
+        msg.push_str("EOF on ")
+        if alen < blen {
+            msg.push_bytes(a_op)
+            msg.push_str(" after byte ")
+            msg.push_u64(alen)
+            msg.push_str(", line ")
+            msg.push_u64(line_count(av))
+        } else {
+            msg.push_bytes(b_op)
+            msg.push_str(" after byte ")
+            msg.push_u64(blen)
+            msg.push_str(", line ")
+            msg.push_u64(line_count(bv))
+        }
+        d.error(msg.view_of())
+    }
+    1
+}

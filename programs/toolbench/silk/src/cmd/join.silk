@@ -1,0 +1,221 @@
+// join [-t SEP] [-1 FIELD] [-2 FIELD] [-a N] [-v N] FILE1 FILE2 (spec/standard.md)
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+/// Field spans of content d[s..e] as (start, end) pairs into out.
+fn fieldsOf(d: &[u8], s: usize, e: usize, sep: i32, out: &mut Vec<usize>) {
+  out.clear()
+  if (sep >= 0) {
+    var c = @cast<u8>(sep)
+    var f = s
+    var i = s
+    while (i < e) {
+      if (d[i] == c) {
+        _ = out.push(f)
+        _ = out.push(i)
+        f = i + 1
+      }
+      i = i + 1
+    }
+    _ = out.push(f)
+    _ = out.push(e)
+    return
+  }
+  var i = s
+  while (true) {
+    while (i < e && (d[i] == ' ' || d[i] == '\t')) i++
+    if (i >= e) return
+    var j = i
+    while (j < e && d[j] != ' ' && d[j] != '\t') j++
+    _ = out.push(i)
+    _ = out.push(j)
+    i = j
+  }
+}
+
+fn keyed(d: &[u8], idx: &[usize], field: usize, sep: i32, keys: &mut Vec<usize>, tmp: &mut Vec<usize>) {
+  var k: usize = 0
+  while (k + 1 < idx.len) {
+    var e = idx[k + 1]
+    var ce = (e > idx[k] && d[e - 1] == '\n') ? e - 1 : e
+    fieldsOf(d, idx[k], ce, sep, tmp)
+    var fs = tmp.asSlice()
+    if (fs.len / 2 >= field) {
+      _ = keys.push(fs[2 * (field - 1)])
+      _ = keys.push(fs[2 * (field - 1) + 1])
+    } else {
+      _ = keys.push(0)
+      _ = keys.push(0)
+    }
+    k = k + 1
+  }
+}
+
+fn key<'a>(d: &'a [u8], keys: &[usize], k: usize) -> &'a [u8] {
+  return d[keys[2 * k]..keys[2 * k + 1]]
+}
+
+/// Writes the fields of line k other than the join field, each preceded
+/// by the output separator.
+fn rest(d: &[u8], idx: &[usize], k: usize, field: usize, sep: i32, osep: u8, tmp: &mut Vec<usize>) {
+  var e = idx[k + 1]
+  var ce = (e > idx[k] && d[e - 1] == '\n') ? e - 1 : e
+  fieldsOf(d, idx[k], ce, sep, tmp)
+  var fs = tmp.asSlice()
+  var f: usize = 0
+  while (2 * f < fs.len) {
+    if (f + 1 != field) {
+      stream.byte(osep)
+      stream.write(d[fs[2 * f]..fs[2 * f + 1]])
+    }
+    f = f + 1
+  }
+}
+
+fn groupEnd(d: &[u8], keys: &[usize], n: usize, i: usize) -> usize {
+  var j = i
+  while (j < n && lines.compare(key(d, keys, j), key(d, keys, i)) == 0) j++
+  return j
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var letters = ByteBuf.new(al)
+  var values = Vec<&[u8]>.new(al)
+  while (true) {
+    var c = opts.next(&mut o, args, "t:1:2:a:v:")
+    if (c == -1) break
+    if (c == '?') return 2
+    _ = letters.push(@cast<u8>(c))
+    _ = values.push(o.arg)
+  }
+  var sep: i32 = -1
+  var fields: [2]usize = { 1, 1 }
+  var unpaired: [2]bool = { false, false }
+  var only: [2]bool = { false, false }
+  var ls = letters.asBytes()
+  var vs = values.asSlice()
+  var i: usize = 0
+  while (i < ls.len) {
+    var c = ls[i]
+    var v = vs[i]
+    if (c == 't') {
+      if (v.len != 1) return diag.usage("invalid argument: ", v)
+      sep = @cast<i32>(v[0])
+    } else if (c == '1' || c == '2') {
+      var f = numconv.parsePositive(v)
+      if (f < 0) return diag.usage("invalid number: ", v)
+      fields[@cast<usize>(c - '1')] = @cast<usize>(f)
+    } else {
+      if (v.len != 1 || (v[0] != '1' && v[0] != '2')) return diag.usage("invalid argument: ", v)
+      var w = @cast<usize>(v[0] - '1')
+      if (c == 'a') {
+        unpaired[w] = true
+      } else {
+        only[w] = true
+      }
+    }
+    i = i + 1
+  }
+  var n = args.len - o.index
+  if (n < 2) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var bufA = ByteBuf.new(al)
+  var bufB = ByteBuf.new(al)
+  if (!stream.readOrReport(args[o.index], &mut bufA)) return 2
+  if (!stream.readOrReport(args[o.index + 1], &mut bufB)) return 2
+  var anyOnly = only[0] || only[1]
+  if (only[0]) unpaired[0] = true
+  if (only[1]) unpaired[1] = true
+  var osep: u8 = sep >= 0 ? @cast<u8>(sep) : ' '
+  var a = bufA.asBytes()
+  var b = bufB.asBytes()
+  var ia = Vec<usize>.new(al)
+  var ib = Vec<usize>.new(al)
+  lines.index(a, &mut ia)
+  lines.index(b, &mut ib)
+  var tmp = Vec<usize>.new(al)
+  var ka = Vec<usize>.new(al)
+  var kb = Vec<usize>.new(al)
+  keyed(a, ia.asSlice(), fields[0], sep, &mut ka, &mut tmp)
+  keyed(b, ib.asSlice(), fields[1], sep, &mut kb, &mut tmp)
+  var xa = ia.asSlice()
+  var xb = ib.asSlice()
+  var ksa = ka.asSlice()
+  var ksb = kb.asSlice()
+  var na = xa.len - 1
+  var nb = xb.len - 1
+  var fa = fields[0]
+  var fb = fields[1]
+  var p: usize = 0
+  var q: usize = 0
+  while (p < na && q < nb) {
+    var c = lines.compare(key(a, ksa, p), key(b, ksb, q))
+    if (c < 0) {
+      var e = groupEnd(a, ksa, na, p)
+      if (unpaired[0]) {
+        while (p < e) {
+          stream.write(key(a, ksa, p))
+          rest(a, xa, p, fa, sep, osep, &mut tmp)
+          stream.byte('\n')
+          p = p + 1
+        }
+      }
+      p = e
+    } else if (c > 0) {
+      var e = groupEnd(b, ksb, nb, q)
+      if (unpaired[1]) {
+        while (q < e) {
+          stream.write(key(b, ksb, q))
+          rest(b, xb, q, fb, sep, osep, &mut tmp)
+          stream.byte('\n')
+          q = q + 1
+        }
+      }
+      q = e
+    } else {
+      var ea = groupEnd(a, ksa, na, p)
+      var eb = groupEnd(b, ksb, nb, q)
+      if (!anyOnly) {
+        var x = p
+        while (x < ea) {
+          var y = q
+          while (y < eb) {
+            stream.write(key(a, ksa, x))
+            rest(a, xa, x, fa, sep, osep, &mut tmp)
+            rest(b, xb, y, fb, sep, osep, &mut tmp)
+            stream.byte('\n')
+            y = y + 1
+          }
+          x = x + 1
+        }
+      }
+      p = ea
+      q = eb
+    }
+  }
+  if (unpaired[0]) {
+    while (p < na) {
+      stream.write(key(a, ksa, p))
+      rest(a, xa, p, fa, sep, osep, &mut tmp)
+      stream.byte('\n')
+      p = p + 1
+    }
+  }
+  if (unpaired[1]) {
+    while (q < nb) {
+      stream.write(key(b, ksb, q))
+      rest(b, xb, q, fb, sep, osep, &mut tmp)
+      stream.byte('\n')
+      q = q + 1
+    }
+  }
+  return 0
+}

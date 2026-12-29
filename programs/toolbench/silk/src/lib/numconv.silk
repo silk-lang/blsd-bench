@@ -1,0 +1,77 @@
+// Count parsing and decimal formatting (spec/m1.md 1.5).
+import std.collections { ByteBuf }
+
+/// A count is 1 to 18 ASCII digits; returns -1 for anything else.
+pub fn parseCount(s: &[u8]) -> i64 {
+  if (s.len == 0 || s.len > 18) return -1
+  var v: i64 = 0
+  var i: usize = 0
+  while (i < s.len) {
+    var c = s[i]
+    if (c < '0' || c > '9') return -1
+    v = v * 10 + @cast<i64>(c - '0')
+    i = i + 1
+  }
+  return v
+}
+
+/// A count that must be positive; returns -1 for 0 or a malformed count.
+pub fn parsePositive(s: &[u8]) -> i64 {
+  var v = parseCount(s)
+  return v == 0 ? -1 : v
+}
+
+/// An integer (spec/standard.md 1): optional "-" and 1 to 18 digits.
+pub fn parseInt(s: &[u8], out: &mut i64) -> bool {
+  var neg = s.len > 0 && s[0] == '-'
+  var body = neg ? s[1..s.len] : s
+  var v = parseCount(body)
+  if (v < 0) return false
+  *out = neg ? -v : v
+  return true
+}
+
+/// Appends v in base 2..16 with at least minDigits digits (zero-padded).
+pub fn pushRadix(out: &mut ByteBuf, v: u64, base: u64, minDigits: usize, upper: bool) {
+  var tmp: [64]u8 = {}
+  var n: usize = 0
+  var x = v
+  while (true) {
+    var d = @cast<u8>(x % base)
+    tmp[n] = d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10
+    n = n + 1
+    x = x / base
+    if (x == 0) break
+  }
+  var zeros: usize = minDigits > n ? minDigits - n : 0
+  while (zeros > 0) {
+    _ = out.push('0')
+    zeros = zeros - 1
+  }
+  while (n > 0) {
+    n = n - 1
+    _ = out.push(tmp[n])
+  }
+}
+
+/// Appends the decimal text of a signed value.
+pub fn pushInt(out: &mut ByteBuf, v: i64) {
+  if (v < 0) {
+    _ = out.push('-')
+    pushRadix(out, @cast<u64>(0) - @cast<u64>(v), 10, 0, false)
+    return
+  }
+  pushRadix(out, @cast<u64>(v), 10, 0, false)
+}
+
+/// Appends text right-aligned (or left-aligned) in width columns with pad.
+pub fn pushPadded(out: &mut ByteBuf, text: &[u8], width: usize, left: bool, pad: u8) {
+  var fill: usize = text.len < width ? width - text.len : 0
+  if (left) _ = out.pushBytes(text)
+  var i: usize = 0
+  while (i < fill) {
+    _ = out.push(pad)
+    i = i + 1
+  }
+  if (!left) _ = out.pushBytes(text)
+}

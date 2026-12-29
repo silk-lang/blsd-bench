@@ -1,0 +1,11 @@
+--- a/scan.rs
++++ b/scan.rs
+@@ -121,7 +121,7 @@ pub struct Entry {
+     pub mode: u16,
+     pub kind: u8,
+     pub git: u8,
+-    pub marker: bool,
++    pub spare: bool, pub marker: bool,
+     pub broken: bool,
+     pub links_dir: bool,
+     pub failed: bool,

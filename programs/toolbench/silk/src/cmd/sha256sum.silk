@@ -1,0 +1,219 @@
+// sha256sum [-c] [FILE]... (spec/full.md section 4): SHA-256 digests.
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.digest
+import lib.lines
+import lib.opts
+import lib.stream
+
+const KIND: u8 = digest.SHA256
+const HEX: str<'static> = "0123456789abcdef"
+
+/// Lowercase hex digest of data appended to out.
+fn hexDigest(data: &[u8], out: &mut ByteBuf) {
+  var h = digest.hashNew(KIND)
+  digest.hashUpdate(&mut h, data)
+  var d: [64]u8 = {}
+  var n = digest.hashFinish(&mut h, &mut d)
+  var i: usize = 0
+  while (i < n) {
+    _ = out.push(HEX[@cast<usize>(d[i] >> 4)])
+    _ = out.push(HEX[@cast<usize>(d[i] & 15)])
+    i = i + 1
+  }
+}
+
+fn needsEscape(name: &[u8]) -> bool {
+  var i: usize = 0
+  while (i < name.len) {
+    if (name[i] == '\\' || name[i] == '\n') return true
+    i = i + 1
+  }
+  return false
+}
+
+/// Writes the (escaped) name; the caller writes the leading backslash.
+fn writeName(name: &[u8]) {
+  var i: usize = 0
+  while (i < name.len) {
+    var c = name[i]
+    if (c == '\\') {
+      stream.write("\\\\")
+    } else if (c == '\n') {
+      stream.write("\\n")
+    } else {
+      stream.byte(c)
+    }
+    i = i + 1
+  }
+}
+
+fn isHex(c: u8) -> bool {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+fn lower(c: u8) -> u8 {
+  return (c >= 'A' && c <= 'F') ? c + 32 : c
+}
+
+/// Parses a check line into want (lowercase hex) and name; false if the
+/// line is improperly formatted.
+fn parseLine(line: &[u8], hexlen: usize, want: &mut ByteBuf, name: &mut ByteBuf) -> bool {
+  var esc = line.len > 0 && line[0] == '\\'
+  var s = esc ? line[1..line.len] : line
+  if (s.len < hexlen + 3) return false
+  var i: usize = 0
+  while (i < hexlen) {
+    if (!isHex(s[i])) return false
+    i = i + 1
+  }
+  if (s[hexlen] != ' ' || (s[hexlen + 1] != ' ' && s[hexlen + 1] != '*')) return false
+  want.clear()
+  i = 0
+  while (i < hexlen) {
+    _ = want.push(lower(s[i]))
+    i = i + 1
+  }
+  var raw = s[hexlen + 2..s.len]
+  name.clear()
+  if (!esc) {
+    _ = name.pushBytes(raw)
+    return true
+  }
+  i = 0
+  while (i < raw.len) {
+    var c = raw[i]
+    if (c == '\\') {
+      if (i + 1 >= raw.len) return false
+      var e = raw[i + 1]
+      if (e == '\\') {
+        _ = name.push('\\')
+      } else if (e == 'n') {
+        _ = name.push('\n')
+      } else {
+        return false
+      }
+      i = i + 2
+    } else {
+      _ = name.push(c)
+      i = i + 1
+    }
+  }
+  return name.len() > 0
+}
+
+fn warn(n: u64, one: str, many: str, tail: str) {
+  if (n == 0) return
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var msg = ByteBuf.new(al)
+  _ = msg.pushStr("WARNING: ")
+  _ = msg.pushU64(n)
+  _ = msg.push(' ')
+  _ = msg.pushStr(n == 1 ? one : many)
+  _ = msg.pushStr(tail)
+  diag.say(msg.asBytes())
+}
+
+/// Checks one list; returns its status contribution (0, 1 or 2).
+fn checkList(op: &[u8]) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var text = ByteBuf.new(al)
+  if (!stream.readOrReport(op, &mut text)) return 2
+  var hexlen = 2 * digest.digestLen(KIND)
+  var t = text.asBytes()
+  var idx = Vec<usize>.new(al)
+  lines.index(t, &mut idx)
+  var x = idx.asSlice()
+  var bad: u64 = 0
+  var unread: u64 = 0
+  var mismatched: u64 = 0
+  var good: u64 = 0
+  var want = ByteBuf.new(al)
+  var name = ByteBuf.new(al)
+  var got = ByteBuf.new(al)
+  var data = ByteBuf.new(al)
+  var k: usize = 0
+  while (k + 1 < x.len) {
+    var line = lines.chomp(t[x[k]..x[k + 1]])
+    k = k + 1
+    if (!parseLine(line, hexlen, &mut want, &mut name)) {
+      bad = bad + 1
+      continue
+    }
+    good = good + 1
+    var nm = name.asBytes()
+    var esc = needsEscape(nm)
+    data.clear()
+    var err = stream.readFile(nm, &mut data)
+    if (esc) stream.byte('\\')
+    writeName(nm)
+    if (err != 0) {
+      diag.fileError(nm, diag.reason(err))
+      stream.write(": FAILED open or read\n")
+      unread = unread + 1
+      continue
+    }
+    got.clear()
+    hexDigest(data.asBytes(), &mut got)
+    if (got.asBytes() == want.asBytes()) {
+      stream.write(": OK\n")
+    } else {
+      stream.write(": FAILED\n")
+      mismatched = mismatched + 1
+    }
+  }
+  if (good == 0) {
+    var msg = ByteBuf.new(al)
+    _ = msg.pushBytes(op)
+    _ = msg.pushStr(": no properly formatted checksum lines found")
+    diag.say(msg.asBytes())
+    return 1
+  }
+  warn(bad, "line is", "lines are", " improperly formatted")
+  warn(unread, "listed file", "listed files", " could not be read")
+  warn(mismatched, "computed checksum", "computed checksums", " did NOT match")
+  return (unread > 0 || mismatched > 0) ? 1 : 0
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var check = false
+  while (true) {
+    var c = opts.next(&mut o, args, "c")
+    if (c == -1) break
+    if (c == '?') return 2
+    check = true
+  }
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var nops = args.len - o.index
+  var status: i32 = 0
+  var data = ByteBuf.new(al)
+  var hex = ByteBuf.new(al)
+  var k = o.index
+  while (k < args.len || (nops == 0 && k == o.index)) {
+    var op: &[u8] = nops == 0 ? "-" : args[k]
+    k = k + 1
+    if (check) {
+      var s = checkList(op)
+      if (s > status) status = s
+      continue
+    }
+    data.clear()
+    if (!stream.readOrReport(op, &mut data)) {
+      status = 2
+      continue
+    }
+    hex.clear()
+    hexDigest(data.asBytes(), &mut hex)
+    if (needsEscape(op)) stream.byte('\\')
+    stream.write(hex.asBytes())
+    stream.write("  ")
+    writeName(op)
+    stream.byte('\n')
+  }
+  return status
+}

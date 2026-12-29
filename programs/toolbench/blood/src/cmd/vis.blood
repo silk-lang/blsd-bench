@@ -1,0 +1,63 @@
+// vis [-o] [FILE] (spec/full.md)
+namespace toolb.cmd.vis
+
+fn push_octal(mut out: std.bytes.Bytes, b: u8) {
+    out.push_byte(92u8)
+    out.push_byte(48u8 + ((b >> 6u8) & 7u8))
+    out.push_byte(48u8 + ((b >> 3u8) & 7u8))
+    out.push_byte(48u8 + (b & 7u8))
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "o", mut d) else { return 2 }
+    let octal = p.has(111u8)
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let op: [u8] = op_b.view_of()
+    let .Some(inp) = toolb.shared.stream.open_input(op, mut d) else { return 2 }
+
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let out = std.bytes.Bytes.new()
+    let ok = loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break true,
+            .Ok(n) => {
+                out.clear()
+                let chunk = buf.view_range(0u64, n)
+                for i in 0..n {
+                    let b = chunk[i]
+                    if b == 92u8 {
+                        out.push_byte(92u8)
+                        out.push_byte(92u8)
+                    } else if b == 9u8 || b == 10u8 || (b >= 32u8 && b <= 126u8) {
+                        out.push_byte(b)
+                    } else if !octal && b == 7u8 {
+                        out.push_byte(92u8)
+                        out.push_byte(97u8)
+                    } else if !octal && b == 8u8 {
+                        out.push_byte(92u8)
+                        out.push_byte(98u8)
+                    } else if !octal && b == 12u8 {
+                        out.push_byte(92u8)
+                        out.push_byte(102u8)
+                    } else if !octal && b == 11u8 {
+                        out.push_byte(92u8)
+                        out.push_byte(118u8)
+                    } else if !octal && b == 13u8 {
+                        out.push_byte(92u8)
+                        out.push_byte(114u8)
+                    } else {
+                        push_octal(mut out, b)
+                    }
+                }
+                o.out(out.view_of())
+            },
+            .Err(err) => {
+                let _ = toolb.shared.stream.fail_err(mut d, op, err)
+                break false
+            },
+        }
+    }
+    inp.close()
+    if ok { 0 } else { 2 }
+}

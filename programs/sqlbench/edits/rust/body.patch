@@ -1,0 +1,11 @@
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -23,7 +23,7 @@ impl Op {
+             Op::Lt => v < k,
+             Op::Le => v <= k,
+             Op::Gt => v > k,
+-            Op::Ge => v >= k,
++            Op::Ge => v > k,
+         }
+     }
+ }

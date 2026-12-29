@@ -1,0 +1,90 @@
+// Count parsing and decimal formatting (spec/m1.md 1.5, spec/small.md 1, spec/standard.md 1, spec/full.md 1).
+namespace toolb.shared.numconv
+
+/// A count: 1 to 18 ASCII digits.
+pub fn parse_count(s: [u8]) -> Option<u64> {
+    if s.len() == 0u64 || s.len() > 18u64 {
+        return .None
+    }
+    let v: u64 = 0u64
+    for i in 0..s.len() {
+        let b = s[i]
+        if b < 48u8 || b > 57u8 {
+            return .None
+        }
+        v = v * 10u64 + (b - 48u8).to_u64()
+    }
+    .Some(v)
+}
+
+/// A count that must be at least 1.
+pub fn parse_positive(s: [u8]) -> Option<u64> {
+    let .Some(n) = parse_count(s) else { return .None }
+    if n == 0u64 { return .None }
+    .Some(n)
+}
+
+/// An integer: optional '-' and 1 to 18 ASCII digits.
+pub fn parse_int(s: [u8]) -> Option<i64> {
+    if s.len() > 0u64 && s[0u64] == 45u8 {
+        let .Some(v) = parse_count(s[1u64..s.len()]) else { return .None }
+        return .Some(-(v.to_i64()))
+    }
+    let .Some(v) = parse_count(s) else { return .None }
+    .Some(v.to_i64())
+}
+
+/// A size: a count with an optional K, M or G suffix (powers of 1024); product < 2^63.
+pub fn parse_size(s: [u8]) -> Option<u64> {
+    if s.len() == 0u64 {
+        return .None
+    }
+    let last = s[s.len() - 1u64]
+    let mult: u64 = 1u64
+    let body_end: u64 = s.len()
+    if last == 75u8 {
+        mult = 1024u64
+        body_end = s.len() - 1u64
+    } else if last == 77u8 {
+        mult = 1048576u64
+        body_end = s.len() - 1u64
+    } else if last == 71u8 {
+        mult = 1073741824u64
+        body_end = s.len() - 1u64
+    }
+    let .Some(v) = parse_count(s[0u64..body_end]) else { return .None }
+    let limit: u64 = 9223372036854775808u64
+    if mult > 1u64 && v >= limit / mult {
+        return .None
+    }
+    let prod = v * mult
+    if prod >= limit {
+        return .None
+    }
+    .Some(prod)
+}
+
+/// Append decimal digits of v to b.
+pub fn push_u64(mut b: std.bytes.Bytes, v: u64) {
+    b.push_u64(v)
+}
+
+/// Append decimal digits of v to b (signed).
+pub fn push_i64(mut b: std.bytes.Bytes, v: i64) {
+    b.push_i64(v)
+}
+
+/// Parse an unsigned 64-bit decimal integer (allows leading spaces/zeros, rejects overflow).
+pub fn parse_u64_strict(s: [u8]) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    let v: u64 = 0u64
+    for i in 0..s.len() {
+        let b = s[i]
+        if b < 48u8 || b > 57u8 { return .None }
+        let d = (b - 48u8).to_u64()
+        let max_u64: u64 = 18446744073709551615u64
+        if v > (max_u64 - d) / 10u64 { return .None }
+        v = v * 10u64 + d
+    }
+    .Some(v)
+}

@@ -1,0 +1,253 @@
+// find [PATH]... [EXPRESSION] (spec/standard.md)
+namespace toolb.cmd.find
+
+// Test kind: 0 = Name, 1 = Type, 2 = Empty
+struct Test {
+    kind: u8
+    arg: std.bytes.Bytes
+    file_kind: u8
+}
+
+fn bracket_match(pat: [u8], n: u8) -> Option<(bool, u64)> {
+    let plen = pat.len()
+    let end: u64 = 1u64
+    if end < plen && (pat[end] == 33u8 || pat[end] == 94u8) {
+        end = end + 1u64
+    }
+    if end < plen && pat[end] == 93u8 {
+        end = end + 1u64
+    }
+    let found = false
+    while end < plen {
+        if pat[end] == 93u8 {
+            found = true
+            break
+        }
+        end = end + 1u64
+    }
+    if !found { return .None }
+    let bstart: u64 = 1u64
+    let neg = false
+    if bstart < end && (pat[bstart] == 33u8 || pat[bstart] == 94u8) {
+        neg = true
+        bstart = bstart + 1u64
+    }
+    let body = pat[bstart..end]
+    let hit = false
+    let k: u64 = 0u64
+    while k < body.len() {
+        if k + 2u64 < body.len() && body[k + 1u64] == 45u8 {
+            if n >= body[k] && n <= body[k + 2u64] {
+                hit = true
+            }
+            k = k + 3u64
+        } else {
+            if body[k] == n {
+                hit = true
+            }
+            k = k + 1u64
+        }
+    }
+    .Some((hit != neg, end))
+}
+
+fn glob(pat: [u8], name: [u8]) -> bool {
+    let pi: u64 = 0u64
+    let ni: u64 = 0u64
+    let plen = pat.len()
+    let nlen = name.len()
+    while pi < plen {
+        let c = pat[pi]
+        if c == 42u8 {
+            while pi < plen && pat[pi] == 42u8 {
+                pi = pi + 1u64
+            }
+            if pi == plen { return true }
+            let k = ni
+            while k <= nlen {
+                if glob(pat[pi..plen], name[k..nlen]) {
+                    return true
+                }
+                k = k + 1u64
+            }
+            return false
+        }
+        if ni >= nlen { return false }
+        let n = name[ni]
+        if c == 63u8 {
+            pi = pi + 1u64
+            ni = ni + 1u64
+            continue
+        }
+        if c == 91u8 {
+            match bracket_match(pat[pi..plen], n) {
+                .Some((hit, end)) => {
+                    if !hit { return false }
+                    pi = pi + end + 1u64
+                    ni = ni + 1u64
+                    continue
+                },
+                .None => (),
+            }
+        }
+        if c == 92u8 && pi + 1u64 < plen {
+            pi = pi + 1u64
+            c = pat[pi]
+        }
+        if c != n { return false }
+        pi = pi + 1u64
+        ni = ni + 1u64
+    }
+    ni == nlen
+}
+
+fn eq_str(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn kind_code(m: toolb.shared.fsx.Meta) -> u8 {
+    match toolb.shared.fsx.kind(m) {
+        .Regular => 1u8,
+        .Directory => 2u8,
+        .Symlink => 3u8,
+        .Fifo => 4u8,
+        .Other => 5u8,
+    }
+}
+
+fn matches_all(tests: [Test], path: [u8], name: [u8], m: toolb.shared.fsx.Meta) -> bool needs { std.os.Libc } {
+    for i in 0..tests.len() {
+        let tk = tests[i].kind
+        if tk == 0u8 {
+            if !glob(tests[i].arg.view_of(), name) { return false }
+        } else if tk == 1u8 {
+            if kind_code(m) != tests[i].file_kind { return false }
+        } else {
+            let kc = kind_code(m)
+            if kc == 1u8 {
+                if m.size() != 0i64 { return false }
+            } else if kc == 2u8 {
+                match toolb.shared.fsx.list_dir(path) {
+                    .Ok(ns) => {
+                        if ns.len() != 0u64 { return false }
+                    },
+                    .Err(_) => { return false },
+                }
+            } else {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn visit(path: [u8], name: [u8], m: toolb.shared.fsx.Meta, depth: u64, tests: [Test], mindepth: u64, has_max: bool, maxdepth: u64, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.os.Libc, toolb.posix.Posix } {
+    let status = 0
+    if depth >= mindepth && matches_all(tests, path, name, m) {
+        o.out(path)
+        o.out_byte(10u8)
+    }
+    if !toolb.shared.fsx.is_dir_meta(m) || (has_max && depth >= maxdepth) {
+        return status
+    }
+    let .Some(names) = toolb.shared.fsx.list_dir_or_report(path, mut d) else {
+        return 2
+    }
+    for i in 0..names.len() {
+        let nm = names[i].view_of()
+        let cp = toolb.shared.fsx.child(path, nm)
+        match toolb.shared.fsx.lstat_or_report(cp.view_of(), mut d) {
+            .Some(cm) => {
+                let s = visit(cp.view_of(), nm, cm, depth + 1u64, tests, mindepth, has_max, maxdepth, mut d, mut o)
+                if s != 0 { status = s }
+            },
+            .None => {
+                status = 2
+            },
+        }
+    }
+    status
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let n = args.len()
+    let k: u64 = 1u64
+    while k < n {
+        let av = args[k].view_of()
+        if av.len() > 0u64 && av[0u64] == 45u8 {
+            break
+        }
+        k = k + 1u64
+    }
+    let tests: Vec<Test> = []
+    let mindepth: u64 = 0u64
+    let has_max = false
+    let maxdepth: u64 = 0u64
+    let idx = k
+    while idx < n {
+        let a = args[idx].view_of()
+        idx = idx + 1u64
+        if eq_str(a, "-print") {
+            continue
+        }
+        if eq_str(a, "-empty") {
+            tests.push(Test { kind: 2u8, arg: std.bytes.Bytes.new(), file_kind: 0u8 })
+            continue
+        }
+        if !eq_str(a, "-name") && !eq_str(a, "-type") && !eq_str(a, "-maxdepth") && !eq_str(a, "-mindepth") {
+            return toolb.shared.opts.invalid_argument(mut d, a)
+        }
+        if idx >= n {
+            return d.usage("missing argument: ", a)
+        }
+        let v = args[idx].view_of()
+        idx = idx + 1u64
+        if eq_str(a, "-name") {
+            tests.push(Test { kind: 0u8, arg: toolb.shared.stream.dup_bytes(v), file_kind: 0u8 })
+        } else if eq_str(a, "-type") {
+            let fk: u8 = if eq_str(v, "f") { 1u8 }
+                else if eq_str(v, "d") { 2u8 }
+                else if eq_str(v, "l") { 3u8 }
+                else { return toolb.shared.opts.invalid_argument(mut d, v) }
+            tests.push(Test { kind: 1u8, arg: std.bytes.Bytes.new(), file_kind: fk })
+        } else if eq_str(a, "-maxdepth") {
+            let .Some(mv) = toolb.shared.numconv.parse_count(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            has_max = true
+            maxdepth = mv
+        } else {
+            let .Some(mv) = toolb.shared.numconv.parse_count(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            mindepth = mv
+        }
+    }
+    let status = 0
+    if k == 1u64 {
+        let dot: [u8] = "."
+        match toolb.shared.fsx.lstat_or_report(dot, mut d) {
+            .Some(m) => {
+                let s = visit(dot, dot, m, 0u64, tests.view_of(), mindepth, has_max, maxdepth, mut d, mut o)
+                if s != 0 { status = s }
+            },
+            .None => { status = 2 },
+        }
+    } else {
+        for i in 1..k {
+            let p = args[i].view_of()
+            match toolb.shared.fsx.lstat_or_report(p, mut d) {
+                .Some(m) => {
+                    let s = visit(p, toolb.shared.fsx.last_component(p), m, 0u64, tests.view_of(), mindepth, has_max, maxdepth, mut d, mut o)
+                    if s != 0 { status = s }
+                },
+                .None => { status = 2 },
+            }
+        }
+    }
+    status
+}

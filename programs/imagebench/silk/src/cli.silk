@@ -1,0 +1,176 @@
+// imgb command line (spec/m1.md section 2), first error wins.
+import std.mem.allocator { AllocRef }
+import fail
+import fail { Fail }
+import pam { MAX_DIM, MAX_AREA }
+
+pub const HELP: str = "usage: imgb <command> <input>... --out PATH [options]\ncommands:\n  gray IN           luma to R, G and B; keep alpha\n  composite BG OV   overlay OV on the opaque background BG\n  blur IN           5x5 binomial blur of every channel\n  histogram IN      256-bin luma histogram as text\n  resize IN         bilinear resize to --size WxH\n  transpose IN      swap rows and columns\n  pipeline IN       resize to --size WxH, blur, gray\n  copy IN           copy the pixels (control)\noptions:\n  --out PATH        output file (required)\n  --size WxH        output size for resize and pipeline\n  --impl KIND       portable (default) or vector\n  --timings         print the processing time to stderr\n"
+
+pub const C_GRAY: u32 = 0
+pub const C_COMPOSITE: u32 = 1
+pub const C_BLUR: u32 = 2
+pub const C_HISTOGRAM: u32 = 3
+pub const C_RESIZE: u32 = 4
+pub const C_TRANSPOSE: u32 = 5
+pub const C_PIPELINE: u32 = 6
+pub const C_COPY: u32 = 7
+const C_NONE: u32 = 8
+
+pub struct Options<'a> {
+  pub help: bool,
+  pub cmd: u32,
+  pub name: str<'a>,
+  pub in0: str<'a>,
+  pub in1: str<'a>,
+  pub ninputs: usize,
+  pub out: str<'a>,
+  pub hasOut: bool,
+  pub dw: usize,
+  pub dh: usize,
+  pub hasSize: bool,
+  pub vector: bool,
+  pub timings: bool,
+  pub layout: bool,
+  pub loff: usize,
+  pub lpad: usize,
+}
+
+fn command(s: str) -> u32 {
+  if (s == "gray") return C_GRAY
+  if (s == "composite") return C_COMPOSITE
+  if (s == "blur") return C_BLUR
+  if (s == "histogram") return C_HISTOGRAM
+  if (s == "resize") return C_RESIZE
+  if (s == "transpose") return C_TRANSPOSE
+  if (s == "pipeline") return C_PIPELINE
+  if (s == "copy") return C_COPY
+  return C_NONE
+}
+
+fn inputsOf(cmd: u32) -> usize {
+  return cmd == C_COMPOSITE ? 2 : 1
+}
+
+/// [1-9][0-9]{0,4}
+fn dimField(s: str, out: &mut usize) -> bool {
+  if (s.len < 1 || s.len > 5 || s[0] < '1' || s[0] > '9') return false
+  var v: usize = 0
+  for (var i: usize = 0; i < s.len; i++) {
+    if (s[i] < '0' || s[i] > '9') return false
+    v = v * 10 + @cast<usize>(s[i] - '0')
+  }
+  *out = v
+  return true
+}
+
+fn smallField(s: str, max: usize, out: &mut usize) -> bool {
+  if (s.len < 1 || s.len > 2) return false
+  var v: usize = 0
+  for (var i: usize = 0; i < s.len; i++) {
+    if (s[i] < '0' || s[i] > '9') return false
+    v = v * 10 + @cast<usize>(s[i] - '0')
+  }
+  if (v > max) return false
+  *out = v
+  return true
+}
+
+fn indexOf(s: str, c: u8) -> usize {
+  for (var i: usize = 0; i < s.len; i++) {
+    if (s[i] == c) return i
+  }
+  return s.len
+}
+
+const K_OUT: usize = 0
+const K_SIZE: usize = 1
+const K_IMPL: usize = 2
+const K_TIMINGS: usize = 3
+const K_LAYOUT: usize = 4
+const K_NONE: usize = 5
+
+fn optionKey(s: str) -> usize {
+  if (s == "--out") return K_OUT
+  if (s == "--size") return K_SIZE
+  if (s == "--impl") return K_IMPL
+  if (s == "--timings") return K_TIMINGS
+  if (s == "--test-layout") return K_LAYOUT
+  return K_NONE
+}
+
+pub fn parse<'a>(a: AllocRef, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
+  var o: Options = {
+    .help = false, .cmd = C_NONE, .name = "", .in0 = "", .in1 = "", .ninputs = 0, .out = "", .hasOut = false,
+    .dw = 0, .dh = 0, .hasSize = false, .vector = false, .timings = false, .layout = false, .loff = 0, .lpad = 0,
+  }
+  if (av.len == 0) return .Err(fail.usage(a, "missing command", ""))
+  var c = av[0]
+  if (c == "help" || c == "--help") {
+    o.help = true
+    return .Ok(o)
+  }
+  o.cmd = command(c)
+  if (o.cmd == C_NONE) return .Err(fail.usage(a, "unknown command ", c))
+  o.name = c
+  var sized = o.cmd == C_RESIZE || o.cmd == C_PIPELINE
+  var seen: [5]bool = { false, false, false, false, false }
+  var i: usize = 1
+  while (i < av.len) {
+    var arg = av[i]
+    if (arg.len >= 2 && arg[0] == '-' && arg[1] == '-') {
+      var k = optionKey(arg)
+      if (k == K_NONE || (k == K_SIZE && !sized)) return .Err(fail.usage(a, "unknown option ", arg))
+      if (seen[k]) return .Err(fail.usage(a, "duplicate option ", arg))
+      seen[k] = true
+      if (k == K_TIMINGS) {
+        o.timings = true
+        i += 1
+        continue
+      }
+      if (i + 1 >= av.len) return .Err(fail.usage(a, "missing value for ", arg))
+      var v = av[i + 1]
+      if (k == K_OUT) {
+        if (v.len == 0) return .Err(fail.usage(a, "bad value for --out", ""))
+        o.out = v
+        o.hasOut = true
+      } else if (k == K_IMPL) {
+        if (v == "portable") {
+          o.vector = false
+        } else if (v == "vector") {
+          o.vector = true
+        } else {
+          return .Err(fail.usage(a, "bad value for --impl", ""))
+        }
+      } else if (k == K_SIZE) {
+        var xi = indexOf(v, 'x')
+        if (xi == v.len || !dimField(v[0..xi], &mut o.dw) || !dimField(v[xi + 1..v.len], &mut o.dh)) {
+          return .Err(fail.usage(a, "bad value for --size", ""))
+        }
+        if (@cast<u64>(o.dw) > MAX_DIM || @cast<u64>(o.dh) > MAX_DIM || @cast<u64>(o.dw * o.dh) > MAX_AREA) {
+          return .Err(fail.usage(a, "value out of range for --size", ""))
+        }
+        o.hasSize = true
+      } else {
+        var ci = indexOf(v, ':')
+        if (ci == v.len || !smallField(v[0..ci], 31, &mut o.loff) || !smallField(v[ci + 1..v.len], 63, &mut o.lpad)) {
+          return .Err(fail.usage(a, "bad value for --test-layout", ""))
+        }
+        o.layout = true
+      }
+      i += 2
+      continue
+    }
+    if (o.ninputs == inputsOf(o.cmd)) return .Err(fail.usage(a, "unexpected argument ", arg))
+    if (o.ninputs == 0) {
+      o.in0 = arg
+    } else {
+      o.in1 = arg
+    }
+    o.ninputs += 1
+    i += 1
+  }
+  if (o.ninputs < inputsOf(o.cmd)) return .Err(fail.usage(a, "missing input", ""))
+  if (!o.hasOut) return .Err(fail.usage(a, "--out is required", ""))
+  if (sized && !o.hasSize) return .Err(fail.usage(a, "--size is required", ""))
+  return .Ok(o)
+}

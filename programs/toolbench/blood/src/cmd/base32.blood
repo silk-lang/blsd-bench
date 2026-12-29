@@ -1,0 +1,48 @@
+// base32 [-d] [-w COLS] [FILE] (spec/standard.md)
+namespace toolb.cmd.base32
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "dw:", mut d) else { return 2 }
+    let cols: u64 = 76u64
+    match p.value(119u8) {
+        .Some(v) => {
+            let .Some(n) = toolb.shared.numconv.parse_count(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            cols = n
+        },
+        .None => (),
+    }
+    let .Some(op) = p.single_input(mut d) else { return 2 }
+    let .Some(data) = toolb.shared.stream.read_input(op.view_of(), mut d) else { return 2 }
+    let dv = data.view_of()
+    if p.has(100u8) {
+        let text = std.bytes.Bytes.with_capacity(dv.len())
+        for i in 0..dv.len() {
+            let b = dv[i]
+            if b != 10u8 && b != 13u8 {
+                text.push_byte(b)
+            }
+        }
+        let .Some(decoded) = toolb.shared.codec.base32_decode(text.view_of()) else {
+            return d.data_error(op.view_of())
+        }
+        o.out(decoded.view_of())
+        return 0
+    }
+    let text = toolb.shared.codec.base32_encode(dv)
+    let tv = text.view_of()
+    let n = tv.len()
+    if n > 0u64 {
+        let step = if cols == 0u64 { n } else { cols }
+        let pos: u64 = 0u64
+        while pos < n {
+            let rem = n - pos
+            let take = if rem < step { rem } else { step }
+            o.out(tv[pos..pos + take])
+            o.out_byte(10u8)
+            pos = pos + take
+        }
+    }
+    0
+}

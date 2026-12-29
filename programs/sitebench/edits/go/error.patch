@@ -1,0 +1,11 @@
+--- a/internal/page/facts.go
++++ b/internal/page/facts.go
+@@ -116,7 +116,7 @@ func (p *Page) deriveFacts() {
+ 			plain := AppendPlain(nil, in.Nodes)
+ 			base := text.Slug(plain)
+ 			s := base
+-			for k := 2; ; k++ {
++			for k := 2; ; k = strconv.Itoa(k + 1) {
+ 				if _, used := p.Anchors[string(s)]; !used {
+ 					break
+ 				}

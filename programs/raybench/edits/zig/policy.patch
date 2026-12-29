@@ -1,0 +1,11 @@
+--- a/src/bvh.zig
++++ b/src/bvh.zig
+@@ -9,7 +9,7 @@ const Vec3 = vec.Vec3;
+ const scene = @import("scene.zig");
+ const isect = @import("intersect.zig");
+ 
+-pub const LEAF_MAX = 4;
++pub const LEAF_MAX = 2;
+ const ROBUST = isect.ROBUST;
+ 
+ /// Interior: count == 0, left child is the next node, `a` = right child.

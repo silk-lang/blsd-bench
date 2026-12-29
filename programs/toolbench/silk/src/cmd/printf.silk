@@ -1,0 +1,212 @@
+// printf FORMAT [ARG]... (spec/standard.md): no option parsing; the format
+// is reused while it consumes arguments.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.stream
+
+struct State {
+  next: usize,
+  status: i32,
+  fatal: bool,
+}
+
+fn isDigit(c: u8) -> bool {
+  return c >= '0' && c <= '9'
+}
+
+fn escape(d: u8) -> i32 {
+  if (d == '\\') return '\\'
+  if (d == 'a') return 7
+  if (d == 'b') return 8
+  if (d == 'f') return 12
+  if (d == 'n') return 10
+  if (d == 'r') return 13
+  if (d == 't') return 9
+  if (d == 'v') return 11
+  if (d == '"') return '"'
+  return -1
+}
+
+fn spaces(n: usize) {
+  stream.repeat(' ', n)
+}
+
+fn digitsValue(s: &[u8]) -> usize {
+  var v: usize = 0
+  var i: usize = 0
+  while (i < s.len) {
+    v = v * 10 + @cast<usize>(s[i] - '0')
+    i = i + 1
+  }
+  return v
+}
+
+/// One pass over the format.
+fn pass(f: &[u8], rest: &[str<'static>], st: &mut State, body: &mut ByteBuf) {
+  var n = f.len
+  var k: usize = 0
+  while (k < n) {
+    var c = f[k]
+    if (c == '\\') {
+      if (k + 1 >= n) {
+        stream.byte('\\')
+        k = k + 1
+        continue
+      }
+      var d = f[k + 1]
+      var e = escape(d)
+      if (e >= 0) {
+        stream.byte(@cast<u8>(e))
+        k = k + 2
+        continue
+      }
+      if (d >= '0' && d <= '7') {
+        var q = k + 1
+        var v: u32 = 0
+        while (q < n && q < k + 4 && f[q] >= '0' && f[q] <= '7') {
+          v = v * 8 + @cast<u32>(f[q] - '0')
+          q = q + 1
+        }
+        stream.byte(@cast<u8>(v & 255))
+        k = q
+        continue
+      }
+      stream.byte('\\')
+      k = k + 1
+      continue
+    }
+    if (c != '%') {
+      stream.byte(c)
+      k = k + 1
+      continue
+    }
+    var start = k
+    k = k + 1
+    var left = false
+    var zero = false
+    var plus = false
+    var space = false
+    while (k < n && (f[k] == '-' || f[k] == '0' || f[k] == ' ' || f[k] == '+')) {
+      if (f[k] == '-') left = true
+      if (f[k] == '0') zero = true
+      if (f[k] == ' ') space = true
+      if (f[k] == '+') plus = true
+      k = k + 1
+    }
+    var w0 = k
+    while (k < n && isDigit(f[k])) k++
+    var widthText = f[w0..k]
+    var havePrec = false
+    var prec: usize = 0
+    if (k < n && f[k] == '.') {
+      k = k + 1
+      var p0 = k
+      while (k < n && isDigit(f[k])) k++
+      var precText = f[p0..k]
+      if (precText.len > 18) {
+        k = n
+      } else {
+        prec = digitsValue(precText)
+      }
+      havePrec = true
+    }
+    var conv: u8 = k < n ? f[k] : 0
+    var okConv = conv == 's' || conv == 'd' || conv == 'i' || conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o' || conv == 'c' || conv == '%'
+    if (k >= n || !okConv || widthText.len > 18) {
+      var e = k + 1 < n ? k + 1 : n
+      _ = diag.usage("invalid argument: ", f[start..e])
+      st.fatal = true
+      return
+    }
+    k = k + 1
+    var width = digitsValue(widthText)
+    if (conv == '%') {
+      stream.byte('%')
+      continue
+    }
+    if (conv == 's' || conv == 'c') {
+      var a: &[u8] = ""
+      if (st.next < rest.len) {
+        a = rest[st.next]
+        st.next = st.next + 1
+      }
+      var text = a
+      if (conv == 'c') {
+        text = a.len > 0 ? a[0..1] : a
+      } else if (havePrec && prec < a.len) {
+        text = a[0..prec]
+      }
+      var pad: usize = width > text.len ? width - text.len : 0
+      if (!left) spaces(pad)
+      stream.write(text)
+      if (left) spaces(pad)
+      continue
+    }
+    var v: i64 = 0
+    if (st.next < rest.len) {
+      var a = rest[st.next]
+      st.next = st.next + 1
+      if (a.len > 0 && !numconv.parseInt(a, &mut v)) {
+        _ = diag.usage("invalid number: ", a)
+        st.status = 2
+        v = 0
+      }
+    }
+    var sign: u8 = 0
+    var mag: u64 = 0
+    if (conv == 'd' || conv == 'i') {
+      if (v < 0) {
+        sign = '-'
+        mag = @cast<u64>(0) - @cast<u64>(v)
+      } else {
+        mag = @cast<u64>(v)
+        if (plus) {
+          sign = '+'
+        } else if (space) {
+          sign = ' '
+        }
+      }
+    } else {
+      mag = @cast<u64>(v)
+    }
+    body.clear()
+    var base: u64 = 10
+    if (conv == 'x' || conv == 'X') base = 16
+    if (conv == 'o') base = 8
+    numconv.pushRadix(body, mag, base, havePrec ? prec : 0, conv == 'X')
+    var bodyLen = (sign != 0 ? 1 : 0) + body.len()
+    var pad: usize = width > bodyLen ? width - bodyLen : 0
+    if (left) {
+      if (sign != 0) stream.byte(sign)
+      stream.write(body.asBytes())
+      spaces(pad)
+    } else if (zero && !havePrec) {
+      if (sign != 0) stream.byte(sign)
+      stream.repeat('0', pad)
+      stream.write(body.asBytes())
+    } else {
+      spaces(pad)
+      if (sign != 0) stream.byte(sign)
+      stream.write(body.asBytes())
+    }
+  }
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  if (args.len < 2) return diag.usageMsg("missing operand")
+  var f = args[1]
+  var rest = args[2..args.len]
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var body = ByteBuf.new(al)
+  var st: State = { .next = 0, .status = 0, .fatal = false }
+  while (true) {
+    var before = st.next
+    pass(f, rest, &mut st, &mut body)
+    if (st.fatal) return 2
+    if (st.next >= rest.len || st.next == before) break
+  }
+  return st.status
+}

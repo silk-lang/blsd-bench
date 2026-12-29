@@ -1,0 +1,240 @@
+namespace imgb
+
+// imgb command line parser (spec/m1.md section 2), first error wins.
+
+pub const HELP: str = "usage: imgb <command> <input>... --out PATH [options]\ncommands:\n  gray IN           luma to R, G and B; keep alpha\n  composite BG OV   overlay OV on the opaque background BG\n  blur IN           5x5 binomial blur of every channel\n  histogram IN      256-bin luma histogram as text\n  resize IN         bilinear resize to --size WxH\n  transpose IN      swap rows and columns\n  pipeline IN       resize to --size WxH, blur, gray\n  copy IN           copy the pixels (control)\noptions:\n  --out PATH        output file (required)\n  --size WxH        output size for resize and pipeline\n  --impl KIND       portable (default) or vector\n  --timings         print the processing time to stderr\n"
+
+pub const C_GRAY: u32 = 0u32
+pub const C_COMPOSITE: u32 = 1u32
+pub const C_BLUR: u32 = 2u32
+pub const C_HISTOGRAM: u32 = 3u32
+pub const C_RESIZE: u32 = 4u32
+pub const C_TRANSPOSE: u32 = 5u32
+pub const C_PIPELINE: u32 = 6u32
+pub const C_COPY: u32 = 7u32
+pub const C_NONE: u32 = 8u32
+
+pub struct Options {
+    help: bool,
+    cmd: u32,
+    name: str,
+    in0: str,
+    in1: str,
+    ninputs: u64,
+    out: str,
+    has_out: bool,
+    dw: u64,
+    dh: u64,
+    has_size: bool,
+    vector: bool,
+    timings: bool,
+    layout: bool,
+    loff: u64,
+    lpad: u64,
+}
+
+fn command(s: str) -> u32 {
+    if s == "gray" { return C_GRAY }
+    if s == "composite" { return C_COMPOSITE }
+    if s == "blur" { return C_BLUR }
+    if s == "histogram" { return C_HISTOGRAM }
+    if s == "resize" { return C_RESIZE }
+    if s == "transpose" { return C_TRANSPOSE }
+    if s == "pipeline" { return C_PIPELINE }
+    if s == "copy" { return C_COPY }
+    C_NONE
+}
+
+fn inputs_of(cmd: u32) -> u64 {
+    if cmd == C_COMPOSITE { 2u64 } else { 1u64 }
+}
+
+// Parse [1-9][0-9]{0,4}
+fn parse_dim_field(s: view str) -> Option<u64> {
+    let n = s.len()
+    if n < 1u64 || n > 5u64 { return .None }
+    let b0 = s.byte(0u64)
+    if b0 < 49u8 || b0 > 57u8 { return .None }
+    let v: u64 = 0u64
+    for i in 0u64..n {
+        let ch = s.byte(i)
+        if ch < 48u8 || ch > 57u8 { return .None }
+        v = v * 10u64 + (ch - 48u8).to_u64()
+    }
+    .Some(v)
+}
+
+// Parse 1..2 ASCII digits <= max (leading zeros allowed)
+fn parse_small_field(s: view str, max_v: u64) -> Option<u64> {
+    let n = s.len()
+    if n < 1u64 || n > 2u64 { return .None }
+    let v: u64 = 0u64
+    for i in 0u64..n {
+        let ch = s.byte(i)
+        if ch < 48u8 || ch > 57u8 { return .None }
+        v = v * 10u64 + (ch - 48u8).to_u64()
+    }
+    if v > max_v { return .None }
+    .Some(v)
+}
+
+fn index_of_byte(s: str, target: u8) -> u64 {
+    let n = s.len()
+    for i in 0u64..n {
+        if s.byte(i) == target { return i }
+    }
+    n
+}
+
+const K_OUT: u64 = 0u64
+const K_SIZE: u64 = 1u64
+const K_IMPL: u64 = 2u64
+const K_TIMINGS: u64 = 3u64
+const K_LAYOUT: u64 = 4u64
+const K_NONE: u64 = 5u64
+
+fn option_key(s: str) -> u64 {
+    if s == "--out" { return K_OUT }
+    if s == "--size" { return K_SIZE }
+    if s == "--impl" { return K_IMPL }
+    if s == "--timings" { return K_TIMINGS }
+    if s == "--test-layout" { return K_LAYOUT }
+    K_NONE
+}
+
+pub enum CliError {
+    Msg(str),
+}
+
+pub fn parse_args(args: [str]) -> Options fails { CliError } {
+    let o = Options {
+        help: false,
+        cmd: C_NONE,
+        name: "",
+        in0: "",
+        in1: "",
+        ninputs: 0u64,
+        out: "",
+        has_out: false,
+        dw: 0u64,
+        dh: 0u64,
+        has_size: false,
+        vector: false,
+        timings: false,
+        layout: false,
+        loff: 0u64,
+        lpad: 0u64,
+    }
+    if args.len() == 0u64 {
+        fail CliError.Msg("missing command")
+    }
+    let c = args[0u64].clone()
+    if c == "help" || c == "--help" {
+        o.help = true
+        return o
+    }
+    let cmd = command(c)
+    if cmd == C_NONE {
+        fail CliError.Msg("unknown command $c")
+    }
+    o.cmd = cmd
+    o.name = c
+    let sized = cmd == C_RESIZE || cmd == C_PIPELINE
+    let seen: [bool; 5] = [false, false, false, false, false]
+    let i: u64 = 1u64
+    let argc = args.len()
+    while i < argc {
+        let arg = args[i].clone()
+        if arg.len() >= 2u64 && arg.byte(0u64) == 45u8 && arg.byte(1u64) == 45u8 {
+            let k = option_key(arg)
+            if k == K_NONE || (k == K_SIZE && !sized) {
+                fail CliError.Msg("unknown option $arg")
+            }
+            if seen[k] {
+                fail CliError.Msg("duplicate option $arg")
+            }
+            seen[k] = true
+            if k == K_TIMINGS {
+                o.timings = true
+                i = i + 1u64
+            } else {
+                if i + 1u64 >= argc {
+                    fail CliError.Msg("missing value for $arg")
+                }
+                let v = args[i + 1u64].clone()
+                if k == K_OUT {
+                    if v.len() == 0u64 {
+                        fail CliError.Msg("bad value for --out")
+                    }
+                    o.out = v
+                    o.has_out = true
+                } else if k == K_IMPL {
+                    if v == "portable" {
+                        o.vector = false
+                    } else if v == "vector" {
+                        o.vector = true
+                    } else {
+                        fail CliError.Msg("bad value for --impl")
+                    }
+                } else if k == K_SIZE {
+                    let xi = index_of_byte(v, 120u8)
+                    if xi == v.len() {
+                        fail CliError.Msg("bad value for --size")
+                    }
+                    let left: view str = v[0u64..xi]
+                    let right: view str = v[xi + 1u64..v.len()]
+                    let .Some(dw) = parse_dim_field(left) else {
+                        fail CliError.Msg("bad value for --size")
+                    }
+                    let .Some(dh) = parse_dim_field(right) else {
+                        fail CliError.Msg("bad value for --size")
+                    }
+                    if dw > MAX_DIM || dh > MAX_DIM || dw * dh > MAX_AREA {
+                        fail CliError.Msg("value out of range for --size")
+                    }
+                    o.dw = dw
+                    o.dh = dh
+                    o.has_size = true
+                } else {
+                    let ci = index_of_byte(v, 58u8)
+                    if ci == v.len() {
+                        fail CliError.Msg("bad value for --test-layout")
+                    }
+                    let left: view str = v[0u64..ci]
+                    let right: view str = v[ci + 1u64..v.len()]
+                    let .Some(loff) = parse_small_field(left, 31u64) else {
+                        fail CliError.Msg("bad value for --test-layout")
+                    }
+                    let .Some(lpad) = parse_small_field(right, 63u64) else {
+                        fail CliError.Msg("bad value for --test-layout")
+                    }
+                    o.loff = loff
+                    o.lpad = lpad
+                    o.layout = true
+                }
+                i = i + 2u64
+            }
+        } else {
+            if o.ninputs == inputs_of(o.cmd) {
+                fail CliError.Msg("unexpected argument $arg")
+            }
+            if o.ninputs == 0u64 {
+                o.in0 = arg
+            } else {
+                o.in1 = arg
+            }
+            o.ninputs = o.ninputs + 1u64
+            i = i + 1u64
+        }
+    }
+    if o.ninputs < inputs_of(o.cmd) {
+        fail CliError.Msg("missing input")
+    }
+    if !o.has_out {
+        fail CliError.Msg("--out is required")
+    }
+    if sized && !o.has_size {
+        fail CliError.Msg("--size is required")
+    }
+    o
+}

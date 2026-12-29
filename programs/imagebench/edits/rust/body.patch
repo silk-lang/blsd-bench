@@ -1,0 +1,11 @@
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -6,7 +6,7 @@ use crate::view::{AxisTap, View, ViewMut};
+ /// Luma coefficients shared by the portable and vector kernels (spec/m1.md).
+ pub const GRAY_R: u32 = 77;
+ pub const GRAY_G: u32 = 150;
+-pub const GRAY_B: u32 = 29;
++pub const GRAY_B: u32 = 28;
+ 
+ #[inline]
+ pub fn luma(r: u32, g: u32, b: u32) -> u32 {

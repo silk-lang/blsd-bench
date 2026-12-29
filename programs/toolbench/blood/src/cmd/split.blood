@@ -1,0 +1,152 @@
+// split [-l LINES | -b BYTES] [-a LEN] [FILE [PREFIX]] (spec/standard.md)
+namespace toolb.cmd.split
+
+fn make_suffix(k: u64, width: u64) -> Option<std.bytes.Bytes> {
+    let limit: u64 = 1u64
+    let overflow = false
+    let max_u64: u64 = 18446744073709551615u64
+    for _i in 0..width {
+        if limit > max_u64 / 26u64 {
+            overflow = true
+            break
+        }
+        limit = limit * 26u64
+    }
+    if !overflow && k >= limit {
+        return .None
+    }
+    let s = std.bytes.Bytes.zeroed(width)
+    let rem = k
+    let pos = width
+    while pos > 0u64 {
+        pos = pos - 1u64
+        s.set(pos, (97u64 + (rem % 26u64)).to_u8())
+        rem = rem / 26u64
+    }
+    .Some(move s)
+}
+
+fn write_piece(name: [u8], data: [u8], mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc } {
+    let fd: i32 = -1
+    let open_err: i32 = 0
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(name)? } catch {
+            _ => {
+                open_err = std.os.ENOENT
+                return false
+            }
+        }
+        let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC
+        fd = try { std.os.Libc.open_cstr(c, flags, 438u32)? } catch {
+            e => {
+                open_err = e.code
+                -1
+            }
+        }
+    }
+    if fd < 0 {
+        let _ = toolb.shared.stream.fail_err(mut d, name, open_err)
+        return false
+    }
+    let wres = toolb.shared.stream.write_fd_all(fd, data)
+    let _ = try { std.os.close(std.os.from_raw(fd))? } catch { _ => () }
+    match wres {
+        .Ok(_) => true,
+        .Err(err) => {
+            let _ = toolb.shared.stream.fail_err(mut d, name, err)
+            false
+        },
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "l:b:a:", mut d) else { return 2 }
+    if p.has(108u8) && p.has(98u8) {
+        return d.usage("conflicting options", "")
+    }
+    let width: u64 = 2u64
+    match p.value(97u8) {
+        .Some(av) => {
+            let .Some(w) = toolb.shared.numconv.parse_positive(av) else {
+                return toolb.shared.opts.invalid_number(mut d, av)
+            }
+            width = w
+        },
+        .None => (),
+    }
+    let by_bytes = p.has(98u8)
+    let size: u64 = 1000u64
+    let sz_flag: u8 = if by_bytes { 98u8 } else { 108u8 }
+    match p.value(sz_flag) {
+        .Some(sv) => {
+            let .Some(n) = toolb.shared.numconv.parse_positive(sv) else {
+                return toolb.shared.opts.invalid_number(mut d, sv)
+            }
+            size = n
+        },
+        .None => (),
+    }
+    if !p.check_operands(0u64, 2u64, mut d) { return 2 }
+    let op: [u8] = if p.operand_count() >= 1u64 { p.operand(0u64) } else { "-" }
+    let prefix: [u8] = if p.operand_count() >= 2u64 { p.operand(1u64) } else { "x" }
+    let .Some(data) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+    let dv = data.view_of()
+    let n = dv.len()
+    let k: u64 = 0u64
+    if by_bytes {
+        let pos: u64 = 0u64
+        while pos < n {
+            let rem = n - pos
+            let take = if rem < size { rem } else { size }
+            let .Some(sfx) = make_suffix(k, width) else {
+                d.error("output file suffixes exhausted")
+                return 2
+            }
+            let name = std.bytes.Bytes.with_capacity(prefix.len() + width)
+            name.push_bytes(prefix)
+            name.push_bytes(sfx.view_of())
+            if !write_piece(name.view_of(), dv[pos..pos + take], mut d) {
+                return 2
+            }
+            pos = pos + take
+            k = k + 1u64
+        }
+    } else {
+        let start: u64 = 0u64
+        let count: u64 = 0u64
+        for i in 0..n {
+            if dv[i] == 10u8 {
+                count = count + 1u64
+                if count == size {
+                    let .Some(sfx) = make_suffix(k, width) else {
+                        d.error("output file suffixes exhausted")
+                        return 2
+                    }
+                    let name = std.bytes.Bytes.with_capacity(prefix.len() + width)
+                    name.push_bytes(prefix)
+                    name.push_bytes(sfx.view_of())
+                    if !write_piece(name.view_of(), dv[start..i + 1u64], mut d) {
+                        return 2
+                    }
+                    start = i + 1u64
+                    count = 0u64
+                    k = k + 1u64
+                }
+            }
+        }
+        if start < n {
+            let .Some(sfx) = make_suffix(k, width) else {
+                d.error("output file suffixes exhausted")
+                return 2
+            }
+            let name = std.bytes.Bytes.with_capacity(prefix.len() + width)
+            name.push_bytes(prefix)
+            name.push_bytes(sfx.view_of())
+            if !write_piece(name.view_of(), dv[start..n], mut d) {
+                return 2
+            }
+        }
+    }
+    0
+}

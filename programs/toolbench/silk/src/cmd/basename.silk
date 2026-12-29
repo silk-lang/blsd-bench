@@ -1,0 +1,44 @@
+// basename NAME [SUFFIX] (spec/standard.md)
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn allSlashes(s: &[u8]) -> bool {
+  var i: usize = 0
+  while (i < s.len) {
+    if (s[i] != '/') return false
+    i = i + 1
+  }
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
+  var name = args[o.index]
+  if (name.len == 0) {
+    stream.byte('\n')
+    return 0
+  }
+  if (allSlashes(name)) {
+    stream.write("/\n")
+    return 0
+  }
+  var e = name.len
+  while (e > 0 && name[e - 1] == '/') e--
+  var s = e
+  while (s > 0 && name[s - 1] != '/') s--
+  var res = name[s..e]
+  if (n == 2) {
+    var sfx = args[o.index + 1]
+    if (sfx.len > 0 && sfx.len < res.len && res[res.len - sfx.len..res.len] == sfx) {
+      res = res[0..res.len - sfx.len]
+    }
+  }
+  stream.write(res)
+  stream.byte('\n')
+  return 0
+}

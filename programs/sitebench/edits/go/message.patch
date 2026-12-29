@@ -1,0 +1,11 @@
+--- a/cmd/siteb/main.go
++++ b/cmd/siteb/main.go
+@@ -51,7 +51,7 @@ func parseArgs(args []string) (*site.Options, bool) {
+ func main() {
+ 	o, ok := parseArgs(os.Args[1:])
+ 	if !ok {
+-		os.Stderr.WriteString("error usage - 0\n")
++		os.Stderr.WriteString("error_usage - 0\n")
+ 		os.Exit(2)
+ 	}
+ 	if _, d := site.Build(o); d != nil {

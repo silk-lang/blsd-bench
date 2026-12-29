@@ -1,0 +1,41 @@
+--- a/src/render.zig
++++ b/src/render.zig
+@@ -161,7 +161,8 @@ const Worker = struct {
+         switch (mat.m.kind) {
+             .diffuse, .textured => {
+                 const alb = if (mat.m.kind == .diffuse) mat.col else texel(&mat.m.tex.?, uv[0], uv[1]);
+-                return w.shade(p, n, alb);
++                const gain = mat.m.diffuse_gain;
++                return w.shade(p, n, .{ alb[0] * gain, alb[1] * gain, alb[2] * gain });
+             },
+             else => {},
+         }
+--- a/src/scene.zig
++++ b/src/scene.zig
+@@ -35,6 +35,8 @@ pub const Material = struct {
+     ior: f64 = 1.0,
+     /// textured.
+     tex: ?Texture = null,
++    /// Albedo scale before shading: 0.75 for diffuse and textured.
++    diffuse_gain: f64 = 1.0,
+ };
+ 
+ pub const Light = struct {
+@@ -484,7 +486,7 @@ const Parser = struct {
+             } else if (eql(u8, kind, "diffuse") or eql(u8, kind, "mirror")) {
+                 if (args.len != 5) return self.fail("wrong number of fields");
+                 const k: MaterialKind = if (eql(u8, kind, "diffuse")) .diffuse else .mirror;
+-                mat = .{ .kind = k, .color = try self.colors(args[2..5]) };
++                mat = .{ .kind = k, .color = try self.colors(args[2..5]), .diffuse_gain = if (k == .diffuse) 0.75 else 1.0 };
+             } else if (eql(u8, kind, "glass")) {
+                 if (args.len != 3) return self.fail("wrong number of fields");
+                 const ior = parseNumber(args[2]) orelse return self.fail("bad number");
+@@ -493,7 +495,7 @@ const Parser = struct {
+             } else if (eql(u8, kind, "textured")) {
+                 if (args.len != 3) return self.fail("wrong number of fields");
+                 if (self.mats.items.len >= MAX_MATERIALS) return self.fail("too many materials");
+-                mat = .{ .kind = .textured, .tex = try self.texture(args[2]) };
++                mat = .{ .kind = .textured, .tex = try self.texture(args[2]), .diffuse_gain = 0.75 };
+             } else {
+                 return self.fail("unknown material kind");
+             }

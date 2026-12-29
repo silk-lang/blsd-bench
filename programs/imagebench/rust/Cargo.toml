@@ -1,0 +1,11 @@
+[package]
+name = "imgb"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "imgb"
+path = "src/main.rs"
+
+[dependencies]

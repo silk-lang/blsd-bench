@@ -1,0 +1,505 @@
+// Archive formats (spec/full.md 8): ustar tar, common ar, SVR4 newc cpio,
+// unsafe member name checks, and member extraction.
+namespace toolb.shared.archive
+
+pub fn unsafe_name(name: [u8]) -> bool {
+    if name.len() > 0u64 && name[0u64] == 47u8 {
+        return true
+    }
+    let start: u64 = 0u64
+    let n = name.len()
+    for i in 0..=n {
+        if i == n || name[i] == 47u8 {
+            if i - start == 2u64 && name[start] == 46u8 && name[start + 1u64] == 46u8 {
+                return true
+            }
+            start = i + 1u64
+        }
+    }
+    false
+}
+
+fn push_padded_oct(mut out: std.bytes.Bytes, v: i64, width: u64) {
+    let neg = v < 0i64
+    let u: u64 = if neg { (-(v + 1i64)).to_u64() + 1u64 } else { v.to_u64() }
+    let digits = std.bytes.Bytes.new()
+    if u == 0u64 {
+        digits.push_byte(48u8)
+    } else {
+        while u > 0u64 {
+            digits.push_byte((48u64 + (u % 8u64)).to_u8())
+            u = u / 8u64
+        }
+    }
+    let need = digits.len() + (if neg { 1u64 } else { 0u64 })
+    if neg { out.push_byte(45u8) }
+    if width > need {
+        for _ in 0..(width - need) { out.push_byte(48u8) }
+    }
+    let i = digits.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(digits.byte(i))
+    }
+}
+
+fn push_padded_hex_upper(mut out: std.bytes.Bytes, v: i64, width: u64) {
+    let neg = v < 0i64
+    let u: u64 = if neg { (-(v + 1i64)).to_u64() + 1u64 } else { v.to_u64() }
+    let digits = std.bytes.Bytes.new()
+    if u == 0u64 {
+        digits.push_byte(48u8)
+    } else {
+        while u > 0u64 {
+            let d = (u % 16u64).to_u8()
+            digits.push_byte(if d < 10u8 { 48u8 + d } else { 55u8 + d })
+            u = u / 16u64
+        }
+    }
+    let need = digits.len() + (if neg { 1u64 } else { 0u64 })
+    if neg { out.push_byte(45u8) }
+    if width > need {
+        for _ in 0..(width - need) { out.push_byte(48u8) }
+    }
+    let i = digits.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(digits.byte(i))
+    }
+}
+
+// ---------------------------------------------------------------- tar
+
+pub enum Kind {
+    File
+    Dir
+    Link
+}
+
+fn tar_split_name(name: [u8]) -> Option<(u64, u64)> {
+    // Returns (prefix_len, short_start). If prefix_len == 0, whole name fits in 100 bytes.
+    if name.len() <= 100u64 {
+        return .Some((0u64, 0u64))
+    }
+    for i in 0..name.len() {
+        if name[i] == 47u8 && name.len() - i - 1u64 <= 100u64 {
+            if name.len() - i > 1u64 && i <= 155u64 {
+                return .Some((i, i + 1u64))
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+fn put_at(mut h: std.bytes.Bytes, off: u64, data: [u8]) {
+    let n = data.len()
+    let max_n = if off + n <= 512u64 { n } else { 512u64 - off }
+    for i in 0..max_n {
+        h.set(off + i, data[i])
+    }
+}
+
+pub fn tar_header(name: [u8], mode: u32, size: u64, mtime: i64, kind: Kind, link: [u8]) -> Option<std.bytes.Bytes> {
+    let .Some((plen, sstart)) = tar_split_name(name) else { return .None }
+    if link.len() > 100u64 { return .None }
+    let h = std.bytes.Bytes.zeroed(512u64)
+    put_at(mut h, 0u64, name[sstart..name.len()])
+    let f7 = std.bytes.Bytes.new()
+    push_padded_oct(mut f7, mode.to_i64(), 7u64)
+    f7.push_byte(0u8)
+    put_at(mut h, 100u64, f7.view_of())
+    let z7 = std.bytes.Bytes.new()
+    push_padded_oct(mut z7, 0i64, 7u64)
+    z7.push_byte(0u8)
+    put_at(mut h, 108u64, z7.view_of())
+    put_at(mut h, 116u64, z7.view_of())
+    let fs = std.bytes.Bytes.new()
+    push_padded_oct(mut fs, size.to_i64(), 11u64)
+    fs.push_byte(0u8)
+    put_at(mut h, 124u64, fs.view_of())
+    let fm = std.bytes.Bytes.new()
+    push_padded_oct(mut fm, mtime, 11u64)
+    fm.push_byte(0u8)
+    put_at(mut h, 136u64, fm.view_of())
+    put_at(mut h, 148u64, "        ")
+    let tf: u8 = match kind {
+        .File => 48u8,
+        .Dir => 53u8,
+        .Link => 50u8,
+    }
+    h.set(156u64, tf)
+    put_at(mut h, 157u64, link)
+    put_at(mut h, 257u64, "ustar")
+    h.set(262u64, 0u8)
+    put_at(mut h, 263u64, "00")
+    put_at(mut h, 329u64, z7.view_of())
+    put_at(mut h, 337u64, z7.view_of())
+    if plen > 0u64 {
+        put_at(mut h, 345u64, name[0u64..plen])
+    }
+    let sum: u64 = 0u64
+    for i in 0..512u64 {
+        sum = sum + h.byte(i).to_u64()
+    }
+    let ck = std.bytes.Bytes.new()
+    push_padded_oct(mut ck, sum.to_i64(), 6u64)
+    ck.push_byte(0u8)
+    ck.push_byte(32u8)
+    put_at(mut h, 148u64, ck.view_of())
+    .Some(move h)
+}
+
+@overflow(wrap)
+fn parse_octal(field: [u8]) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < field.len() && field[i] == 32u8 { i = i + 1u64 }
+    let v: u64 = 0u64
+    while i < field.len() && field[i] != 0u8 && field[i] != 32u8 {
+        let c = field[i]
+        if c < 48u8 || c > 55u8 { return .None }
+        v = v * 8u64 + (c - 48u8).to_u64()
+        i = i + 1u64
+    }
+    .Some(v)
+}
+
+fn cstr_slice(field: [u8]) -> [u8] from { field } {
+    for i in 0..field.len() {
+        if field[i] == 0u8 { return field[0u64..i] }
+    }
+    field
+}
+
+pub struct TarMember {
+    name: std.bytes.Bytes
+    typeflag: u8
+    mode: u64
+    size: u64
+    mtime: u64
+    link: std.bytes.Bytes
+    body_start: u64
+    body_end: u64
+}
+
+pub fn tar_read_next(data: [u8], pos: u64) -> Result<(Option<TarMember>, u64), i32> {
+    let n = data.len()
+    if pos == n { return .Ok((.None, pos)) }
+    if pos + 512u64 > n { return .Err(1) }
+    let hdr = data[pos..pos + 512u64]
+    let all_zero = true
+    for i in 0..512u64 {
+        if hdr[i] != 0u8 { all_zero = false
+        break
+    }
+    }
+    if all_zero { return .Ok((.None, pos)) }
+    let sum: u64 = 256u64
+    for i in 0..148u64 { sum = sum + hdr[i].to_u64() }
+    for i in 156..512u64 { sum = sum + hdr[i].to_u64() }
+    let .Some(want_sum) = parse_octal(hdr[148u64..156u64]) else { return .Err(1) }
+    if want_sum != sum { return .Err(1) }
+    let .Some(mode) = parse_octal(hdr[100u64..108u64]) else { return .Err(1) }
+    let .Some(size) = parse_octal(hdr[124u64..136u64]) else { return .Err(1) }
+    let .Some(mtime) = parse_octal(hdr[136u64..148u64]) else { return .Err(1) }
+    let name = std.bytes.Bytes.new()
+    let is_ustar = hdr[257u64] == 117u8 && hdr[258u64] == 115u8 && hdr[259u64] == 116u8
+        && hdr[260u64] == 97u8 && hdr[261u64] == 114u8 && hdr[262u64] == 0u8
+    if is_ustar {
+        let prefix = cstr_slice(hdr[345u64..500u64])
+        if prefix.len() > 0u64 {
+            name.push_bytes(prefix)
+            name.push_byte(47u8)
+        }
+    }
+    name.push_bytes(cstr_slice(hdr[0u64..100u64]))
+    let link = std.bytes.Bytes.new()
+    link.push_bytes(cstr_slice(hdr[157u64..257u64]))
+    let bstart = pos + 512u64
+    let rem = size % 512u64
+    let padded_size = if rem == 0u64 { size } else { size + (512u64 - rem) }
+    if padded_size > n - bstart { return .Err(1) }
+    let next_pos = bstart + padded_size
+    let m = TarMember {
+        name: move name,
+        typeflag: hdr[156u64],
+        mode: mode,
+        size: size,
+        mtime: mtime,
+        link: move link,
+        body_start: bstart,
+        body_end: bstart + size,
+    }
+    .Ok((.Some(move m), next_pos))
+}
+
+// ---------------------------------------------------------------- ar
+
+pub struct ArMember {
+    name: std.bytes.Bytes
+    body: std.bytes.Bytes
+}
+
+fn trim_right_spaces(f: [u8]) -> u64 {
+    let e = f.len()
+    while e > 0u64 && f[e - 1u64] == 32u8 { e = e - 1u64 }
+    e
+}
+
+pub fn ar_parse(data: [u8]) -> Option<Vec<ArMember>> {
+    if data.len() < 8u64 { return .None }
+    let magic = "!<arch>\n"
+    for i in 0..8u64 {
+        if data[i] != magic.byte(i) { return .None }
+    }
+    let out: Vec<ArMember> = []
+    let pos: u64 = 8u64
+    let n = data.len()
+    while pos < n {
+        if pos + 60u64 > n { return .None }
+        if data[pos + 58u64] != 96u8 || data[pos + 59u64] != 10u8 { return .None }
+        let nend = trim_right_spaces(data[pos..pos + 16u64])
+        if nend > 0u64 && data[pos + nend - 1u64] == 47u8 { nend = nend - 1u64 }
+        let nm = std.bytes.Bytes.new()
+        nm.push_bytes(data[pos..pos + nend])
+        let send = trim_right_spaces(data[pos + 48u64..pos + 58u64])
+        if send == 0u64 { return .None }
+        let size: u64 = 0u64
+        for i in 0..send {
+            let c = data[pos + 48u64 + i]
+            if c < 48u8 || c > 57u8 { return .None }
+            size = size * 10u64 + (c - 48u8).to_u64()
+        }
+        pos = pos + 60u64
+        if size > n - pos { return .None }
+        let body = std.bytes.Bytes.with_capacity(size)
+        body.push_bytes(data[pos..pos + size])
+        out.push(ArMember { name: move nm, body: move body })
+        pos = pos + size + (size % 2u64)
+    }
+    .Some(move out)
+}
+
+fn push_ljust(mut out: std.bytes.Bytes, s: [u8], width: u64) {
+    out.push_bytes(s)
+    if s.len() < width {
+        for _ in 0..(width - s.len()) { out.push_byte(32u8) }
+    }
+}
+
+pub fn ar_serialize(members: [ArMember]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("!<arch>\n")
+    for m in members {
+        let nm = std.bytes.Bytes.new()
+        nm.push_bytes(m.name.view_of())
+        nm.push_byte(47u8)
+        push_ljust(mut out, nm.view_of(), 16u64)
+        push_ljust(mut out, "0", 12u64)
+        push_ljust(mut out, "0", 6u64)
+        push_ljust(mut out, "0", 6u64)
+        push_ljust(mut out, "644", 8u64)
+        let sz = std.bytes.Bytes.new()
+        sz.push_u64(m.body.len())
+        push_ljust(mut out, sz.view_of(), 10u64)
+        out.push_str("`\n")
+        out.push_bytes(m.body.view_of())
+        if (m.body.len() % 2u64) == 1u64 {
+            out.push_byte(10u8)
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- cpio
+
+pub fn pad_to(mut out: std.bytes.Bytes, unit: u64) {
+    while (out.len() % unit) != 0u64 {
+        out.push_byte(0u8)
+    }
+}
+
+pub fn cpio_entry(fields: [i64], name: [u8], body: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("070701")
+    for i in 0..11u64 {
+        push_padded_hex_upper(mut out, fields[i], 8u64)
+    }
+    push_padded_hex_upper(mut out, name.len().to_i64() + 1i64, 8u64)
+    push_padded_hex_upper(mut out, 0i64, 8u64)
+    let head = out.len()
+    out.push_bytes(name)
+    out.push_byte(0u8)
+    let padded_len = (out.len() - head) + 110u64
+    while (padded_len % 4u64) != 0u64 {
+        out.push_byte(0u8)
+        padded_len = padded_len + 1u64
+    }
+    let data_start = out.len()
+    out.push_bytes(body)
+    while ((out.len() - data_start) % 4u64) != 0u64 {
+        out.push_byte(0u8)
+    }
+    out
+}
+
+pub struct CpioEntry {
+    name_start: u64
+    name_end: u64
+    mode: u32
+    mtime: u32
+    body_start: u64
+    body_end: u64
+}
+
+fn hex_u8(c: u8) -> Option<u32> {
+    if c >= 48u8 && c <= 57u8 { return .Some((c - 48u8).to_u32()) }
+    if c >= 65u8 && c <= 70u8 { return .Some((c - 55u8).to_u32()) }
+    if c >= 97u8 && c <= 102u8 { return .Some((c - 87u8).to_u32()) }
+    .None
+}
+
+fn parse_hex8(h: [u8], off: u64) -> Option<u32> {
+    let v: u32 = 0u32
+    for i in 0..8u64 {
+        let .Some(d) = hex_u8(h[off + i]) else { return .None }
+        v = (v << 4u32) | d
+    }
+    .Some(v)
+}
+
+pub fn cpio_read_next(data: [u8], pos: u64) -> Result<(Option<CpioEntry>, u64), i32> {
+    let n = data.len()
+    if pos + 110u64 > n { return .Err(1) }
+    let magic = "070701"
+    for i in 0..6u64 {
+        if data[pos + i] != magic.byte(i) { return .Err(1) }
+    }
+    for i in 6..110u64 {
+        if hex_u8(data[pos + i]).is_none() { return .Err(1) }
+    }
+    let .Some(mode) = parse_hex8(data, pos + 14u64) else { return .Err(1) }
+    let .Some(mtime) = parse_hex8(data, pos + 46u64) else { return .Err(1) }
+    let .Some(filesize) = parse_hex8(data, pos + 54u64) else { return .Err(1) }
+    let .Some(namesize) = parse_hex8(data, pos + 94u64) else { return .Err(1) }
+    let ns = namesize.to_u64()
+    let fs = filesize.to_u64()
+    if ns == 0u64 || pos + 110u64 + ns > n { return .Err(1) }
+    let nstart = pos + 110u64
+    let nend = nstart + ns - 1u64
+    let next_pos = pos + 110u64 + ns
+    while (next_pos % 4u64) != 0u64 { next_pos = next_pos + 1u64 }
+    let trailer = "TRAILER!!!"
+    let is_trailer = (nend - nstart) == 10u64
+    if is_trailer {
+        for i in 0..10u64 {
+            if data[nstart + i] != trailer.byte(i) { is_trailer = false
+        break
+    }
+        }
+    }
+    if is_trailer {
+        return .Ok((.None, next_pos))
+    }
+    if next_pos + fs > n { return .Err(1) }
+    let bstart = next_pos
+    let bend = bstart + fs
+    let after = bend
+    while (after % 4u64) != 0u64 { after = after + 1u64 }
+    let ent = CpioEntry {
+        name_start: nstart,
+        name_end: nend,
+        mode: mode,
+        mtime: mtime,
+        body_start: bstart,
+        body_end: bend,
+    }
+    .Ok((.Some(ent), after))
+}
+
+// ---------------------------------------------------------------- extraction
+
+pub struct SavedDir {
+    path: std.bytes.Bytes
+    mtime: i64
+}
+
+fn remove_nondir(p: [u8]) -> Result<(), i32> needs { std.os.Libc, toolb.posix.Posix } {
+    let end = p.len()
+    while end > 0u64 && p[end - 1u64] == 47u8 { end = end - 1u64 }
+    let q = if end == 0u64 { p } else { p[0u64..end] }
+    match toolb.shared.fsx.lstat(q) {
+        .Err(e) => {
+            if e == std.os.ENOENT { return .Ok(()) }
+            .Err(e)
+        },
+        .Ok(m) => {
+            if toolb.shared.fsx.is_dir_meta(m) { return .Ok(()) }
+            toolb.shared.fsx.unlink(q)
+        },
+    }
+}
+
+pub fn extract_member(name: [u8], kind: Kind, mode: u64, mtime: i64, data: [u8], link: [u8], make_parents: bool, mut dirs: Vec<SavedDir>) -> Result<(), i32> needs { std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let bits = (mode & 4095u64).to_u32()
+    if make_parents {
+        let end = name.len()
+        while end > 0u64 && name[end - 1u64] == 47u8 { end = end - 1u64 }
+        let k = end
+        while k > 0u64 && name[k - 1u64] != 47u8 { k = k - 1u64 }
+        if k > 1u64 {
+            toolb.shared.fsx.make_dir_all(name[0u64..k - 1u64], 511u32)?
+        }
+    }
+    match kind {
+        .Dir => {
+            match toolb.shared.fsx.make_dir(name, 511u32) {
+                .Ok(()) => (),
+                .Err(e) => {
+                    if !(e == std.os.EEXIST && toolb.shared.fsx.is_dir(name)) {
+                        return .Err(e)
+                    }
+                },
+            }
+            toolb.shared.fsx.chmod(name, bits)?
+            let pcopy = std.bytes.Bytes.new()
+            pcopy.push_bytes(name)
+            dirs.push(SavedDir { path: move pcopy, mtime: mtime })
+        },
+        .File => {
+            remove_nondir(name)?
+            let fd = toolb.shared.fsx.open_write(name, true, 384u32, 0)?
+            let off: u64 = 0u64
+            while off < data.len() {
+                let got = try { std.os.Libc.write(fd, data[off..data.len()])? } catch {
+                    e => {
+                        if e.code == std.os.EINTR { continue }
+                        toolb.shared.fsx.close_fd(fd)
+                        return .Err(e.code)
+                    }
+                }
+                if got <= 0i64 {
+                    toolb.shared.fsx.close_fd(fd)
+                    return .Err(std.os.EIO)
+                }
+                off = off + got.to_u64()
+            }
+            let _ = toolb.shared.fsx.fchmod(fd, bits)
+            toolb.shared.fsx.close_fd(fd)
+            toolb.shared.fsx.set_times(name, mtime, 0i64)?
+        },
+        .Link => {
+            remove_nondir(name)?
+            toolb.shared.fsx.symlink(link, name)?
+        },
+    }
+    .Ok(())
+}
+
+pub fn finish_dirs(dirs: [SavedDir]) needs { toolb.posix.Posix } {
+    let i = dirs.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let _ = toolb.shared.fsx.set_times(dirs[i].path.view_of(), dirs[i].mtime, 0i64)
+    }
+}

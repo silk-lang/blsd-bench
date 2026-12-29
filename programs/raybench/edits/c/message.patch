@@ -1,0 +1,11 @@
+--- a/main.c
++++ b/main.c
+@@ -21,7 +21,7 @@
+ 
+ static void die(int code, const char *fmt, const char *a, const char *b)
+ {
+-    fputs("rayb: error: ", stderr);
++    fputs("rayb:_error: ", stderr);
+     fprintf(stderr, fmt, a, b);
+     fputc('\n', stderr);
+     exit(code);

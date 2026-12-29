@@ -1,0 +1,25 @@
+--- /dev/null
++++ b/src/checksum.rs
+@@ -0,0 +1,4 @@
++/// FNV-1a of the bytes, to compare two images without their files.
++pub fn checksum(data: &[u8]) -> u64 {
++    data.iter().fold(0xcbf29ce484222325, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))
++}
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -2,6 +2,7 @@
+ 
+ mod bvh;
+ mod camera;
++mod checksum;
+ mod cli;
+ mod intersect;
+ mod ppm;
+@@ -100,6 +101,7 @@ fn run_render(args: &RenderArgs, tm: &mut Timer) -> Result<(), CliError> {
+             w.push_str(&format!(" {}", t));
+         }
+         stats_line(w);
++        stats_line(format!("checksum {}", checksum::checksum(&rgb)));
+     }
+     Ok(())
+ }

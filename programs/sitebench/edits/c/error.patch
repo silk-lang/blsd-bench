@@ -1,0 +1,11 @@
+--- a/src/facts.c
++++ b/src/facts.c
+@@ -67,7 +67,7 @@ static void heading_facts(facts *f, sb_block *b) {
+     sb_buf_clear(&f->slug);
+     sb_slug(&f->slug, sb_buf_view(&f->tmp));
+     size_t base = f->slug.len;
+-    for (unsigned long k = 2; sb_map_get(&page->anchors, sb_buf_view(&f->slug)); k++) {
++    for (unsigned long k = f->slug; sb_map_get(&page->anchors, sb_buf_view(&f->slug)); k++) {
+         f->slug.len = base;
+         sb_buf_byte(&f->slug, '-');
+         sb_buf_uint(&f->slug, k);

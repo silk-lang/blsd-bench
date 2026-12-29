@@ -1,0 +1,359 @@
+namespace sqlb
+
+// SQL script parser (spec/m3.md section 3).
+
+@derive(Copy, Eq)
+pub enum Op {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+pub fn op_test(op: Op, v: i64, k: i64) -> bool {
+    match op {
+        Op.Eq => v == k,
+        Op.Ne => v != k,
+        Op.Lt => v < k,
+        Op.Le => v <= k,
+        Op.Gt => v > k,
+        Op.Ge => v >= k,
+    }
+}
+
+pub struct Name {
+    text: str,
+    off: u64,
+}
+
+pub struct ColRef {
+    has_qual: bool,
+    qual: Name,
+    name: Name,
+}
+
+pub fn colref_off(c: ColRef) -> u64 {
+    if c.has_qual { c.qual.off } else { c.name.off }
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Col,
+    Sum,
+    Count,
+}
+
+pub struct Item {
+    kind: Kind,
+    has_col: bool,
+    col: ColRef,
+    off: u64,
+    desc: bool,
+}
+
+fn empty_name() -> Name {
+    Name { text: "", off: 0u64 }
+}
+
+fn empty_colref() -> ColRef {
+    ColRef { has_qual: false, qual: empty_name(), name: empty_name() }
+}
+
+pub struct Pred {
+    col: ColRef,
+    op: Op,
+    val: i64,
+}
+
+pub struct JoinClause {
+    table: Name,
+    a: ColRef,
+    b: ColRef,
+}
+
+pub struct SelectStmt {
+    explain: bool,
+    items: Vec<Item>,
+    from: Name,
+    join: Option<JoinClause>,
+    preds: Vec<Pred>,
+    group: Vec<ColRef>,
+    order: Vec<Item>,
+    has_limit: bool,
+    limit_val: u64,
+    limit_off: u64,
+}
+
+pub struct TupleLit {
+    off: u64,
+    vals: Vec<i64>,
+}
+
+pub struct SetPair {
+    name: Name,
+    val: i64,
+}
+
+pub enum Stmt {
+    Select(SelectStmt),
+    Insert { table: Name, tuples: Vec<TupleLit> },
+    Update { off: u64, table: Name, sets: Vec<SetPair>, preds: Vec<Pred> },
+    Begin(u64),
+    Commit(u64),
+    Rollback(u64),
+}
+
+struct Parser {
+    sql: str,
+    toks: Vec<Token>,
+    pos: u64,
+}
+
+fn range_err(off: u64) -> SqlbError {
+    query_err("range", off, "integer literal too large")
+}
+
+fn Parser.peek(p: Parser) -> Token {
+    p.toks[p.pos]
+}
+
+fn Parser.unexpected(p: Parser) -> SqlbError {
+    query_err("syntax", p.peek().off, "unexpected token")
+}
+
+fn Parser.expect(mut p: Parser, k: Tok) -> Token fails { SqlbError } {
+    let t: Token = p.peek()
+    if t.kind != k {
+        fail p.unexpected()
+    }
+    p.pos = p.pos + 1u64
+    t
+}
+
+fn Parser.eat(mut p: Parser, k: Tok) -> bool {
+    if p.peek().kind == k {
+        p.pos = p.pos + 1u64
+        true
+    } else {
+        false
+    }
+}
+
+fn Parser.ident(mut p: Parser) -> Name fails { SqlbError } {
+    let t: Token = p.expect(Tok.Ident)?
+    let sub: view str = p.sql[t.off..t.off + t.len]
+    Name { text: sub.to_owned(), off: t.off }
+}
+
+fn Parser.colref(mut p: Parser) -> ColRef fails { SqlbError } {
+    let a: Name = p.ident()?
+    if p.eat(Tok.Dot) {
+        let b: Name = p.ident()?
+        ColRef { has_qual: true, qual: move a, name: move b }
+    } else {
+        ColRef { has_qual: false, qual: empty_name(), name: move a }
+    }
+}
+
+fn Parser.lit(mut p: Parser) -> i64 fails { SqlbError } {
+    let neg: bool = p.eat(Tok.Minus)
+    let t: Token = p.expect(Tok.Int)?
+    if !neg && t.mag > std.i64.MAX.to_u64() {
+        fail range_err(t.off)
+    }
+    if neg {
+        0i64.wrapping_sub(t.mag.to_i64())
+    } else {
+        t.mag.to_i64()
+    }
+}
+
+fn Parser.agg_or_col(mut p: Parser) -> Item fails { SqlbError } {
+    let t: Token = p.peek()
+    if t.kind == Tok.Sum {
+        p.pos = p.pos + 1u64
+        let _ = p.expect(Tok.LParen)?
+        let c: ColRef = p.colref()?
+        let _ = p.expect(Tok.RParen)?
+        Item { kind: Kind.Sum, has_col: true, col: move c, off: t.off, desc: false }
+    } else if t.kind == Tok.Count {
+        p.pos = p.pos + 1u64
+        let _ = p.expect(Tok.LParen)?
+        let _ = p.expect(Tok.Star)?
+        let _ = p.expect(Tok.RParen)?
+        Item { kind: Kind.Count, has_col: false, col: empty_colref(), off: t.off, desc: false }
+    } else if t.kind == Tok.Ident {
+        let c: ColRef = p.colref()?
+        let off: u64 = colref_off(c)
+        Item { kind: Kind.Col, has_col: true, col: move c, off, desc: false }
+    } else {
+        fail p.unexpected()
+    }
+}
+
+fn Parser.preds(mut p: Parser) -> Vec<Pred> fails { SqlbError } {
+    let out: Vec<Pred> = Vec.new<Pred>()
+    let more: bool = true
+    while more {
+        let col: ColRef = p.colref()?
+        let pk: Tok = p.peek().kind
+        let op: Op = match pk {
+            Tok.Eq => Op.Eq,
+            Tok.Ne => Op.Ne,
+            Tok.Lt => Op.Lt,
+            Tok.Le => Op.Le,
+            Tok.Gt => Op.Gt,
+            Tok.Ge => Op.Ge,
+            _ => { fail p.unexpected() }
+        }
+        p.pos = p.pos + 1u64
+        let val: i64 = p.lit()?
+        out.push(Pred { col: move col, op, val })
+        more = p.eat(Tok.And)
+    }
+    out
+}
+
+fn Parser.select_stmt(mut p: Parser, explain: bool) -> SelectStmt fails { SqlbError } {
+    let items: Vec<Item> = Vec.new<Item>()
+    let more_items: bool = true
+    while more_items {
+        items.push(p.agg_or_col()?)
+        more_items = p.eat(Tok.Comma)
+    }
+    let _ = p.expect(Tok.From)?
+    let from: Name = p.ident()?
+    let join: Option<JoinClause> = Option.None
+    if p.eat(Tok.Join) {
+        let table: Name = p.ident()?
+        let _ = p.expect(Tok.On)?
+        let a: ColRef = p.colref()?
+        let _ = p.expect(Tok.Eq)?
+        let b: ColRef = p.colref()?
+        join = Option.Some(JoinClause { table: move table, a: move a, b: move b })
+    }
+    let preds: Vec<Pred> = if p.eat(Tok.Where) { p.preds()? } else { Vec.new<Pred>() }
+    let group: Vec<ColRef> = Vec.new<ColRef>()
+    if p.eat(Tok.Group) {
+        let _ = p.expect(Tok.By)?
+        let more_g: bool = true
+        while more_g {
+            group.push(p.colref()?)
+            more_g = p.eat(Tok.Comma)
+        }
+    }
+    let order: Vec<Item> = Vec.new<Item>()
+    if p.eat(Tok.Order) {
+        let _ = p.expect(Tok.By)?
+        let more_o: bool = true
+        while more_o {
+            let k: Item = p.agg_or_col()?
+            if p.eat(Tok.Desc) {
+                k.desc = true
+            } else {
+                let _ = p.eat(Tok.Asc)
+            }
+            order.push(move k)
+            more_o = p.eat(Tok.Comma)
+        }
+    }
+    let has_limit: bool = false
+    let limit_val: u64 = 0u64
+    let limit_off: u64 = 0u64
+    if p.peek().kind == Tok.Limit {
+        limit_off = p.peek().off
+        p.pos = p.pos + 1u64
+        let t: Token = p.expect(Tok.Int)?
+        if t.mag > std.i64.MAX.to_u64() {
+            fail range_err(t.off)
+        }
+        has_limit = true
+        limit_val = t.mag
+    }
+    SelectStmt {
+        explain,
+        items: move items,
+        from: move from,
+        join: move join,
+        preds: move preds,
+        group: move group,
+        order: move order,
+        has_limit,
+        limit_val,
+        limit_off,
+    }
+}
+
+fn Parser.stmt(mut p: Parser) -> Stmt fails { SqlbError } {
+    let t: Token = p.peek()
+    if t.kind == Tok.Select {
+        p.pos = p.pos + 1u64
+        Stmt.Select(p.select_stmt(false)?)
+    } else if t.kind == Tok.Explain {
+        p.pos = p.pos + 1u64
+        let _ = p.expect(Tok.Select)?
+        Stmt.Select(p.select_stmt(true)?)
+    } else if t.kind == Tok.Insert {
+        p.pos = p.pos + 1u64
+        let _ = p.expect(Tok.Into)?
+        let table: Name = p.ident()?
+        let _ = p.expect(Tok.Values)?
+        let tuples: Vec<TupleLit> = Vec.new<TupleLit>()
+        let more_t: bool = true
+        while more_t {
+            let lp: Token = p.expect(Tok.LParen)?
+            let vals: Vec<i64> = Vec.new<i64>()
+            vals.push(p.lit()?)
+            while p.eat(Tok.Comma) {
+                vals.push(p.lit()?)
+            }
+            let _ = p.expect(Tok.RParen)?
+            tuples.push(TupleLit { off: lp.off, vals: move vals })
+            more_t = p.eat(Tok.Comma)
+        }
+        Stmt.Insert { table: move table, tuples: move tuples }
+    } else if t.kind == Tok.Update {
+        p.pos = p.pos + 1u64
+        let table: Name = p.ident()?
+        let _ = p.expect(Tok.Set)?
+        let sets: Vec<SetPair> = Vec.new<SetPair>()
+        let more_s: bool = true
+        while more_s {
+            let c: Name = p.ident()?
+            let _ = p.expect(Tok.Eq)?
+            let v: i64 = p.lit()?
+            sets.push(SetPair { name: move c, val: v })
+            more_s = p.eat(Tok.Comma)
+        }
+        let preds: Vec<Pred> = if p.eat(Tok.Where) { p.preds()? } else { Vec.new<Pred>() }
+        Stmt.Update { off: t.off, table: move table, sets: move sets, preds: move preds }
+    } else if t.kind == Tok.Begin {
+        p.pos = p.pos + 1u64
+        Stmt.Begin(t.off)
+    } else if t.kind == Tok.Commit {
+        p.pos = p.pos + 1u64
+        Stmt.Commit(t.off)
+    } else if t.kind == Tok.Rollback {
+        p.pos = p.pos + 1u64
+        Stmt.Rollback(t.off)
+    } else {
+        fail p.unexpected()
+    }
+}
+
+pub fn parse_script(sql: str) -> Vec<Stmt> fails { SqlbError } {
+    let toks: Vec<Token> = lex(sql)?
+    let p: Parser = Parser { sql: sql.clone(), toks: move toks, pos: 0u64 }
+    let out: Vec<Stmt> = Vec.new<Stmt>()
+    out.push(p.stmt()?)
+    while p.eat(Tok.Semi) {
+        if p.peek().kind == Tok.Eof {
+            break
+        }
+        out.push(p.stmt()?)
+    }
+    let _ = p.expect(Tok.Eof)?
+    out
+}

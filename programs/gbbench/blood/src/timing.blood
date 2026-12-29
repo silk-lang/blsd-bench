@@ -1,0 +1,272 @@
+// DIV/TIMA, serial (no partner), IR and cycle advancing (timing.c).
+namespace gbrun.timing
+
+const TAC_TRIGGER_BITS: [u16; 4] = [512u16, 8u16, 32u16, 128u16]
+
+const IR_DECAY: i32 = 23000i32
+const IR_NOISE: i32 = 2048i32
+const IR_WARMUP: i32 = 32000i32
+const IR_DECAY_MAX: i32 = 48048i32 // IR_DECAY + IR_NOISE + IR_DECAY
+const IR_WARMUP_MAX: i32 = 34048i32 // IR_WARMUP + IR_NOISE
+
+// GB_timing_sync (GB_DISABLE_TIMEKEEPING variant)
+@inline
+pub fn timing_sync(mut gb: gbrun.gb.Gb) {
+    if gb.cycles_since_last_sync < (gbrun.gb.LCDC_PERIOD / 3u32).to_u64() {
+        return
+    }
+    gb.cycles_since_last_sync = 0u64
+}
+
+@overflow(wrap)
+fn ir_noise(gb: gbrun.gb.Gb) -> u16 {
+    let a: u32 = (9u32 + gb.s.div_counter.to_u32()) * 127u32
+    let b: u32 = gb.s.display_cycles.to_u32() * 137u32
+    let noise: u16 = (a ^ b).to_u16()
+    noise >>= 3u16
+    noise = noise % IR_NOISE.to_u16()
+    noise
+}
+
+@overflow(wrap)
+fn ir_run(mut gb: gbrun.gb.Gb, cycles: u32) {
+    if gb.s.model > gbrun.gb.MODEL_CGB_E || !gb.s.cgb_mode {
+        return
+    }
+    let is_sensing: bool = (gb.s.io[gbrun.gb.IO_RP] & 0xC0u8) == 0xC0u8
+    let input: bool = gb.s.infrared_input || gb.mbc.cart_ir || (gb.s.io[gbrun.gb.IO_RP] & 1u8) != 0u8
+    if is_sensing {
+        gb.s.ir_warmup = (gb.s.ir_warmup.to_u32() + cycles).to_i32()
+        if gb.s.ir_warmup > IR_WARMUP_MAX {
+            gb.s.ir_warmup = IR_WARMUP_MAX
+        }
+    } else {
+        gb.s.ir_warmup = (gb.s.ir_warmup.to_u32() - cycles).to_i32()
+        if gb.s.ir_warmup < 0i32 {
+            gb.s.ir_warmup = 0i32
+        }
+        input = false
+    }
+
+    if gb.s.ir_warmup < IR_WARMUP {
+        input = false
+    } else if gb.s.ir_warmup != IR_WARMUP_MAX {
+        input = input && (ir_noise(gb).to_i32() < (gb.s.ir_warmup - IR_WARMUP))
+    }
+
+    if input {
+        gb.s.ir_decay = (gb.s.ir_decay.to_u32() + cycles).to_i32()
+        if gb.s.ir_decay > IR_DECAY_MAX {
+            gb.s.ir_decay = IR_DECAY_MAX
+        }
+    } else {
+        gb.s.ir_decay = (gb.s.ir_decay.to_u32() - cycles).to_i32()
+        if gb.s.ir_decay < 0i32 {
+            gb.s.ir_decay = 0i32
+        }
+    }
+
+    if gb.s.ir_decay >= IR_DECAY && gb.s.ir_decay < IR_DECAY + IR_NOISE {
+        input = input && (ir_noise(gb).to_i32() > (gb.s.ir_decay - IR_DECAY))
+    } else if gb.s.ir_decay >= IR_DECAY + IR_NOISE {
+        input = false
+    }
+
+    gb.s.effective_ir_input = input
+}
+
+@inline
+fn advance_tima_state_machine(mut gb: gbrun.gb.Gb) {
+    if gb.s.tima_reload_state == gbrun.gb.TIMA_RELOADED {
+        gb.s.tima_reload_state = gbrun.gb.TIMA_RUNNING
+    } else if gb.s.tima_reload_state == gbrun.gb.TIMA_RELOADING {
+        gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 4u8
+        gb.s.tima_reload_state = gbrun.gb.TIMA_RELOADED
+    }
+}
+
+@overflow(wrap)
+fn increase_tima(mut gb: gbrun.gb.Gb) {
+    let t: u8 = gb.s.io[gbrun.gb.IO_TIMA] + 1u8
+    gb.s.io[gbrun.gb.IO_TIMA] = t
+    if t == 0u8 {
+        gb.s.io[gbrun.gb.IO_TIMA] = gb.s.io[gbrun.gb.IO_TMA]
+        gb.s.tima_reload_state = gbrun.gb.TIMA_RELOADING
+    }
+}
+
+// GB_serial_master_edge
+@overflow(wrap)
+pub fn serial_master_edge(mut gb: gbrun.gb.Gb) {
+    gb.s.serial_master_clock = !gb.s.serial_master_clock
+
+    if !gb.s.serial_master_clock && (gb.s.io[gbrun.gb.IO_SC] & 0x81u8) == 0x81u8 {
+        let sc: u8 = gb.s.serial_count + 1u8
+        gb.s.serial_count = sc
+        if sc == 8u8 {
+            gb.s.serial_count = 0u8
+            gb.s.io[gbrun.gb.IO_SC] = gb.s.io[gbrun.gb.IO_SC] & (~0x80u8)
+            gb.s.io[gbrun.gb.IO_IF] = gb.s.io[gbrun.gb.IO_IF] | 8u8
+        }
+
+        gb.s.io[gbrun.gb.IO_SB] = (gb.s.io[gbrun.gb.IO_SB] << 1u8) | 1u8
+    }
+}
+
+// GB_set_internal_div_counter
+pub fn set_internal_div_counter(mut gb: gbrun.gb.Gb, value: u16) {
+    let triggers: u16 = gb.s.div_counter & (~value)
+    let tac: u8 = gb.s.io[gbrun.gb.IO_TAC]
+    if (tac & 4u8) != 0u8 && (triggers & TAC_TRIGGER_BITS[(tac & 3u8).to_u64()]) != 0u16 {
+        increase_tima(mut gb)
+    }
+
+    if (triggers & gb.s.serial_mask.to_u16()) != 0u16 {
+        serial_master_edge(mut gb)
+    }
+
+    let apu_bit: u16 = if gb.s.cgb_double_speed { 0x2000u16 } else { 0x1000u16 }
+    if (triggers & apu_bit) != 0u16 {
+        gbrun.apu.apu_div_event(mut gb)
+    } else {
+        let secondary_triggers: u16 = (~gb.s.div_counter) & value
+        if (secondary_triggers & apu_bit) != 0u16 {
+            gbrun.apu.apu_div_secondary_event(mut gb)
+        }
+    }
+    gb.s.div_counter = value
+}
+
+@overflow(wrap)
+fn timers_run(mut gb: gbrun.gb.Gb, cycles: u8) {
+    if gb.s.stopped {
+        let sh: u16 = if !gb.s.cgb_double_speed { 1u16 } else { 0u16 }
+        if gb.is_cgb {
+            gb.s.apu.apu_cycles = gb.s.apu.apu_cycles + (1u16 << sh)
+        }
+        let sh32: u32 = if !gb.s.cgb_double_speed { 1u32 } else { 0u32 }
+        gb.apu_output.sample_cycles = gb.apu_output.sample_cycles + ((gb.apu_output.sample_rate << sh32) << 1u32)
+        return
+    }
+
+    gb.s.div_cycles = gb.s.div_cycles + cycles.to_i32()
+    if gb.s.div_cycles <= 0i32 {
+        return
+    }
+    let resume_at_2: bool = false
+    match gb.s.div_state {
+        1i32 => (),
+        2i32 => resume_at_2 = true,
+        _ => {
+            gb.s.div_cycles = gb.s.div_cycles - 3i32
+            if gb.s.div_cycles <= 0i32 {
+                gb.s.div_state = 1i32
+                return
+            }
+        }
+    }
+    loop {
+        if !resume_at_2 {
+            advance_tima_state_machine(mut gb)
+            let v: u16 = gb.s.div_counter + 4u16
+            set_internal_div_counter(mut gb, v)
+            let sh: u16 = if !gb.s.cgb_double_speed { 1u16 } else { 0u16 }
+            gb.s.apu.apu_cycles = gb.s.apu.apu_cycles + (1u16 << sh)
+            let sh32: u32 = if !gb.s.cgb_double_speed { 1u32 } else { 0u32 }
+            gb.apu_output.sample_cycles = gb.apu_output.sample_cycles + ((gb.apu_output.sample_rate << sh32) << 1u32)
+            gb.s.div_cycles = gb.s.div_cycles - 4i32
+            if gb.s.div_cycles <= 0i32 {
+                gb.s.div_state = 2i32
+                return
+            }
+        }
+        resume_at_2 = false
+        if gb.s.apu.pending_envelope_tick {
+            gbrun.apu.apu_delayed_envelope_tick(mut gb)
+        }
+    }
+}
+
+// GB_advance_cycles
+@overflow(wrap)
+pub fn advance_cycles(mut gb: gbrun.gb.Gb, cycles_in: u8) {
+    let cycles: u8 = cycles_in
+    if gb.s.speed_switch_countdown != 0u8 {
+        if gb.s.speed_switch_countdown == cycles {
+            gb.s.cgb_double_speed = !gb.s.cgb_double_speed
+            gb.s.speed_switch_countdown = 0u8
+        } else if gb.s.speed_switch_countdown > cycles {
+            gb.s.speed_switch_countdown = gb.s.speed_switch_countdown - cycles
+        } else {
+            let old_cycles: u8 = gb.s.speed_switch_countdown
+            cycles = cycles - old_cycles
+            gb.s.speed_switch_countdown = 0u8
+            advance_cycles(mut gb, old_cycles)
+            gb.s.cgb_double_speed = !gb.s.cgb_double_speed
+        }
+    }
+    gb.s.apu.pcm_mask[0u64] = 0xFFu8
+    gb.s.apu.pcm_mask[1u64] = 0xFFu8
+    gb.s.dma_cycles = cycles.to_u16()
+
+    timers_run(mut gb, cycles)
+
+    if gb.s.speed_switch_halt_countdown != 0i32 {
+        gb.s.speed_switch_halt_countdown = gb.s.speed_switch_halt_countdown - cycles.to_i32()
+        if gb.s.speed_switch_halt_countdown <= 0i32 {
+            gb.s.speed_switch_halt_countdown = 0i32
+            gb.s.halted = false
+        }
+    }
+
+    if gb.s.speed_switch_freeze != 0u8 {
+        if gb.s.speed_switch_freeze >= cycles {
+            gb.s.speed_switch_freeze = gb.s.speed_switch_freeze - cycles
+            return
+        }
+        cycles = cycles - gb.s.speed_switch_freeze
+        gb.s.speed_switch_freeze = 0u8
+    }
+
+    if !gb.s.cgb_double_speed {
+        cycles = cycles << 1u8
+    }
+
+    if (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_ENABLE) != 0u8 {
+        gb.s.double_speed_alignment = gb.s.double_speed_alignment + cycles
+    }
+    gb.cycles_since_last_sync = gb.cycles_since_last_sync + cycles.to_u64()
+    gb.cycles_since_run = gb.cycles_since_run + cycles.to_u32()
+
+    if gb.s.data_bus_decay_countdown != 0u32 {
+        if gb.s.data_bus_decay_countdown <= cycles.to_u32() {
+            gb.s.data_bus_decay_countdown = 0u32
+            gb.s.data_bus = 0xFFu8
+        } else {
+            gb.s.data_bus_decay_countdown = gb.s.data_bus_decay_countdown - cycles.to_u32()
+        }
+    }
+
+    gbrun.joypad.joypad_run(mut gb, cycles.to_u32())
+    gbrun.apu.apu_run(mut gb, false)
+    gbrun.display.display_run(mut gb, cycles.to_u32(), false)
+    if !gb.s.stopped {
+        gbrun.memory.dma_run(mut gb)
+    }
+    ir_run(mut gb, cycles.to_u32())
+}
+
+// GB_emulate_timer_glitch
+pub fn emulate_timer_glitch(mut gb: gbrun.gb.Gb, old_tac: u8, new_tac: u8) {
+    if (old_tac & 4u8) == 0u8 {
+        return
+    }
+    let old_clocks: u16 = TAC_TRIGGER_BITS[(old_tac & 3u8).to_u64()]
+    let new_clocks: u16 = TAC_TRIGGER_BITS[(new_tac & 3u8).to_u64()]
+
+    if (gb.s.div_counter & old_clocks) != 0u16 {
+        if (new_tac & 4u8) == 0u8 || (gb.s.div_counter & new_clocks) == 0u16 {
+            increase_tima(mut gb)
+        }
+    }
+}

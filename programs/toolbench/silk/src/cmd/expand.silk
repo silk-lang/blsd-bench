@@ -1,0 +1,59 @@
+// expand [-t N] [FILE] (spec/small.md): tabs to spaces.
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveT = false
+  var tArg: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "t:")
+    if (c == -1) break
+    if (c == '?') return 2
+    haveT = true
+    tArg = o.arg
+  }
+  var tab: u64 = 8
+  if (haveT) {
+    var t = numconv.parsePositive(tArg)
+    if (t < 0) return diag.usage("invalid number: ", tArg)
+    tab = @cast<u64>(t)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var buf: [65536]u8 = {}
+  var col: u64 = 0
+  while (true) {
+    var r = stream.read(fd, buf[0..65536])
+    if (r < 0) {
+      diag.fileError(op, diag.reason(stream.errno()))
+      stream.closeInput(fd)
+      return 2
+    }
+    if (r == 0) break
+    var m = @cast<usize>(r)
+    var i: usize = 0
+    while (i < m) {
+      var c = buf[i]
+      if (c == '\t') {
+        var k = tab - col % tab
+        stream.repeat(' ', @cast<usize>(k))
+        col = col + k
+      } else {
+        stream.byte(c)
+        col = c == '\n' ? 0 : col + 1
+      }
+      i = i + 1
+    }
+  }
+  stream.closeInput(fd)
+  return 0
+}

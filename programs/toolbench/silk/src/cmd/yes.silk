@@ -1,0 +1,25 @@
+// yes [STRING]... (spec/standard.md): forever; ends by SIGPIPE.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var line = ByteBuf.new(al)
+  if (args.len < 2) {
+    _ = line.pushStr("y\n")
+  } else {
+    var k: usize = 1
+    while (k < args.len) {
+      if (k > 1) _ = line.push(' ')
+      _ = line.pushBytes(args[k])
+      k = k + 1
+    }
+    _ = line.push('\n')
+  }
+  var chunk = ByteBuf.new(al)
+  while (chunk.len() == 0 || chunk.len() + line.len() <= 8192) _ = chunk.pushBytes(line.asBytes())
+  while (true) stream.write(chunk.asBytes())
+  return 0
+}

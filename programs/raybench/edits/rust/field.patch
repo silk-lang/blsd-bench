@@ -1,0 +1,44 @@
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -118,7 +118,10 @@ impl<'a> Renderer<'a> {
+         let ng = if g.sphere { normalize(sub(p, g.a)) } else { normalize(cross(g.b, g.c)) };
+         let (n, front) = if dot(d, ng) < 0.0 { (ng, true) } else { (Vec3::new(-ng.x, -ng.y, -ng.z), false) };
+         match &mat.kind {
+-            MatKind::Diffuse(alb) => self.shade(p, n, *alb, cx),
++            MatKind::Diffuse(alb) => {
++                let gain = mat.diffuse_gain;
++                self.shade(p, n, [alb[0] * gain, alb[1] * gain, alb[2] * gain], cx)
++            }
+             MatKind::Textured(tex) => {
+                 let (s, tt) = if g.sphere {
+                     (0.5 + ng.x * 0.5, 0.5 + ng.y * 0.5)
+@@ -136,6 +139,8 @@ impl<'a> Renderer<'a> {
+                     }
+                 };
+                 let alb = texel(tex, s, tt);
++                let gain = mat.diffuse_gain;
++                let alb = [alb[0] * gain, alb[1] * gain, alb[2] * gain];
+                 self.shade(p, n, alb, cx)
+             }
+             _ if k == 0 => [0.0, 0.0, 0.0],
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -35,6 +35,8 @@ pub struct Texture {
+ #[derive(Clone, Debug)]
+ pub struct Material {
+     pub kind: MatKind,
++    /// Albedo scale for diffuse and textured materials.
++    pub diffuse_gain: f64,
+ }
+ 
+ /// Material kind with byte colors already converted (`c / 255.0`).
+@@ -545,7 +547,8 @@ pub fn parse_scene(data: &[u8], scene_path: &OsStr) -> Result<Scene, SceneError>
+                     perr(no, "too many materials")?;
+                 }
+                 mat_index.insert(name.to_vec(), materials.len());
+-                materials.push(Material { kind: mkind });
++                let diffuse_gain = if matches!(mkind, MatKind::Diffuse(_) | MatKind::Textured(_)) { 0.75 } else { 1.0 };
++                materials.push(Material { kind: mkind, diffuse_gain });
+             }
+             b"sphere" => {
+                 if args.len() != 5 {

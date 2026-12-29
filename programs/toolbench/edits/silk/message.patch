@@ -1,0 +1,11 @@
+--- a/src/lib/diag.silk
++++ b/src/lib/diag.silk
+@@ -3,7 +3,7 @@ import std.collections { ByteBuf }
+ import std.mem.system { SystemAllocator }
+ import std.os.fs as os_fs
+ 
+-const PREFIX: str<'static> = "toolb: "
++const PREFIX: str<'static> = "toolb: error: "
+ 
+ static _cmd: str<'static> = "toolb"
+ 

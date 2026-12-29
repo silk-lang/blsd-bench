@@ -1,0 +1,11 @@
+--- a/internal/cli/cli.go
++++ b/internal/cli/cli.go
+@@ -203,7 +203,7 @@ func readLimited(path string) ([]byte, error) {
+ // Run executes argv (without the program name) and returns the exit code.
+ func Run(argv []string, stderr io.Writer) int {
+ 	if err := run(argv, stderr); err != nil {
+-		fmt.Fprintf(stderr, "rayb: error: %s\n", err.Msg)
++		fmt.Fprintf(stderr, "rayb:_error: %s\n", err.Msg)
+ 		return err.Code
+ 	}
+ 	return ExitOK

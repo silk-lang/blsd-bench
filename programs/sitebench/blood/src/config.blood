@@ -1,0 +1,72 @@
+namespace siteb.config
+
+// `site.conf`: `title` and `base_url`.
+
+pub struct Config {
+    pub title: Vec<u8>,
+    pub base_url: Vec<u8>,
+}
+
+fn valid_base_url(v: [u8]) -> bool {
+    let ok_scheme = siteb.text.bytes_starts_with(v, "http://") || siteb.text.bytes_starts_with(v, "https://")
+    if !ok_scheme || !siteb.text.bytes_ends_with(v, "/") {
+        return false
+    }
+    let n = v.len()
+    let i: u64 = 0u64
+    while i < n {
+        let c = v[i]
+        if c <= 32u8 || c == 34u8 || c == 60u8 || c == 62u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn parse(data: [u8]) -> Config fails { siteb.diag.SiteError } {
+    match siteb.text.invalid_utf8_offset(data) {
+        .Some(off) => { fail siteb.diag.make_err(.BadUtf8, "site.conf", off) }
+        .None => {}
+    }
+    let has_title = false
+    let title = Vec.new<u8>()
+    let has_base = false
+    let base_url = Vec.new<u8>()
+    let lines = siteb.text.split_lines(data)
+    for s in lines {
+        if siteb.text.is_blank(data, s) {
+            continue
+        }
+        let .Some(kv) = siteb.frontmatter.parse_entry(data, s) else {
+            fail siteb.diag.make_err(.Config, "site.conf", s.start)
+        }
+        let k: [u8] = kv.0.of(data)
+        let v: [u8] = kv.1.of(data)
+        if siteb.text.bytes_eq(k, "title") {
+            if has_title {
+                fail siteb.diag.make_err(.Config, "site.conf", s.start)
+            }
+            if v.len() == 0u64 {
+                fail siteb.diag.make_err(.BadValue, "site.conf", s.start)
+            }
+            has_title = true
+            title = siteb.text.clone_bytes(v)
+        } else if siteb.text.bytes_eq(k, "base_url") {
+            if has_base {
+                fail siteb.diag.make_err(.Config, "site.conf", s.start)
+            }
+            if !valid_base_url(v) {
+                fail siteb.diag.make_err(.BadValue, "site.conf", s.start)
+            }
+            has_base = true
+            base_url = siteb.text.clone_bytes(v)
+        } else {
+            fail siteb.diag.make_err(.Config, "site.conf", s.start)
+        }
+    }
+    if !has_title || !has_base {
+        fail siteb.diag.make_err(.Config, "site.conf", data.len())
+    }
+    Config { title, base_url }
+}

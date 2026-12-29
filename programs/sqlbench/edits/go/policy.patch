@@ -1,0 +1,20 @@
+--- a/sqlb/btree.go
++++ b/sqlb/btree.go
+@@ -128,7 +128,7 @@ func (db *DB) Insert(table int, row *Row) error {
+ 		return nil
+ 	}
+ 
+-	// Leaf split: stage the LC + 1 rows in order, left keeps the first L.
++	// Leaf split: stage the LC + 1 rows in order, left keeps the first 3 * LC / 4.
+ 	if db.scratch == nil {
+ 		db.scratch = make([]byte, PageSize)
+ 	}
+@@ -136,7 +136,7 @@ func (db *DB) Insert(table int, row *Row) error {
+ 	copy(s, b[pageBody:off])
+ 	putRow(s[i*rb:], row, ti.cols)
+ 	copy(s[(i+1)*rb:], b[off:pageBody+n*rb])
+-	half := (lc + 1) / 2
++	half := 3 * lc / 4
+ 	right, err := db.allocate()
+ 	if err != nil {
+ 		return err

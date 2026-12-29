@@ -1,0 +1,33 @@
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -198,7 +198,7 @@ impl<'a> Renderer<'a> {
+             let (sx, sy) = if spp == 1 {
+                 (0.5, 0.5)
+             } else {
+-                (sampling::rand01(self.opts.seed, pix, s as u64, 0), sampling::rand01(self.opts.seed, pix, s as u64, 1))
++                (sampling::rand01(self.opts.seed, 1, pix, s as u64, 0), sampling::rand01(self.opts.seed, 1, pix, s as u64, 1))
+             };
+             let (o, d) = self.cam.ray(i, j, sx, sy);
+             cx.st.primary += 1;
+--- a/src/sampling.rs
++++ b/src/sampling.rs
+@@ -13,15 +13,16 @@ pub fn mix64(mut z: u64) -> u64 {
+ }
+ 
+ #[inline]
+-pub fn rand_u64(seed: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
++pub fn rand_u64(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> u64 {
+     let h = mix64(seed.wrapping_add(GOLDEN));
++    let h = mix64(h ^ stream);
+     let h = mix64(h ^ pixel);
+     mix64(h ^ ((sample << 8) | dim))
+ }
+ 
+ #[inline]
+-pub fn rand01(seed: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
+-    (rand_u64(seed, pixel, sample, dim) >> 11) as f64 * INV53
++pub fn rand01(seed: u64, stream: u64, pixel: u64, sample: u64, dim: u64) -> f64 {
++    (rand_u64(seed, stream, pixel, sample, dim) >> 11) as f64 * INV53
+ }
+ 
+ #[cfg(test)]

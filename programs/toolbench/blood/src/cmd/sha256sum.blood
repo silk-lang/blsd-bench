@@ -1,0 +1,81 @@
+// sha256sum [-c] [FILE]... (spec/full.md 4)
+namespace toolb.cmd.sha256sum
+
+fn run_alg(args: [std.bytes.Bytes], alg: toolb.shared.digest.HashAlg, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.os.Libc } {
+    let .Some(p) = toolb.shared.opts.parse(args, "c", mut d) else { return 2 }
+    let check = p.has(99u8)
+    let nops = p.operand_count()
+    let count: u64 = if nops == 0u64 { 1u64 } else { nops }
+    let status: i32 = 0
+    if !check {
+        for i in 0..count {
+            let op: [u8] = if nops == 0u64 { "-" } else { p.operand(i) }
+            match toolb.shared.stream.read_input(op, mut d) {
+                .Some(data) => {
+                    let line = toolb.shared.digest.format_sum_line(alg, op, data.view_of())
+                    o.out(line.view_of())
+                },
+                .None => {
+                    status = 2
+                },
+            }
+        }
+        return status
+    }
+    let hexlen = toolb.shared.digest.hash_hex_len(alg)
+    for i in 0..count {
+        let op: [u8] = if nops == 0u64 { "-" } else { p.operand(i) }
+        let .Some(text) = toolb.shared.stream.read_input(op, mut d) else {
+            status = 2
+            continue
+        }
+        let (entries, bad) = toolb.shared.digest.parse_check_file(text.view_of(), hexlen)
+        if entries.len() == 0u64 {
+            let msg = std.bytes.Bytes.new()
+            msg.push_bytes(op)
+            msg.push_str(": no properly formatted checksum lines found")
+            d.error(msg.view_of())
+            if status < 1 { status = 1 }
+            continue
+        }
+        let unread: u64 = 0u64
+        let mismatched: u64 = 0u64
+        for entry in entries {
+            let name = entry.name.view_of()
+            match toolb.shared.stream.read_input(name, mut d) {
+                .None => {
+                    let line = toolb.shared.digest.format_check_unread(name)
+                    o.out(line.view_of())
+                    unread = unread + 1u64
+                },
+                .Some(data) => {
+                    let (line, matched) = toolb.shared.digest.format_check_result(alg, entry, data.view_of())
+                    o.out(line.view_of())
+                    if !matched {
+                        mismatched = mismatched + 1u64
+                    }
+                },
+            }
+        }
+        if bad > 0u64 {
+            let w = toolb.shared.digest.warning_bad(bad)
+            d.error(w.view_of())
+        }
+        if unread > 0u64 {
+            let w = toolb.shared.digest.warning_unread(unread)
+            d.error(w.view_of())
+        }
+        if mismatched > 0u64 {
+            let w = toolb.shared.digest.warning_mismatch(mismatched)
+            d.error(w.view_of())
+        }
+        if (unread > 0u64 || mismatched > 0u64) && status < 1 {
+            status = 1
+        }
+    }
+    status
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    run_alg(args, toolb.shared.digest.HashAlg.Sha256, mut d, mut o)
+}

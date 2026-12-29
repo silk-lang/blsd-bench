@@ -1,0 +1,45 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -14,6 +14,7 @@ pub mod frontmatter;
+ pub mod inline;
+ pub mod links;
+ pub mod page;
++pub mod percent;
+ pub mod render;
+ pub mod site;
+ pub mod slug;
+--- /dev/null
++++ b/src/percent.rs
+@@ -0,0 +1,4 @@
++/// Part of whole in percent, rounded down; 0 when there is nothing.
++pub fn percent(part: u64, whole: u64) -> u64 {
++    (part * 100).checked_div(whole).unwrap_or(0)
++}
+--- a/src/stats.rs
++++ b/src/stats.rs
+@@ -1,5 +1,6 @@
+ //! Work counters (spec/m3.md section 6).
+ 
++use crate::percent::percent;
+ use std::fmt::Write;
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -22,7 +23,7 @@ impl Stats {
+         let mut s = String::new();
+         let _ = write!(
+             s,
+-            "files_discovered {}\nbytes_read {}\npages_parsed {}\npages_rendered {}\noutputs_written {}\noutputs_deleted {}\nlinks_resolved {}\nindex_terms {}\nterms_changed {}\ncache_used {}\ncache_bytes {}\n",
++            "files_discovered {}\nbytes_read {}\npages_parsed {}\npages_rendered {}\noutputs_written {}\noutputs_deleted {}\nlinks_resolved {}\nindex_terms {}\nterms_changed {}\ncache_used {}\ncache_bytes {}\nrendered_percent {}\n",
+             self.files_discovered,
+             self.bytes_read,
+             self.pages_parsed,
+@@ -33,7 +34,8 @@ impl Stats {
+             self.index_terms,
+             self.terms_changed,
+             self.cache_used,
+-            self.cache_bytes
++            self.cache_bytes,
++            percent(self.pages_rendered, self.files_discovered)
+         );
+         s
+     }

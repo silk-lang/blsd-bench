@@ -1,0 +1,351 @@
+// numfmt [-f UNIT] [-t UNIT] [NUMBER]... (spec/full.md)
+namespace toolb.cmd.numfmt
+
+const SCALE: u64 = 1000000000u64
+
+@derive(Copy)
+enum Unit {
+    None
+    Si
+    Iec
+    IecI
+}
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn parse_unit(s: [u8]) -> Option<Unit> {
+    if eq_bytes(s, "none") { return .Some(.None) }
+    if eq_bytes(s, "si") { return .Some(.Si) }
+    if eq_bytes(s, "iec") { return .Some(.Iec) }
+    if eq_bytes(s, "iec-i") { return .Some(.IecI) }
+    .None
+}
+
+fn unit_base(u: Unit) -> u64 {
+    match u {
+        .Si => 1000u64,
+        _ => 1024u64,
+    }
+}
+
+fn unit_suffix(u: Unit, p: u64) -> str {
+    let iec_i = match u {
+        .IecI => true,
+        _ => false,
+    }
+    if p == 0u64 { return "" }
+    if iec_i {
+        if p == 1u64 { return "Ki" }
+        if p == 2u64 { return "Mi" }
+        if p == 3u64 { return "Gi" }
+        if p == 4u64 { return "Ti" }
+        if p == 5u64 { return "Pi" }
+        return "Ei"
+    }
+    if p == 1u64 { return "K" }
+    if p == 2u64 { return "M" }
+    if p == 3u64 { return "G" }
+    if p == 4u64 { return "T" }
+    if p == 5u64 { return "P" }
+    "E"
+}
+
+// 256-bit unsigned integer stored as 8 little-endian 32-bit limbs (no u128 needed).
+struct U256 {
+    l: Vec<u64>
+}
+
+fn u256_zero() -> U256 {
+    let l: Vec<u64> = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    U256 { l: move l }
+}
+
+fn u256_clone(x: U256) -> U256 {
+    let l: Vec<u64> = []
+    for i in 0..8u64 {
+        l.push(x.l[i])
+    }
+    U256 { l: move l }
+}
+
+fn u256_from_u64(v: u64) -> U256 {
+    let x = u256_zero()
+    x.l[0u64] = v & 0xFFFFFFFFu64
+    x.l[1u64] = v >> 32u64
+    x
+}
+
+fn u256_is_zero(x: U256) -> bool {
+    for i in 0..8u64 {
+        if x.l[i] != 0u64 { return false }
+    }
+    true
+}
+
+fn u256_add_u64(x: U256, v: u64) -> U256 {
+    let out = u256_clone(x)
+    let carry = v
+    for i in 0..8u64 {
+        let s = out.l[i] + (carry & 0xFFFFFFFFu64)
+        out.l[i] = s & 0xFFFFFFFFu64
+        carry = (carry >> 32u64) + (s >> 32u64)
+        if carry == 0u64 {
+            break
+        }
+    }
+    out
+}
+
+// Assumes m < 2^32.
+fn u256_mul_small(x: U256, m: u64) -> U256 {
+    let out = u256_zero()
+    let carry: u64 = 0u64
+    for i in 0..8u64 {
+        let p = x.l[i] * m + carry
+        out.l[i] = p & 0xFFFFFFFFu64
+        carry = p >> 32u64
+    }
+    out
+}
+
+// Assumes d >= 1 and d < 2^32.
+fn u256_divmod_small(x: U256, d: u64) -> (U256, u64) {
+    let out = u256_zero()
+    let rem: u64 = 0u64
+    let i: u64 = 8u64
+    while i > 0u64 {
+        i = i - 1u64
+        let cur = (rem << 32u64) | x.l[i]
+        out.l[i] = cur / d
+        rem = cur % d
+    }
+    (move out, rem)
+}
+
+fn u256_div_ceil(x: U256, d: u64) -> U256 {
+    let (q, r) = u256_divmod_small(x, d)
+    if r != 0u64 {
+        return u256_add_u64(q, 1u64)
+    }
+    q
+}
+
+fn u256_ge(a: U256, b: U256) -> bool {
+    let i: u64 = 8u64
+    while i > 0u64 {
+        i = i - 1u64
+        if a.l[i] != b.l[i] {
+            return a.l[i] > b.l[i]
+        }
+    }
+    true
+}
+
+fn u256_ge_u64(a: U256, b: u64) -> bool {
+    u256_ge(a, u256_from_u64(b))
+}
+
+fn push_u256_dec(mut dst: std.bytes.Bytes, x_in: U256) {
+    if u256_is_zero(x_in) {
+        dst.push_byte(48u8)
+        return
+    }
+    let digits = std.bytes.Bytes.new()
+    let cur = u256_clone(x_in)
+    while !u256_is_zero(cur) {
+        let (q, r) = u256_divmod_small(cur, 10u64)
+        digits.push_byte(48u8 + r.to_u8())
+        cur = move q
+    }
+    let i = digits.len()
+    while i > 0u64 {
+        i = i - 1u64
+        dst.push_byte(digits.byte(i))
+    }
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn pow10(n: u64) -> u64 {
+    let v: u64 = 1u64
+    for _ in 0..n {
+        v = v * 10u64
+    }
+    v
+}
+
+fn parse_number(s: [u8], from: Unit) -> Option<(bool, U256)> {
+    let neg = false
+    let pos: u64 = 0u64
+    if s.len() > 0u64 && s[0u64] == 45u8 {
+        neg = true
+        pos = 1u64
+    }
+    let int_end = pos
+    while int_end < s.len() && is_digit(s[int_end]) {
+        int_end = int_end + 1u64
+    }
+    let .Some(int_v) = toolb.shared.numconv.parse_count(s[pos..int_end]) else { return .None }
+    let rest_start = int_end
+    let frac_v: u64 = 0u64
+    if rest_start < s.len() && s[rest_start] == 46u8 {
+        let fs = rest_start + 1u64
+        let fe = fs
+        while fe < s.len() && is_digit(s[fe]) {
+            fe = fe + 1u64
+        }
+        let flen = fe - fs
+        if flen == 0u64 || flen > 9u64 {
+            return .None
+        }
+        let .Some(fv) = toolb.shared.numconv.parse_count(s[fs..fe]) else { return .None }
+        frac_v = fv * pow10(9u64 - flen)
+        rest_start = fe
+    }
+    let value = u256_add_u64(u256_mul_small(u256_from_u64(int_v), SCALE), frac_v)
+    let rest = s[rest_start..s.len()]
+    if rest.len() > 0u64 {
+        let is_none = match from {
+            .None => true,
+            _ => false,
+        }
+        if is_none {
+            return .None
+        }
+        let found_p: u64 = 0u64
+        for p in 1..=6u64 {
+            if eq_bytes(rest, unit_suffix(from, p)) {
+                found_p = p
+                break
+            }
+        }
+        if found_p == 0u64 {
+            return .None
+        }
+        let b = unit_base(from)
+        for _ in 0..found_p {
+            value = u256_mul_small(value, b)
+        }
+    }
+    .Some((neg, move value))
+}
+
+fn ceil_q(x: U256, m: u64, p: u64, base: u64) -> U256 {
+    let v = u256_div_ceil(u256_mul_small(x, m), SCALE)
+    for _ in 0..p {
+        v = u256_div_ceil(v, base)
+    }
+    v
+}
+
+fn format_number(neg: bool, x: U256, to: Unit) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if neg && !u256_is_zero(x) {
+        out.push_byte(45u8)
+    }
+    let base = unit_base(to)
+    let scaled_base = u256_mul_small(u256_from_u64(SCALE), base)
+    let to_none = match to {
+        .None => true,
+        _ => false,
+    }
+    if to_none || !u256_ge(x, scaled_base) {
+        push_u256_dec(mut out, u256_div_ceil(x, SCALE))
+        return out
+    }
+    let p: u64 = 1u64
+    let power = u256_clone(scaled_base)
+    while p < 6u64 && u256_ge(x, u256_mul_small(power, base)) {
+        power = u256_mul_small(power, base)
+        p = p + 1u64
+    }
+    if !u256_ge(x, u256_mul_small(power, 10u64)) {
+        let tenths_u = ceil_q(x, 10u64, p, base)
+        let tenths = tenths_u.l[0u64]
+        if tenths >= 100u64 {
+            out.push_str("10")
+            out.push_str(unit_suffix(to, p))
+            return out
+        }
+        out.push_u64(tenths / 10u64)
+        out.push_byte(46u8)
+        out.push_u64(tenths % 10u64)
+        out.push_str(unit_suffix(to, p))
+        return out
+    }
+    let q = ceil_q(x, 1u64, p, base)
+    if u256_ge_u64(q, base) && p < 6u64 {
+        out.push_str("1.0")
+        out.push_str(unit_suffix(to, p + 1u64))
+        return out
+    }
+    push_u256_dec(mut out, q)
+    out.push_str(unit_suffix(to, p))
+    out
+}
+
+fn convert_one(s: [u8], from: Unit, to: Unit, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> bool needs { std.os.Libc } {
+    let .Some((neg, x)) = parse_number(s, from) else {
+        let _ = toolb.shared.opts.invalid_number(mut d, s)
+        return false
+    }
+    let txt = format_number(neg, x, to)
+    o.out(txt.view_of())
+    o.out_byte(10u8)
+    true
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "f:t:", mut d) else { return 2 }
+    let from: Unit = match p.value(102u8) {
+        .None => .None,
+        .Some(v) => {
+            let .Some(u) = parse_unit(v) else { return toolb.shared.opts.invalid_argument(mut d, v) }
+            u
+        },
+    }
+    let to: Unit = match p.value(116u8) {
+        .None => .None,
+        .Some(v) => {
+            let .Some(u) = parse_unit(v) else { return toolb.shared.opts.invalid_argument(mut d, v) }
+            u
+        },
+    }
+    if p.operand_count() == 0u64 {
+        let .Some(lr) = toolb.shared.lines.open("-", mut d) else { return 2 }
+        let line = std.bytes.Bytes.new()
+        let status = 0
+        loop {
+            match lr.next_into(mut line, mut d) {
+                .Ok(false) => break,
+                .Err(s) => {
+                    status = s
+                    break
+                },
+                .Ok(true) => {
+                    let body = toolb.shared.lines.content(line.view_of())
+                    if !convert_one(body, from, to, mut d, mut o) {
+                        status = 2
+                        break
+                    }
+                },
+            }
+        }
+        lr.close()
+        return status
+    }
+    for i in 0..p.operand_count() {
+        if !convert_one(p.operand(i), from, to, mut d, mut o) {
+            return 2
+        }
+    }
+    0
+}

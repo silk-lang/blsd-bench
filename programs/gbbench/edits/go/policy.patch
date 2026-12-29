@@ -1,0 +1,16 @@
+--- a/internal/gb/timing.go
++++ b/internal/gb/timing.go
+@@ -240,7 +240,12 @@ func (gb *GB) emulateTimerGlitch(oldTac, newTac uint8) {
+ 	oldClocks := tacTriggerBits[oldTac&3]
+ 	newClocks := tacTriggerBits[newTac&3]
+ 	if gb.divCounter&oldClocks != 0 {
+-		if newTac&4 == 0 || gb.divCounter&newClocks == 0 {
++		falls := newTac&4 == 0 || gb.divCounter&newClocks == 0
++		if gb.isCGB {
++			// A CGB only reacts to a new clock select, not to the timer being switched off.
++			falls = newTac&4 != 0 && gb.divCounter&newClocks == 0
++		}
++		if falls {
+ 			gb.increaseTima()
+ 		}
+ 	}

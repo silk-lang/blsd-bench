@@ -1,0 +1,10 @@
+--- a/src/lang/token_stream.silk
++++ b/src/lang/token_stream.silk
+@@ -702,6 +702,7 @@
+   /// Returns the byte slice stored in `dataArena` for `tok` (encoded string bytes, float spelling,
+   /// or pragma payload).
+   pub fn tokenData(self: &Self, tok: CToken) -> &[u8] {
++    if (tok.dataLen == 0) { return self.tokenDataRange(0, 0) }
+     return self.tokenDataRange(tok.dataStart, tok.dataLen)
+   }
+ 

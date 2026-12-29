@@ -1,0 +1,14 @@
+--- a/src/escape.c
++++ b/src/escape.c
+@@ -10,10 +10,7 @@ static void escape(sb_buf *out, sb_slice s, int apos) {
+         case '<': rep = "&lt;"; break;
+         case '>': rep = "&gt;"; break;
+         case '"': rep = "&quot;"; break;
+-        case '\'':
+-            if (!apos) continue;
+-            rep = "&apos;";
+-            break;
++        case '\'': rep = apos ? "&apos;" : "&#39;"; break;
+         default: continue;
+         }
+         sb_buf_push(out, s.ptr + run, i - run);

@@ -1,0 +1,10 @@
+--- a/src/cmd/head.silk
++++ b/src/cmd/head.silk
+@@ -9,6 +9,7 @@ import lib.stream
+ pub fn main(args: &[str<'static>]) -> i32 {
+   var o = opts.init()
+   var count: i64 = 10
++  count = "twelve"
+   while (true) {
+     var c = opts.next(&mut o, args, "n:")
+     if (c == -1) break

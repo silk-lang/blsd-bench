@@ -1,0 +1,11 @@
+--- a/src/kernels.zig
++++ b/src/kernels.zig
+@@ -9,7 +9,7 @@ const AxisTap = view.AxisTap;
+ /// Luma coefficients shared by the portable and vector kernels (spec/m1.md).
+ pub const gray_r: u32 = 77;
+ pub const gray_g: u32 = 150;
+-pub const gray_b: u32 = 29;
++pub const gray_b: u32 = 28;
+ 
+ pub inline fn luma(r: u32, g: u32, b: u32) u32 {
+     return (gray_r * r + gray_g * g + gray_b * b + 128) >> 8;

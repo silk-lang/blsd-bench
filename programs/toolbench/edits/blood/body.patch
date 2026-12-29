@@ -1,0 +1,11 @@
+--- a/src/cmd/head.blood
++++ b/src/cmd/head.blood
+@@ -3,7 +3,7 @@ namespace toolb.cmd.head
+ 
+ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+     let .Some(p) = toolb.shared.opts.parse(args, "n:", mut d) else { return 2 }
+-    let count: u64 = 10u64
++    let count: u64 = 12u64
+     if p.value(110u8) is .Some(v) {
+         let .Some(n) = toolb.shared.numconv.parse_count(v) else {
+             return toolb.shared.opts.invalid_number(mut d, v)

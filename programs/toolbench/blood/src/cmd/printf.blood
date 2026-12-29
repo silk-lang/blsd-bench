@@ -1,0 +1,271 @@
+// printf FORMAT [ARG]... (spec/standard.md). Option parsing does not apply.
+namespace toolb.cmd.printf
+
+fn abs_u64(v: i64) -> u64 {
+    if v < 0i64 { (-(v + 1i64)).to_u64() + 1u64 } else { v.to_u64() }
+}
+
+@overflow(wrap)
+fn twos_u64(v: i64) -> u64 {
+    if v < 0i64 {
+        let mag = (-(v + 1i64)).to_u64() + 1u64
+        0u64 - mag
+    } else {
+        v.to_u64()
+    }
+}
+
+fn push_radix(mut out: std.bytes.Bytes, v: u64, base: u64, upper: bool) {
+    if v == 0u64 {
+        out.push_byte(48u8)
+        return
+    }
+    let tmp = std.bytes.Bytes.with_capacity(32u64)
+    let x = v
+    while x > 0u64 {
+        let d = (x % base).to_u8()
+        let ch: u8 = if d < 10u8 { 48u8 + d } else if upper { 55u8 + d } else { 87u8 + d }
+        tmp.push_byte(ch)
+        x = x / base
+    }
+    let i = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(tmp.byte(i))
+    }
+}
+
+fn has_byte(s: [u8], b: u8) -> bool {
+    for i in 0..s.len() {
+        if s[i] == b { return true }
+    }
+    false
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn is_conv(b: u8) -> bool {
+    b == 115u8 || b == 100u8 || b == 105u8 || b == 117u8
+        || b == 120u8 || b == 88u8 || b == 111u8 || b == 99u8 || b == 37u8
+}
+
+fn pad_emit(fill: u8, width: u64, left: bool, sign: [u8], body: [u8], mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    let total = sign.len() + body.len()
+    let n: u64 = if width > total { width - total } else { 0u64 }
+    if left {
+        o.out(sign)
+        o.out(body)
+        o.out_repeat(32u8, n)
+    } else if fill == 48u8 {
+        o.out(sign)
+        o.out_repeat(48u8, n)
+        o.out(body)
+    } else {
+        o.out_repeat(32u8, n)
+        o.out(sign)
+        o.out(body)
+    }
+}
+
+// Returns (new_next, status, ok). ok=false means immediate error exit (2).
+fn run_pass(f: [u8], args: [std.bytes.Bytes], start_next: u64, start_status: i32, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> (u64, i32, bool) needs { std.os.Libc } {
+    let n = f.len()
+    let next = start_next
+    let status = start_status
+    let k: u64 = 0u64
+    let digits_buf = std.bytes.Bytes.with_capacity(64u64)
+    let body_buf = std.bytes.Bytes.with_capacity(64u64)
+    while k < n {
+        let c = f[k]
+        if c == 92u8 {
+            if k + 1u64 < n {
+                let nc = f[k + 1u64]
+                if nc == 92u8 {
+                    o.out_byte(92u8)
+                    k = k + 2u64
+                } else if nc == 97u8 {
+                    o.out_byte(7u8)
+                    k = k + 2u64
+                } else if nc == 98u8 {
+                    o.out_byte(8u8)
+                    k = k + 2u64
+                } else if nc == 102u8 {
+                    o.out_byte(12u8)
+                    k = k + 2u64
+                } else if nc == 110u8 {
+                    o.out_byte(10u8)
+                    k = k + 2u64
+                } else if nc == 114u8 {
+                    o.out_byte(13u8)
+                    k = k + 2u64
+                } else if nc == 116u8 {
+                    o.out_byte(9u8)
+                    k = k + 2u64
+                } else if nc == 118u8 {
+                    o.out_byte(11u8)
+                    k = k + 2u64
+                } else if nc == 34u8 {
+                    o.out_byte(34u8)
+                    k = k + 2u64
+                } else if nc >= 48u8 && nc <= 55u8 {
+                    let val: u32 = 0u32
+                    let count: u64 = 0u64
+                    while count < 3u64 && k + 1u64 + count < n {
+                        let ch = f[k + 1u64 + count]
+                        if ch < 48u8 || ch > 55u8 { break }
+                        val = val * 8u32 + (ch - 48u8).to_u32()
+                        count = count + 1u64
+                    }
+                    o.out_byte((val & 255u32).to_u8())
+                    k = k + 1u64 + count
+                } else {
+                    o.out_byte(92u8)
+                    k = k + 1u64
+                }
+            } else {
+                o.out_byte(92u8)
+                k = k + 1u64
+            }
+            continue
+        }
+        if c != 37u8 {
+            let start = k
+            while k < n && f[k] != 92u8 && f[k] != 37u8 {
+                k = k + 1u64
+            }
+            o.out(f[start..k])
+            continue
+        }
+        let dstart = k
+        k = k + 1u64
+        let fstart = k
+        while k < n && (f[k] == 45u8 || f[k] == 48u8 || f[k] == 32u8 || f[k] == 43u8) {
+            k = k + 1u64
+        }
+        let flags = f[fstart..k]
+        let wstart = k
+        while k < n && is_digit(f[k]) {
+            k = k + 1u64
+        }
+        let width_s = f[wstart..k]
+        let has_prec = false
+        let prec: u64 = 0u64
+        if k < n && f[k] == 46u8 {
+            let pstart = k + 1u64
+            let pend = pstart
+            while pend < n && is_digit(f[pend]) {
+                pend = pend + 1u64
+            }
+            let prec_s = f[pstart..pend]
+            if prec_s.len() > 18u64 {
+                k = n
+            } else {
+                k = pend
+            }
+            has_prec = true
+            match toolb.shared.numconv.parse_count(prec_s) {
+                .Some(pv) => { prec = pv },
+                .None => { prec = 0u64 },
+            }
+        }
+        if width_s.len() > 18u64 || k >= n || !is_conv(f[k]) {
+            let dend: u64 = if k + 1u64 < n { k + 1u64 } else { n }
+            let _ = toolb.shared.opts.invalid_argument(mut d, f[dstart..dend])
+            return (next, 2, false)
+        }
+        let conv = f[k]
+        k = k + 1u64
+        let width: u64 = match toolb.shared.numconv.parse_count(width_s) {
+            .Some(wv) => wv,
+            .None => 0u64,
+        }
+        let left = has_byte(flags, 45u8)
+        if conv == 37u8 {
+            o.out_byte(37u8)
+        } else if conv == 115u8 || conv == 99u8 {
+            let empty: [u8] = ""
+            let a: [u8] = if next < args.len() {
+                let idx = next
+                next = next + 1u64
+                args[idx].view_of()
+            } else {
+                empty
+            }
+            let take: u64 = if conv == 99u8 {
+                if a.len() > 0u64 { 1u64 } else { 0u64 }
+            } else if has_prec && prec < a.len() {
+                prec
+            } else {
+                a.len()
+            }
+            pad_emit(32u8, width, left, empty, a[0u64..take], mut o)
+        } else {
+            let v: i64 = if next < args.len() {
+                let idx = next
+                next = next + 1u64
+                let a = args[idx].view_of()
+                if a.len() == 0u64 {
+                    0i64
+                } else {
+                    match toolb.shared.numconv.parse_int(a) {
+                        .Some(iv) => iv,
+                        .None => {
+                            let _ = toolb.shared.opts.invalid_number(mut d, a)
+                            status = 2
+                            0i64
+                        },
+                    }
+                }
+            } else {
+                0i64
+            }
+            digits_buf.clear()
+            let sign_buf = std.bytes.Bytes.with_capacity(2u64)
+            if conv == 100u8 || conv == 105u8 {
+                if v < 0i64 { sign_buf.push_byte(45u8) }
+                else if has_byte(flags, 43u8) { sign_buf.push_byte(43u8) }
+                else if has_byte(flags, 32u8) { sign_buf.push_byte(32u8) }
+                digits_buf.push_u64(abs_u64(v))
+            } else if conv == 117u8 {
+                digits_buf.push_u64(twos_u64(v))
+            } else if conv == 120u8 {
+                push_radix(mut digits_buf, twos_u64(v), 16u64, false)
+            } else if conv == 88u8 {
+                push_radix(mut digits_buf, twos_u64(v), 16u64, true)
+            } else {
+                push_radix(mut digits_buf, twos_u64(v), 8u64, false)
+            }
+            let zeros: u64 = if has_prec && prec > digits_buf.len() { prec - digits_buf.len() } else { 0u64 }
+            let fill: u8 = if has_byte(flags, 48u8) && !has_prec && !left { 48u8 } else { 32u8 }
+            body_buf.clear()
+            for _z in 0..zeros {
+                body_buf.push_byte(48u8)
+            }
+            body_buf.push_bytes(digits_buf.view_of())
+            pad_emit(fill, width, left, sign_buf.view_of(), body_buf.view_of(), mut o)
+        }
+    }
+    (next, status, true)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    if args.len() < 2u64 {
+        return d.usage("missing operand", "")
+    }
+    let fmt = args[1u64].view_of()
+    let rest = args[2u64..args.len()]
+    let next: u64 = 0u64
+    let status = 0
+    loop {
+        let before = next
+        let (n2, s2, ok) = run_pass(fmt, rest, next, status, mut d, mut o)
+        next = n2
+        status = s2
+        if !ok { return 2 }
+        if next >= rest.len() || next == before {
+            return status
+        }
+    }
+}

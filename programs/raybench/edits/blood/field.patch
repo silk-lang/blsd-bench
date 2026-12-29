@@ -1,0 +1,45 @@
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -162,7 +162,10 @@ fn trace(
+     let front = rayb.vecmath.dot(d, ng) < 0.0
+     let n = if front { ng } else { rayb.vecmath.v3(-ng.x, -ng.y, -ng.z) }
+     match mat.kind {
+-        .Diffuse { color } => shade(sc, bvh, p, n, color, mut cx),
++        .Diffuse { color } => {
++            let gain = mat.diffuse_gain
++            shade(sc, bvh, p, n, rayb.scene.Rgb { r: color.r * gain, g: color.g * gain, b: color.b * gain }, mut cx)
++        },
+         .Textured { tex } => {
+             let s = 0.0
+             let tt = 0.0
+@@ -193,7 +196,9 @@ fn trace(
+                     },
+                 }
+             }
+-            let alb = texel(tex, s, tt)
++            let alb0 = texel(tex, s, tt)
++            let gain = mat.diffuse_gain
++            let alb = rayb.scene.Rgb { r: alb0.r * gain, g: alb0.g * gain, b: alb0.b * gain }
+             shade(sc, bvh, p, n, alb, mut cx)
+         },
+         .Flat { color } => color,
+--- a/src/scene.blood
++++ b/src/scene.blood
+@@ -50,6 +50,7 @@ pub enum MatKind {
+ /// A material, shared by the parser and the shader.
+ pub struct Material {
+     kind: MatKind
++    diffuse_gain: f64
+ }
+ 
+ @derive(Copy)
+@@ -762,7 +763,8 @@ pub fn parse_scene(data: [u8], scene_path: [u8]) -> Result<Scene, SceneError> ne
+                 return .Err(perr_scene(no, "too many materials"))
+             }
+             mat_index.insert(move name_str, materials.len().to_u32())
+-            materials.push(Material { kind: move mkind })
++            let diffuse_gain = if mkind is .Diffuse { .. } | .Textured { .. } { 0.75 } else { 1.0 }
++            materials.push(Material { kind: move mkind, diffuse_gain })
+         } else if rayb.cli.bytes_eq_str(kw, "sphere") {
+             if n_args != 5u64 {
+                 return .Err(perr_scene(no, "wrong number of fields"))

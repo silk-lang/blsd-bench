@@ -1,0 +1,7 @@
+--- a/internal/cli/cli.go
++++ b/internal/cli/cli.go
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ // Package cli is the imgb command line (spec/m1.md section 2): parsing,
+ // buffers, dispatch (once per run, outside the pixel loops), timer, output.
+ package cli

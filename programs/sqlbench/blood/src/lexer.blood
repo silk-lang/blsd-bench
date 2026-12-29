@@ -1,0 +1,173 @@
+namespace sqlb
+
+// SQL lexer (spec/m1.md section 4.1 and spec/m3.md section 2).
+
+@derive(Copy, Eq)
+pub enum Tok {
+    Eof,
+    Ident,
+    Int,
+    Comma,
+    LParen,
+    RParen,
+    Star,
+    Semi,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Minus,
+    Dot,
+    Select,
+    From,
+    Where,
+    And,
+    Group,
+    By,
+    Order,
+    Asc,
+    Sum,
+    Count,
+    Desc,
+    Join,
+    On,
+    Limit,
+    Insert,
+    Into,
+    Values,
+    Update,
+    Set,
+    Begin,
+    Commit,
+    Rollback,
+    Explain,
+}
+
+@derive(Copy)
+pub struct Token {
+    kind: Tok,
+    off: u64,
+    len: u64,
+    mag: u64,
+}
+
+fn keyword_kind(word: [u8]) -> Tok {
+    if eq_ignore_ascii_case(word, "select") { return Tok.Select }
+    if eq_ignore_ascii_case(word, "from") { return Tok.From }
+    if eq_ignore_ascii_case(word, "where") { return Tok.Where }
+    if eq_ignore_ascii_case(word, "and") { return Tok.And }
+    if eq_ignore_ascii_case(word, "group") { return Tok.Group }
+    if eq_ignore_ascii_case(word, "by") { return Tok.By }
+    if eq_ignore_ascii_case(word, "order") { return Tok.Order }
+    if eq_ignore_ascii_case(word, "asc") { return Tok.Asc }
+    if eq_ignore_ascii_case(word, "sum") { return Tok.Sum }
+    if eq_ignore_ascii_case(word, "count") { return Tok.Count }
+    if eq_ignore_ascii_case(word, "desc") { return Tok.Desc }
+    if eq_ignore_ascii_case(word, "join") { return Tok.Join }
+    if eq_ignore_ascii_case(word, "on") { return Tok.On }
+    if eq_ignore_ascii_case(word, "limit") { return Tok.Limit }
+    if eq_ignore_ascii_case(word, "insert") { return Tok.Insert }
+    if eq_ignore_ascii_case(word, "into") { return Tok.Into }
+    if eq_ignore_ascii_case(word, "values") { return Tok.Values }
+    if eq_ignore_ascii_case(word, "update") { return Tok.Update }
+    if eq_ignore_ascii_case(word, "set") { return Tok.Set }
+    if eq_ignore_ascii_case(word, "begin") { return Tok.Begin }
+    if eq_ignore_ascii_case(word, "commit") { return Tok.Commit }
+    if eq_ignore_ascii_case(word, "rollback") { return Tok.Rollback }
+    if eq_ignore_ascii_case(word, "explain") { return Tok.Explain }
+    Tok.Ident
+}
+
+fn is_ident_start(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8
+}
+
+fn is_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 13u8 || c == 10u8
+}
+
+pub fn lex(sql: str) -> Vec<Token> fails { SqlbError } {
+    let s: [u8] = sql
+    let n: u64 = s.len()
+    let toks: Vec<Token> = Vec.new<Token>()
+    let i: u64 = 0u64
+    let max_mag: u64 = std.i64.MAX.to_u64() + 1u64
+    while true {
+        while i < n && is_ws(s[i]) {
+            i = i + 1u64
+        }
+        let off: u64 = i
+        if i == n {
+            toks.push(Token { kind: Tok.Eof, off, len: 0u64, mag: 0u64 })
+            return toks
+        }
+        let c: u8 = s[i]
+        let kind: Tok = Tok.Eof
+        let mag: u64 = 0u64
+        if is_ident_start(c) {
+            while i < n && (is_ident_start(s[i]) || is_ascii_digit(s[i])) {
+                i = i + 1u64
+            }
+            kind = keyword_kind(s[off..i])
+        } else if is_ascii_digit(c) {
+            let over: bool = false
+            while i < n && is_ascii_digit(s[i]) {
+                let dig: u64 = (s[i] - 48u8).to_u64()
+                if mag > (max_mag - dig) / 10u64 {
+                    over = true
+                }
+                if !over {
+                    mag = mag * 10u64 + dig
+                }
+                i = i + 1u64
+            }
+            if over {
+                fail query_err("range", off, "integer literal too large")
+            }
+            kind = Tok.Int
+        } else {
+            i = i + 1u64
+            let has_next: bool = i < n
+            let next: u8 = if has_next { s[i] } else { 0u8 }
+            if c == 44u8 {
+                kind = Tok.Comma
+            } else if c == 40u8 {
+                kind = Tok.LParen
+            } else if c == 41u8 {
+                kind = Tok.RParen
+            } else if c == 42u8 {
+                kind = Tok.Star
+            } else if c == 59u8 {
+                kind = Tok.Semi
+            } else if c == 61u8 {
+                kind = Tok.Eq
+            } else if c == 45u8 {
+                kind = Tok.Minus
+            } else if c == 46u8 {
+                kind = Tok.Dot
+            } else if c == 33u8 && has_next && next == 61u8 {
+                i = i + 1u64
+                kind = Tok.Ne
+            } else if c == 60u8 && has_next && next == 61u8 {
+                i = i + 1u64
+                kind = Tok.Le
+            } else if c == 60u8 && has_next && next == 62u8 {
+                i = i + 1u64
+                kind = Tok.Ne
+            } else if c == 60u8 {
+                kind = Tok.Lt
+            } else if c == 62u8 && has_next && next == 61u8 {
+                i = i + 1u64
+                kind = Tok.Ge
+            } else if c == 62u8 {
+                kind = Tok.Gt
+            } else {
+                fail query_err("lex", off, "unexpected character")
+            }
+        }
+        toks.push(Token { kind, off, len: i - off, mag })
+    }
+    toks
+}

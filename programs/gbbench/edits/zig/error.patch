@@ -1,0 +1,11 @@
+--- a/src/mbc.zig
++++ b/src/mbc.zig
+@@ -186,7 +186,7 @@ pub fn resetMbc(gb: *GB) void {
+         gb.mbc5_rom_bank_low = 1;
+         gb.mbc_rom_bank = 1;
+     } else {
+-        gb.mbc_rom_bank = 1;
++        gb.mbc_rom_bank = gb.cart();
+     }
+ }
+ 

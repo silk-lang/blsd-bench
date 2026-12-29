@@ -1,0 +1,117 @@
+// uudecode [-o OUTFILE] [FILE] (spec/full.md section 5).
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.archive
+import lib.diag
+import lib.fsx
+import lib.lines
+import lib.opts
+import lib.stream
+
+/// `begin MODE NAME`: the start of NAME, or 0 when line does not match.
+fn beginLine(line: &[u8], mode: &mut u32) -> usize {
+  if (line.len < 6 || !(line[0..6] == "begin ")) return 0
+  var i: usize = 6
+  var m: u32 = 0
+  while (i < line.len && line[i] >= '0' && line[i] <= '7') {
+    m = ((m << 3) | @cast<u32>(line[i] - '0')) & 0o777
+    i++
+  }
+  if (i == 6 || i >= line.len || line[i] != ' ' || i + 1 >= line.len) return 0
+  *mode = m
+  return i + 1
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var haveO = false
+  var target: &'static [u8] = ""
+  while (true) {
+    var c = opts.next(&mut o, args, "o:")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'o') {
+      haveO = true
+      target = o.arg
+    }
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport(op, &mut data)) return 2
+  var d = data.asBytes()
+  var pos: usize = 0
+  var mode: u32 = 0
+  var name: &[u8] = ""
+  var found = false
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var line = lines.chomp(d[pos..e])
+    pos = e
+    var k = beginLine(line, &mut mode)
+    if (k > 0) {
+      name = line[k..line.len]
+      found = true
+      break
+    }
+  }
+  if (!found) {
+    diag.dataError(op)
+    return 2
+  }
+  var out = ByteBuf.new(a)
+  var ended = false
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var line = lines.chomp(d[pos..e])
+    pos = e
+    if (line == "end") {
+      ended = true
+      break
+    }
+    if (line.len == 0) continue
+    var cnt = @cast<usize>((line[0] - 32) & 63)
+    var need = (cnt + 2) / 3 * 4
+    if (line.len - 1 < need) {
+      diag.dataError(op)
+      return 2
+    }
+    var got: usize = 0
+    var k: usize = 1
+    while (k < 1 + need) {
+      var w = (line[k] - 32) & 63
+      var x = (line[k + 1] - 32) & 63
+      var y = (line[k + 2] - 32) & 63
+      var z = (line[k + 3] - 32) & 63
+      if (got < cnt) _ = out.push((w << 2) | (x >> 4))
+      if (got + 1 < cnt) _ = out.push((x << 4) | (y >> 2))
+      if (got + 2 < cnt) _ = out.push((y << 6) | z)
+      got = got + 3
+      k = k + 4
+    }
+  }
+  if (!ended || (!haveO && archive.unsafeName(name))) {
+    diag.dataError(op)
+    return 2
+  }
+  if (haveO && target == "-") {
+    stream.write(out.asBytes())
+    return 0
+  }
+  var path: &[u8] = haveO ? target : name
+  var err: i32 = 0
+  var fd = fsx.create(path, 0o666, &mut err)
+  if (fd >= 0) {
+    err = fsx.fdChmod(fd, mode)
+    if (err == 0) err = fsx.writeAll(fd, out.asBytes())
+    fsx.close(fd)
+  }
+  if (err != 0) {
+    diag.fileError(path, diag.reason(err))
+    return 2
+  }
+  return 0
+}

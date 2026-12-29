@@ -1,0 +1,116 @@
+// seq [-w] [-s SEP] [FIRST [INCR]] LAST (spec/standard.md)
+namespace toolb.cmd.seq
+
+fn int_len(v: i64) -> u64 {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    tmp.push_i64(v)
+    tmp.len()
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let sep = std.bytes.Bytes.new()
+    sep.push_byte(10u8)
+    let wide = false
+    let i: u64 = 1u64
+    let n = args.len()
+    while i < n {
+        let a = args[i].view_of()
+        if a.len() == 2u64 && a[0u64] == 45u8 && a[1u64] == 45u8 {
+            i = i + 1u64
+            break
+        }
+        if a.len() < 2u64 || a[0u64] != 45u8 || (a[1u64] >= 48u8 && a[1u64] <= 57u8) {
+            break
+        }
+        let j: u64 = 1u64
+        while j < a.len() {
+            let c = a[j]
+            if c == 119u8 {
+                wide = true
+                j = j + 1u64
+            } else if c == 115u8 {
+                sep.clear()
+                if j + 1u64 < a.len() {
+                    sep.push_bytes(a[j + 1u64..a.len()])
+                } else {
+                    i = i + 1u64
+                    if i >= n {
+                        return d.usage("missing argument: -s", "")
+                    }
+                    sep.push_bytes(args[i].view_of())
+                }
+                break
+            } else {
+                let bad = std.bytes.Bytes.with_capacity(2u64)
+                bad.push_byte(45u8)
+                bad.push_byte(c)
+                return d.usage("invalid option: ", bad.view_of())
+            }
+        }
+        i = i + 1u64
+    }
+    let op_count = if i < n { n - i } else { 0u64 }
+    if op_count == 0u64 {
+        return d.usage("missing operand", "")
+    }
+    if op_count > 3u64 {
+        return d.usage("extra operand: ", args[i + 3u64].view_of())
+    }
+    let vals: Vec<i64> = []
+    for k in 0..op_count {
+        let op = args[i + k].view_of()
+        let .Some(v) = toolb.shared.numconv.parse_int(op) else {
+            return toolb.shared.opts.invalid_number(mut d, op)
+        }
+        vals.push(v)
+    }
+    let last = vals[op_count - 1u64]
+    let first: i64 = if op_count >= 2u64 { vals[0u64] } else { 1i64 }
+    let incr: i64 = if op_count == 3u64 { vals[1u64] } else { 1i64 }
+    if incr == 0i64 {
+        return toolb.shared.opts.invalid_argument(mut d, args[i + 1u64].view_of())
+    }
+    let lf = int_len(first)
+    let ll = int_len(last)
+    let width = if lf > ll { lf } else { ll }
+    let v = first
+    let started = false
+    let digits = std.bytes.Bytes.with_capacity(24u64)
+    let sep_v = sep.view_of()
+    while (incr > 0i64 && v <= last) || (incr < 0i64 && v >= last) {
+        if started {
+            o.out(sep_v)
+        }
+        started = true
+        if wide {
+            digits.clear()
+            if v < 0i64 {
+                o.out_byte(45u8)
+                let mag = (-(v + 1i64)).to_u64() + 1u64
+                digits.push_u64(mag)
+                let need = width - 1u64
+                if need > digits.len() {
+                    o.out_repeat(48u8, need - digits.len())
+                }
+            } else {
+                digits.push_u64(v.to_u64())
+                if width > digits.len() {
+                    o.out_repeat(48u8, width - digits.len())
+                }
+            }
+            o.out(digits.view_of())
+        } else {
+            o.out_i64(v)
+        }
+        if incr > 0i64 {
+            if last - v < incr { break }
+        } else {
+            if v - last < -incr { break }
+        }
+        v = v + incr
+    }
+    if started {
+        o.out_byte(10u8)
+    }
+    0
+}

@@ -1,0 +1,70 @@
+// pathchk [-p] PATH... (spec/full.md)
+namespace toolb.cmd.pathchk
+
+fn is_portable_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 46u8
+        || b == 95u8
+        || b == 45u8
+        || b == 47u8
+}
+
+fn check(path: [u8], portable: bool) -> Option<str> {
+    if path.len() == 0u64 {
+        return .Some("empty file name")
+    }
+    let max_path: u64 = if portable { 255u64 } else { 4095u64 }
+    let max_comp: u64 = if portable { 14u64 } else { 255u64 }
+    if path.len() > max_path {
+        return .Some("name too long")
+    }
+    let start: u64 = 0u64
+    let n = path.len()
+    for i in 0..=n {
+        if i == n || path[i] == 47u8 {
+            if i - start > max_comp {
+                return .Some("component too long")
+            }
+            start = i + 1u64
+        }
+    }
+    if portable {
+        for i in 0..n {
+            if !is_portable_byte(path[i]) {
+                return .Some("nonportable character")
+            }
+        }
+    }
+    .None
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "p", mut d) else { return 2 }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let portable = p.has(112u8)
+    let status = 0
+    for i in 0..p.operand_count() {
+        let path = p.operand(i)
+        match check(path, portable) {
+            .Some(msg) => {
+                if path.len() == 0u64 {
+                    d.error(msg)
+                } else {
+                    let b = std.bytes.Bytes.new()
+                    b.push_bytes(path)
+                    b.push_str(": ")
+                    b.push_str(msg)
+                    d.error(b.view_of())
+                }
+                status = 1
+            },
+            .None => (),
+        }
+    }
+    status
+}

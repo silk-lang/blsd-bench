@@ -1,0 +1,39 @@
+// cat [FILE]... (spec/m1.md)
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn copyOne(op: &[u8]) -> i32 {
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var buf: [65536]u8 = {}
+  var status: i32 = 0
+  while (true) {
+    var r = stream.read(fd, buf[0..65536])
+    if (r < 0) {
+      diag.fileError(op, diag.reason(stream.errno()))
+      status = 2
+      break
+    }
+    if (r == 0) break
+    stream.write(buf[0..@cast<usize>(r)])
+  }
+  stream.closeInput(fd)
+  return status
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  if (o.index >= args.len) return copyOne("-")
+  var status: i32 = 0
+  var i = o.index
+  while (i < args.len) {
+    if (copyOne(args[i]) != 0) status = 2
+    i = i + 1
+  }
+  return status
+}

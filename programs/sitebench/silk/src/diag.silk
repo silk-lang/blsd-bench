@@ -1,0 +1,69 @@
+// Diagnostics (spec/m2.md section 10): `error CATEGORY PATH OFFSET`.
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+
+pub const USAGE: u8 = 0
+pub const MISSING_INPUT: u8 = 1
+pub const BAD_UTF8: u8 = 2
+pub const FRONT_MATTER: u8 = 3
+pub const MISSING_TITLE: u8 = 4
+pub const BAD_VALUE: u8 = 5
+pub const TEMPLATE: u8 = 6
+/// Not in the contract: an operating-system failure (unreadable file,
+/// unwritable output). Exit 1 like an input error.
+pub const IO: u8 = 7
+pub const BAD_PATH: u8 = 8
+pub const CONFIG: u8 = 9
+pub const TEMPLATE_CYCLE: u8 = 10
+pub const UNCLOSED_FENCE: u8 = 11
+pub const TOO_DEEP: u8 = 12
+pub const OUTPUT_COLLISION: u8 = 13
+pub const BROKEN_LINK: u8 = 14
+pub const BROKEN_ANCHOR: u8 = 15
+
+/// The stable category name printed in diagnostics. (A `u8` code instead of
+/// storing the name: see handoffs/silk.md, Compiler issues.)
+pub fn categoryName(c: u8) -> str<'static> {
+  if (c == USAGE) return "usage"
+  if (c == MISSING_INPUT) return "missing-input"
+  if (c == BAD_UTF8) return "bad-utf8"
+  if (c == FRONT_MATTER) return "front-matter"
+  if (c == MISSING_TITLE) return "missing-title"
+  if (c == BAD_VALUE) return "bad-value"
+  if (c == TEMPLATE) return "template"
+  if (c == BAD_PATH) return "bad-path"
+  if (c == CONFIG) return "config"
+  if (c == TEMPLATE_CYCLE) return "template-cycle"
+  if (c == UNCLOSED_FENCE) return "unclosed-fence"
+  if (c == TOO_DEEP) return "too-deep"
+  if (c == OUTPUT_COLLISION) return "output-collision"
+  if (c == BROKEN_LINK) return "broken-link"
+  if (c == BROKEN_ANCHOR) return "broken-anchor"
+  return "io"
+}
+
+/// One input error: category, path relative to SRC, byte offset.
+pub struct SiteError {
+  pub category: u8,
+  pub path: ByteBuf,
+  pub offset: u64,
+}
+
+pub fn siteError(a: AllocRef, category: u8, path: &[u8], offset: usize) -> SiteError {
+  var p = ByteBuf.new(a)
+  _ = p.pushBytes(path)
+  return { .category = category, .path = p, .offset = @cast<u64>(offset) }
+}
+
+/// The diagnostic line, including the final LF.
+pub fn errorLine(a: AllocRef, e: &SiteError) -> ByteBuf {
+  var b = ByteBuf.new(a)
+  _ = b.pushStr("error ")
+  _ = b.pushStr(categoryName(e.category))
+  _ = b.push(' ')
+  _ = b.pushBytes(e.path.asBytes())
+  _ = b.push(' ')
+  _ = b.pushU64(e.offset)
+  _ = b.push('\n')
+  return b
+}

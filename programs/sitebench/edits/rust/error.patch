@@ -1,0 +1,11 @@
+--- a/src/page.rs
++++ b/src/page.rs
+@@ -84,7 +84,7 @@ impl Anchors {
+                     slug_into(&mut base, &plain);
+                     let mut s = base.clone();
+                     if self.used.contains(&s) {
+-                        let k = self.next_suffix.entry(base.clone()).or_insert(2);
++                        let k = self.next_suffix.entry(base.clone()).or_insert("2");
+                         loop {
+                             s.truncate(base.len());
+                             s.push(b'-');

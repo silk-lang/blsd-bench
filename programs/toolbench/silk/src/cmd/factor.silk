@@ -1,0 +1,197 @@
+// factor [NUMBER]... (spec/full.md section 6): prime factors with multiplicity.
+import std.collections { ByteBuf, Vec }
+import std.collections.slice
+import std.mem.ops { Ordering }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+/// a * b mod m for a, b < m < 2^60.
+fn mulMod(a: u64, b: u64, m: u64) -> u64 {
+  var r: u64 = 0
+  var sh: i32 = 60
+  while (sh >= 0) {
+    var nib = (b >> @cast<u64>(sh)) & 15
+    r = (r << 4) % m
+    r = (r + (a * nib) % m) % m
+    sh = sh - 4
+  }
+  return r
+}
+
+fn powMod(b: u64, e: u64, m: u64) -> u64 {
+  var r: u64 = 1 % m
+  var x = b % m
+  var k = e
+  while (k > 0) {
+    if ((k & 1) != 0) r = mulMod(r, x, m)
+    x = mulMod(x, x, m)
+    k = k >> 1
+  }
+  return r
+}
+
+const BASES: [12]u64 = { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 }
+
+fn isPrime(n: u64) -> bool {
+  if (n < 2) return false
+  var i: usize = 0
+  while (i < 12) {
+    if (n % BASES[i] == 0) return n == BASES[i]
+    i++
+  }
+  var d = n - 1
+  var r: u32 = 0
+  while (d % 2 == 0) {
+    d = d / 2
+    r++
+  }
+  i = 0
+  while (i < 12) {
+    var x = powMod(BASES[i], d, n)
+    i++
+    if (x == 1 || x == n - 1) continue
+    var comp = true
+    var k: u32 = 1
+    while (k < r) {
+      x = mulMod(x, x, n)
+      if (x == n - 1) {
+        comp = false
+        break
+      }
+      k++
+    }
+    if (comp) return false
+  }
+  return true
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+  var x = a
+  var y = b
+  while (y != 0) {
+    var t = x % y
+    x = y
+    y = t
+  }
+  return x
+}
+
+fn rho(n: u64) -> u64 {
+  if (n % 2 == 0) return 2
+  var c: u64 = 1
+  while (true) {
+    var x: u64 = 2
+    var y: u64 = 2
+    var d: u64 = 1
+    while (d == 1) {
+      x = (mulMod(x, x, n) + c) % n
+      y = (mulMod(y, y, n) + c) % n
+      y = (mulMod(y, y, n) + c) % n
+      d = gcd(x > y ? x - y : y - x, n)
+    }
+    if (d != n) return d
+    c++
+  }
+  return n
+}
+
+fn cmpU64(a: &u64, b: &u64) -> Ordering {
+  if (*a < *b) return Ordering.Less
+  if (*a > *b) return Ordering.Greater
+  return Ordering.Equal
+}
+
+fn factorize(n0: u64, out: &mut Vec<u64>, stack: &mut Vec<u64>) {
+  out.clear()
+  if (n0 < 2) return
+  var n = n0
+  var p: u64 = 2
+  while (p < 1000) {
+    while (n % p == 0 && n >= p) {
+      _ = out.push(p)
+      n = n / p
+    }
+    p++
+  }
+  stack.clear()
+  if (n > 1) _ = stack.push(n)
+  while (stack.len() > 0) {
+    var m = stack.asSlice()[stack.len() - 1]
+    {
+      var nl_ = stack.len() - 1
+      stack.truncate(nl_)
+    }
+    if (isPrime(m)) {
+      _ = out.push(m)
+      continue
+    }
+    var d = rho(m)
+    _ = stack.push(d)
+    _ = stack.push(m / d)
+  }
+  slice.sortBy<u64>(out.asMutSlice(), cmpU64)
+}
+
+fn isWs(c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C
+}
+
+fn one(w: &[u8], line: &mut ByteBuf, fs: &mut Vec<u64>, st: &mut Vec<u64>) -> bool {
+  var v = numconv.parseCount(w)
+  if (v < 0) {
+    diag.usage("invalid number: ", w)
+    return false
+  }
+  factorize(@cast<u64>(v), fs, st)
+  line.clear()
+  numconv.pushRadix(line, @cast<u64>(v), 10, 0, false)
+  _ = line.push(':')
+  var f = fs.asSlice()
+  var i: usize = 0
+  while (i < f.len) {
+    _ = line.push(' ')
+    numconv.pushRadix(line, f[i], 10, 0, false)
+    i++
+  }
+  _ = line.push('\n')
+  stream.write(line.asBytes())
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var line = ByteBuf.new(a)
+  var fs = Vec<u64>.new(a)
+  var st = Vec<u64>.new(a)
+  var failed = false
+  if (args.len > o.index) {
+    var k = o.index
+    while (k < args.len) {
+      if (!one(args[k], &mut line, &mut fs, &mut st)) failed = true
+      k++
+    }
+    return failed ? 2 : 0
+  }
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport("-", &mut data)) return 2
+  var d = data.asBytes()
+  var i: usize = 0
+  while (i < d.len) {
+    while (i < d.len && isWs(d[i])) i++
+    if (i >= d.len) break
+    var s = i
+    while (i < d.len && !isWs(d[i])) i++
+    if (!one(d[s..i], &mut line, &mut fs, &mut st)) failed = true
+  }
+  return failed ? 2 : 0
+}

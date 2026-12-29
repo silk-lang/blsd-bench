@@ -1,0 +1,11 @@
+--- a/internal/lib/diag/diag.go
++++ b/internal/lib/diag/diag.go
+@@ -7,7 +7,7 @@ import (
+ 	"syscall"
+ )
+ 
+-const prefix = "toolb: "
++const prefix = "toolb: error: "
+ 
+ var command = "toolb"
+ 

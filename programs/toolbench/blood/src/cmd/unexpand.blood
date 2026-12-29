@@ -1,0 +1,79 @@
+// unexpand [-a] [-t N] [FILE] (spec/small.md)
+namespace toolb.cmd.unexpand
+
+fn is_blank(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "at:", mut d) else { return 2 }
+    let tab: u64 = 8u64
+    if p.value(116u8) is .Some(v) {
+        let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
+            return toolb.shared.opts.invalid_number(mut d, v)
+        }
+        tab = n
+    }
+    let every_run = p.has(97u8)
+    let .Some(operand) = p.single_input(mut d) else { return 2 }
+    let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
+
+    let line = std.bytes.Bytes.new()
+    let status = 0
+    loop {
+        match lr.next_into(mut line, mut d) {
+            .Ok(false) => break,
+            .Err(s) => {
+                status = s
+                break
+            },
+            .Ok(true) => {
+                let lv = line.view_of()
+                let llen = lv.len()
+                let col: u64 = 0u64
+                let i: u64 = 0u64
+                while i < llen {
+                    if !is_blank(lv[i]) || !(every_run || i == 0u64) {
+                        let end = llen
+                        if every_run {
+                            let scan = i
+                            while scan < llen && !is_blank(lv[scan]) {
+                                scan = scan + 1u64
+                            }
+                            end = scan
+                        }
+                        o.out(lv[i..end])
+                        col = col + (end - i)
+                        i = end
+                        continue
+                    }
+                    let end = i
+                    while end < llen && is_blank(lv[end]) {
+                        end = end + 1u64
+                    }
+                    let c0 = col
+                    let j = i
+                    while j < end {
+                        if lv[j] == 9u8 {
+                            col = col + (tab - (col % tab))
+                        } else {
+                            col = col + 1u64
+                        }
+                        j = j + 1u64
+                    }
+                    let stops = (col / tab) - (c0 / tab)
+                    let is_single_space = (end - i == 1u64) && (lv[i] == 32u8)
+                    if is_single_space || stops == 0u64 {
+                        o.out(lv[i..end])
+                    } else {
+                        o.out_repeat(9u8, stops)
+                        o.out_repeat(32u8, col - (col / tab) * tab)
+                    }
+                    i = end
+                }
+            },
+        }
+    }
+    lr.close()
+    status
+}

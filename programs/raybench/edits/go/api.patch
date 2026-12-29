@@ -1,0 +1,36 @@
+--- a/internal/render/render.go
++++ b/internal/render/render.go
+@@ -219,8 +219,8 @@ func (w *worker) pixel(out []byte, i, j, spp, depth int, seed uint64) {
+ 	for s := 0; s < spp; s++ {
+ 		sx, sy := 0.5, 0.5
+ 		if spp > 1 {
+-			sx = sampling.Rand01(seed, pix, uint64(s), 0)
+-			sy = sampling.Rand01(seed, pix, uint64(s), 1)
++			sx = sampling.Rand01(seed, 1, pix, uint64(s), 0)
++			sy = sampling.Rand01(seed, 1, pix, uint64(s), 1)
+ 		}
+ 		o, d := w.cam.Ray(i, j, sx, sy)
+ 		w.primary++
+--- a/internal/sampling/sampling.go
++++ b/internal/sampling/sampling.go
+@@ -9,14 +9,16 @@ func Mix64(z uint64) uint64 {
+ 	return z ^ (z >> 31)
+ }
+ 
+-// RandU64 is the spec's counter-based generator.
+-func RandU64(seed, pixel, sample, dim uint64) uint64 {
++// RandU64 is the spec's counter-based generator; stream selects an
++// independent sequence.
++func RandU64(seed, stream, pixel, sample, dim uint64) uint64 {
+ 	h := Mix64(seed + 0x9e3779b97f4a7c15)
++	h = Mix64(h ^ stream)
+ 	h = Mix64(h ^ pixel)
+ 	return Mix64(h ^ ((sample << 8) | dim))
+ }
+ 
+ // Rand01 maps RandU64 to [0, 1) with 53 bits.
+-func Rand01(seed, pixel, sample, dim uint64) float64 {
+-	return float64(RandU64(seed, pixel, sample, dim)>>11) * (1.0 / 9007199254740992.0)
++func Rand01(seed, stream, pixel, sample, dim uint64) float64 {
++	return float64(RandU64(seed, stream, pixel, sample, dim)>>11) * (1.0 / 9007199254740992.0)
+ }

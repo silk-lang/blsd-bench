@@ -1,0 +1,30 @@
+--- a/internal/page/render.go
++++ b/internal/page/render.go
+@@ -46,6 +46,18 @@ func FillBody(dst, body []byte, slots []Slot, titleOf func(string) []byte) []byt
+ 	return append(dst, body[prev:]...)
+ }
+ 
++// appendLang appends the language of a code block under the name that syntax
++// highlighters use for it.
++func appendLang(dst, lang []byte) []byte {
++	switch string(lang) {
++	case "console":
++		return append(dst, "shell-session"...)
++	case "sh":
++		return append(dst, "bash"...)
++	}
++	return text.AppendEscaped(dst, lang)
++}
++
+ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 	switch b.Kind {
+ 	case Heading:
+@@ -64,7 +76,7 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 		dst = append(dst, "<pre><code"...)
+ 		if len(b.Lang) > 0 {
+ 			dst = append(dst, ` class="language-`...)
+-			dst = text.AppendEscaped(dst, b.Lang)
++			dst = appendLang(dst, b.Lang)
+ 			dst = append(dst, '"')
+ 		}
+ 		dst = append(dst, '>')

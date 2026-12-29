@@ -1,0 +1,189 @@
+// tr [-ds] SET1 [SET2] (spec/small.md)
+namespace toolb.cmd.tr
+
+struct Atom {
+    byte: u8
+    dash: bool
+}
+
+fn is_octal(b: u8) -> bool {
+    b >= 48u8 && b <= 55u8
+}
+
+fn parse_atoms(set: [u8]) -> Vec<Atom> {
+    let out: Vec<Atom> = []
+    let i: u64 = 0u64
+    let n = set.len()
+    while i < n {
+        let c = set[i]
+        let byte = c
+        let step: u64 = 1u64
+        if c == 92u8 && i + 1u64 < n {
+            let e = set[i + 1u64]
+            if e == 92u8 {
+                byte = 92u8
+                step = 2u64
+            } else if e == 110u8 {
+                byte = 10u8
+                step = 2u64
+            } else if e == 116u8 {
+                byte = 9u8
+                step = 2u64
+            } else if is_octal(e) {
+                let digits: u64 = 0u64
+                while digits < 3u64 && i + 1u64 + digits < n && is_octal(set[i + 1u64 + digits]) {
+                    digits = digits + 1u64
+                }
+                let val: u32 = 0u32
+                for k in 0..digits {
+                    val = val * 8u32 + (set[i + 1u64 + k] - 48u8).to_u32()
+                }
+                if val > 255u32 {
+                    digits = digits - 1u64
+                    val = 0u32
+                    for k in 0..digits {
+                        val = val * 8u32 + (set[i + 1u64 + k] - 48u8).to_u32()
+                    }
+                }
+                byte = val.to_u8()
+                step = 1u64 + digits
+            }
+        }
+        out.push(Atom { byte: byte, dash: step == 1u64 && c == 45u8 })
+        i = i + step
+    }
+    out
+}
+
+fn parse_set(set: [u8]) -> Option<std.bytes.Bytes> {
+    let atoms = parse_atoms(set)
+    let out = std.bytes.Bytes.new()
+    let k: u64 = 0u64
+    let n = atoms.len()
+    while k < n {
+        if k + 2u64 < n && atoms[k + 1u64].dash {
+            let lo = atoms[k].byte
+            let hi = atoms[k + 2u64].byte
+            if hi < lo {
+                return .None
+            }
+            let b = lo.to_u32()
+            let hi32 = hi.to_u32()
+            while b <= hi32 {
+                out.push_byte(b.to_u8())
+                b = b + 1u32
+            }
+            k = k + 3u64
+        } else {
+            out.push_byte(atoms[k].byte)
+            k = k + 1u64
+        }
+    }
+    .Some(move out)
+}
+
+fn make_member_table(bytes: [u8]) -> std.bytes.Bytes {
+    let t = std.bytes.Bytes.zeroed(256u64)
+    for i in 0..bytes.len() {
+        t.set(bytes[i].to_u64(), 1u8)
+    }
+    t
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "ds", mut d) else { return 2 }
+    let delete = p.has(100u8)
+    let squeeze = p.has(115u8)
+    let max_u64: u64 = 18446744073709551615u64
+    if !p.check_operands(1u64, max_u64, mut d) {
+        return 2
+    }
+    let needs_set2 = delete == squeeze
+    let min_ops: u64 = if needs_set2 { 2u64 } else { 1u64 }
+    let max_ops: u64 = if delete && !squeeze { 1u64 } else { 2u64 }
+    if !p.check_operands(min_ops, max_ops, mut d) {
+        return 2
+    }
+
+    let op0 = p.operand(0u64)
+    let .Some(set1) = parse_set(op0) else {
+        return toolb.shared.opts.invalid_argument(mut d, op0)
+    }
+    let has_set2 = p.operand_count() >= 2u64
+    let set2 = std.bytes.Bytes.new()
+    if has_set2 {
+        let op1 = p.operand(1u64)
+        let .Some(parsed2) = parse_set(op1) else {
+            return toolb.shared.opts.invalid_argument(mut d, op1)
+        }
+        set2 = move parsed2
+    }
+    if has_set2 && set2.len() == 0u64 && !delete {
+        return toolb.shared.opts.invalid_argument(mut d, "")
+    }
+
+    let deleted = if delete {
+        make_member_table(set1.view_of())
+    } else {
+        std.bytes.Bytes.zeroed(256u64)
+    }
+    let table = std.bytes.Bytes.zeroed(256u64)
+    for i in 0..256u64 {
+        table.set(i, i.to_u8())
+    }
+    let squeezed = std.bytes.Bytes.zeroed(256u64)
+    if has_set2 {
+        if !delete {
+            let s1 = set1.view_of()
+            let s2 = set2.view_of()
+            let last_b = s2[s2.len() - 1u64]
+            for i in 0..s1.len() {
+                let repl = if i < s2.len() { s2[i] } else { last_b }
+                table.set(s1[i].to_u64(), repl)
+            }
+        }
+        squeezed = make_member_table(set2.view_of())
+    } else if !delete {
+        squeezed = make_member_table(set1.view_of())
+    }
+
+    let .Some(inp) = toolb.shared.stream.open_input("-", mut d) else { return 2 }
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let out = std.bytes.Bytes.with_capacity(toolb.shared.stream.CHUNK)
+    let has_last = false
+    let last_c: u8 = 0u8
+    let del_v = deleted.view_of()
+    let tab_v = table.view_of()
+    let sq_v = squeezed.view_of()
+    let status = 0
+    loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break,
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, "-", err)
+                break
+            },
+            .Ok(n) => {
+                out.clear()
+                let chunk = buf.view_range(0u64, n)
+                for i in 0..n {
+                    let b = chunk[i]
+                    if del_v[b.to_u64()] != 0u8 {
+                        continue
+                    }
+                    let c = tab_v[b.to_u64()]
+                    if squeeze && has_last && last_c == c && sq_v[c.to_u64()] != 0u8 {
+                        continue
+                    }
+                    has_last = true
+                    last_c = c
+                    out.push_byte(c)
+                }
+                o.out(out.view_of())
+            },
+        }
+    }
+    inp.close()
+    status
+}

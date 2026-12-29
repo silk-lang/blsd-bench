@@ -1,0 +1,11 @@
+--- a/src/exec.c
++++ b/src/exec.c
+@@ -228,7 +228,7 @@ static int passes(const int64_t *r, const sqlb_access *acc) {
+       case OP_LT: ok = v < k; break;
+       case OP_LE: ok = v <= k; break;
+       case OP_GT: ok = v > k; break;
+-      default: ok = v >= k; break;
++      default: ok = v > k; break;
+     }
+     if (!ok) return 0;
+   }

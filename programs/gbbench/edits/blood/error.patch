@@ -1,0 +1,11 @@
+--- a/src/mbc.blood
++++ b/src/mbc.blood
+@@ -132,7 +132,7 @@ pub fn reset_mbc(mut gb: gbrun.gb.Gb) {
+         gb.mbc.mbc5_rom_bank_low = 1u8
+         gb.mbc.mbc_rom_bank = 1u16
+     } else {
+-        gb.mbc.mbc_rom_bank = 1u16
++        gb.mbc.mbc_rom_bank = gb.cart
+     }
+ }
+ 

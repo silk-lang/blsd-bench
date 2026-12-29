@@ -1,0 +1,11 @@
+--- a/src/memory.zig
++++ b/src/memory.zig
+@@ -373,7 +373,7 @@ fn readHighMemory(gb: *GB, addr: u16) u8 {
+             },
+             gbm.IO_TMA, gbm.IO_LCDC, gbm.IO_SCY, gbm.IO_SCX, gbm.IO_LY, gbm.IO_LYC, gbm.IO_BGP, gbm.IO_OBP0, gbm.IO_OBP1, gbm.IO_WY, gbm.IO_WX, gbm.IO_SC, gbm.IO_SB, gbm.IO_DMA => return gb.io_registers[reg],
+             gbm.IO_TIMA => {
+-                if (gb.tima_reload_state == gbm.TIMA_RELOADING) return 0;
++                if (gb.tima_reload_state == gbm.TIMA_RELOADING) return gb.io_registers[gbm.IO_TMA];
+                 return gb.io_registers[gbm.IO_TIMA];
+             },
+             gbm.IO_DIV => return @truncate(gb.div_counter >> 8),

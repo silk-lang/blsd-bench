@@ -1,0 +1,192 @@
+// cpio -o|-i|-t [-d] [-v] (spec/full.md section 8): SVR4 newc archives.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.archive
+import lib.diag
+import lib.fsx
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn errLine(text: &[u8]) {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  _ = b.pushBytes(text)
+  _ = b.push('\n')
+  _ = fsx.writeAll(2, b.asBytes())
+}
+
+fn entry(out: &mut ByteBuf, fields: &[11]u64, name: &[u8], body: &[u8]) {
+  var start = out.len()
+  _ = out.pushStr("070701")
+  var i: usize = 0
+  while (i < 11) {
+    numconv.pushRadix(out, fields[i], 16, 8, true)
+    i++
+  }
+  numconv.pushRadix(out, @cast<u64>(name.len + 1), 16, 8, true)
+  numconv.pushRadix(out, 0, 16, 8, true)
+  _ = out.pushBytes(name)
+  _ = out.push(0)
+  var used = out.len() - start
+  archive.padTo(out, used, 4)
+  _ = out.pushBytes(body)
+  archive.padTo(out, body.len, 4)
+}
+
+fn hexVal(c: u8) -> i64 {
+  if (c >= '0' && c <= '9') return @cast<i64>(c - '0')
+  if (c >= 'a' && c <= 'f') return @cast<i64>(c - 'a' + 10)
+  if (c >= 'A' && c <= 'F') return @cast<i64>(c - 'A' + 10)
+  return -1
+}
+
+fn create(a: AllocRef, verbose: bool) -> i32 {
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport("-", &mut data)) return 2
+  var d = data.asBytes()
+  var out = ByteBuf.new(a)
+  var body = ByteBuf.new(a)
+  var failed = false
+  var ino: u64 = 0
+  var pos: usize = 0
+  while (pos < d.len) {
+    var e = lines.endOf(d, pos)
+    var name = lines.chomp(d[pos..e])
+    pos = e
+    var st = fsx.emptyStat()
+    var r = fsx.lstat(name, &mut st)
+    body.clear()
+    if (r == 0) {
+      if (fsx.isReg(st.mode)) {
+        r = stream.readFile(name, &mut body)
+      } else if (fsx.isLnk(st.mode)) {
+        r = fsx.readLink(name, &mut body)
+      }
+    }
+    if (r != 0) {
+      diag.fileError(name, diag.reason(r))
+      failed = true
+      continue
+    }
+    ino++
+    var f: [11]u64 = {}
+    f[0] = ino
+    f[1] = @cast<u64>(st.mode)
+    f[4] = fsx.isDir(st.mode) ? 2 : 1
+    f[5] = @cast<u64>(st.mtime)
+    f[6] = @cast<u64>(body.len())
+    entry(&mut out, &f, name, body.asBytes())
+    if (verbose) errLine(name)
+  }
+  var t: [11]u64 = {}
+  t[4] = 1
+  entry(&mut out, &t, "TRAILER!!!", "")
+  var total = out.len()
+  archive.padTo(&mut out, total, 512)
+  stream.write(out.asBytes())
+  return failed ? 2 : 0
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var mo = false
+  var mi = false
+  var mt = false
+  var parents = false
+  var verbose = false
+  while (true) {
+    var c = opts.next(&mut o, args, "oitdv")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'o') mo = true
+    if (c == 'i') mi = true
+    if (c == 't') mt = true
+    if (c == 'd') parents = true
+    if (c == 'v') verbose = true
+  }
+  var nmodes = (mo ? 1 : 0) + (mi ? 1 : 0) + (mt ? 1 : 0)
+  if (nmodes > 1) return diag.usageMsg("conflicting options")
+  if (nmodes == 0) return diag.usageMsg("missing option")
+  if (args.len > o.index) return diag.usage("extra operand: ", args[o.index])
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  if (mo) return create(a, verbose)
+  var data = ByteBuf.new(a)
+  if (!stream.readOrReport("-", &mut data)) return 2
+  var d = data.asBytes()
+  var n = d.len
+  var dirs = Vec<archive.Dir>.new(a)
+  var failed = false
+  var bad = false
+  var pos: usize = 0
+  var line = ByteBuf.new(a)
+  while (true) {
+    if (pos > n || n - pos < 110 || !(d[pos..pos + 6] == "070701")) {
+      bad = true
+      break
+    }
+    var f: [13]i64 = {}
+    var k: usize = 0
+    while (k < 104 && !bad) {
+      var v = hexVal(d[pos + 6 + k])
+      if (v < 0) bad = true
+      f[k / 8] = f[k / 8] * 16 + v
+      k++
+    }
+    if (bad) break
+    var fmode = @cast<u32>(f[1])
+    var mtime = f[5]
+    var filesize = @cast<usize>(f[6])
+    var namesize = @cast<usize>(f[11])
+    if (namesize == 0 || pos + 110 + namesize > n) {
+      bad = true
+      break
+    }
+    var name = d[pos + 110..pos + 110 + namesize - 1]
+    pos = pos + 110 + namesize
+    pos = (pos + 3) / 4 * 4
+    if (name == "TRAILER!!!") break
+    if (pos + filesize > n) {
+      bad = true
+      break
+    }
+    var body = d[pos..pos + filesize]
+    pos = pos + filesize
+    pos = (pos + 3) / 4 * 4
+    if (mt) {
+      line.clear()
+      _ = line.pushBytes(name)
+      _ = line.push('\n')
+      stream.write(line.asBytes())
+      if (verbose) errLine(name)
+      continue
+    }
+    var ft = fmode & fsx.S_IFMT
+    var kind: u8 = 0
+    if (ft == fsx.S_IFREG) kind = archive.KIND_FILE
+    if (ft == fsx.S_IFDIR) kind = archive.KIND_DIR
+    if (ft == fsx.S_IFLNK) kind = archive.KIND_LINK
+    if (kind == 0) continue
+    if (archive.unsafeName(name)) {
+      diag.fileError(name, "unsafe path")
+      failed = true
+      continue
+    }
+    var r = archive.extract(a, name, kind, fmode, mtime, body, body, parents, &mut dirs)
+    if (r != 0) {
+      diag.fileError(name, diag.reason(r))
+      failed = true
+      continue
+    }
+    if (verbose) errLine(name)
+  }
+  archive.finishDirs(&dirs)
+  if (bad) {
+    diag.dataError("-")
+    return 2
+  }
+  return failed ? 2 : 0
+}

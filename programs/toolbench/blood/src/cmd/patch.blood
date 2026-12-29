@@ -1,0 +1,398 @@
+// patch [-p N] [-R] [-i PATCHFILE] [FILE] (spec/full.md 7)
+namespace toolb.cmd.patch
+
+struct Hunk {
+    s1: u64
+    c1: u64
+    old: Vec<std.bytes.Bytes>
+    s2: u64
+    c2: u64
+    new: Vec<std.bytes.Bytes>
+}
+
+struct Section {
+    old: std.bytes.Bytes
+    new: std.bytes.Bytes
+    hunks: Vec<Hunk>
+}
+
+fn starts_with(s: [u8], prefix: [u8]) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        if s[i] != prefix[i] { return false }
+    }
+    true
+}
+
+fn eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn patch_name(rest: [u8]) -> std.bytes.Bytes {
+    let c = toolb.shared.lines.content(rest)
+    let end = c.len()
+    for i in 0..c.len() {
+        if c[i] == 9u8 {
+            end = i
+            break
+        }
+    }
+    toolb.shared.stream.dup_bytes(c[0u64..end])
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn parse_num_at(s: [u8], pos: u64) -> Option<(u64, u64)> {
+    let end = pos
+    while end < s.len() && is_digit(s[end]) {
+        end = end + 1u64
+    }
+    let .Some(v) = toolb.shared.numconv.parse_count(s[pos..end]) else { return .None }
+    .Some((v, end))
+}
+
+fn parse_range_at(s: [u8], pos: u64) -> Option<(u64, u64, u64)> {
+    let .Some((start, p1)) = parse_num_at(s, pos) else { return .None }
+    if p1 < s.len() && s[p1] == 44u8 {
+        let .Some((count, p2)) = parse_num_at(s, p1 + 1u64) else { return .None }
+        return .Some((start, count, p2))
+    }
+    .Some((start, 1u64, p1))
+}
+
+fn hunk_header(line: [u8]) -> Option<(u64, u64, u64, u64)> {
+    if !starts_with(line, "@@ -") { return .None }
+    let .Some((s1, c1, p1)) = parse_range_at(line, 4u64) else { return .None }
+    if !starts_with(line[p1..line.len()], " +") { return .None }
+    let .Some((s2, c2, p2)) = parse_range_at(line, p1 + 2u64) else { return .None }
+    if !starts_with(line[p2..line.len()], " @@") { return .None }
+    let rest = line[p2 + 3u64..line.len()]
+    let end = if rest.len() > 0u64 && rest[rest.len() - 1u64] == 10u8 { rest.len() - 1u64 } else { rest.len() }
+    let r = rest[0u64..end]
+    if r.len() > 0u64 {
+        if r[0u64] != 32u8 { return .None }
+        for i in 0..r.len() {
+            if r[i] == 10u8 { return .None }
+        }
+    }
+    .Some((s1, c1, s2, c2))
+}
+
+@derive(Copy)
+enum Last {
+    None
+    Both
+    Old
+    New
+}
+
+fn strip_last_lf(mut list: Vec<std.bytes.Bytes>) {
+    if list.len() > 0u64 {
+        let k = list.len() - 1u64
+        let l = list[k].len()
+        if l > 0u64 {
+            list[k].truncate(l - 1u64)
+        }
+    }
+}
+
+fn no_newline(last: Last, mut old: Vec<std.bytes.Bytes>, mut new: Vec<std.bytes.Bytes>) -> bool {
+    match last {
+        .None => false,
+        .Both => {
+            strip_last_lf(mut old)
+            strip_last_lf(mut new)
+            true
+        },
+        .Old => {
+            strip_last_lf(mut old)
+            true
+        },
+        .New => {
+            strip_last_lf(mut new)
+            true
+        },
+    }
+}
+
+fn parse_hunk(data: [u8], spans: [(u64, u64)], start_i: u64) -> Option<(Hunk, u64)> {
+    let i = start_i
+    let (hs, he) = spans[i]
+    let .Some((s1, c1, s2, c2)) = hunk_header(data[hs..he]) else { return .None }
+    let old: Vec<std.bytes.Bytes> = []
+    let new: Vec<std.bytes.Bytes> = []
+    let need_o = c1
+    let need_n = c2
+    let last: Last = .None
+    i = i + 1u64
+    while need_o > 0u64 || need_n > 0u64 {
+        if i >= spans.len() { return .None }
+        let (ls, le) = spans[i]
+        let l = data[ls..le]
+        if l.len() == 0u64 { return .None }
+        let mark = l[0u64]
+        let text = std.bytes.Bytes.new()
+        if l.len() > 1u64 {
+            text.push_bytes(toolb.shared.lines.content(l[1u64..l.len()]))
+        }
+        text.push_byte(10u8)
+        if mark == 32u8 && need_o > 0u64 && need_n > 0u64 {
+            old.push(toolb.shared.stream.dup_bytes(text.view_of()))
+            new.push(move text)
+            need_o = need_o - 1u64
+            need_n = need_n - 1u64
+            last = .Both
+        } else if mark == 45u8 && need_o > 0u64 {
+            old.push(move text)
+            need_o = need_o - 1u64
+            last = .Old
+        } else if mark == 43u8 && need_n > 0u64 {
+            new.push(move text)
+            need_n = need_n - 1u64
+            last = .New
+        } else if mark == 92u8 {
+            if !no_newline(last, mut old, mut new) { return .None }
+            last = .None
+        } else {
+            return .None
+        }
+        i = i + 1u64
+    }
+    if i < spans.len() {
+        let (ls, le) = spans[i]
+        if le > ls && data[ls] == 92u8 {
+            if !no_newline(last, mut old, mut new) { return .None }
+            i = i + 1u64
+        }
+    }
+    .Some((Hunk { s1: s1, c1: c1, old: move old, s2: s2, c2: c2, new: move new }, i))
+}
+
+fn parse_patch(data: [u8]) -> Option<Vec<Section>> {
+    let spans = toolb.shared.lines.split_spans(data)
+    let sv: [(u64, u64)] = spans.view_of()
+    let sections: Vec<Section> = []
+    let i: u64 = 0u64
+    while i < spans.len() {
+        let (s0, e0) = spans[i]
+        let has_next = i + 1u64 < spans.len()
+        if starts_with(data[s0..e0], "--- ") && has_next {
+            let (s1, e1) = spans[i + 1u64]
+            if starts_with(data[s1..e1], "+++ ") {
+                let old_name = patch_name(data[s0 + 4u64..e0])
+                let new_name = patch_name(data[s1 + 4u64..e1])
+                i = i + 2u64
+                let hunks: Vec<Hunk> = []
+                while i < spans.len() {
+                    let (hs, he) = spans[i]
+                    if !starts_with(data[hs..he], "@@") { break }
+                    let .Some((h, next_i)) = parse_hunk(data, sv, i) else { return .None }
+                    hunks.push(move h)
+                    i = next_i
+                }
+                if hunks.len() == 0u64 { return .None }
+                sections.push(Section { old: move old_name, new: move new_name, hunks: move hunks })
+                continue
+            }
+        }
+        i = i + 1u64
+    }
+    if sections.len() == 0u64 { return .None }
+    .Some(move sections)
+}
+
+fn strip_components(name: [u8], n: u64) -> [u8] from { name } {
+    let pos: u64 = 0u64
+    let len = name.len()
+    for _ in 0..n {
+        let found = false
+        for j in pos..len {
+            if name[j] == 47u8 {
+                pos = j
+                found = true
+                break
+            }
+        }
+        if !found { return name[len..len] }
+        while pos < len && name[pos] == 47u8 {
+            pos = pos + 1u64
+        }
+    }
+    name[pos..len]
+}
+
+fn hunk_fits(text: [std.bytes.Bytes], old: [std.bytes.Bytes], line1: i64, hi: i64) -> bool {
+    if line1 < 1i64 || line1 > hi {
+        return false
+    }
+    let at = (line1 - 1i64).to_u64()
+    for j in 0..old.len() {
+        if !eq_bytes(text[at + j].view_of(), old[j].view_of()) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "Rp:i:", mut d) else { return 2 }
+    let strip: u64 = 0u64
+    match p.value(112u8) {
+        .Some(v) => {
+            let .Some(n) = toolb.shared.numconv.parse_count(v) else { return toolb.shared.opts.invalid_number(mut d, v) }
+            strip = n
+        },
+        .None => (),
+    }
+    if !p.check_operands(0u64, 1u64, mut d) {
+        return 2
+    }
+    let dash: [u8] = "-"
+    let pop: [u8] = match p.value(105u8) {
+        .Some(v) => v,
+        .None => dash,
+    }
+    let .Some(data_b) = toolb.shared.stream.read_input(pop, mut d) else { return 2 }
+    let .Some(sections) = parse_patch(data_b.view_of()) else { return d.data_error(pop) }
+    let reverse = p.has(82u8)
+    let failed = false
+    let missing = false
+
+    for si in 0..sections.len() {
+        let old_is_devnull = eq_bytes(sections[si].old.view_of(), "/dev/null")
+        let new_is_devnull = eq_bytes(sections[si].new.view_of(), "/dev/null")
+        let target_b = std.bytes.Bytes.new()
+        if p.operand_count() >= 1u64 {
+            target_b.push_bytes(p.operand(0u64))
+        } else {
+            let pick: [u8] = if !new_is_devnull { sections[si].new.view_of() } else { sections[si].old.view_of() }
+            target_b.push_bytes(strip_components(pick, strip))
+        }
+        let target: [u8] = target_b.view_of()
+
+        let text: Vec<std.bytes.Bytes> = []
+        let open_ok = true
+        match toolb.shared.stream.open_raw(target) {
+            .Ok(inp) => {
+                let r = toolb.shared.stream.read_all(inp)
+                inp.close()
+                match r {
+                    .Ok(fdata) => {
+                        let fv: [u8] = fdata.view_of()
+                        let tsp = toolb.shared.lines.split_spans(fv)
+                        for ti in 0..tsp.len() {
+                            let (ts, te) = tsp[ti]
+                            text.push(toolb.shared.stream.dup_bytes(fv[ts..te]))
+                        }
+                    },
+                    .Err(err) => {
+                        d.file_error(target, toolb.shared.diag.reason(err))
+                        missing = true
+                        open_ok = false
+                    },
+                }
+            },
+            .Err(err) => {
+                if err == std.os.ENOENT && old_is_devnull {
+                    // New file created by patch
+                } else {
+                    d.file_error(target, toolb.shared.diag.reason(err))
+                    missing = true
+                    open_ok = false
+                }
+            },
+        }
+        if !open_ok { continue }
+
+        o.out("patching file ")
+        o.out(target)
+        o.out_byte(10u8)
+
+        let delta: i64 = 0i64
+        let last_off: i64 = 0i64
+        for hi_idx in 0..sections[si].hunks.len() {
+            let k = hi_idx + 1u64
+            let s1 = if reverse { sections[si].hunks[hi_idx].s2 } else { sections[si].hunks[hi_idx].s1 }
+            let c1 = if reverse { sections[si].hunks[hi_idx].c2 } else { sections[si].hunks[hi_idx].c1 }
+            let old_v: [std.bytes.Bytes] = if reverse { sections[si].hunks[hi_idx].new.view_of() } else { sections[si].hunks[hi_idx].old.view_of() }
+            let new_v: [std.bytes.Bytes] = if reverse { sections[si].hunks[hi_idx].old.view_of() } else { sections[si].hunks[hi_idx].new.view_of() }
+
+            let stated = if c1 > 0u64 { s1.to_i64() } else { s1.to_i64() + 1i64 }
+            let base = stated + delta
+            let guess = base + last_off
+            let hi = text.len().to_i64() - old_v.len().to_i64() + 1i64
+            let found = false
+            let at_line: i64 = 0i64
+            let dd: i64 = 0i64
+            while guess + dd <= hi || guess - dd >= 1i64 {
+                if hunk_fits(text.view_of(), old_v, guess + dd, hi) {
+                    found = true
+                    at_line = guess + dd
+                    break
+                } else if dd > 0i64 && hunk_fits(text.view_of(), old_v, guess - dd, hi) {
+                    found = true
+                    at_line = guess - dd
+                    break
+                }
+                dd = dd + 1i64
+            }
+            if !found {
+                o.out("Hunk #")
+                o.out_u64(k)
+                o.out(" FAILED at ")
+                o.out_u64(s1)
+                o.out(".\n")
+                failed = true
+                continue
+            }
+            let off = at_line - base
+            if off != 0i64 {
+                o.out("Hunk #")
+                o.out_u64(k)
+                o.out(" succeeded at ")
+                o.out_i64(at_line)
+                o.out(" (offset ")
+                o.out_i64(off)
+                let is_one = off == 1i64 || off == -1i64
+                o.out(if is_one { " line).\n" } else { " lines).\n" })
+            }
+            let start = (at_line - 1i64).to_u64()
+            let updated: Vec<std.bytes.Bytes> = []
+            for j in 0..start {
+                updated.push(toolb.shared.stream.dup_bytes(text[j].view_of()))
+            }
+            for j in 0..new_v.len() {
+                updated.push(toolb.shared.stream.dup_bytes(new_v[j].view_of()))
+            }
+            for j in (start + old_v.len())..text.len() {
+                updated.push(toolb.shared.stream.dup_bytes(text[j].view_of()))
+            }
+            text = move updated
+            delta = delta + new_v.len().to_i64() - old_v.len().to_i64()
+            last_off = off
+        }
+
+        let result = std.bytes.Bytes.new()
+        for j in 0..text.len() {
+            result.push_bytes(text[j].view_of())
+        }
+        if new_is_devnull && result.len() == 0u64 {
+            match toolb.shared.fsx.unlink(target) {
+                .Ok(()) => (),
+                .Err(err) => {
+                    d.file_error(target, toolb.shared.diag.reason(err))
+                    missing = true
+                },
+            }
+        } else if !toolb.shared.fsx.put_file(target, result.view_of(), mut d) {
+            missing = true
+        }
+    }
+    if missing { 2 } else if failed { 1 } else { 0 }
+}

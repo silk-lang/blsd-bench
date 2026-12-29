@@ -1,0 +1,39 @@
+--- a/src/cpu.zig
++++ b/src/cpu.zig
+@@ -1294,6 +1294,7 @@ pub fn cpuRun(gb: *GB) void {
+             gb.pending_cycles = 2;
+             gb.io_registers[gbm.IO_IF] &= ~(@as(u8, 1) << @as(u3, @intCast(interrupt_bit)));
+             gb.registers[PC] = @as(u16, interrupt_bit) * 8 + 0x40;
++            gb.interrupts_taken += 1;
+         } else {
+             gb.registers[PC] = 0;
+         }
+--- a/src/gb.zig
++++ b/src/gb.zig
+@@ -367,6 +367,8 @@ pub const GB = struct {
+     disable_rendering: bool = false,
+     boot_rom: [0x900]u8 = @splat(0),
+     vblank_just_occured: bool = false,
++    /// How many interrupts were taken since power-on.
++    interrupts_taken: u32 = 0,
+     cycles_since_run: u32 = 0,
+     clock_multiplier: f64 = 0,
+     battery_dirty: bool = false,
+@@ -493,6 +495,7 @@ fn copyUnsaved(gb: *GB, s: *const GB) void {
+     gb.disable_rendering = s.disable_rendering;
+     gb.boot_rom = s.boot_rom;
+     gb.vblank_just_occured = s.vblank_just_occured;
++    gb.interrupts_taken = s.interrupts_taken;
+     gb.cycles_since_run = s.cycles_since_run;
+     gb.clock_multiplier = s.clock_multiplier;
+     gb.battery_dirty = s.battery_dirty;
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -313,6 +313,7 @@ pub fn main(init: std.process.Init) !u8 {
+     try out.print("cpu af={x:0>4} bc={x:0>4} de={x:0>4} hl={x:0>4} sp={x:0>4} pc={x:0>4}\n", .{
+         r[gbm.AF], r[gbm.BC], r[gbm.DE], r[gbm.HL], r[gbm.SP], r[gbm.PC],
+     });
++    try out.print("interrupts {d}\n", .{gb.interrupts_taken});
+     try out.flush();
+     if (trace_file) |f| {
+         trace_writer.?.flush() catch {};

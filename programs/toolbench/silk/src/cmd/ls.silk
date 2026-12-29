@@ -1,0 +1,117 @@
+// ls [-a] [-l] [-d] [PATH]... (spec/standard.md)
+import std.collections { ByteBuf, Vec }
+import std.collections.slice
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.opts
+import lib.stream
+
+fn entry(path: &[u8], name: &[u8], st: &fsx.Stat, longFmt: bool, line: &mut ByteBuf) {
+  line.clear()
+  if (longFmt) {
+    fsx.modeString(st.mode, line)
+    _ = line.push(' ')
+    if (fsx.isDir(st.mode)) {
+      _ = line.push('-')
+    } else {
+      numconv.pushInt(line, st.size)
+    }
+    _ = line.push(' ')
+  }
+  _ = line.pushBytes(name)
+  if (longFmt && fsx.isLnk(st.mode)) {
+    _ = line.pushStr(" -> ")
+    _ = fsx.readLink(path, line)
+  }
+  _ = line.push('\n')
+  stream.write(line.asBytes())
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var all = false
+  var longFmt = false
+  var dirsAsFiles = false
+  while (true) {
+    var c = opts.next(&mut o, args, "ald")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'a') all = true
+    if (c == 'l') longFmt = true
+    if (c == 'd') dirsAsFiles = true
+  }
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var files = Vec<ByteBuf>.new(al)
+  var dirs = Vec<ByteBuf>.new(al)
+  var nops = args.len - o.index
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len || (nops == 0 && k == o.index)) {
+    var op: &[u8] = nops == 0 ? "." : args[k]
+    k = k + 1
+    var st = fsx.emptyStat()
+    if (!fsx.lstatOrReport(op, &mut st)) {
+      status = 2
+      continue
+    }
+    var b = ByteBuf.new(al)
+    _ = b.pushBytes(op)
+    if (fsx.isDir(st.mode) && !dirsAsFiles) {
+      _ = dirs.push(b)
+    } else {
+      _ = files.push(b)
+    }
+  }
+  slice.sortBy<ByteBuf>(files.asMutSlice(), slice.compareBytes)
+  slice.sortBy<ByteBuf>(dirs.asMutSlice(), slice.compareBytes)
+  var line = ByteBuf.new(al)
+  var path = ByteBuf.new(al)
+  var printed = false
+  var fs = files.asSlice()
+  var i: usize = 0
+  while (i < fs.len) {
+    var st = fsx.emptyStat()
+    _ = fsx.lstat(fs[i].asBytes(), &mut st)
+    entry(fs[i].asBytes(), fs[i].asBytes(), &st, longFmt, &mut line)
+    printed = true
+    i = i + 1
+  }
+  var headers = nops > 1
+  var ds = dirs.asSlice()
+  i = 0
+  while (i < ds.len) {
+    var d = ds[i].asBytes()
+    i = i + 1
+    if (printed) stream.byte('\n')
+    printed = true
+    if (headers) {
+      stream.write(d)
+      stream.write(":\n")
+    }
+    var names = Vec<ByteBuf>.new(al)
+    var err = fsx.listDir(al, d, &mut names)
+    if (err != 0) {
+      diag.fileError(d, diag.reason(err))
+      status = 2
+      continue
+    }
+    var ns = names.asSlice()
+    var j: usize = 0
+    while (j < ns.len) {
+      var name = ns[j].asBytes()
+      j = j + 1
+      if (name.len > 0 && name[0] == '.' && !all) continue
+      fsx.child(d, name, &mut path)
+      var st = fsx.emptyStat()
+      if (!fsx.lstatOrReport(path.asBytes(), &mut st)) {
+        status = 2
+        continue
+      }
+      entry(path.asBytes(), name, &st, longFmt, &mut line)
+    }
+  }
+  return status
+}

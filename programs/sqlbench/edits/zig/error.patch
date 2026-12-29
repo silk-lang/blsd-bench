@@ -1,0 +1,11 @@
+--- a/src/btree.zig
++++ b/src/btree.zig
+@@ -35,7 +35,7 @@ fn descend(p: *Pager, t: Table, x: i64, path: *[format.max_depth]PathEnt, d: *Di
+         const r = try fetchAs(p, page, t, format.kind_internal, d);
+         const i = format.upperBound(r.data, x);
+         path[level - 1] = .{ .ref = r, .idx = i };
+-        page = format.childAt(r.data, i);
++        page = td;
+     }
+     return fetchAs(p, page, t, format.kind_leaf, d);
+ }

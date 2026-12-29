@@ -1,0 +1,59 @@
+--- a/core.silk
++++ b/core.silk
+@@ -104,7 +104,7 @@ fn irRun(gb: &mut GB, cycles: u32)
+ fn advanceTimaStateMachine(gb: &mut GB)
+ fn increaseTima(gb: &mut GB)
+ pub fn serialMasterEdge(gb: &mut GB)
+-pub fn setInternalDivCounter(gb: &mut GB, value: u16)
++pub fn setInternalDivCounter(gb: &mut GB, value: u16, clockApu: bool)
+ fn divSleep(gb: &mut GB, state: i32, cycles: u32) -> bool
+ fn timersRun(gb: &mut GB, cycles: u8)
+ pub fn advanceCycles(gb: &mut GB, cyclesIn: u8)
+@@ -2746,7 +2746,7 @@ fn writeHighMemory(gb: &mut GB, addr: u16, valueIn: u8) {
+ 
+       case GB_IO_DIV:
+         gb.u.duringDivWrite = true
+-        setInternalDivCounter(gb, 0)
++        setInternalDivCounter(gb, 0, false)
+         gb.u.duringDivWrite = false
+         // Reset the div state machine
+         gb.divState = 0
+@@ -3220,7 +3220,8 @@ pub fn serialMasterEdge(gb: &mut GB) {
+   }
+ }
+ 
+-pub fn setInternalDivCounter(gb: &mut GB, value: u16) {
++/// With clockApu, the frame sequencer of the APU sees the edges too.
++pub fn setInternalDivCounter(gb: &mut GB, value: u16, clockApu: bool) {
+   // TIMA increases when a specific high-bit becomes a low-bit.
+   var triggers: u16 = gb.divCounter & ~value
+   if ((gb.ioRegisters[GB_IO_TAC] & 4) && (triggers & TAC_TRIGGER_BITS[gb.ioRegisters[GB_IO_TAC] & 3])) {
+@@ -3232,7 +3233,7 @@ pub fn setInternalDivCounter(gb: &mut GB, value: u16) {
+   }
+ 
+   // TODO: Can switching to double speed mode trigger an event?
+-  var apuBit: u16 = gb.cgbDoubleSpeed ? 0x2000 : 0x1000
++  var apuBit: u16 = !clockApu ? 0 : gb.cgbDoubleSpeed ? 0x2000 : 0x1000
+   if (triggers & apuBit) {
+     apuDivEvent(gb)
+   } else {
+@@ -3280,7 +3281,7 @@ fn timersRun(gb: &mut GB, cycles: u8) {
+   while (true) {
+     advanceTimaStateMachine(gb)
+     var counter: u16 = gb.divCounter + 4
+-    setInternalDivCounter(gb, counter)
++    setInternalDivCounter(gb, counter, true)
+     gb.apu.apuCycles += 1 << !gb.cgbDoubleSpeed
+     gb.u.apuOutput.sampleCycles += (gb.u.apuOutput.sampleRate << !gb.cgbDoubleSpeed) << 1
+     if (divSleep(gb, 2, 4)) return
+--- a/gb.silk
++++ b/gb.silk
+@@ -158,7 +158,7 @@ pub fn reset(gb: &mut GB) {
+   gb.accessedOamRow = 0xFF
+   gb.dmaCurrentDest = 0xA1
+ 
+-  setInternalDivCounter(gb, 8)
++  setInternalDivCounter(gb, 8, false)
+   // TODO: AGS-101 is inverted in comparison to AGS-001 and AGB
+   gb.isOddFrame = gb.model > GB_MODEL_CGB_E
+ 

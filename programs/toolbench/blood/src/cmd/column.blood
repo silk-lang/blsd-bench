@@ -1,0 +1,140 @@
+// column [-t] [-s SEPS] [-o OSEP] [-c WIDTH] [FILE] (spec/full.md)
+namespace toolb.cmd.column
+
+fn contains_byte(s: [u8], b: u8) -> bool {
+    for i in 0..s.len() {
+        if s[i] == b { return true }
+    }
+    false
+}
+
+struct Row {
+    fields: Vec<std.bytes.Bytes>
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "ts:o:c:", mut d) else { return 2 }
+    let table = p.has(116u8)
+    if !table && (p.has(115u8) || p.has(111u8)) {
+        return d.usage("missing option", "")
+    }
+    let width: u64 = 80u64
+    match p.value(99u8) {
+        .Some(v) => {
+            let .Some(w) = toolb.shared.numconv.parse_positive(v) else { return toolb.shared.opts.invalid_number(mut d, v) }
+            width = w
+        },
+        .None => (),
+    }
+    match p.value(115u8) {
+        .Some(v) => {
+            if v.len() == 0u64 {
+                return toolb.shared.opts.invalid_argument(mut d, "")
+            }
+        },
+        .None => (),
+    }
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let .Some(data_b) = toolb.shared.stream.read_input(op_b.view_of(), mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+    let spans = toolb.shared.lines.split_spans(data)
+
+    let entries: Vec<std.bytes.Bytes> = []
+    for i in 0..spans.len() {
+        let (s, e) = spans[i]
+        let body = toolb.shared.lines.content(data[s..e])
+        if body.len() > 0u64 {
+            entries.push(toolb.shared.stream.dup_bytes(body))
+        }
+    }
+
+    if table {
+        let def_seps: [u8] = " \t"
+        let def_osep: [u8] = "  "
+        let seps: [u8] = match p.value(115u8) {
+            .Some(v) => v,
+            .None => def_seps,
+        }
+        let osep: [u8] = match p.value(111u8) {
+            .Some(v) => v,
+            .None => def_osep,
+        }
+        let rows: Vec<Row> = []
+        let widths: Vec<u64> = []
+        for ei in 0..entries.len() {
+            let line: [u8] = entries[ei].view_of()
+            let fields: Vec<std.bytes.Bytes> = []
+            let pos: u64 = 0u64
+            let l = line.len()
+            while pos < l {
+                while pos < l && contains_byte(seps, line[pos]) {
+                    pos = pos + 1u64
+                }
+                if pos >= l { break }
+                let fs = pos
+                while pos < l && !contains_byte(seps, line[pos]) {
+                    pos = pos + 1u64
+                }
+                fields.push(toolb.shared.stream.dup_bytes(line[fs..pos]))
+            }
+            if fields.len() > 0u64 {
+                for fi in 0..fields.len() {
+                    let flen = fields[fi].len()
+                    if fi == widths.len() {
+                        widths.push(flen)
+                    } else if flen > widths[fi] {
+                        widths[fi] = flen
+                    }
+                }
+                rows.push(Row { fields: move fields })
+            }
+        }
+        for ri in 0..rows.len() {
+            let flen_cnt = rows[ri].fields.len()
+            for fi in 0..flen_cnt {
+                if fi > 0u64 {
+                    o.out(osep)
+                }
+                let fv: [u8] = rows[ri].fields[fi].view_of()
+                o.out(fv)
+                if fi + 1u64 < flen_cnt {
+                    o.out_repeat(32u8, widths[fi] - fv.len())
+                }
+            }
+            o.out_byte(10u8)
+        }
+        return 0
+    }
+
+    if entries.len() == 0u64 {
+        return 0
+    }
+    let longest: u64 = 0u64
+    for i in 0..entries.len() {
+        let l = entries[i].len()
+        if l > longest { longest = l }
+    }
+    let w = ((longest + 7u64) / 8u64) * 8u64
+    let w_denom = if w == 0u64 { 1u64 } else { w }
+    let cols = width / w_denom
+    if cols == 0u64 { cols = 1u64 }
+    let nrows = (entries.len() + cols - 1u64) / cols
+    for r in 0..nrows {
+        let row_idx: Vec<u64> = []
+        for c in 0..cols {
+            let idx = c * nrows + r
+            if idx < entries.len() {
+                row_idx.push(idx)
+            }
+        }
+        for i in 0..row_idx.len() {
+            let ev: [u8] = entries[row_idx[i]].view_of()
+            o.out(ev)
+            if i + 1u64 < row_idx.len() {
+                o.out_repeat(32u8, w - ev.len())
+            }
+        }
+        o.out_byte(10u8)
+    }
+    0
+}

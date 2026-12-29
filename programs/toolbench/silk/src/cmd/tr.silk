@@ -1,0 +1,173 @@
+// tr [-ds] SET1 [SET2] (spec/small.md): reads stdin only.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.opts
+import lib.stream
+
+fn isOctal(c: u8) -> bool {
+  return c >= '0' && c <= '7'
+}
+
+/// Expands SET s into out; false for a reversed range.
+fn parseSet(s: &[u8], out: &mut ByteBuf, atoms: &mut ByteBuf, dash: &mut ByteBuf) -> bool {
+  // Atoms: single bytes; dash marks an unescaped '-'.
+  var i: usize = 0
+  while (i < s.len) {
+    var c = s[i]
+    if (c == '\\' && i + 1 < s.len) {
+      var e = s[i + 1]
+      if (e == '\\') {
+        _ = atoms.push('\\')
+        i = i + 2
+      } else if (e == 'n') {
+        _ = atoms.push('\n')
+        i = i + 2
+      } else if (e == 't') {
+        _ = atoms.push('\t')
+        i = i + 2
+      } else if (isOctal(e)) {
+        var j = i + 1
+        var v: u32 = 0
+        while (j < s.len && j < i + 4 && isOctal(s[j])) {
+          v = v * 8 + @cast<u32>(s[j] - '0')
+          j = j + 1
+        }
+        if (v > 255) {
+          j = j - 1
+          v = v / 8
+        }
+        _ = atoms.push(@cast<u8>(v))
+        i = j
+      } else {
+        _ = atoms.push('\\')
+        i = i + 1
+      }
+      _ = dash.push(0)
+    } else {
+      _ = atoms.push(c)
+      _ = dash.push(c == '-' ? 1 : 0)
+      i = i + 1
+    }
+  }
+  var at = atoms.asBytes()
+  var ds = dash.asBytes()
+  var k: usize = 0
+  while (k < at.len) {
+    if (k + 2 < at.len && ds[k + 1] == 1) {
+      var lo = at[k]
+      var hi = at[k + 2]
+      if (hi < lo) return false
+      var v = @cast<u32>(lo)
+      while (v <= @cast<u32>(hi)) {
+        _ = out.push(@cast<u8>(v))
+        v = v + 1
+      }
+      k = k + 3
+    } else {
+      _ = out.push(at[k])
+      k = k + 1
+    }
+  }
+  return true
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var del = false
+  var sq = false
+  while (true) {
+    var c = opts.next(&mut o, args, "ds")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'd') del = true
+    if (c == 's') sq = true
+  }
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  var needs2 = (!del && !sq) || (del && sq)
+  var allows2 = !(del && !sq)
+  if (needs2 && n < 2) return diag.usageMsg("missing operand")
+  var maxOps: usize = allows2 ? 2 : 1
+  if (n > maxOps) return diag.usage("extra operand: ", args[o.index + maxOps])
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var set1 = ByteBuf.new(a)
+  var set2 = ByteBuf.new(a)
+  var scratchA = ByteBuf.new(a)
+  var scratchD = ByteBuf.new(a)
+  var s1 = args[o.index]
+  if (!parseSet(s1, &mut set1, &mut scratchA, &mut scratchD)) return diag.usage("invalid argument: ", s1)
+  var have2 = n > 1
+  if (have2) {
+    scratchA.clear()
+    scratchD.clear()
+    var s2 = args[o.index + 1]
+    if (!parseSet(s2, &mut set2, &mut scratchA, &mut scratchD)) return diag.usage("invalid argument: ", s2)
+    if (set2.len() == 0 && !del) return diag.usage("invalid argument: ", "")
+  }
+  var table: [256]u8 = {}
+  var drop: [256]bool = {}
+  var squeeze: [256]bool = {}
+  var i: usize = 0
+  while (i < 256) {
+    table[i] = @cast<u8>(i)
+    drop[i] = false
+    squeeze[i] = false
+    i = i + 1
+  }
+  var b1 = set1.asBytes()
+  var b2 = set2.asBytes()
+  if (del) {
+    i = 0
+    while (i < b1.len) {
+      drop[@cast<usize>(b1[i])] = true
+      i = i + 1
+    }
+    i = 0
+    while (i < b2.len) {
+      squeeze[@cast<usize>(b2[i])] = true
+      i = i + 1
+    }
+  } else if (have2) {
+    i = 0
+    while (i < b1.len) {
+      var to = i < b2.len ? b2[i] : b2[b2.len - 1]
+      table[@cast<usize>(b1[i])] = to
+      i = i + 1
+    }
+    i = 0
+    while (i < b2.len) {
+      squeeze[@cast<usize>(b2[i])] = true
+      i = i + 1
+    }
+  } else {
+    i = 0
+    while (i < b1.len) {
+      squeeze[@cast<usize>(b1[i])] = true
+      i = i + 1
+    }
+  }
+  var buf: [65536]u8 = {}
+  var last: i32 = -1
+  while (true) {
+    var r = stream.read(0, buf[0..65536])
+    if (r < 0) {
+      diag.fileError("-", diag.reason(stream.errno()))
+      return 2
+    }
+    if (r == 0) break
+    var m = @cast<usize>(r)
+    i = 0
+    while (i < m) {
+      var c = buf[i]
+      i = i + 1
+      if (drop[@cast<usize>(c)]) continue
+      var t = table[@cast<usize>(c)]
+      if (sq && last == @cast<i32>(t) && squeeze[@cast<usize>(t)]) continue
+      stream.byte(t)
+      last = @cast<i32>(t)
+    }
+  }
+  return 0
+}

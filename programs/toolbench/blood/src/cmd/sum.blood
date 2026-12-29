@@ -1,0 +1,92 @@
+// sum [-r | -s] [FILE]... (spec/full.md): BSD and System V checksums.
+namespace toolb.cmd.sum
+
+fn push_u64_zpad(mut b: std.bytes.Bytes, v: u64, width: u64) {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    toolb.shared.numconv.push_u64(mut tmp, v)
+    let len = tmp.len()
+    if width > len {
+        for _ in 0..(width - len) {
+            b.push_byte(48u8)
+        }
+    }
+    b.push_bytes(tmp.view_of())
+}
+
+fn push_u64_spad(mut b: std.bytes.Bytes, v: u64, width: u64) {
+    let tmp = std.bytes.Bytes.with_capacity(24u64)
+    toolb.shared.numconv.push_u64(mut tmp, v)
+    let len = tmp.len()
+    if width > len {
+        for _ in 0..(width - len) {
+            b.push_byte(32u8)
+        }
+    }
+    b.push_bytes(tmp.view_of())
+}
+
+fn div_ceil_u64(n: u64, d: u64) -> u64 {
+    if n == 0u64 { 0u64 } else { (n - 1u64) / d + 1u64 }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "rs", mut d) else { return 2 }
+    if p.has(114u8) && p.has(115u8) {
+        return d.usage("conflicting options", "")
+    }
+    let sysv = p.has(115u8)
+    let nops = p.operand_count()
+    let has_ops = nops > 0u64
+    let count: u64 = if has_ops { nops } else { 1u64 }
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let status = 0
+    for idx in 0..count {
+        let op: [u8] = if has_ops { p.operand(idx) } else { "-" }
+        let .Some(inp) = toolb.shared.stream.open_input(op, mut d) else {
+            status = 2
+            continue
+        }
+        let bsd = toolb.shared.digest.BsdSum.new()
+        let sv = toolb.shared.digest.SysvSum.new()
+        let ok = loop {
+            let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+            match inp.read_buf(mut dst) {
+                .Ok(0u64) => break true,
+                .Ok(n) => {
+                    let chunk = buf.view_range(0u64, n)
+                    if sysv {
+                        sv.update(chunk)
+                    } else {
+                        bsd.update(chunk)
+                    }
+                },
+                .Err(err) => {
+                    let _ = toolb.shared.stream.fail_err(mut d, op, err)
+                    break false
+                },
+            }
+        }
+        inp.close()
+        if !ok {
+            status = 2
+            continue
+        }
+        let line = std.bytes.Bytes.new()
+        if sysv {
+            toolb.shared.numconv.push_u64(mut line, sv.value().to_u64())
+            line.push_byte(32u8)
+            toolb.shared.numconv.push_u64(mut line, div_ceil_u64(sv.size(), 512u64))
+        } else {
+            push_u64_zpad(mut line, bsd.value().to_u64(), 5u64)
+            line.push_byte(32u8)
+            push_u64_spad(mut line, div_ceil_u64(bsd.size(), 1024u64), 5u64)
+        }
+        if has_ops {
+            line.push_byte(32u8)
+            line.push_bytes(op)
+        }
+        line.push_byte(10u8)
+        o.out(line.view_of())
+    }
+    status
+}

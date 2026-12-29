@@ -1,0 +1,7 @@
+--- a/src/site.zig
++++ b/src/site.zig
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ //! Build orchestration (spec/m2.md, spec/m3.md). Every check runs before
+ //! the first write. Phases:
+ //!   1. required inputs; cache (incremental only); site.conf; templates

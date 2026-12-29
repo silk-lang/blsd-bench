@@ -1,0 +1,179 @@
+// uudecode [-o OUTFILE] [FILE] (spec/full.md 5)
+namespace toolb.cmd.uudecode
+
+@overflow(wrap)
+fn u6(b: u8) -> u8 {
+    (b - 32u8) & 63u8
+}
+
+fn begin_line(line: [u8]) -> Option<(u32, u64)> {
+    // Returns Some((mode & 0o777, name_start_offset))
+    if line.len() < 9u64 {
+        return .None
+    }
+    let prefix = "begin "
+    for i in 0..6u64 {
+        if line[i] != prefix.byte(i) {
+            return .None
+        }
+    }
+    let i: u64 = 6u64
+    let mode: u32 = 0u32
+    while i < line.len() {
+        let c = line[i]
+        if c >= 48u8 && c <= 55u8 {
+            mode = (mode * 8u32 + (c - 48u8).to_u32()) & 511u32
+            i = i + 1u64
+        } else {
+            break
+        }
+    }
+    if i == 6u64 || i >= line.len() || line[i] != 32u8 || line.len() < i + 2u64 {
+        return .None
+    }
+    .Some((mode, i + 1u64))
+}
+
+fn is_end(line: [u8]) -> bool {
+    line.len() == 3u64 && line[0u64] == 101u8 && line[1u64] == 110u8 && line[2u64] == 100u8
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "o:", mut d) else { return 2 }
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let op: [u8] = op_b.view_of()
+    let .Some(data_b) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+    let data: [u8] = data_b.view_of()
+    let spans = toolb.shared.lines.split_spans(data)
+
+    let found_begin = false
+    let start_idx: u64 = 0u64
+    let mode: u32 = 0u32
+    let name_b = std.bytes.Bytes.new()
+    for i in 0..spans.len() {
+        let (s, e) = spans[i]
+        let line = toolb.shared.lines.content(data[s..e])
+        match begin_line(line) {
+            .Some((m, nstart)) => {
+                found_begin = true
+                start_idx = i
+                mode = m
+                name_b.push_bytes(line[nstart..line.len()])
+                break
+            },
+            .None => (),
+        }
+    }
+    if !found_begin {
+        return d.data_error(op)
+    }
+
+    let out = std.bytes.Bytes.new()
+    let ended = false
+    for i in (start_idx + 1u64)..spans.len() {
+        let (s, e) = spans[i]
+        let line = toolb.shared.lines.content(data[s..e])
+        if is_end(line) {
+            ended = true
+            break
+        }
+        if line.len() == 0u64 {
+            continue
+        }
+        let n = u6(line[0u64]).to_u64()
+        let need = ((n + 2u64) / 3u64) * 4u64
+        if line.len() - 1u64 < need {
+            return d.data_error(op)
+        }
+        let produced: u64 = 0u64
+        let j: u64 = 0u64
+        while j < need {
+            let a = u6(line[1u64 + j])
+            let b = u6(line[2u64 + j])
+            let c = u6(line[3u64 + j])
+            let dd = u6(line[4u64 + j])
+            if produced < n {
+                out.push_byte((a << 2u8) | (b >> 4u8))
+                produced = produced + 1u64
+            }
+            if produced < n {
+                out.push_byte((b << 4u8) | (c >> 2u8))
+                produced = produced + 1u64
+            }
+            if produced < n {
+                out.push_byte((c << 6u8) | dd)
+                produced = produced + 1u64
+            }
+            j = j + 4u64
+        }
+    }
+    if !ended {
+        return d.data_error(op)
+    }
+
+    let has_target = p.value(111u8).is_some()
+    let name: [u8] = name_b.view_of()
+    if !has_target && toolb.shared.archive.unsafe_name(name) {
+        return d.data_error(op)
+    }
+    match p.value(111u8) {
+        .Some(t) => {
+            if toolb.shared.stream.is_dash(t) {
+                o.out(out.view_of())
+                return 0
+            }
+            let fd = match toolb.shared.fsx.open_write(t, true, 438u32, 0) {
+                .Ok(f) => f,
+                .Err(err) => {
+                    d.file_error(t, toolb.shared.diag.reason(err))
+                    return 2
+                },
+            }
+            match toolb.shared.fsx.fchmod(fd, mode) {
+                .Ok(()) => (),
+                .Err(err) => {
+                    toolb.shared.fsx.close_fd(fd)
+                    d.file_error(t, toolb.shared.diag.reason(err))
+                    return 2
+                },
+            }
+            match toolb.shared.stream.write_fd_all(fd, out.view_of()) {
+                .Ok(()) => (),
+                .Err(err) => {
+                    toolb.shared.fsx.close_fd(fd)
+                    d.file_error(t, toolb.shared.diag.reason(err))
+                    return 2
+                },
+            }
+            toolb.shared.fsx.close_fd(fd)
+            0
+        },
+        .None => {
+            let fd = match toolb.shared.fsx.open_write(name, true, 438u32, 0) {
+                .Ok(f) => f,
+                .Err(err) => {
+                    d.file_error(name, toolb.shared.diag.reason(err))
+                    return 2
+                },
+            }
+            match toolb.shared.fsx.fchmod(fd, mode) {
+                .Ok(()) => (),
+                .Err(err) => {
+                    toolb.shared.fsx.close_fd(fd)
+                    d.file_error(name, toolb.shared.diag.reason(err))
+                    return 2
+                },
+            }
+            match toolb.shared.stream.write_fd_all(fd, out.view_of()) {
+                .Ok(()) => (),
+                .Err(err) => {
+                    toolb.shared.fsx.close_fd(fd)
+                    d.file_error(name, toolb.shared.diag.reason(err))
+                    return 2
+                },
+            }
+            toolb.shared.fsx.close_fd(fd)
+            0
+        },
+    }
+}

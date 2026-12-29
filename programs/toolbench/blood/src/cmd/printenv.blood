@@ -1,0 +1,58 @@
+// printenv [NAME]... (spec/full.md 3)
+namespace toolb.cmd.printenv
+
+fn has_eq(s: [u8]) -> bool {
+    for i in 0..s.len() {
+        if s[i] == 61u8 {
+            return true
+        }
+    }
+    false
+}
+
+fn match_var(entry: [u8], name: [u8]) -> Option<[u8]> from { entry } {
+    let nlen = name.len()
+    if entry.len() <= nlen || entry[nlen] != 61u8 {
+        return .None
+    }
+    for i in 0..nlen {
+        if entry[i] != name[i] {
+            return .None
+        }
+    }
+    .Some(entry[nlen + 1u64..entry.len()])
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let vars = std.os.environ_bytes()
+    if p.operand_count() == 0u64 {
+        for v in vars {
+            o.out(v.view_of())
+            o.out_byte(10u8)
+        }
+        return 0
+    }
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let name = p.operand(idx)
+        if name.len() == 0u64 || has_eq(name) {
+            status = 1
+            continue
+        }
+        let found = false
+        for v in vars {
+            let ev = v.view_of()
+            if match_var(ev, name) is .Some(val) {
+                o.out(val)
+                o.out_byte(10u8)
+                found = true
+                break
+            }
+        }
+        if !found {
+            status = 1
+        }
+    }
+    status
+}

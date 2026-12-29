@@ -1,0 +1,11 @@
+--- a/src/diag.blood
++++ b/src/diag.blood
+@@ -24,7 +24,7 @@ pub enum Category {
+ 
+ pub fn Category.name(c: Category) -> str {
+     match c {
+-        .Usage => "usage",
++        .Usage => "usAge",
+         .MissingInput => "missing-input",
+         .BadUtf8 => "bad-utf8",
+         .FrontMatter => "front-matter",

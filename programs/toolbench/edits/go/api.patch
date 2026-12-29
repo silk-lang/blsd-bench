@@ -1,0 +1,1872 @@
+--- a/internal/cmd/ar/ar.go
++++ b/internal/cmd/ar/ar.go
+@@ -16,7 +16,7 @@ import (
+ 
+ func write(name string, members []archive.ArMember) bool {
+ 	if err := archive.WriteFile(name, archive.SerializeAr(members)); err != nil {
+-		diag.FileError(name, err)
++		diag.FileError(name, stream.Line(name), err)
+ 		return false
+ 	}
+ 	return true
+@@ -45,7 +45,7 @@ func Main(args []string) int {
+ 	data, err := stream.ReadFile(name)
+ 	if err != nil {
+ 		if !errors.Is(err, syscall.ENOENT) || op != 'r' {
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			return 2
+ 		}
+ 		data = []byte(archive.ArMagic)
+@@ -66,7 +66,7 @@ func Main(args []string) int {
+ 			}
+ 			body, err := stream.ReadFile(f)
+ 			if err != nil {
+-				diag.FileError(f, err)
++				diag.FileError(f, stream.Line(f), err)
+ 				failed = true
+ 				continue
+ 			}
+@@ -139,7 +139,7 @@ func Main(args []string) int {
+ 				stream.Write(m.Data)
+ 			default:
+ 				if err := archive.WriteFile(m.Name, m.Data); err != nil {
+-					diag.FileError(m.Name, err)
++					diag.FileError(m.Name, stream.Line(m.Name), err)
+ 					failed = true
+ 					continue
+ 				}
+--- a/internal/cmd/b2sum/b2sum.go
++++ b/internal/cmd/b2sum/b2sum.go
+@@ -50,7 +50,7 @@ func Main(args []string) int {
+ 		if !check {
+ 			sum, err := sumOf(op, buf)
+ 			if err != nil {
+-				diag.FileError(op, err)
++				diag.FileError(op, stream.Line(op), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -59,7 +59,7 @@ func Main(args []string) int {
+ 		}
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -76,7 +76,7 @@ func Main(args []string) int {
+ 			sum, err := sumOf(name, buf)
+ 			switch {
+ 			case err != nil:
+-				diag.FileError(name, err)
++				diag.FileError(name, stream.Line(name), err)
+ 				stream.WriteString(pre + shown + ": FAILED open or read\n")
+ 				unread++
+ 			case digest.Hex(sum) == want:
+--- a/internal/cmd/base32/base32.go
++++ b/internal/cmd/base32/base32.go
+@@ -37,14 +37,14 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+ 	if decode {
+ 		data, err := stream.ReadAll(f)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		chars := data[:0] // filter in place: LF and CR are ignored
+@@ -68,7 +68,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf[carry:])
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/base64/base64.go
++++ b/internal/cmd/base64/base64.go
+@@ -37,14 +37,14 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+ 	if decode {
+ 		data, err := stream.ReadAll(f)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		chars := data[:0] // filter in place: LF and CR are ignored
+@@ -68,7 +68,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf[carry:])
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/cat/cat.go
++++ b/internal/cmd/cat/cat.go
+@@ -27,7 +27,7 @@ func Main(args []string) int {
+ 			stream.Close(f)
+ 		}
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 		}
+ 	}
+--- a/internal/cmd/chmod/chmod.go
++++ b/internal/cmd/chmod/chmod.go
+@@ -7,6 +7,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ type changer struct {
+@@ -16,7 +17,7 @@ type changer struct {
+ 
+ func (c *changer) change(path string, info fsx.Info) {
+ 	if err := syscall.Chmod(path, c.mode.Apply(info.Mode, info.IsDir())); err != nil {
+-		diag.FileError(path, err)
++		diag.FileError(path, stream.Line(path), err)
+ 		c.status = 2
+ 	}
+ }
+@@ -25,7 +26,7 @@ func (c *changer) change(path string, info fsx.Info) {
+ func (c *changer) below(dir string) {
+ 	names, err := fsx.ReadDir(dir)
+ 	if err != nil {
+-		diag.FileError(dir, err)
++		diag.FileError(dir, stream.Line(dir), err)
+ 		c.status = 2
+ 		return
+ 	}
+@@ -33,7 +34,7 @@ func (c *changer) below(dir string) {
+ 		path := fsx.Child(dir, n)
+ 		info, err := fsx.Lstat(path)
+ 		if err != nil {
+-			diag.FileError(path, err)
++			diag.FileError(path, stream.Line(path), err)
+ 			c.status = 2
+ 			continue
+ 		}
+@@ -68,7 +69,7 @@ func Main(args []string) int {
+ 	for _, path := range ops[1:] {
+ 		info, err := fsx.Stat(path)
+ 		if err != nil {
+-			diag.FileError(path, err)
++			diag.FileError(path, stream.Line(path), err)
+ 			c.status = 2
+ 			continue
+ 		}
+--- a/internal/cmd/cksum/cksum.go
++++ b/internal/cmd/cksum/cksum.go
+@@ -26,7 +26,7 @@ func Main(args []string) int {
+ 		var sum digest.Cksum
+ 		err := checksum(op, buf, &sum)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+--- a/internal/cmd/cmp/cmp.go
++++ b/internal/cmd/cmp/cmp.go
+@@ -58,12 +58,12 @@ func Main(args []string) int {
+ 	b := &input{buf: make([]byte, stream.BufSize)}
+ 	var err error
+ 	if a.f, err = stream.Open(aOp); err != nil {
+-		diag.FileError(aOp, err)
++		diag.FileError(aOp, stream.Line(aOp), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(a.f)
+ 	if err = a.fill(); err != nil {
+-		diag.FileError(aOp, err)
++		diag.FileError(aOp, stream.Line(aOp), err)
+ 		return 2
+ 	}
+ 	if aOp == "-" && bOp == "-" {
+@@ -72,7 +72,7 @@ func Main(args []string) int {
+ 		for !a.eof {
+ 			a.p = a.n
+ 			if err = a.fill(); err != nil {
+-				diag.FileError(aOp, err)
++				diag.FileError(aOp, stream.Line(aOp), err)
+ 				return 2
+ 			}
+ 		}
+@@ -82,18 +82,18 @@ func Main(args []string) int {
+ 		return eof(silent, bOp, 0, 0)
+ 	}
+ 	if b.f, err = stream.Open(bOp); err != nil {
+-		diag.FileError(bOp, err)
++		diag.FileError(bOp, stream.Line(bOp), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(b.f)
+ 	var offset, lfs int64 // bytes compared equal and LFs among them
+ 	for {
+ 		if err = a.fill(); err != nil {
+-			diag.FileError(aOp, err)
++			diag.FileError(aOp, stream.Line(aOp), err)
+ 			return 2
+ 		}
+ 		if err = b.fill(); err != nil {
+-			diag.FileError(bOp, err)
++			diag.FileError(bOp, stream.Line(bOp), err)
+ 			return 2
+ 		}
+ 		x, y := a.avail(), b.avail()
+--- a/internal/cmd/colrm/colrm.go
++++ b/internal/cmd/colrm/colrm.go
+@@ -65,7 +65,7 @@ func Main(args []string) int {
+ 		stream.Write(term)
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError("-", r.Err)
++		diag.FileError("-", stream.Line("-"), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/column/column.go
++++ b/internal/cmd/column/column.go
+@@ -52,7 +52,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	var entries []string
+--- a/internal/cmd/comm/comm.go
++++ b/internal/cmd/comm/comm.go
+@@ -30,7 +30,7 @@ func Main(args []string) int {
+ 	for k, op := range ops {
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		files[k] = lines.Contents(data)
+--- a/internal/cmd/cp/cp.go
++++ b/internal/cmd/cp/cp.go
+@@ -7,6 +7,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -29,7 +30,7 @@ func Main(args []string) int {
+ 	dest := ops[len(ops)-1]
+ 	pairs, ok := fsx.Destinations(ops[:len(ops)-1], dest)
+ 	if !ok {
+-		diag.FileError(dest, syscall.ENOTDIR)
++		diag.FileError(dest, stream.Line(dest), syscall.ENOTDIR)
+ 		return 2
+ 	}
+ 	for _, pr := range pairs {
+--- a/internal/cmd/cpio/cpio.go
++++ b/internal/cmd/cpio/cpio.go
+@@ -16,7 +16,7 @@ import (
+ func create(verbose bool) int {
+ 	list, err := stream.ReadFile("-")
+ 	if err != nil {
+-		diag.FileError("-", err)
++		diag.FileError("-", stream.Line("-"), err)
+ 		return 2
+ 	}
+ 	failed := false
+@@ -37,7 +37,7 @@ func create(verbose bool) int {
+ 			}
+ 		}
+ 		if err != nil {
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			failed = true
+ 			continue
+ 		}
+@@ -99,7 +99,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile("-")
+ 	if err != nil {
+-		diag.FileError("-", err)
++		diag.FileError("-", stream.Line("-"), err)
+ 		return 2
+ 	}
+ 	failed := false
+@@ -139,7 +139,7 @@ func Main(args []string) int {
+ 		}
+ 		mem := &archive.Member{Name: m.Name, Kind: kind, Mode: m.Mode, Mtime: m.Mtime, Data: m.Data, Link: string(m.Data)}
+ 		if err := archive.Extract(mem, parents, &dirs); err != nil {
+-			diag.FileError(m.Name, err)
++			diag.FileError(m.Name, stream.Line(m.Name), err)
+ 			failed = true
+ 			continue
+ 		}
+--- a/internal/cmd/crc32/crc32.go
++++ b/internal/cmd/crc32/crc32.go
+@@ -24,7 +24,7 @@ func Main(args []string) int {
+ 	for _, op := range ops {
+ 		crc, err := checksum(op, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+--- a/internal/cmd/csplit/csplit.go
++++ b/internal/cmd/csplit/csplit.go
+@@ -59,7 +59,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(ops[0])
+ 	if err != nil {
+-		diag.FileError(ops[0], err)
++		diag.FileError(ops[0], stream.Line(ops[0]), err)
+ 		return 2
+ 	}
+ 	// starts[k] is the byte offset of line k; starts[len] is the end.
+@@ -84,7 +84,7 @@ func Main(args []string) int {
+ 		name += num
+ 		piece := data[starts[from]:starts[to]]
+ 		if err := stream.WriteFile(name, piece); err != nil {
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			return false
+ 		}
+ 		created = append(created, name)
+--- a/internal/cmd/cut/cut.go
++++ b/internal/cmd/cut/cut.go
+@@ -119,7 +119,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -150,7 +150,7 @@ func Main(args []string) int {
+ 		stream.WriteByte('\n')
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/dc/dc.go
++++ b/internal/cmd/dc/dc.go
+@@ -156,7 +156,7 @@ func (s *source) peek() (byte, bool) {
+ 		s.ops = s.ops[1:]
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			s.c.failed = true
+ 		}
+ 		s.buf, s.pos = data, 0
+--- a/internal/cmd/dd/dd.go
++++ b/internal/cmd/dd/dd.go
+@@ -3,6 +3,7 @@
+ package dd
+ 
+ import (
++	"bytes"
+ 	"math/bits"
+ 	"os"
+ 	"strings"
+@@ -119,7 +120,7 @@ func Main(args []string) int {
+ 	if hasIf {
+ 		fd, err := syscall.Open(iname, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+ 		if err != nil {
+-			diag.FileError(iname, err)
++			diag.FileError(iname, 1, err)
+ 			return 2
+ 		}
+ 		ifd = fd
+@@ -128,51 +129,54 @@ func Main(args []string) int {
+ 	if hasOf {
+ 		fd, err := syscall.Open(oname, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_CLOEXEC, 0o666)
+ 		if err != nil {
+-			diag.FileError(oname, err)
++			diag.FileError(oname, 1, err)
+ 			return 2
+ 		}
+ 		ofd = fd
+ 	}
+ 	off, ok := mulSat(seek, bs)
+ 	if !ok {
+-		diag.FileError(oname, syscall.EIO)
++		diag.FileError(oname, 1, syscall.EIO)
+ 		return 2
+ 	}
+ 	if off != 0 {
+ 		if _, err := syscall.Seek(ofd, off, 1); err != nil {
+-			diag.FileError(oname, err)
++			diag.FileError(oname, 1, err)
+ 			return 2
+ 		}
+ 	}
+ 	if hasOf && !notrunc {
+ 		if err := syscall.Ftruncate(ofd, off); err != nil {
+-			diag.FileError(oname, err)
++			diag.FileError(oname, 1, err)
+ 			return 2
+ 		}
+ 	}
+ 	buf := make([]byte, min(bs, 64<<20))
+ 	left, _ := mulSat(skip, bs)
++	lf := int64(0) // LF bytes read from the input so far
+ 	for left > 0 {
+ 		n, err := read(ifd, buf[:min(int64(len(buf)), left)])
+ 		if err != nil {
+-			diag.FileError(iname, err)
++			diag.FileError(iname, 1+lf, err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+ 			break
+ 		}
++		lf += int64(bytes.Count(buf[:n], []byte{'\n'}))
+ 		left -= int64(n)
+ 	}
+ 	var full, part, total int64
+ 	for count < 0 || full+part < count {
+ 		n, err := read(ifd, buf)
+ 		if err != nil {
+-			diag.FileError(iname, err)
++			diag.FileError(iname, 1+lf, err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+ 			break
+ 		}
++		lf += int64(bytes.Count(buf[:n], []byte{'\n'}))
+ 		if int64(n) == bs {
+ 			full++
+ 		} else {
+@@ -187,7 +191,7 @@ func Main(args []string) int {
+ 			}
+ 		}
+ 		if err := write(ofd, b); err != nil {
+-			diag.FileError(oname, err)
++			diag.FileError(oname, 1, err)
+ 			return 2
+ 		}
+ 		total += int64(n)
+--- a/internal/cmd/diff/diff.go
++++ b/internal/cmd/diff/diff.go
+@@ -153,7 +153,7 @@ func Main(args []string) int {
+ 	for k, op := range names {
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		files[k] = splitLines(data)
+--- a/internal/cmd/dos2unix/dos2unix.go
++++ b/internal/cmd/dos2unix/dos2unix.go
+@@ -21,7 +21,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -31,7 +31,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/du/du.go
++++ b/internal/cmd/du/du.go
+@@ -35,14 +35,14 @@ func (w *walker) walk(path string, info fsx.Info, top bool) int64 {
+ 	var total int64
+ 	names, err := fsx.ReadDir(path)
+ 	if err != nil {
+-		diag.FileError(path, err)
++		diag.FileError(path, stream.Line(path), err)
+ 		w.failed = true
+ 	}
+ 	for _, n := range names {
+ 		child := fsx.Child(path, n)
+ 		ci, err := fsx.Lstat(child)
+ 		if err != nil {
+-			diag.FileError(child, err)
++			diag.FileError(child, stream.Line(child), err)
+ 			w.failed = true
+ 			continue
+ 		}
+@@ -77,7 +77,7 @@ func Main(args []string) int {
+ 	for _, op := range ops {
+ 		info, err := fsx.Lstat(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			w.failed = true
+ 			continue
+ 		}
+--- a/internal/cmd/expand/expand.go
++++ b/internal/cmd/expand/expand.go
+@@ -31,7 +31,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -40,7 +40,7 @@ func Main(args []string) int {
+ 	for {
+ 		k, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if k == 0 {
+--- a/internal/cmd/factor/factor.go
++++ b/internal/cmd/factor/factor.go
+@@ -134,7 +134,7 @@ func Main(args []string) int {
+ 	if len(words) == 0 {
+ 		data, err := stream.ReadFile("-")
+ 		if err != nil {
+-			diag.FileError("-", err)
++			diag.FileError("-", stream.Line("-"), err)
+ 			return 2
+ 		}
+ 		for i := 0; i < len(data); {
+--- a/internal/cmd/find/find.go
++++ b/internal/cmd/find/find.go
+@@ -77,7 +77,7 @@ func Main(args []string) int {
+ 	for _, p := range paths {
+ 		info, err := fsx.Lstat(p)
+ 		if err != nil {
+-			diag.FileError(p, err)
++			diag.FileError(p, stream.Line(p), err)
+ 			f.failed = true
+ 			continue
+ 		}
+@@ -140,7 +140,7 @@ func (f *finder) visit(path, name string, info fsx.Info, depth int64) {
+ 	}
+ 	names, err := fsx.ReadDir(path)
+ 	if err != nil {
+-		diag.FileError(path, err)
++		diag.FileError(path, stream.Line(path), err)
+ 		f.failed = true
+ 		return
+ 	}
+@@ -148,7 +148,7 @@ func (f *finder) visit(path, name string, info fsx.Info, depth int64) {
+ 		child := fsx.Child(path, n)
+ 		ci, err := fsx.Lstat(child)
+ 		if err != nil {
+-			diag.FileError(child, err)
++			diag.FileError(child, stream.Line(child), err)
+ 			f.failed = true
+ 			continue
+ 		}
+--- a/internal/cmd/fmt/fmt.go
++++ b/internal/cmd/fmt/fmt.go
+@@ -43,7 +43,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -101,7 +101,7 @@ func Main(args []string) int {
+ 		}
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	flush()
+--- a/internal/cmd/fold/fold.go
++++ b/internal/cmd/fold/fold.go
+@@ -39,7 +39,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -66,7 +66,7 @@ func Main(args []string) int {
+ 		stream.Write(term)
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/grep/grep.go
++++ b/internal/cmd/grep/grep.go
+@@ -41,7 +41,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -69,7 +69,7 @@ func Main(args []string) int {
+ 		stream.WriteByte('\n')
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	if count {
+--- a/internal/cmd/gunzip/gunzip.go
++++ b/internal/cmd/gunzip/gunzip.go
+@@ -87,7 +87,7 @@ func Main(args []string) int {
+ 	}
+ 	failed := false
+ 	fail := func(name string, err error) {
+-		diag.FileError(name, err)
++		diag.FileError(name, stream.Line(name), err)
+ 		failed = true
+ 	}
+ 	for _, op := range ops {
+--- a/internal/cmd/gzip/gzip.go
++++ b/internal/cmd/gzip/gzip.go
+@@ -87,7 +87,7 @@ func Main(args []string) int {
+ 	}
+ 	failed := false
+ 	fail := func(name string, err error) {
+-		diag.FileError(name, err)
++		diag.FileError(name, stream.Line(name), err)
+ 		failed = true
+ 	}
+ 	for _, op := range ops {
+--- a/internal/cmd/head/head.go
++++ b/internal/cmd/head/head.go
+@@ -28,7 +28,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -44,7 +44,7 @@ func Main(args []string) int {
+ 		stream.Write(line)
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/hex/hex.go
++++ b/internal/cmd/hex/hex.go
+@@ -29,14 +29,14 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+ 	if decode {
+ 		data, err := stream.ReadAll(f)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		digits := data[:0]
+@@ -58,7 +58,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/hexdump/hexdump.go
++++ b/internal/cmd/hexdump/hexdump.go
+@@ -25,7 +25,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -62,7 +62,7 @@ func Main(args []string) int {
+ 		stream.Write(append(line, '\n'))
+ 	})
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	stream.Write(append(numconv.AppendUintPad(line[:0], off, 16, addrWidth, '0'), '\n'))
+--- a/internal/cmd/iconv/iconv.go
++++ b/internal/cmd/iconv/iconv.go
+@@ -215,7 +215,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	rs, ok := decode(data, from)
+--- a/internal/cmd/join/join.go
++++ b/internal/cmd/join/join.go
+@@ -92,7 +92,7 @@ func Main(args []string) int {
+ 	for k, op := range operands {
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		for _, line := range lines.Contents(data) {
+--- a/internal/cmd/link/link.go
++++ b/internal/cmd/link/link.go
+@@ -6,6 +6,7 @@ import (
+ 
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -27,7 +28,7 @@ func Main(args []string) int {
+ 		if err == syscall.EEXIST {
+ 			name = ops[1]
+ 		}
+-		diag.FileError(name, err)
++		diag.FileError(name, stream.Line(name), err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/ln/ln.go
++++ b/internal/cmd/ln/ln.go
+@@ -7,6 +7,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -33,7 +34,7 @@ func Main(args []string) int {
+ 		dest := ops[len(ops)-1]
+ 		var ok bool
+ 		if pairs, ok = fsx.Destinations(ops[:len(ops)-1], dest); !ok {
+-			diag.FileError(dest, syscall.ENOTDIR)
++			diag.FileError(dest, stream.Line(dest), syscall.ENOTDIR)
+ 			return 2
+ 		}
+ 	}
+@@ -41,12 +42,12 @@ func Main(args []string) int {
+ 	for _, pr := range pairs {
+ 		if info, err := fsx.Lstat(pr.Dst); err == nil && force {
+ 			if info.IsDir() {
+-				diag.FileError(pr.Dst, syscall.EISDIR)
++				diag.FileError(pr.Dst, stream.Line(pr.Dst), syscall.EISDIR)
+ 				status = 2
+ 				continue
+ 			}
+ 			if err := syscall.Unlink(pr.Dst); err != nil {
+-				diag.FileError(pr.Dst, err)
++				diag.FileError(pr.Dst, stream.Line(pr.Dst), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -62,7 +63,7 @@ func Main(args []string) int {
+ 			if symbolic || err == syscall.EEXIST {
+ 				name = pr.Dst
+ 			}
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			status = 2
+ 		}
+ 	}
+--- a/internal/cmd/look/look.go
++++ b/internal/cmd/look/look.go
+@@ -34,7 +34,7 @@ func Main(args []string) int {
+ 	prefix, op := ops[0], ops[1]
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -67,7 +67,7 @@ func Main(args []string) int {
+ 		}
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	if !found {
+--- a/internal/cmd/ls/ls.go
++++ b/internal/cmd/ls/ls.go
+@@ -39,7 +39,7 @@ func (l *lister) entry(path, name string, info fsx.Info) {
+ func (l *lister) lstat(path string) (fsx.Info, bool) {
+ 	info, err := fsx.Lstat(path)
+ 	if err != nil {
+-		diag.FileError(path, err)
++		diag.FileError(path, stream.Line(path), err)
+ 		l.failed = true
+ 		return info, false
+ 	}
+@@ -109,7 +109,7 @@ func Main(args []string) int {
+ 		}
+ 		names, err := fsx.ReadDir(d)
+ 		if err != nil {
+-			diag.FileError(d, err)
++			diag.FileError(d, stream.Line(d), err)
+ 			l.failed = true
+ 			continue
+ 		}
+--- a/internal/cmd/md5sum/md5sum.go
++++ b/internal/cmd/md5sum/md5sum.go
+@@ -50,7 +50,7 @@ func Main(args []string) int {
+ 		if !check {
+ 			sum, err := sumOf(op, buf)
+ 			if err != nil {
+-				diag.FileError(op, err)
++				diag.FileError(op, stream.Line(op), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -59,7 +59,7 @@ func Main(args []string) int {
+ 		}
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -76,7 +76,7 @@ func Main(args []string) int {
+ 			sum, err := sumOf(name, buf)
+ 			switch {
+ 			case err != nil:
+-				diag.FileError(name, err)
++				diag.FileError(name, stream.Line(name), err)
+ 				stream.WriteString(pre + shown + ": FAILED open or read\n")
+ 				unread++
+ 			case digest.Hex(sum) == want:
+--- a/internal/cmd/mkdir/mkdir.go
++++ b/internal/cmd/mkdir/mkdir.go
+@@ -8,6 +8,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ // makeParents creates the missing leading directories of dir (-p): each
+@@ -52,7 +53,7 @@ func Main(args []string) int {
+ 	for _, dir := range ops {
+ 		if parents {
+ 			if err := makeParents(dir); err != nil {
+-				diag.FileError(dir, err)
++				diag.FileError(dir, stream.Line(dir), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -63,13 +64,13 @@ func Main(args []string) int {
+ 					continue
+ 				}
+ 			}
+-			diag.FileError(dir, err)
++			diag.FileError(dir, stream.Line(dir), err)
+ 			status = 2
+ 			continue
+ 		}
+ 		if hasM {
+ 			if err := syscall.Chmod(dir, mode.Apply(0o777, true)); err != nil {
+-				diag.FileError(dir, err)
++				diag.FileError(dir, stream.Line(dir), err)
+ 				status = 2
+ 			}
+ 		}
+--- a/internal/cmd/mkfifo/mkfifo.go
++++ b/internal/cmd/mkfifo/mkfifo.go
+@@ -7,6 +7,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -36,7 +37,7 @@ func Main(args []string) int {
+ 			err = syscall.Chmod(name, mode.Apply(0o666, false))
+ 		}
+ 		if err != nil {
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			status = 2
+ 		}
+ 	}
+--- a/internal/cmd/mv/mv.go
++++ b/internal/cmd/mv/mv.go
+@@ -7,6 +7,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -23,12 +24,12 @@ func Main(args []string) int {
+ 	dest := ops[len(ops)-1]
+ 	pairs, ok := fsx.Destinations(ops[:len(ops)-1], dest)
+ 	if !ok {
+-		diag.FileError(dest, syscall.ENOTDIR)
++		diag.FileError(dest, stream.Line(dest), syscall.ENOTDIR)
+ 		return 2
+ 	}
+ 	status := 0
+ 	report := func(path string, err error) {
+-		diag.FileError(path, err)
++		diag.FileError(path, stream.Line(path), err)
+ 		status = 2
+ 	}
+ 	for _, pr := range pairs {
+--- a/internal/cmd/nl/nl.go
++++ b/internal/cmd/nl/nl.go
+@@ -44,7 +44,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -65,7 +65,7 @@ func Main(args []string) int {
+ 		stream.Write(line)
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/numfmt/numfmt.go
++++ b/internal/cmd/numfmt/numfmt.go
+@@ -132,7 +132,7 @@ func Main(args []string) int {
+ 	if len(nums) == 0 {
+ 		data, err := stream.ReadFile("-")
+ 		if err != nil {
+-			diag.FileError("-", err)
++			diag.FileError("-", stream.Line("-"), err)
+ 			return 2
+ 		}
+ 		for _, l := range lines.Contents(data) {
+--- a/internal/cmd/od/od.go
++++ b/internal/cmd/od/od.go
+@@ -53,7 +53,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -79,7 +79,7 @@ func Main(args []string) int {
+ 		stream.Write(append(line, '\n'))
+ 	})
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	if addr[0] != 0 {
+--- a/internal/cmd/paste/paste.go
++++ b/internal/cmd/paste/paste.go
+@@ -97,7 +97,7 @@ func Main(args []string) int {
+ 	for _, op := range ops {
+ 		f, err := stream.Open(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			failed = true
+ 			continue
+ 		}
+@@ -118,7 +118,7 @@ func Main(args []string) int {
+ 		for i, f := range files {
+ 			data, err := stream.ReadAll(f)
+ 			if err != nil {
+-				diag.FileError(ops[i], err)
++				diag.FileError(ops[i], stream.Line(ops[i]), err)
+ 				return 2
+ 			}
+ 			contents[i] = lines.Contents(data)
+@@ -147,7 +147,7 @@ func Main(args []string) int {
+ 			line, ok := r.Next()
+ 			if !ok {
+ 				if r.Err != nil {
+-					diag.FileError(ops[i], r.Err)
++					diag.FileError(ops[i], stream.Line(ops[i]), r.Err)
+ 					return 2
+ 				}
+ 				readers[i] = nil
+--- a/internal/cmd/patch/patch.go
++++ b/internal/cmd/patch/patch.go
+@@ -267,7 +267,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(patchFile)
+ 	if err != nil {
+-		diag.FileError(patchFile, err)
++		diag.FileError(patchFile, stream.Line(patchFile), err)
+ 		return 2
+ 	}
+ 	sections, err := parsePatch(data)
+@@ -288,7 +288,7 @@ func Main(args []string) int {
+ 		content, err := stream.ReadFile(target)
+ 		if err != nil {
+ 			if !errors.Is(err, syscall.ENOENT) || sec.oldName != "/dev/null" {
+-				diag.FileError(target, err)
++				diag.FileError(target, stream.Line(target), err)
+ 				missing = true
+ 				continue
+ 			}
+@@ -349,11 +349,11 @@ func Main(args []string) int {
+ 		result := bytes.Join(text, nil)
+ 		if sec.newName == "/dev/null" && len(result) == 0 {
+ 			if err := syscall.Unlink(target); err != nil {
+-				diag.FileError(target, err)
++				diag.FileError(target, stream.Line(target), err)
+ 				missing = true
+ 			}
+ 		} else if err := fsx.PutFile(target, result); err != nil {
+-			diag.FileError(target, err)
++			diag.FileError(target, stream.Line(target), err)
+ 			missing = true
+ 		}
+ 	}
+--- a/internal/cmd/pwd/pwd.go
++++ b/internal/cmd/pwd/pwd.go
+@@ -20,7 +20,7 @@ func Main(args []string) int {
+ 	}
+ 	wd, err := fsx.Getwd()
+ 	if err != nil {
+-		diag.FileError(".", err)
++		diag.FileError(".", stream.Line("."), err)
+ 		return 2
+ 	}
+ 	stream.WriteString(wd + "\n")
+--- a/internal/cmd/realpath/realpath.go
++++ b/internal/cmd/realpath/realpath.go
+@@ -31,7 +31,7 @@ func Main(args []string) int {
+ 			}
+ 		}
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+--- a/internal/cmd/rev/rev.go
++++ b/internal/cmd/rev/rev.go
+@@ -21,7 +21,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -41,7 +41,7 @@ func Main(args []string) int {
+ 		stream.Write(line[len(content):])
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/rm/rm.go
++++ b/internal/cmd/rm/rm.go
+@@ -8,6 +8,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -29,7 +30,7 @@ func Main(args []string) int {
+ 	}
+ 	status := 0
+ 	report := func(path string, err error) {
+-		diag.FileError(path, err)
++		diag.FileError(path, stream.Line(path), err)
+ 		status = 2
+ 	}
+ 	for _, op := range ops {
+--- a/internal/cmd/rmdir/rmdir.go
++++ b/internal/cmd/rmdir/rmdir.go
+@@ -7,6 +7,7 @@ import (
+ 
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -32,7 +33,7 @@ func Main(args []string) int {
+ 		}
+ 		for {
+ 			if err := syscall.Rmdir(path); err != nil {
+-				diag.FileError(path, err)
++				diag.FileError(path, stream.Line(path), err)
+ 				status = 2
+ 				break
+ 			}
+--- a/internal/cmd/sed/sed.go
++++ b/internal/cmd/sed/sed.go
+@@ -338,7 +338,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(in)
+ 	if err != nil {
+-		diag.FileError(in, err)
++		diag.FileError(in, stream.Line(in), err)
+ 		return 2
+ 	}
+ 	var lines [][]byte
+--- a/internal/cmd/sha1sum/sha1sum.go
++++ b/internal/cmd/sha1sum/sha1sum.go
+@@ -50,7 +50,7 @@ func Main(args []string) int {
+ 		if !check {
+ 			sum, err := sumOf(op, buf)
+ 			if err != nil {
+-				diag.FileError(op, err)
++				diag.FileError(op, stream.Line(op), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -59,7 +59,7 @@ func Main(args []string) int {
+ 		}
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -76,7 +76,7 @@ func Main(args []string) int {
+ 			sum, err := sumOf(name, buf)
+ 			switch {
+ 			case err != nil:
+-				diag.FileError(name, err)
++				diag.FileError(name, stream.Line(name), err)
+ 				stream.WriteString(pre + shown + ": FAILED open or read\n")
+ 				unread++
+ 			case digest.Hex(sum) == want:
+--- a/internal/cmd/sha256sum/sha256sum.go
++++ b/internal/cmd/sha256sum/sha256sum.go
+@@ -50,7 +50,7 @@ func Main(args []string) int {
+ 		if !check {
+ 			sum, err := sumOf(op, buf)
+ 			if err != nil {
+-				diag.FileError(op, err)
++				diag.FileError(op, stream.Line(op), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -59,7 +59,7 @@ func Main(args []string) int {
+ 		}
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -76,7 +76,7 @@ func Main(args []string) int {
+ 			sum, err := sumOf(name, buf)
+ 			switch {
+ 			case err != nil:
+-				diag.FileError(name, err)
++				diag.FileError(name, stream.Line(name), err)
+ 				stream.WriteString(pre + shown + ": FAILED open or read\n")
+ 				unread++
+ 			case digest.Hex(sum) == want:
+--- a/internal/cmd/sha512sum/sha512sum.go
++++ b/internal/cmd/sha512sum/sha512sum.go
+@@ -50,7 +50,7 @@ func Main(args []string) int {
+ 		if !check {
+ 			sum, err := sumOf(op, buf)
+ 			if err != nil {
+-				diag.FileError(op, err)
++				diag.FileError(op, stream.Line(op), err)
+ 				status = 2
+ 				continue
+ 			}
+@@ -59,7 +59,7 @@ func Main(args []string) int {
+ 		}
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -76,7 +76,7 @@ func Main(args []string) int {
+ 			sum, err := sumOf(name, buf)
+ 			switch {
+ 			case err != nil:
+-				diag.FileError(name, err)
++				diag.FileError(name, stream.Line(name), err)
+ 				stream.WriteString(pre + shown + ": FAILED open or read\n")
+ 				unread++
+ 			case digest.Hex(sum) == want:
+--- a/internal/cmd/shuf/shuf.go
++++ b/internal/cmd/shuf/shuf.go
+@@ -79,7 +79,7 @@ func Main(args []string) int {
+ 		}
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		for _, l := range lines.Contents(data) {
+--- a/internal/cmd/sort/sort.go
++++ b/internal/cmd/sort/sort.go
+@@ -157,7 +157,7 @@ func Main(args []string) int {
+ 	for _, op := range ops {
+ 		data, err := stream.ReadFile(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			failed = true
+ 			continue
+ 		}
+--- a/internal/cmd/split/split.go
++++ b/internal/cmd/split/split.go
+@@ -73,7 +73,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	for k := int64(0); len(data) > 0; k++ {
+@@ -85,7 +85,7 @@ func Main(args []string) int {
+ 		}
+ 		name := prefix + sfx
+ 		if err := stream.WriteFile(name, data[:n]); err != nil {
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			return 2
+ 		}
+ 		data = data[n:]
+--- a/internal/cmd/stat/stat.go
++++ b/internal/cmd/stat/stat.go
+@@ -37,7 +37,7 @@ func Main(args []string) int {
+ 		}
+ 		info, err := stat(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+--- a/internal/cmd/strings/strings.go
++++ b/internal/cmd/strings/strings.go
+@@ -33,7 +33,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -49,7 +49,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/sum/sum.go
++++ b/internal/cmd/sum/sum.go
+@@ -36,7 +36,7 @@ func Main(args []string) int {
+ 	for _, op := range ops {
+ 		check, size, err := checksum(op, buf, sysv)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+--- a/internal/cmd/tac/tac.go
++++ b/internal/cmd/tac/tac.go
+@@ -22,7 +22,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	// Walk back from the end: each line runs from just after the previous
+--- a/internal/cmd/tail/tail.go
++++ b/internal/cmd/tail/tail.go
+@@ -29,7 +29,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -56,7 +56,7 @@ func Main(args []string) int {
+ 		}
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	for i := range ring {
+--- a/internal/cmd/tar/tar.go
++++ b/internal/cmd/tar/tar.go
+@@ -21,7 +21,7 @@ type state struct {
+ }
+ 
+ func (s *state) fileError(path string, err error) {
+-	diag.FileError(path, err)
++	diag.FileError(path, stream.Line(path), err)
+ 	s.failed = true
+ }
+ 
+@@ -31,7 +31,7 @@ func enter(dir string, has bool) bool {
+ 		return true
+ 	}
+ 	if err := syscall.Chdir(dir); err != nil {
+-		diag.FileError(dir, err)
++		diag.FileError(dir, stream.Line(dir), err)
+ 		return false
+ 	}
+ 	return true
+@@ -97,7 +97,7 @@ func create(s *state, name string, cdir string, hasC bool, paths []string) int {
+ 		var err error
+ 		fd, err = syscall.Open(name, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_TRUNC|syscall.O_CLOEXEC, 0o666)
+ 		if err != nil {
+-			diag.FileError(name, err)
++			diag.FileError(name, stream.Line(name), err)
+ 			return 2
+ 		}
+ 		defer syscall.Close(fd)
+@@ -119,7 +119,7 @@ func create(s *state, name string, cdir string, hasC bool, paths []string) int {
+ 				continue
+ 			}
+ 			if err != nil {
+-				diag.FileError(name, err)
++				diag.FileError(name, stream.Line(name), err)
+ 				return 2
+ 			}
+ 			data = data[n:]
+@@ -173,7 +173,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(name)
+ 	if err != nil {
+-		diag.FileError(name, err)
++		diag.FileError(name, stream.Line(name), err)
+ 		return 2
+ 	}
+ 	if !enter(cdir, hasC) {
+--- a/internal/cmd/tee/tee.go
++++ b/internal/cmd/tee/tee.go
+@@ -23,7 +23,7 @@ func Main(args []string) int {
+ 	for _, op := range p.Operands() {
+ 		f, err := os.OpenFile(op, mode, 0o666)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -39,7 +39,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(in, buf)
+ 		if err != nil {
+-			diag.FileError("-", err)
++			diag.FileError("-", stream.Line("-"), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/touch/touch.go
++++ b/internal/cmd/touch/touch.go
+@@ -9,6 +9,7 @@ import (
+ 	"toolb/internal/lib/fsx"
+ 	"toolb/internal/lib/numconv"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ // utimeNow asks utimensat for the current time.
+@@ -58,7 +59,7 @@ func Main(args []string) int {
+ 			}
+ 		}
+ 		if err != nil {
+-			diag.FileError(f, err)
++			diag.FileError(f, stream.Line(f), err)
+ 			status = 2
+ 		}
+ 	}
+--- a/internal/cmd/tr/tr.go
++++ b/internal/cmd/tr/tr.go
+@@ -152,7 +152,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(in, buf)
+ 		if err != nil {
+-			diag.FileError("-", err)
++			diag.FileError("-", stream.Line("-"), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/truncate/truncate.go
++++ b/internal/cmd/truncate/truncate.go
+@@ -7,6 +7,7 @@ import (
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/numconv"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -37,7 +38,7 @@ func Main(args []string) int {
+ 	for _, f := range ops {
+ 		fd, err := syscall.Open(f, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o666)
+ 		if err != nil {
+-			diag.FileError(f, err)
++			diag.FileError(f, stream.Line(f), err)
+ 			status = 2
+ 			continue
+ 		}
+@@ -60,7 +61,7 @@ func Main(args []string) int {
+ 		}
+ 		syscall.Close(fd)
+ 		if err != nil {
+-			diag.FileError(f, err)
++			diag.FileError(f, stream.Line(f), err)
+ 			status = 2
+ 		}
+ 	}
+--- a/internal/cmd/tsort/tsort.go
++++ b/internal/cmd/tsort/tsort.go
+@@ -24,7 +24,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	var tokens []string
+--- a/internal/cmd/unexpand/unexpand.go
++++ b/internal/cmd/unexpand/unexpand.go
+@@ -39,7 +39,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -52,7 +52,7 @@ func Main(args []string) int {
+ 		convert(line, n, all)
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/uniq/uniq.go
++++ b/internal/cmd/uniq/uniq.go
+@@ -32,7 +32,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -64,7 +64,7 @@ func Main(args []string) int {
+ 		group, size = append(group[:0], content...), 1
+ 	}
+ 	if r.Err != nil {
+-		diag.FileError(op, r.Err)
++		diag.FileError(op, stream.Line(op), r.Err)
+ 		return 2
+ 	}
+ 	emit()
+--- a/internal/cmd/unix2dos/unix2dos.go
++++ b/internal/cmd/unix2dos/unix2dos.go
+@@ -21,7 +21,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -31,7 +31,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/unlink/unlink.go
++++ b/internal/cmd/unlink/unlink.go
+@@ -6,6 +6,7 @@ import (
+ 
+ 	"toolb/internal/lib/diag"
+ 	"toolb/internal/lib/opts"
++	"toolb/internal/lib/stream"
+ )
+ 
+ func Main(args []string) int {
+@@ -23,7 +24,7 @@ func Main(args []string) int {
+ 		return diag.ExtraOperand(ops[1])
+ 	}
+ 	if err := syscall.Unlink(ops[0]); err != nil {
+-		diag.FileError(ops[0], err)
++		diag.FileError(ops[0], stream.Line(ops[0]), err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/unvis/unvis.go
++++ b/internal/cmd/unvis/unvis.go
+@@ -54,7 +54,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	out, ok := decode(data)
+--- a/internal/cmd/uudecode/uudecode.go
++++ b/internal/cmd/uudecode/uudecode.go
+@@ -85,7 +85,7 @@ func Main(args []string) int {
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	mode, name, out, ok := decode(data)
+@@ -101,11 +101,11 @@ func Main(args []string) int {
+ 		target = outArg
+ 	}
+ 	if err := stream.WriteFile(target, out); err != nil {
+-		diag.FileError(target, err)
++		diag.FileError(target, stream.Line(target), err)
+ 		return 2
+ 	}
+ 	if err := os.Chmod(target, os.FileMode(mode&0o777)); err != nil {
+-		diag.FileError(target, err)
++		diag.FileError(target, stream.Line(target), err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/uuencode/uuencode.go
++++ b/internal/cmd/uuencode/uuencode.go
+@@ -36,14 +36,14 @@ func Main(args []string) int {
+ 		op = ops[0]
+ 		info, err := fsx.Stat(op)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		mode = info.Mode & 0o777
+ 	}
+ 	data, err := stream.ReadFile(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	stream.WriteString("begin " + strconv.FormatUint(uint64(mode), 8) + " " + name + "\n")
+--- a/internal/cmd/vis/vis.go
++++ b/internal/cmd/vis/vis.go
+@@ -24,7 +24,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -33,7 +33,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/wc/wc.go
++++ b/internal/cmd/wc/wc.go
+@@ -35,7 +35,7 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+@@ -45,7 +45,7 @@ func Main(args []string) int {
+ 	for {
+ 		n, err := stream.Read(f, buf)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		if n == 0 {
+--- a/internal/cmd/xxd/xxd.go
++++ b/internal/cmd/xxd/xxd.go
+@@ -50,14 +50,14 @@ func Main(args []string) int {
+ 	}
+ 	f, err := stream.Open(op)
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	defer stream.Close(f)
+ 	if reverse {
+ 		data, err := stream.ReadAll(f)
+ 		if err != nil {
+-			diag.FileError(op, err)
++			diag.FileError(op, stream.Line(op), err)
+ 			return 2
+ 		}
+ 		out, ok := unhex(data, plain)
+@@ -96,7 +96,7 @@ func Main(args []string) int {
+ 		stream.Write(append(line, '\n'))
+ 	})
+ 	if err != nil {
+-		diag.FileError(op, err)
++		diag.FileError(op, stream.Line(op), err)
+ 		return 2
+ 	}
+ 	return 0
+--- a/internal/cmd/zcat/zcat.go
++++ b/internal/cmd/zcat/zcat.go
+@@ -87,7 +87,7 @@ func Main(args []string) int {
+ 	}
+ 	failed := false
+ 	fail := func(name string, err error) {
+-		diag.FileError(name, err)
++		diag.FileError(name, stream.Line(name), err)
+ 		failed = true
+ 	}
+ 	for _, op := range ops {
+--- a/internal/lib/diag/diag.go
++++ b/internal/lib/diag/diag.go
+@@ -4,6 +4,7 @@ package diag
+ 
+ import (
+ 	"errors"
++	"strconv"
+ 	"syscall"
+ )
+ 
+@@ -86,9 +87,11 @@ func DataError(operand string) int {
+ 	return 2
+ }
+ 
+-// FileError prints "toolb: CMD: OPERAND: REASON" for err.
+-func FileError(operand string, err error) {
+-	emit(command, ": ", operand, ": ", Reason(err))
++// FileError prints "toolb: CMD: OPERAND:LINE: REASON" for err, where LINE
++// is 1 + the number of LF bytes the caller consumed from OPERAND before the
++// error (1 for open failures).
++func FileError(operand string, line int64, err error) {
++	emit(command, ": ", operand, ":", strconv.FormatInt(line, 10), ": ", Reason(err))
+ }
+ 
+ // Reason maps an error to the fixed REASON table.
+--- a/internal/lib/fsx/tree.go
++++ b/internal/lib/fsx/tree.go
+@@ -1,6 +1,7 @@
+ package fsx
+ 
+ import (
++	"bytes"
+ 	"strings"
+ 	"syscall"
+ 
+@@ -127,8 +128,11 @@ type Copier struct {
+ 	Failed    bool
+ }
+ 
+-func (c *Copier) report(path string, err error) {
+-	diag.FileError(path, err)
++func (c *Copier) report(path string, err error) { c.reportAt(path, 1, err) }
++
++// reportAt diagnoses err for path after line-1 LF bytes were read from it.
++func (c *Copier) reportAt(path string, line int64, err error) {
++	diag.FileError(path, line, err)
+ 	c.Failed = true
+ }
+ 
+@@ -218,7 +222,7 @@ func (c *Copier) copyData(src, dst string) bool {
+ 	// leaves dst untouched; files in the suite are small.
+ 	data, err := readFd(in)
+ 	if err != nil {
+-		c.report(src, err)
++		c.reportAt(src, 1+int64(bytes.Count(data, []byte{'\n'})), err)
+ 		return false
+ 	}
+ 	return c.put(dst, data)
+@@ -253,6 +257,8 @@ func PutFile(name string, data []byte) error {
+ 	return syscall.Close(fd)
+ }
+ 
++// readFd reads fd to its end; after a read error it also returns the data
++// read before it.
+ func readFd(fd int) ([]byte, error) {
+ 	var data []byte
+ 	buf := make([]byte, 64<<10)
+@@ -262,7 +268,7 @@ func readFd(fd int) ([]byte, error) {
+ 			continue
+ 		}
+ 		if err != nil {
+-			return nil, err
++			return data, err
+ 		}
+ 		if n <= 0 {
+ 			return data, nil
+--- a/internal/lib/stream/stream.go
++++ b/internal/lib/stream/stream.go
+@@ -2,6 +2,7 @@
+ package stream
+ 
+ import (
++	"bytes"
+ 	"io"
+ 	"os"
+ 	"slices"
+@@ -88,17 +89,35 @@ func WriteUintPadded(v uint64, width int64) {
+ 	Write(digits)
+ }
+ 
++// For file diagnostics: the operand each open input was opened as, and the
++// LF bytes read so far from the latest Open of each operand.
++var (
++	operands = map[*os.File]string{}
++	lfCounts = map[string]int64{}
++)
++
++// Line returns 1 + the number of LF bytes read from operand since it was
++// last opened with Open (1 if it never was): the LINE of a file diagnostic.
++func Line(operand string) int64 { return 1 + lfCounts[operand] }
++
+ // Open opens an input operand; "-" is standard input.
+ func Open(operand string) (*os.File, error) {
+-	if operand == "-" {
+-		return os.Stdin, nil
++	lfCounts[operand] = 0
++	f := os.Stdin
++	if operand != "-" {
++		var err error
++		if f, err = os.Open(operand); err != nil {
++			return nil, err
++		}
+ 	}
+-	return os.Open(operand)
++	operands[f] = operand
++	return f, nil
+ }
+ 
+ // Close closes an input from Open (standard input stays open).
+ func Close(f *os.File) {
+ 	if f != os.Stdin {
++		delete(operands, f)
+ 		f.Close()
+ 	}
+ }
+@@ -106,6 +125,9 @@ func Close(f *os.File) {
+ // Read reads up to len(buf) bytes; n == 0 with a nil error is end of input.
+ func Read(f *os.File, buf []byte) (int, error) {
+ 	n, err := f.Read(buf)
++	if op, ok := operands[f]; ok && n > 0 {
++		lfCounts[op] += int64(bytes.Count(buf[:n], []byte{'\n'}))
++	}
+ 	if err == io.EOF {
+ 		err = nil
+ 	}

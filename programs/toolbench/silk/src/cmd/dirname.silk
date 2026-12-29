@@ -1,0 +1,33 @@
+// dirname NAME (spec/standard.md)
+import lib.diag
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var name = args[o.index]
+  var e = name.len
+  while (e > 0 && name[e - 1] == '/') e--
+  if (name.len > 0 && e == 0) {
+    stream.write("/\n")
+    return 0
+  }
+  var s = e
+  while (s > 0 && name[s - 1] != '/') s--
+  if (s == 0) {
+    stream.write(".\n")
+    return 0
+  }
+  while (s > 0 && name[s - 1] == '/') s--
+  if (s == 0) {
+    stream.write("/\n")
+    return 0
+  }
+  stream.write(name[0..s])
+  stream.byte('\n')
+  return 0
+}

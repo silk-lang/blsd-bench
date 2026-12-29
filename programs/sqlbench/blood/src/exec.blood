@@ -1,0 +1,963 @@
+namespace sqlb
+
+// Script execution: access paths through the write buffer, hash join,
+// hash aggregation, sort, limit, INSERT, UPDATE and transactions
+// (spec/m3.md sections 1, 5.2 and 6).
+
+pub struct OutBuf {
+    buf: std.bytes.Bytes,
+    to_stdout: bool,
+    fnv_hash: u64,
+    fnv_lines: u64,
+    err: bool,
+}
+
+pub fn out_stdout() -> OutBuf {
+    OutBuf {
+        buf: std.bytes.Bytes.with_capacity(65536u64),
+        to_stdout: true,
+        fnv_hash: 0xcbf29ce484222325u64,
+        fnv_lines: 0u64,
+        err: false,
+    }
+}
+
+pub fn out_fnv() -> OutBuf {
+    OutBuf {
+        buf: std.bytes.Bytes.with_capacity(4096u64),
+        to_stdout: false,
+        fnv_hash: 0xcbf29ce484222325u64,
+        fnv_lines: 0u64,
+        err: false,
+    }
+}
+
+pub fn OutBuf.flush_buf(mut o: OutBuf) needs { std.sys.Stdio } {
+    if o.buf.is_empty() {
+        return
+    }
+    let data: [u8] = o.buf.view_of()
+    if o.to_stdout {
+        try {
+            std.sys.Stdio.write_out(data)?
+        } catch {
+            std.sys.IoError { .. } => {
+                o.err = true
+            }
+        }
+    } else {
+        let h: u64 = o.fnv_hash
+        let lines: u64 = o.fnv_lines
+        let i: u64 = 0u64
+        while i < data.len() {
+            let b: u8 = data[i]
+            h = (h ^ b.to_u64()).wrapping_mul(0x100000001b3u64)
+            if b == 10u8 {
+                lines = lines + 1u64
+            }
+            i = i + 1u64
+        }
+        o.fnv_hash = h
+        o.fnv_lines = lines
+    }
+    o.buf.clear()
+}
+
+pub fn OutBuf.put_bytes(mut o: OutBuf, bs: [u8]) needs { std.sys.Stdio } {
+    o.buf.push_bytes(bs)
+    if o.buf.len() >= 65536u64 {
+        o.flush_buf()
+    }
+}
+
+pub fn OutBuf.put_str(mut o: OutBuf, s: str) needs { std.sys.Stdio } {
+    o.buf.push_str(s)
+    if o.buf.len() >= 65536u64 {
+        o.flush_buf()
+    }
+}
+
+pub fn OutBuf.put_byte(mut o: OutBuf, b: u8) needs { std.sys.Stdio } {
+    o.buf.push_byte(b)
+    if o.buf.len() >= 65536u64 {
+        o.flush_buf()
+    }
+}
+
+pub fn OutBuf.put_i64(mut o: OutBuf, v: i64) needs { std.sys.Stdio } {
+    o.buf.push_i64(v)
+}
+
+pub fn OutBuf.put_row(mut o: OutBuf, r: Row, cols: u64) needs { std.sys.Stdio } {
+    let i: u64 = 0u64
+    while i < cols {
+        if i > 0u64 {
+            o.buf.push_byte(44u8)
+        }
+        o.buf.push_i64(r.c[i])
+        i = i + 1u64
+    }
+    o.buf.push_byte(10u8)
+    if o.buf.len() >= 65536u64 {
+        o.flush_buf()
+    }
+}
+
+pub fn OutBuf.finish(mut o: OutBuf) needs { std.sys.Stdio } fails { SqlbError } {
+    o.flush_buf()
+    if o.err {
+        fail fail_err(2i32, "io: cannot write stdout")
+    }
+}
+
+// ------------------------------------------------------------------ write buffer
+
+@derive(Copy)
+struct Buffered {
+    row: Row,
+    is_new: bool,
+}
+
+pub struct Txn {
+    rows0: Map<i64, Buffered>,
+    rows1: Map<i64, Buffered>,
+    new_keys0: Vec<i64>,
+    new_keys1: Vec<i64>,
+    sorted0: bool,
+    sorted1: bool,
+}
+
+pub fn txn_new() -> Txn {
+    Txn {
+        rows0: Map.new<i64, Buffered>(),
+        rows1: Map.new<i64, Buffered>(),
+        new_keys0: Vec.new<i64>(),
+        new_keys1: Vec.new<i64>(),
+        sorted0: true,
+        sorted1: true,
+    }
+}
+
+fn Txn.is_empty(t: Txn) -> bool {
+    t.rows0.len() == 0u64 && t.rows1.len() == 0u64
+}
+
+fn Txn.has_rows(t: Txn, table: u64) -> bool {
+    if table == 0u64 { t.rows0.len() > 0u64 } else { t.rows1.len() > 0u64 }
+}
+
+fn Txn.get_row(t: Txn, table: u64, k: i64) -> Option<Row> {
+    if table == 0u64 {
+        match t.rows0.get_view(k) {
+            Option.Some(b) => Option.Some(b.row),
+            Option.None => Option.None,
+        }
+    } else {
+        match t.rows1.get_view(k) {
+            Option.Some(b) => Option.Some(b.row),
+            Option.None => Option.None,
+        }
+    }
+}
+
+fn Txn.contains(t: Txn, table: u64, k: i64) -> bool {
+    if table == 0u64 { t.rows0.contains(k) } else { t.rows1.contains(k) }
+}
+
+fn Txn.prepare(mut t: Txn, table: u64) {
+    if table == 0u64 {
+        if !t.sorted0 {
+            t.new_keys0.sort()
+            t.sorted0 = true
+        }
+    } else {
+        if !t.sorted1 {
+            t.new_keys1.sort()
+            t.sorted1 = true
+        }
+    }
+}
+
+fn Txn.insert_new(mut t: Txn, table: u64, row: Row) {
+    let k: i64 = row.c[0u64]
+    if table == 0u64 {
+        t.rows0.insert(k, Buffered { row, is_new: true })
+        t.new_keys0.push(k)
+        t.sorted0 = false
+    } else {
+        t.rows1.insert(k, Buffered { row, is_new: true })
+        t.new_keys1.push(k)
+        t.sorted1 = false
+    }
+}
+
+fn Txn.update_row(mut t: Txn, table: u64, row: Row) {
+    let k: i64 = row.c[0u64]
+    if table == 0u64 {
+        match t.rows0.get_view(k) {
+            Option.Some(b) => {
+                let keep_new: bool = b.is_new
+                t.rows0.insert(k, Buffered { row, is_new: keep_new })
+            }
+            Option.None => {
+                t.rows0.insert(k, Buffered { row, is_new: false })
+            }
+        }
+    } else {
+        match t.rows1.get_view(k) {
+            Option.Some(b) => {
+                let keep_new: bool = b.is_new
+                t.rows1.insert(k, Buffered { row, is_new: keep_new })
+            }
+            Option.None => {
+                t.rows1.insert(k, Buffered { row, is_new: false })
+            }
+        }
+    }
+}
+
+fn partition_ge(keys: [i64], target: i64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = keys.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if keys[mid] < target {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+fn partition_gt(keys: [i64], target: i64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = keys.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if keys[mid] <= target {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+// ------------------------------------------------------------------ access paths
+
+struct AccessIter {
+    table: u64,
+    is_lookup: bool,
+    lookup_done: bool,
+    lookup_key: i64,
+    cur: Cursor,
+    merge: bool,
+    ni: u64,
+    nend: u64,
+    has_pending: bool,
+    pending: Row,
+    tree_done: bool,
+}
+
+fn access_iter_new(table: u64, access: Access, has_txn: bool, txn: Txn) -> AccessIter {
+    let is_lookup: bool = false
+    let lookup_key: i64 = 0i64
+    let lo: i64 = std.i64.MIN
+    let hi: i64 = std.i64.MAX
+    let cur: Cursor = cursor_scan(table)
+    match access {
+        Access.Lookup(k) => {
+            is_lookup = true
+            lookup_key = k
+        }
+        Access.Scan => {
+            cur = cursor_scan(table)
+            lo = std.i64.MIN
+            hi = std.i64.MAX
+        }
+        Access.Range { lo: rlo, hi: rhi } => {
+            cur = cursor_range(table, rlo, rhi)
+            lo = rlo
+            hi = rhi
+        }
+    }
+    let merge: bool = false
+    let ni: u64 = 0u64
+    let nend: u64 = 0u64
+    if !is_lookup && has_txn && txn.has_rows(table) {
+        merge = true
+        if table == 0u64 {
+            ni = partition_ge(txn.new_keys0, lo)
+            let e: u64 = partition_gt(txn.new_keys0, hi)
+            nend = if e > ni { e } else { ni }
+        } else {
+            ni = partition_ge(txn.new_keys1, lo)
+            let e: u64 = partition_gt(txn.new_keys1, hi)
+            nend = if e > ni { e } else { ni }
+        }
+    }
+    AccessIter {
+        table,
+        is_lookup,
+        lookup_done: false,
+        lookup_key,
+        cur: move cur,
+        merge,
+        ni,
+        nend,
+        has_pending: false,
+        pending: zero_row(),
+        tree_done: false,
+    }
+}
+
+fn AccessIter.next(
+    mut it: AccessIter,
+    mut db: Db,
+    has_txn: bool,
+    txn: Txn,
+    mut row: Row,
+) -> bool needs { std.os.Libc } fails { SqlbError } {
+    let t: u64 = it.table
+    if it.is_lookup {
+        if it.lookup_done {
+            return false
+        }
+        it.lookup_done = true
+        if has_txn {
+            match txn.get_row(t, it.lookup_key) {
+                Option.Some(r) => {
+                    row = r
+                    db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
+                    return true
+                }
+                Option.None => {}
+            }
+        }
+        match db.lookup(t, it.lookup_key)? {
+            Option.Some(pos) => {
+                read_row(db.pager.frames[pos.0], table_cols(t), pos.1, mut row)
+                db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
+                return true
+            }
+            Option.None => { return false }
+        }
+    }
+    if !it.merge {
+        return it.cur.next(mut db, mut row)?
+    }
+    if !it.has_pending && !it.tree_done {
+        let r: Row = zero_row()
+        if it.cur.next(mut db, mut r)? {
+            it.has_pending = true
+            it.pending = r
+        } else {
+            it.tree_done = true
+        }
+    }
+    let has_nk: bool = it.ni < it.nend
+    let nk: i64 = 0i64
+    if has_nk {
+        nk = if t == 0u64 { txn.new_keys0[it.ni] } else { txn.new_keys1[it.ni] }
+    }
+    if !it.has_pending && !has_nk {
+        return false
+    }
+    if has_nk && (!it.has_pending || nk < it.pending.c[0u64]) {
+        it.ni = it.ni + 1u64
+        db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
+        match txn.get_row(t, nk) {
+            Option.Some(r) => { row = r }
+            Option.None => {}
+        }
+        return true
+    }
+    let p: Row = it.pending
+    it.has_pending = false
+    match txn.get_row(t, p.c[0u64]) {
+        Option.Some(r) => { row = r }
+        Option.None => { row = p }
+    }
+    true
+}
+
+fn key_exists(mut db: Db, txn: Txn, t: u64, k: i64) -> bool needs { std.os.Libc } fails { SqlbError } {
+    if txn.contains(t, k) {
+        return true
+    }
+    match db.lookup(t, k)? {
+        Option.Some(_) => true,
+        Option.None => false,
+    }
+}
+
+// ------------------------------------------------------------------ SELECT helpers
+
+struct Source {
+    it: AccessIter,
+    plan: TablePlan,
+    has_build: bool,
+    build: Map<i64, i64>,
+}
+
+fn Source.next(
+    mut src: Source,
+    mut db: Db,
+    has_txn: bool,
+    txn: Txn,
+    mut t: Tuple7,
+) -> bool needs { std.os.Libc } fails { SqlbError } {
+    let r: Row = zero_row()
+    while true {
+        if !src.it.next(mut db, has_txn, txn, mut r)? {
+            return false
+        }
+        if !src.plan.passes(r) {
+            continue
+        }
+        if src.has_build {
+            match src.build.get_view(r.c[1u64]) {
+                Option.Some(reg) => {
+                    t.c[0u64] = r.c[1u64]
+                    t.c[1u64] = reg.to_owned()
+                }
+                Option.None => { continue }
+            }
+        }
+        if src.plan.table == CUSTOMERS {
+            t.c[0u64] = r.c[0u64]
+            t.c[1u64] = r.c[1u64]
+        } else {
+            let c: u64 = 0u64
+            while c < 5u64 {
+                t.c[2u64 + c] = r.c[c]
+                c = c + 1u64
+            }
+        }
+        return true
+    }
+    false
+}
+
+struct Group {
+    key: Vec<i64>,
+    rows: u64,
+    acc: Vec<i64>,
+}
+
+@derive(Copy)
+struct SortSpec {
+    is_key: bool,
+    idx: u64,
+    desc: bool,
+}
+
+@derive(Copy)
+struct ProjSortSpec {
+    slot_idx: u64,
+    desc: bool,
+}
+
+fn find_group_idx(groups: [RCol], target: RCol) -> u64 {
+    let i: u64 = 0u64
+    while i < groups.len() {
+        if groups[i] == target {
+            return i
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+fn find_item_idx(items: [RItem], target: RItem) -> u64 {
+    let i: u64 = 0u64
+    while i < items.len() {
+        let it: RItem = items[i]
+        if it.kind == target.kind && it.has_rc == target.has_rc && (!it.has_rc || it.rc == target.rc) {
+            return i
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+fn cmp_i64(a: i64, b: i64) -> Ordering {
+    if a < b {
+        Ordering.Less
+    } else if a > b {
+        Ordering.Greater
+    } else {
+        Ordering.Equal
+    }
+}
+
+fn directed_ord(o: Ordering, desc: bool) -> Ordering {
+    if !desc {
+        return o
+    }
+    match o {
+        Ordering.Less => Ordering.Greater,
+        Ordering.Equal => Ordering.Equal,
+        Ordering.Greater => Ordering.Less,
+    }
+}
+
+fn run_aggregate(
+    q: QueryPlan,
+    mut src: Source,
+    mut db: Db,
+    has_txn: bool,
+    txn: Txn,
+    mut out: OutBuf,
+) needs { std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let n: u64 = q.items.len()
+    let group_slots: Vec<u64> = Vec.with_capacity<u64>(q.group.len())
+    let gi0: u64 = 0u64
+    while gi0 < q.group.len() {
+        group_slots.push(slot(q.group[gi0]))
+        gi0 = gi0 + 1u64
+    }
+    let item_kinds: Vec<Kind> = Vec.with_capacity<Kind>(n)
+    let item_slots: Vec<u64> = Vec.with_capacity<u64>(n)
+    let ii: u64 = 0u64
+    while ii < n {
+        item_kinds.push(q.items[ii].kind)
+        if q.items[ii].has_rc {
+            item_slots.push(slot(q.items[ii].rc))
+        } else {
+            item_slots.push(0u64)
+        }
+        ii = ii + 1u64
+    }
+    let groups: Vec<Group> = Vec.new<Group>()
+    let index: Map<Vec<i64>, u64> = Map.new<Vec<i64>, u64>()
+    if q.group.is_empty() {
+        groups.push(Group { key: Vec.new<i64>(), rows: 0u64, acc: Vec.filled<i64>(n, 0i64) })
+    }
+    let key: Vec<i64> = Vec.with_capacity<i64>(group_slots.len())
+    let t: Tuple7 = zero_tuple7()
+    while src.next(mut db, has_txn, txn, mut t)? {
+        let gi: u64 = 0u64
+        if !group_slots.is_empty() {
+            key.clear()
+            let ki: u64 = 0u64
+            while ki < group_slots.len() {
+                key.push(t.c[group_slots[ki]])
+                ki = ki + 1u64
+            }
+            match index.index_of_slice_opt(key) {
+                Option.Some(idx) => {
+                    gi = idx
+                }
+                Option.None => {
+                    gi = groups.len()
+                    groups.push(Group { key: key.clone(), rows: 0u64, acc: Vec.filled<i64>(n, 0i64) })
+                    index.insert(key.clone(), gi)
+                }
+            }
+        }
+        groups[gi].rows = groups[gi].rows + 1u64
+        let ai: u64 = 0u64
+        while ai < n {
+            let k: Kind = item_kinds[ai]
+            if k == Kind.Sum {
+                let s_val: i64 = t.c[item_slots[ai]]
+                let cur_acc: i64 = groups[gi].acc[ai]
+                let next_acc: i64 = try {
+                    cur_acc.checked_add(s_val)?
+                } catch {
+                    std.Overflow { .. } => {
+                        fail plan_err("overflow", q.items[ai].off)
+                    }
+                }
+                groups[gi].acc[ai] = next_acc
+            } else if k == Kind.Count {
+                groups[gi].acc[ai] = groups[gi].acc[ai] + 1i64
+            }
+            ai = ai + 1u64
+        }
+    }
+    if q.has_sort {
+        let specs: Vec<SortSpec> = Vec.with_capacity<SortSpec>(q.sort_keys.len())
+        let si: u64 = 0u64
+        while si < q.sort_keys.len() {
+            let sk: RItem = q.sort_keys[si]
+            if sk.kind == Kind.Col {
+                specs.push(SortSpec { is_key: true, idx: find_group_idx(q.group, sk.rc), desc: sk.desc })
+            } else {
+                specs.push(SortSpec { is_key: false, idx: find_item_idx(q.items, sk), desc: sk.desc })
+            }
+            si = si + 1u64
+        }
+        groups.sort_by { (a: Group, b: Group) -> Ordering =>
+            let i: u64 = 0u64
+            while i < specs.len() {
+                let sp: SortSpec = specs[i]
+                let o: Ordering = if sp.is_key {
+                    cmp_i64(a.key[sp.idx], b.key[sp.idx])
+                } else {
+                    cmp_i64(a.acc[sp.idx], b.acc[sp.idx])
+                }
+                if o is .Less | .Greater {
+                    return directed_ord(o, sp.desc)
+                }
+                i = i + 1u64
+            }
+            Ordering.Equal
+        }
+    }
+    let out_cols: Vec<SortSpec> = Vec.with_capacity<SortSpec>(n)
+    let oi: u64 = 0u64
+    while oi < n {
+        let it: RItem = q.items[oi]
+        if it.kind == Kind.Col {
+            out_cols.push(SortSpec { is_key: true, idx: find_group_idx(q.group, it.rc), desc: false })
+        } else {
+            out_cols.push(SortSpec { is_key: false, idx: oi, desc: false })
+        }
+        oi = oi + 1u64
+    }
+    let lim: u64 = if q.has_limit && q.limit < groups.len() { q.limit } else { groups.len() }
+    let rg: u64 = 0u64
+    while rg < lim {
+        let ci: u64 = 0u64
+        while ci < n {
+            if ci > 0u64 {
+                out.put_byte(44u8)
+            }
+            let oc: SortSpec = out_cols[ci]
+            if oc.is_key {
+                out.put_i64(groups[rg].key[oc.idx])
+            } else if item_kinds[oc.idx] == Kind.Sum && groups[rg].rows == 0u64 {
+                out.put_str("NULL")
+            } else {
+                out.put_i64(groups[rg].acc[oc.idx])
+            }
+            ci = ci + 1u64
+        }
+        out.put_byte(10u8)
+        rg = rg + 1u64
+    }
+}
+
+// ------------------------------------------------------------------ Engine
+
+pub struct Engine {
+    db: Db,
+    has_txn: bool,
+    txn: Txn,
+    out: OutBuf,
+}
+
+pub fn engine_new(move db: Db, move out: OutBuf) -> Engine {
+    Engine { db: move db, has_txn: false, txn: txn_new(), out: move out }
+}
+
+pub fn Engine.exec(mut eng: Engine, stmts: [Stmt]) needs { std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let i: u64 = 0u64
+    while i < stmts.len() {
+        eng.stmt(stmts[i])?
+        i = i + 1u64
+    }
+}
+
+pub fn Engine.access_out(mut eng: Engine, t: u64, access: Access) needs { std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    if eng.has_txn {
+        if access is .Range { .. } {
+            eng.txn.prepare(t)
+        }
+    }
+    let it: AccessIter = access_iter_new(t, access, eng.has_txn, eng.txn)
+    let r: Row = zero_row()
+    let cols: u64 = table_cols(t)
+    while it.next(mut eng.db, eng.has_txn, eng.txn, mut r)? {
+        eng.out.put_row(r, cols)
+    }
+}
+
+@derive(Copy)
+struct CommitEntry {
+    key: i64,
+    val: Buffered,
+}
+
+fn Engine.commit(mut eng: Engine) needs { std.os.Libc } fails { SqlbError } {
+    if eng.txn.is_empty() {
+        return
+    }
+    let t: u64 = 0u64
+    while t < 2u64 {
+        let entries: Vec<CommitEntry> = Vec.new<CommitEntry>()
+        if t == 0u64 {
+            eng.txn.rows0.for_each { k, v =>
+                entries.push(CommitEntry { key: k, val: v })
+            }
+        } else {
+            eng.txn.rows1.for_each { k, v =>
+                entries.push(CommitEntry { key: k, val: v })
+            }
+        }
+        entries.sort_by { (a: CommitEntry, b: CommitEntry) -> Ordering =>
+            cmp_i64(a.key, b.key)
+        }
+        let i: u64 = 0u64
+        while i < entries.len() {
+            let e: CommitEntry = entries[i]
+            if e.val.is_new {
+                if !eng.db.insert(t, e.val.row)? {
+                    fail format_err("duplicate key on commit")
+                }
+            } else {
+                eng.db.update_in_place(t, e.val.row)?
+            }
+            i = i + 1u64
+        }
+        t = t + 1u64
+    }
+    eng.db.pager.flush()?
+    eng.txn = txn_new()
+}
+
+fn Engine.stmt(mut eng: Engine, st: Stmt) needs { std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    match st {
+        Stmt.Begin(off) => {
+            if eng.has_txn {
+                fail plan_err("txn", off)
+            }
+            eng.has_txn = true
+            eng.txn = txn_new()
+        }
+        Stmt.Commit(off) => {
+            if !eng.has_txn {
+                fail plan_err("txn", off)
+            }
+            eng.has_txn = false
+            eng.commit()?
+        }
+        Stmt.Rollback(off) => {
+            if !eng.has_txn {
+                fail plan_err("txn", off)
+            }
+            eng.has_txn = false
+            eng.txn = txn_new()
+        }
+        Stmt.Select(s) => {
+            eng.run_select(s)?
+        }
+        Stmt.Insert { table, tuples } => {
+            let auto: bool = !eng.has_txn
+            if auto {
+                eng.txn = txn_new()
+            }
+            eng.run_insert(table, tuples)?
+            if auto {
+                eng.commit()?
+            }
+        }
+        Stmt.Update { off, table, sets, preds } => {
+            let auto: bool = !eng.has_txn
+            if auto {
+                eng.txn = txn_new()
+            }
+            eng.run_update(off, table, sets, preds)?
+            if auto {
+                eng.commit()?
+            }
+        }
+    }
+}
+
+fn Engine.run_insert(mut eng: Engine, table: Name, tuples: [TupleLit]) needs { std.os.Libc } fails { SqlbError } {
+    let t: u64 = table_of(table)?
+    let cols: u64 = table_cols(t)
+    let i: u64 = 0u64
+    while i < tuples.len() {
+        if tuples[i].vals.len() != cols {
+            fail plan_err("semantic", tuples[i].off)
+        }
+        i = i + 1u64
+    }
+    let j: u64 = 0u64
+    while j < tuples.len() {
+        let row: Row = zero_row()
+        let c: u64 = 0u64
+        while c < cols {
+            row.c[c] = tuples[j].vals[c]
+            c = c + 1u64
+        }
+        if row.c[0u64] < 1i64 {
+            fail plan_err("constraint", tuples[j].off)
+        }
+        if t == ORDERS && !key_exists(mut eng.db, eng.txn, CUSTOMERS, row.c[1u64])? {
+            fail plan_err("constraint", tuples[j].off)
+        }
+        if key_exists(mut eng.db, eng.txn, t, row.c[0u64])? {
+            fail plan_err("constraint", tuples[j].off)
+        }
+        eng.txn.insert_new(t, row)
+        j = j + 1u64
+    }
+}
+
+@derive(Copy)
+struct SetIdx {
+    col: u64,
+    val: i64,
+}
+
+fn Engine.run_update(
+    mut eng: Engine,
+    off: u64,
+    table: Name,
+    sets: [SetPair],
+    preds: [Pred],
+) needs { std.os.Libc } fails { SqlbError } {
+    let t: u64 = table_of(table)?
+    let cols: Vec<SetIdx> = Vec.with_capacity<SetIdx>(sets.len())
+    let i: u64 = 0u64
+    while i < sets.len() {
+        let ci: u64 = match col_index(t, sets[i].name.text) {
+            Option.Some(idx) => idx,
+            Option.None => { fail plan_err("unknown_column", sets[i].name.off) }
+        }
+        if ci == 0u64 {
+            fail plan_err("semantic", sets[i].name.off)
+        }
+        let d: u64 = 0u64
+        while d < cols.len() {
+            if cols[d].col == ci {
+                fail plan_err("semantic", sets[i].name.off)
+            }
+            d = d + 1u64
+        }
+        cols.push(SetIdx { col: ci, val: sets[i].val })
+        i = i + 1u64
+    }
+    let tbl_arr: Vec<u64> = Vec.new<u64>()
+    tbl_arr.push(t)
+    let rpreds: Vec<RPred> = resolve_preds(preds, tbl_arr)?
+    let plan: TablePlan = access_for(t, rpreds)
+    eng.txn.prepare(t)
+    let it: AccessIter = access_iter_new(t, plan.access, true, eng.txn)
+    let rows: Vec<Row> = Vec.new<Row>()
+    let r: Row = zero_row()
+    while it.next(mut eng.db, true, eng.txn, mut r)? {
+        if plan.passes(r) {
+            rows.push(r)
+        }
+    }
+    let ri: u64 = 0u64
+    while ri < rows.len() {
+        let old: Row = rows[ri]
+        let nw: Row = old
+        let si: u64 = 0u64
+        while si < cols.len() {
+            nw.c[cols[si].col] = cols[si].val
+            si = si + 1u64
+        }
+        if t == ORDERS && nw.c[1u64] != old.c[1u64] && !key_exists(mut eng.db, eng.txn, CUSTOMERS, nw.c[1u64])? {
+            fail plan_err("constraint", off)
+        }
+        eng.txn.update_row(t, nw)
+        ri = ri + 1u64
+    }
+}
+
+fn emit_proj(mut out: OutBuf, t: Tuple7, item_slots: [u64]) needs { std.sys.Stdio } {
+    let i: u64 = 0u64
+    while i < item_slots.len() {
+        if i > 0u64 {
+            out.put_byte(44u8)
+        }
+        out.put_i64(t.c[item_slots[i]])
+        i = i + 1u64
+    }
+    out.put_byte(10u8)
+}
+
+fn Engine.run_select(mut eng: Engine, s: SelectStmt) needs { std.os.Libc, std.sys.Stdio } fails { SqlbError } {
+    let q: QueryPlan = plan_select(s)?
+    if s.explain {
+        eng.out.put_str(explain_plan(q))
+        return
+    }
+    if q.has_limit && q.limit == 0u64 {
+        return
+    }
+    if eng.has_txn {
+        eng.txn.prepare(CUSTOMERS)
+        eng.txn.prepare(ORDERS)
+    }
+    let has_build: bool = false
+    let build_map: Map<i64, i64> = Map.new<i64, i64>()
+    match q.build {
+        Option.Some(b) => {
+            has_build = true
+            let bit: AccessIter = access_iter_new(CUSTOMERS, b.access, eng.has_txn, eng.txn)
+            let br: Row = zero_row()
+            while bit.next(mut eng.db, eng.has_txn, eng.txn, mut br)? {
+                if b.passes(br) {
+                    build_map.insert(br.c[0u64], br.c[1u64])
+                }
+            }
+        }
+        Option.None => {}
+    }
+    let src: Source = Source {
+        it: access_iter_new(q.drive.table, q.drive.access, eng.has_txn, eng.txn),
+        plan: TablePlan { table: q.drive.table, access: q.drive.access, filt: q.drive.filt.clone() },
+        has_build,
+        build: move build_map,
+    }
+    if q.aggregating {
+        run_aggregate(q, mut src, mut eng.db, eng.has_txn, eng.txn, mut eng.out)?
+        return
+    }
+    let item_slots: Vec<u64> = Vec.with_capacity<u64>(q.items.len())
+    let ii: u64 = 0u64
+    while ii < q.items.len() {
+        item_slots.push(slot(q.items[ii].rc))
+        ii = ii + 1u64
+    }
+    let t: Tuple7 = zero_tuple7()
+    if q.has_sort {
+        let rows: Vec<Tuple7> = Vec.new<Tuple7>()
+        while src.next(mut eng.db, eng.has_txn, eng.txn, mut t)? {
+            rows.push(t)
+        }
+        let keys: Vec<ProjSortSpec> = Vec.with_capacity<ProjSortSpec>(q.sort_keys.len())
+        let ki: u64 = 0u64
+        while ki < q.sort_keys.len() {
+            keys.push(ProjSortSpec { slot_idx: slot(q.sort_keys[ki].rc), desc: q.sort_keys[ki].desc })
+            ki = ki + 1u64
+        }
+        rows.sort_by { (a: Tuple7, b: Tuple7) -> Ordering =>
+            let i: u64 = 0u64
+            while i < keys.len() {
+                let sp: ProjSortSpec = keys[i]
+                let o: Ordering = cmp_i64(a.c[sp.slot_idx], b.c[sp.slot_idx])
+                if o is .Less | .Greater {
+                    return directed_ord(o, sp.desc)
+                }
+                i = i + 1u64
+            }
+            Ordering.Equal
+        }
+        let lim: u64 = if q.has_limit && q.limit < rows.len() { q.limit } else { rows.len() }
+        let ri: u64 = 0u64
+        while ri < lim {
+            emit_proj(mut eng.out, rows[ri], item_slots)
+            ri = ri + 1u64
+        }
+        return
+    }
+    let emitted: u64 = 0u64
+    while src.next(mut eng.db, eng.has_txn, eng.txn, mut t)? {
+        emit_proj(mut eng.out, t, item_slots)
+        emitted = emitted + 1u64
+        if q.has_limit && emitted >= q.limit {
+            break
+        }
+    }
+}

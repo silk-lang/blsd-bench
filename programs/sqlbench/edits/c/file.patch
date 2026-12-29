@@ -1,0 +1,39 @@
+--- a/build.txt
++++ b/build.txt
+@@ -10,3 +10,4 @@ src/pager.c
+ src/parser.c
+ src/plan.c
+ src/util.c
++src/units.c
+--- a/include/sqlb.h
++++ b/include/sqlb.h
+@@ -158,6 +158,9 @@ void sqlb_scan_free(sqlb_scan *s);
+  * directly. Prints the ok line on stdout. */
+ int sqlb_check(sqlb_pager *p, sqlb_err *e);
+ 
++/* units.c: the size of so many pages in KiB. */
++uint64_t sqlb_pages_kib(uint64_t pages);
++
+ /* csv.c (spec/m2.md section 2): inserts the rows of a CSV file. */
+ int sqlb_insert_csv(sqlb_pager *p, uint32_t table, const char *path, sqlb_err *e);
+ 
+--- a/src/check.c
++++ b/src/check.c
+@@ -148,8 +148,9 @@ int sqlb_check(sqlb_pager *p, sqlb_err *e) {
+     rc = -1;
+   }
+   if (rc == 0)
+-    printf("ok customers=%llu orders=%llu pages=%llu\n", (unsigned long long)total[0],
+-           (unsigned long long)total[1], (unsigned long long)p->page_count);
++    printf("ok customers=%llu orders=%llu pages=%llu kib=%llu\n", (unsigned long long)total[0],
++           (unsigned long long)total[1], (unsigned long long)p->page_count,
++           (unsigned long long)sqlb_pages_kib(p->page_count));
+   free(c.owned);
+   free(c.bufs);
+   free(c.leaves);
+--- /dev/null
++++ b/src/units.c
+@@ -0,0 +1,3 @@
++#include "sqlb.h"
++
++uint64_t sqlb_pages_kib(uint64_t pages) { return pages * (SQLB_PAGE_SIZE / 1024); }

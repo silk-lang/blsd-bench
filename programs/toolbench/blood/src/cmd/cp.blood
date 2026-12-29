@@ -1,0 +1,17 @@
+// cp [-r] [-p] SRC... DEST (spec/full.md 2)
+namespace toolb.cmd.cp
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "rp", mut d) else { return 2 }
+    let .Some(pairs) = toolb.shared.fsx.dest_pairs(p, mut d) else { return 2 }
+    let rec = p.has(114u8)
+    let keep = p.has(112u8)
+    let failed = false
+    for pair in pairs {
+        if !toolb.shared.fsx.copy_entry(pair.src.view_of(), pair.dst.view_of(), rec, keep, mut d) {
+            failed = true
+        }
+    }
+    if failed { 2 } else { 0 }
+}

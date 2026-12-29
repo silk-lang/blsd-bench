@@ -1,0 +1,171 @@
+--- a/cli/main.c
++++ b/cli/main.c
+@@ -192,7 +192,7 @@ static int contiguous(const ImgView *v, ImgView *out) {
+     size_t rowb = (size_t)v->width * 4u;
+     uint8_t *p = malloc(rowb * v->height ? rowb * v->height : 1);
+     if (!p) return fail_memory();
+-    for (uint32_t y = 0; y < v->height; y++) memcpy(p + rowb * y, img_row(v, y), rowb);
++    for (uint32_t y = 0; y < v->height; y++) memcpy(p + rowb * y, img_scanline(v, y), rowb);
+     out->data = p;
+     out->width = v->width;
+     out->height = v->height;
+@@ -235,7 +235,7 @@ static int run(int argc, char **argv) {
+         }
+         for (uint32_t y = 0; y < b.height; y++)
+             for (uint32_t x = 0; x < b.width; x++)
+-                if (img_row(&b, y)[4 * x + 3] != 255) {
++                if (img_scanline(&b, y)[4 * x + 3] != 255) {
+                     char msg[64];
+                     snprintf(msg, sizeof msg, "background not opaque at %u,%u", (unsigned)x, (unsigned)y);
+                     return fail_input(o.inputs[0], msg);
+@@ -250,7 +250,7 @@ static int run(int argc, char **argv) {
+         for (int i = 0; i < o.ninputs; i++) {
+             ImgView nv;
+             if ((r = alloc_view(&o, vs[i]->width, vs[i]->height, names[i], GUARD_IN, &nv)) != 0) return r;
+-            for (uint32_t y = 0; y < nv.height; y++) memcpy(img_row(&nv, y), img_row(vs[i], y), (size_t)nv.width * 4u);
++            for (uint32_t y = 0; y < nv.height; y++) memcpy(img_scanline(&nv, y), img_scanline(vs[i], y), (size_t)nv.width * 4u);
+             *vs[i] = nv;
+         }
+     }
+--- a/include/imgb.h
++++ b/include/imgb.h
+@@ -23,7 +23,7 @@ typedef struct ImgView {
+     size_t stride;
+ } ImgView;
+ 
+-static inline uint8_t *img_row(const ImgView *v, uint32_t y) { return v->data + (size_t)y * v->stride; }
++static inline uint8_t *img_scanline(const ImgView *v, uint32_t y) { return v->data + (size_t)y * v->stride; }
+ 
+ /* One resize tap pair for an output coordinate (spec/m2.md). */
+ typedef struct AxisTap {
+--- a/src/kernels.c
++++ b/src/kernels.c
+@@ -7,8 +7,8 @@ static inline uint32_t luma(uint32_t r, uint32_t g, uint32_t b) {
+ 
+ void k_gray(const ImgView *src, const ImgView *dst) {
+     for (uint32_t y = 0; y < src->height; y++) {
+-        const uint8_t *s = img_row(src, y);
+-        uint8_t *d = img_row(dst, y);
++        const uint8_t *s = img_scanline(src, y);
++        uint8_t *d = img_scanline(dst, y);
+         for (uint32_t x = 0; x < src->width; x++) {
+             uint8_t v = (uint8_t)luma(s[4 * x], s[4 * x + 1], s[4 * x + 2]);
+             d[4 * x] = v;
+@@ -21,9 +21,9 @@ void k_gray(const ImgView *src, const ImgView *dst) {
+ 
+ void k_composite(const ImgView *bg, const ImgView *fg, const ImgView *dst) {
+     for (uint32_t y = 0; y < bg->height; y++) {
+-        const uint8_t *b = img_row(bg, y);
+-        const uint8_t *f = img_row(fg, y);
+-        uint8_t *d = img_row(dst, y);
++        const uint8_t *b = img_scanline(bg, y);
++        const uint8_t *f = img_scanline(fg, y);
++        uint8_t *d = img_scanline(dst, y);
+         for (uint32_t x = 0; x < bg->width; x++) {
+             uint32_t a = f[4 * x + 3], na = 255u - a;
+             d[4 * x] = (uint8_t)((f[4 * x] * a + b[4 * x] * na + 127u) / 255u);
+@@ -42,7 +42,7 @@ static inline uint32_t clampi(int64_t v, uint32_t n) {
+ void k_blur(const ImgView *src, uint16_t *tmp, const ImgView *dst) {
+     uint32_t w = src->width, h = src->height;
+     for (uint32_t y = 0; y < h; y++) {
+-        const uint8_t *s = img_row(src, y);
++        const uint8_t *s = img_scanline(src, y);
+         uint16_t *t = tmp + (size_t)y * w * 4u;
+         for (uint32_t x = 0; x < w; x++) {
+             uint32_t x0 = clampi((int64_t)x - 2, w), x1 = clampi((int64_t)x - 1, w);
+@@ -59,7 +59,7 @@ void k_blur(const ImgView *src, uint16_t *tmp, const ImgView *dst) {
+         const uint16_t *r2 = tmp + (size_t)y * w * 4u;
+         const uint16_t *r3 = tmp + (size_t)clampi((int64_t)y + 1, h) * w * 4u;
+         const uint16_t *r4 = tmp + (size_t)clampi((int64_t)y + 2, h) * w * 4u;
+-        uint8_t *d = img_row(dst, y);
++        uint8_t *d = img_scanline(dst, y);
+         for (uint32_t i = 0; i < w * 4u; i++) {
+             uint32_t s = (uint32_t)r0[i] + 4u * r1[i] + 6u * r2[i] + 4u * r3[i] + r4[i];
+             d[i] = (uint8_t)((s + 128u) >> 8);
+@@ -70,15 +70,15 @@ void k_blur(const ImgView *src, uint16_t *tmp, const ImgView *dst) {
+ void k_histogram(const ImgView *src, uint32_t counts[256]) {
+     for (int i = 0; i < 256; i++) counts[i] = 0;
+     for (uint32_t y = 0; y < src->height; y++) {
+-        const uint8_t *s = img_row(src, y);
++        const uint8_t *s = img_scanline(src, y);
+         for (uint32_t x = 0; x < src->width; x++) counts[luma(s[4 * x], s[4 * x + 1], s[4 * x + 2])]++;
+     }
+ }
+ 
+ void k_copy(const ImgView *src, const ImgView *dst) {
+     for (uint32_t y = 0; y < src->height; y++) {
+-        const uint8_t *s = img_row(src, y);
+-        uint8_t *d = img_row(dst, y);
++        const uint8_t *s = img_scanline(src, y);
++        uint8_t *d = img_scanline(dst, y);
+         for (uint32_t i = 0; i < src->width * 4u; i++) d[i] = s[i];
+     }
+ }
+@@ -105,10 +105,10 @@ void k_resize_table(uint32_t s, uint32_t d, AxisTap *t) {
+ 
+ void k_resize(const ImgView *src, const AxisTap *xt, const AxisTap *yt, const ImgView *dst) {
+     for (uint32_t y = 0; y < dst->height; y++) {
+-        const uint8_t *s0 = img_row(src, yt[y].i0);
+-        const uint8_t *s1 = img_row(src, yt[y].i1);
++        const uint8_t *s0 = img_scanline(src, yt[y].i0);
++        const uint8_t *s1 = img_scanline(src, yt[y].i1);
+         uint32_t wy0 = yt[y].w0, wy1 = yt[y].w1;
+-        uint8_t *d = img_row(dst, y);
++        uint8_t *d = img_scanline(dst, y);
+         for (uint32_t x = 0; x < dst->width; x++) {
+             uint32_t a = 4u * xt[x].i0, b = 4u * xt[x].i1;
+             uint32_t w00 = wy0 * xt[x].w0, w01 = wy0 * xt[x].w1, w10 = wy1 * xt[x].w0, w11 = wy1 * xt[x].w1;
+@@ -122,9 +122,9 @@ void k_resize(const ImgView *src, const AxisTap *xt, const AxisTap *yt, const Im
+ 
+ void k_transpose(const ImgView *src, const ImgView *dst) {
+     for (uint32_t y = 0; y < src->height; y++) {
+-        const uint8_t *s = img_row(src, y);
++        const uint8_t *s = img_scanline(src, y);
+         for (uint32_t x = 0; x < src->width; x++) {
+-            uint8_t *d = img_row(dst, x) + 4u * y;
++            uint8_t *d = img_scanline(dst, x) + 4u * y;
+             d[0] = s[4 * x];
+             d[1] = s[4 * x + 1];
+             d[2] = s[4 * x + 2];
+--- a/src/vector.c
++++ b/src/vector.c
+@@ -22,8 +22,8 @@ void v_gray(const ImgView *src, const ImgView *dst) {
+     const __m128i rnd = _mm_set1_epi32(128);
+     uint32_t w = src->width;
+     for (uint32_t y = 0; y < src->height; y++) {
+-        const uint8_t *s = img_row(src, y);
+-        uint8_t *d = img_row(dst, y);
++        const uint8_t *s = img_scanline(src, y);
++        uint8_t *d = img_scanline(dst, y);
+         uint32_t x = 0;
+         for (; x + 4 <= w; x += 4) {
+             __m128i v = _mm_loadu_si128((const __m128i *)(s + 4 * x));
+@@ -63,8 +63,8 @@ void v_composite(const ImgView *bg, const ImgView *fg, const ImgView *dst) {
+     const __m128i z = _mm_setzero_si128(), ma = _mm_set1_epi32((int)0xff000000u);
+     uint32_t w = bg->width;
+     for (uint32_t y = 0; y < bg->height; y++) {
+-        const uint8_t *b = img_row(bg, y), *f = img_row(fg, y);
+-        uint8_t *d = img_row(dst, y);
++        const uint8_t *b = img_scanline(bg, y), *f = img_scanline(fg, y);
++        uint8_t *d = img_scanline(dst, y);
+         uint32_t x = 0;
+         for (; x + 4 <= w; x += 4) {
+             __m128i fv = _mm_loadu_si128((const __m128i *)(f + 4 * x));
+@@ -107,7 +107,7 @@ void v_blur(const ImgView *src, uint16_t *tmp, const ImgView *dst) {
+     const __m128i z = _mm_setzero_si128(), rnd = _mm_set1_epi16(128);
+     uint32_t w = src->width, h = src->height;
+     for (uint32_t y = 0; y < h; y++) {
+-        const uint8_t *s = img_row(src, y);
++        const uint8_t *s = img_scanline(src, y);
+         uint16_t *t = tmp + (size_t)y * w * 4u;
+         uint32_t x = 0;
+         for (; x < w && x < 2; x++) scalar_h(s, w, x, t);
+@@ -132,7 +132,7 @@ void v_blur(const ImgView *src, uint16_t *tmp, const ImgView *dst) {
+         const uint16_t *r2 = tmp + (size_t)y * n;
+         const uint16_t *r3 = tmp + (size_t)clampu((int64_t)y + 1, h) * n;
+         const uint16_t *r4 = tmp + (size_t)clampu((int64_t)y + 2, h) * n;
+-        uint8_t *d = img_row(dst, y);
++        uint8_t *d = img_scanline(dst, y);
+         size_t i = 0;
+         for (; i + 16 <= n; i += 16) {
+             __m128i o[2];

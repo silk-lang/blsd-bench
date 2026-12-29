@@ -1,0 +1,21 @@
+--- a/src/grid.blood
++++ b/src/grid.blood
+@@ -1,7 +1,7 @@
+ namespace blsd
+ 
+-priv fn columns(available: u64,w: u64,n: u64) -> u64 {
+-    std.num.max(1,std.num.min(n,available.saturating_add(2)/(w+2)))
++priv fn columns(available: u64,w: u64,n: u64,gap: u64) -> u64 {
++    std.num.max(1,std.num.min(n,available.saturating_add(gap)/(w+gap)))
+ }
+ 
+ priv fn measure(mut render: Renderer,b: Batch,order: [u32],o: Options,dir: str) -> Vec<u64> needs { std.sys.Clock } {
+@@ -81,7 +81,7 @@ priv fn listing(mut render: Renderer,b: Batch,order: Vec<u32>,o: Options,dir: st
+     if o.header && o.layout != "grid" { headings(mut render,o,sizes,indent)? }
+     let w = sizes.len().saturating_sub(1)
+     for s in sizes { w += s }
+-    let cols: u64 = if o.layout == "grid" { columns(o.width.saturating_sub(indent),w,order.len()) } else { 1 }
++    let cols: u64 = if o.layout == "grid" { columns(o.width.saturating_sub(indent),w,order.len(),2) } else { 1 }
+     let rows = (order.len()+cols-1)/cols
+     // The global bound is conservative. Within each multi-block column
+     // align only its own fields, without widening that bound.

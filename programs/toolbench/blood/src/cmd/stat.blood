@@ -1,0 +1,81 @@
+// stat [-L] [-c FORMAT] PATH... (spec/standard.md)
+namespace toolb.cmd.stat
+
+fn out_octal(v: u32, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    if v == 0u32 {
+        o.out_byte(48u8)
+        return
+    }
+    let tmp = std.bytes.Bytes.with_capacity(16u64)
+    let x = v
+    while x > 0u32 {
+        tmp.push_byte((48u32 + (x & 7u32)).to_u8())
+        x = x >> 3u32
+    }
+    let i = tmp.len()
+    while i > 0u64 {
+        i = i - 1u64
+        o.out_byte(tmp.byte(i))
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "Lc:", mut d) else { return 2 }
+    let default_fmt = std.bytes.Bytes.new()
+    default_fmt.push_str("%n %F %a %s")
+    let fmt: [u8] = match p.value(99u8) {
+        .Some(v) => v,
+        .None => default_fmt.view_of(),
+    }
+    let follow = p.has(76u8)
+    let n = p.operand_count()
+    if n == 0u64 {
+        return d.usage("missing operand", "")
+    }
+    let status = 0
+    for idx in 0..n {
+        let op = p.operand(idx)
+        let mres = if follow { toolb.shared.fsx.stat(op) } else { toolb.shared.fsx.lstat(op) }
+        let m = match mres {
+            .Ok(meta) => meta,
+            .Err(err) => {
+                status = toolb.shared.stream.fail_err(mut d, op, err)
+                continue
+            },
+        }
+        let i: u64 = 0u64
+        while i < fmt.len() {
+            let c = fmt[i]
+            if c == 37u8 && i + 1u64 < fmt.len() {
+                let spec = fmt[i + 1u64]
+                if spec == 110u8 {
+                    o.out(op)
+                } else if spec == 70u8 {
+                    o.out(toolb.shared.fsx.type_name(m))
+                } else if spec == 115u8 {
+                    o.out_i64(m.size())
+                } else if spec == 97u8 {
+                    out_octal(m.mode() & 4095u32, mut o)
+                } else if spec == 65u8 {
+                    let ms = toolb.shared.fsx.mode_string(m)
+                    o.out(ms.view_of())
+                } else if spec == 89u8 {
+                    o.out_i64(m.mtime_secs_trunc())
+                } else if spec == 104u8 {
+                    o.out_u64(m.nlink())
+                } else if spec == 37u8 {
+                    o.out_byte(37u8)
+                } else {
+                    o.out_byte(c)
+                    o.out_byte(spec)
+                }
+                i = i + 2u64
+            } else {
+                o.out_byte(c)
+                i = i + 1u64
+            }
+        }
+        o.out_byte(10u8)
+    }
+    status
+}

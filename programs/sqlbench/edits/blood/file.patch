@@ -1,0 +1,20 @@
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -141,6 +141,8 @@ fn cmd_check(db_path: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Std
+     b.push_u64(res.1)
+     b.push_str(" pages=")
+     b.push_u64(res.2)
++    b.push_str(" kib=")
++    b.push_u64(pages_kib(res.2))
+     b.push_byte(10u8)
+     write_stdout_bytes(b.view_of())?
+     let s: Stats = p.stats
+--- /dev/null
++++ b/src/units.blood
+@@ -0,0 +1,6 @@
++namespace sqlb
++
++// The size of so many pages in KiB.
++pub fn pages_kib(pages: u64) -> u64 {
++    pages * (PAGE_SIZE / 1024u64)
++}

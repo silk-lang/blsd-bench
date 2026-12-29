@@ -1,0 +1,7 @@
+// true (spec/full.md section 3): ignores its arguments, exits 0.
+import lib.diag
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  return 0
+}

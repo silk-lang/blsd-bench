@@ -1,0 +1,27 @@
+--- a/internal/gb/mbc.go
++++ b/internal/gb/mbc.go
+@@ -141,6 +141,15 @@ func (gb *GB) clearMbcSection() {
+ 
+ var ramSizes = [256]uint32{0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000}
+ 
++// powerOnRAM is what cartridge RAM holds at first. Every other page is
++// cleared, so that games which rely on all ones are found.
++func powerOnRAM(at int) uint8 {
++	if at&0x100 != 0 {
++		return 0x00
++	}
++	return 0xFF
++}
++
+ // configureCart is GB_configure_cart. MMM01, TPP1, MBC7, HuC and camera
+ // cartridges are outside this port's scope and are reported as errors.
+ func (gb *GB) configureCart() error {
+@@ -185,7 +194,7 @@ func (gb *GB) configureCart() error {
+ 		if gb.mbcRamSize != 0 && gb.mbcRam == nil {
+ 			gb.mbcRam = make([]byte, gb.mbcRamSize)
+ 			for i := range gb.mbcRam {
+-				gb.mbcRam[i] = 0xFF
++				gb.mbcRam[i] = powerOnRAM(i)
+ 			}
+ 		}
+ 	}

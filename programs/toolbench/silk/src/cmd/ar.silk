@@ -1,0 +1,283 @@
+// ar KEY ARCHIVE [FILE]... (spec/full.md section 8).
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.archive
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.opts
+import lib.stream
+
+const MAGIC: str<'static> = "!<arch>\n"
+
+struct Member {
+  name: ByteBuf,
+  body: ByteBuf,
+}
+
+fn isDigits(s: &[u8]) -> bool {
+  if (s.len == 0) return false
+  var i: usize = 0
+  while (i < s.len) {
+    if (s[i] < '0' || s[i] > '9') return false
+    i++
+  }
+  return true
+}
+
+fn rstripSpaces(s: &[u8]) -> &[u8] {
+  var e = s.len
+  while (e > 0 && s[e - 1] == ' ') e--
+  return s[0..e]
+}
+
+fn parse(a: AllocRef, d: &[u8], members: &mut Vec<Member>) -> bool {
+  if (d.len < 8 || !(d[0..8] == MAGIC)) return false
+  var pos: usize = 8
+  var n = d.len
+  while (pos < n) {
+    if (n - pos < 60 || d[pos + 58] != '`' || d[pos + 59] != '\n') return false
+    var name = rstripSpaces(d[pos..pos + 16])
+    if (name.len > 0 && name[name.len - 1] == '/') name = name[0..name.len - 1]
+    var sf = rstripSpaces(d[pos + 48..pos + 58])
+    if (!isDigits(sf)) return false
+    var size: usize = 0
+    var i: usize = 0
+    while (i < sf.len) {
+      size = size * 10 + @cast<usize>(sf[i] - '0')
+      i++
+    }
+    pos = pos + 60
+    if (pos + size > n) return false
+    var m: Member = { .name = ByteBuf.new(a), .body = ByteBuf.new(a) }
+    _ = m.name.pushBytes(name)
+    _ = m.body.pushBytes(d[pos..pos + size])
+    _ = members.push(m)
+    pos = pos + size + (size & 1)
+  }
+  return true
+}
+
+fn field(out: &mut ByteBuf, text: &[u8], width: usize) {
+  _ = out.pushBytes(text)
+  var i = text.len
+  while (i < width) {
+    _ = out.push(' ')
+    i++
+  }
+}
+
+fn write(a: AllocRef, archiveName: &[u8], members: &Vec<Member>) -> bool {
+  var out = ByteBuf.new(a)
+  _ = out.pushStr(MAGIC)
+  var tmp = ByteBuf.new(a)
+  var ms = members.asSlice()
+  var i: usize = 0
+  while (i < ms.len) {
+    tmp.clear()
+    _ = tmp.pushBytes(ms[i].name.asBytes())
+    _ = tmp.push('/')
+    field(&mut out, tmp.asBytes(), 16)
+    field(&mut out, "0", 12)
+    field(&mut out, "0", 6)
+    field(&mut out, "0", 6)
+    field(&mut out, "644", 8)
+    tmp.clear()
+    numconv.pushRadix(&mut tmp, @cast<u64>(ms[i].body.len()), 10, 0, false)
+    field(&mut out, tmp.asBytes(), 10)
+    _ = out.pushStr("`\n")
+    _ = out.pushBytes(ms[i].body.asBytes())
+    if ((ms[i].body.len() & 1) != 0) _ = out.push('\n')
+    i++
+  }
+  var err: i32 = 0
+  var fd = fsx.create(archiveName, 0o666, &mut err)
+  if (fd >= 0) {
+    err = fsx.writeAll(fd, out.asBytes())
+    fsx.close(fd)
+  }
+  if (err != 0) {
+    diag.fileError(archiveName, diag.reason(err))
+    return false
+  }
+  return true
+}
+
+fn say(prefix: str, name: &[u8]) {
+  stream.write(prefix)
+  stream.write(name)
+  stream.byte('\n')
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var nops = args.len - o.index
+  if (nops < 1) return diag.usageMsg("missing operand")
+  var key: &[u8] = args[o.index]
+  var ok = key.len > 0 && (key[0] == 'r' || key[0] == 'd' || key[0] == 't' || key[0] == 'x' || key[0] == 'p')
+  var verbose = false
+  var i: usize = 1
+  while (ok && i < key.len) {
+    if (key[i] == 'v') {
+      verbose = true
+    } else if (key[i] != 'c') {
+      ok = false
+    }
+    i++
+  }
+  if (!ok) return diag.usage("invalid argument: ", key)
+  if (nops < 2) return diag.usageMsg("missing operand")
+  var op = key[0]
+  var archiveName: &[u8] = args[o.index + 1]
+  var first = o.index + 2
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var data = ByteBuf.new(a)
+  var r = stream.readFile(archiveName, &mut data)
+  if (r == fsx.ENOENT && op == 'r') {
+    data.clear()
+    _ = data.pushStr(MAGIC)
+  } else if (r != 0) {
+    diag.fileError(archiveName, diag.reason(r))
+    return 2
+  }
+  var members = Vec<Member>.new(a)
+  if (!parse(a, data.asBytes(), &mut members)) {
+    diag.dataError(archiveName)
+    return 2
+  }
+  var failed = false
+  if (op == 'r') {
+    var k = first
+    while (k < args.len) {
+      var f: &[u8] = args[k]
+      k++
+      var s = f.len
+      while (s > 0 && f[s - 1] != '/') s--
+      var mname = f[s..f.len]
+      if (mname.len > 15) {
+        diag.fileError(f, "name too long")
+        failed = true
+        continue
+      }
+      var body = ByteBuf.new(a)
+      r = stream.readFile(f, &mut body)
+      if (r != 0) {
+        diag.fileError(f, diag.reason(r))
+        failed = true
+        continue
+      }
+      var found = false
+      var ms = members.asMutSlice()
+      var j: usize = 0
+      while (j < ms.len) {
+        if (ms[j].name.asBytes() == mname) {
+          ms[j].body.clear()
+          _ = ms[j].body.pushBytes(body.asBytes())
+          found = true
+          break
+        }
+        j++
+      }
+      if (!found) {
+        var m: Member = { .name = ByteBuf.new(a), .body = body }
+        _ = m.name.pushBytes(mname)
+        _ = members.push(m)
+      }
+      if (verbose) say("a - ", mname)
+    }
+    if (!write(a, archiveName, &members)) return 2
+    return failed ? 2 : 0
+  }
+  if (op == 'd') {
+    var k = first
+    while (k < args.len) {
+      var nm: &[u8] = args[k]
+      k++
+      var found = false
+      var j: usize = 0
+      while (j < members.len()) {
+        if (members.asSlice()[j].name.asBytes() == nm) {
+          _ = members.remove(j)
+          if (verbose) say("d - ", nm)
+          found = true
+          break
+        }
+        j++
+      }
+      if (!found) {
+        diag.fileError(nm, "not found")
+        failed = true
+      }
+    }
+    if (!write(a, archiveName, &members)) return 2
+    return failed ? 2 : 0
+  }
+  var ms = members.asSlice()
+  var chosen = Vec<usize>.new(a)
+  if (args.len > first) {
+    var k = first
+    while (k < args.len) {
+      var hit = false
+      var j: usize = 0
+      while (j < ms.len) {
+        if (ms[j].name.asBytes() == args[k]) {
+          _ = chosen.push(j)
+          hit = true
+        }
+        j++
+      }
+      if (!hit) {
+        diag.fileError(args[k], "not found")
+        failed = true
+      }
+      k++
+    }
+  } else {
+    var j: usize = 0
+    while (j < ms.len) {
+      _ = chosen.push(j)
+      j++
+    }
+  }
+  var line = ByteBuf.new(a)
+  var ci: usize = 0
+  while (ci < chosen.len()) {
+    var j = chosen.asSlice()[ci]
+    ci++
+    var name = ms[j].name.asBytes()
+    var body = ms[j].body.asBytes()
+    if (op == 't') {
+      if (verbose) {
+        line.clear()
+        _ = line.pushStr("rw-r--r-- 0/0 ")
+        numconv.pushRadix(&mut line, @cast<u64>(body.len), 10, 0, false)
+        _ = line.push(' ')
+        stream.write(line.asBytes())
+      }
+      say("", name)
+    } else if (op == 'p') {
+      stream.write(body)
+    } else {
+      var err: i32 = 0
+      var fd = fsx.create(name, 0o666, &mut err)
+      if (fd >= 0) {
+        err = fsx.writeAll(fd, body)
+        fsx.close(fd)
+      }
+      if (err != 0) {
+        diag.fileError(name, diag.reason(err))
+        failed = true
+        continue
+      }
+      if (verbose) say("x - ", name)
+    }
+  }
+  return failed ? 2 : 0
+}

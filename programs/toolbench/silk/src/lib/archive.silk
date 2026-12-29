@@ -1,0 +1,186 @@
+// Archive member names, numeric header fields and member extraction
+// shared by tar, ar and cpio (spec/full.md sections 1 and 8).
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import lib.diag
+import lib.fsx
+
+pub const KIND_FILE: u8 = 'f'
+pub const KIND_DIR: u8 = 'd'
+pub const KIND_LINK: u8 = 'l'
+
+/// A directory created during extraction; its time is set at the end.
+pub struct Dir {
+  pub path: ByteBuf,
+  pub mtime: i64,
+}
+
+pub fn unsafeName(name: &[u8]) -> bool {
+  return fsx.unsafeName(name)
+}
+
+/// Numeric header field: leading spaces, octal digits up to a NUL or a
+/// space; -1 when malformed.
+pub fn parseOctal(field: &[u8]) -> i64 {
+  var i: usize = 0
+  while (i < field.len && field[i] == ' ') i++
+  var v: i64 = 0
+  while (i < field.len && field[i] != 0 && field[i] != ' ') {
+    var c = field[i]
+    if (c < '0' || c > '7') return -1
+    v = v * 8 + @cast<i64>(c - '0')
+    i++
+  }
+  return v
+}
+
+/// The field up to its first NUL.
+pub fn cstr(field: &[u8]) -> &[u8] {
+  var i: usize = 0
+  while (i < field.len && field[i] != 0) i++
+  return field[0..i]
+}
+
+/// Appends zero bytes so that n becomes a multiple of unit.
+pub fn padTo(out: &mut ByteBuf, n: usize, unit: usize) {
+  var r = n % unit
+  if (r != 0) _ = out.pushRepeated(0, unit - r)
+}
+
+/// Appends v as `digits` zero-padded octal digits and a NUL.
+fn octalField(h: []u8, off: usize, v: u64, digits: usize) {
+  var x = v
+  var i = digits
+  while (i > 0) {
+    i--
+    h[off + i] = @cast<u8>('0' + @cast<u8>(x & 7))
+    x = x >> 3
+  }
+  h[off + digits] = 0
+}
+
+fn put(h: []u8, off: usize, b: &[u8]) {
+  var i: usize = 0
+  while (i < b.len) {
+    h[off + i] = b[i]
+    i++
+  }
+}
+
+/// Appends the 512-byte ustar header (spec/full.md section 8); false when
+/// the name cannot be split or the link text is longer than 100 bytes.
+pub fn tarHeader(out: &mut ByteBuf, name: &[u8], mode: u32, size: u64, mtime: i64, typ: u8, link: &[u8]) -> bool {
+  var prefix: &[u8] = ""
+  var tail = name
+  if (name.len > 100) {
+    var found = false
+    var i: usize = 0
+    while (i < name.len) {
+      if (name[i] == '/' && name.len - i - 1 <= 100) {
+        if (name.len - i - 1 < 1 || i > 155) return false
+        prefix = name[0..i]
+        tail = name[i + 1..name.len]
+        found = true
+        break
+      }
+      i++
+    }
+    if (!found) return false
+  }
+  if (link.len > 100) return false
+  var start = out.len()
+  _ = out.pushRepeated(0, 512)
+  var h = out.asMutBytes()[start..start + 512]
+  put(h, 0, tail)
+  octalField(h, 100, @cast<u64>(mode), 7)
+  octalField(h, 108, 0, 7)
+  octalField(h, 116, 0, 7)
+  octalField(h, 124, size, 11)
+  octalField(h, 136, @cast<u64>(mtime), 11)
+  put(h, 148, "        ")
+  h[156] = typ
+  put(h, 157, link)
+  put(h, 257, "ustar\x00")
+  put(h, 263, "00")
+  octalField(h, 329, 0, 7)
+  octalField(h, 337, 0, 7)
+  put(h, 345, prefix)
+  var sum: u64 = 0
+  var i: usize = 0
+  while (i < 512) {
+    sum = sum + @cast<u64>(h[i])
+    i++
+  }
+  octalField(h, 148, sum, 6)
+  h[155] = ' '
+  return true
+}
+
+/// Removes an existing non-directory at path (trailing slashes ignored):
+/// 0, or the errno (a missing path is fine).
+fn removeNonDir(path: &[u8]) -> i32 {
+  var e = path.len
+  while (e > 0 && path[e - 1] == '/') e--
+  var p = e > 0 ? path[0..e] : path
+  var st = fsx.emptyStat()
+  var r = fsx.lstat(p, &mut st)
+  if (r == fsx.ENOENT) return 0
+  if (r != 0) return r
+  if (!fsx.isDir(st.mode)) return fsx.unlink(p)
+  return 0
+}
+
+/// Creates one member (kind KIND_FILE, KIND_DIR or KIND_LINK): 0, or the
+/// errno. Directories are recorded in dirs for finishDirs.
+pub fn extract(a: AllocRef, name: &[u8], kind: u8, mode: u32, mtime: i64, data: &[u8], link: &[u8], makeParents: bool, dirs: &mut Vec<Dir>) -> i32 {
+  if (makeParents) {
+    var e = name.len
+    while (e > 0 && name[e - 1] == '/') e--
+    var k = e
+    while (k > 0 && name[k - 1] != '/') k--
+    if (k > 1) {
+      var r = fsx.makeDirs(name[0..k - 1])
+      if (r != 0) return r
+    }
+  }
+  if (kind == KIND_DIR) {
+    var r = fsx.mkdir(name, 0o777)
+    if (r != 0 && (r != fsx.EEXIST || !fsx.isDirPath(name))) return r
+    r = fsx.chmod(name, mode & 0o7777)
+    if (r != 0) return r
+    var p = ByteBuf.new(a)
+    _ = p.pushBytes(name)
+    _ = dirs.push({ .path = p, .mtime = mtime })
+    return 0
+  }
+  var r = removeNonDir(name)
+  if (r != 0) return r
+  if (kind == KIND_LINK) return fsx.symlink(link, name)
+  var fd = fsx.create(name, 0o600, &mut r)
+  if (fd < 0) return r
+  r = fsx.writeAll(fd, data)
+  if (r == 0) r = fsx.fdChmod(fd, mode & 0o7777)
+  fsx.close(fd)
+  if (r != 0) return r
+  return fsx.setTimes(name, mtime, 0, true)
+}
+
+/// Sets the recorded directory times, last created first.
+pub fn finishDirs(dirs: &Vec<Dir>) {
+  var d = dirs.asSlice()
+  var i = d.len
+  while (i > 0) {
+    i--
+    _ = fsx.setTimes(d[i].path.asBytes(), d[i].mtime, 0, true)
+  }
+}
+
+/// Changes to directory d (when given), exiting via the file diagnostic.
+pub fn enterDir(d: &[u8]) -> bool {
+  var r = fsx.changeDir(d)
+  if (r != 0) {
+    diag.fileError(d, diag.reason(r))
+    return false
+  }
+  return true
+}

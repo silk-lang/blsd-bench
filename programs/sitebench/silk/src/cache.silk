@@ -1,0 +1,356 @@
+// The incremental build cache (spec/m3.md section 2). One file,
+// CACHE/siteb-silk.cache, written to CACHE/siteb-silk.cache.tmp and renamed.
+// Layout (all integers u64 little endian, `str` = u64 length + bytes):
+//
+//   "SBVELC01" | u64 payload length | u64 checksum | payload
+//
+// checksum = FNV-1a 64 over the payload, continued over the 8 length
+// bytes. The payload is: str schema, str OUT, u64 site.conf hash, the
+// templates (count; str name, u64 hash), the pages (count; see
+// writePage), and the managed outputs (count; str path, u64 hash). Any
+// mismatch (magic, length, checksum, schema, OUT, a malformed record)
+// makes the whole cache unusable.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.fs
+import text { Span, span, slice, startsWith, endsWith }
+import fnv { fnv1a64, fnvAdd }
+import facts { Facts, Link, newFacts }
+import index { Terms, TermCount }
+import body { Slot }
+import template { Templates }
+import discover { srcPath }
+
+const MAGIC: str = "SBVELC01"
+const SCHEMA: str = "sitebench-silk-m3-1"
+const FILE: str = "siteb-silk.cache"
+const HEADER: usize = 24
+
+/// What the previous build recorded besides the page facts.
+pub struct OldCache {
+  pub ok: bool,
+  pub confHash: u64,
+  pub tplNames: Vec<ByteBuf>,
+  pub tplHashes: Vec<u64>,
+  pub outPaths: Vec<ByteBuf>,
+  pub outHashes: Vec<u64>,
+}
+
+/// No previous build (full mode).
+pub fn noCache(a: AllocRef) -> OldCache {
+  return {
+    .ok = false, .confHash = 0, .tplNames = Vec<ByteBuf>.new(a), .tplHashes = Vec<u64>.new(a),
+    .outPaths = Vec<ByteBuf>.new(a), .outHashes = Vec<u64>.new(a),
+  }
+}
+
+// ---------------------------------------------------------------- writing
+
+fn putU64(b: &mut ByteBuf, v: u64) {
+  for (var i: u32 = 0; i < 8; i++) {
+    _ = b.push(@cast<u8>((v >> (i * 8)) & 0xffu64))
+  }
+}
+
+fn putStr(b: &mut ByteBuf, s: &[u8]) {
+  putU64(b, @cast<u64>(s.len))
+  _ = b.pushBytes(s)
+}
+
+fn putSpan(b: &mut ByteBuf, s: Span) {
+  putU64(b, @cast<u64>(s.start))
+  putU64(b, @cast<u64>(s.end))
+}
+
+/// One page: str rel, u64 hash, u8 draft, u64 weight (two's complement),
+/// u64 template line offset (all ones: none), str strs (title, tags,
+/// template name, anchors, toc and link destinations), spans into strs of
+/// title, template and toc, tags (count; span), anchors (count; span),
+/// links (count; u64 offset, u8 is-xref, span), terms (count; str term,
+/// u64 count), u8 has-body [str html, str slot targets, slots (count; u64
+/// position, span into targets)], u8 has-output-hash, u64 output hash.
+fn writePage(b: &mut ByteBuf, f: &Facts, terms: &Terms) {
+  putStr(b, f.rel.asBytes())
+  putU64(b, f.hash)
+  _ = b.push(f.draft ? 1 : 0)
+  putU64(b, @cast<u64>(f.weight))
+  putU64(b, f.templateOff)
+  putStr(b, f.strs.asBytes())
+  putSpan(b, f.title)
+  putSpan(b, f.template)
+  putSpan(b, f.toc)
+  var tg = f.tags.asSlice()
+  putU64(b, @cast<u64>(tg.len))
+  for (var i: usize = 0; i < tg.len; i++) putSpan(b, tg[i])
+  var an = f.anchorList.asSlice()
+  putU64(b, @cast<u64>(an.len))
+  for (var i: usize = 0; i < an.len; i++) putSpan(b, an[i])
+  var ls = f.links.asSlice()
+  putU64(b, @cast<u64>(ls.len))
+  for (var i: usize = 0; i < ls.len; i++) {
+    putU64(b, ls[i].off)
+    _ = b.push(ls[i].xref ? 1 : 0)
+    putSpan(b, ls[i].dest)
+  }
+  var tc = f.terms.asSlice()
+  putU64(b, @cast<u64>(tc.len))
+  for (var i: usize = 0; i < tc.len; i++) {
+    putStr(b, terms.termText(tc[i].id))
+    putU64(b, tc[i].count)
+  }
+  _ = b.push(f.hasBody ? 1 : 0)
+  if (f.hasBody) {
+    putStr(b, f.body.html.asBytes())
+    putStr(b, f.body.rels.asBytes())
+    var sl = f.body.slots.asSlice()
+    putU64(b, @cast<u64>(sl.len))
+    for (var i: usize = 0; i < sl.len; i++) {
+      putU64(b, @cast<u64>(sl[i].pos))
+      putSpan(b, sl[i].rel)
+    }
+  }
+  _ = b.push(f.hasOutHash ? 1 : 0)
+  putU64(b, f.outHash)
+}
+
+/// Global output i (0 nav.html, 1 search.json, 2 sitemap.xml), the order
+/// of their hashes passed to saveCache.
+pub fn globalName(i: usize) -> str<'static> {
+  if (i == 0) return "nav.html"
+  if (i == 1) return "search.json"
+  return "sitemap.xml"
+}
+
+/// Writes the cache for this build: the facts of the pages all[cur[i]]
+/// and the managed outputs (published pages' URLs with their output
+/// hashes, then the global outputs). Returns the file size, or None when
+/// it cannot be written.
+pub fn saveCache(a: AllocRef, dir: &[u8], out: &[u8], confHash: u64, ts: &Templates, all: &[Facts], cur: &[usize], pubs: &[usize], globals: &[u64], terms: &Terms) -> Option<u64> {
+  // Header placeholder, payload, then the header is filled in place.
+  var p = ByteBuf.new(a)
+  _ = p.pushStr(MAGIC)
+  putU64(&mut p, 0)
+  putU64(&mut p, 0)
+  putStr(&mut p, SCHEMA)
+  putStr(&mut p, out)
+  putU64(&mut p, confHash)
+  var tl = ts.list.asSlice()
+  putU64(&mut p, @cast<u64>(tl.len))
+  for (var i: usize = 0; i < tl.len; i++) {
+    putStr(&mut p, tl[i].name.asBytes())
+    putU64(&mut p, tl[i].hash)
+  }
+  putU64(&mut p, @cast<u64>(cur.len))
+  for (var i: usize = 0; i < cur.len; i++) writePage(&mut p, &all[cur[i]], terms)
+  putU64(&mut p, @cast<u64>(pubs.len + globals.len))
+  for (var i: usize = 0; i < pubs.len; i++) {
+    putStr(&mut p, all[pubs[i]].url.asBytes())
+    putU64(&mut p, all[pubs[i]].outHash)
+  }
+  for (var i: usize = 0; i < globals.len; i++) {
+    putStr(&mut p, globalName(i))
+    putU64(&mut p, globals[i])
+  }
+  var n = @cast<u64>(p.len() - HEADER)
+  var hb = ByteBuf.new(a)
+  putU64(&mut hb, n)
+  putU64(&mut hb, fnvAdd(fnv1a64(p.asBytes()[HEADER..p.len()]), hb.asBytes()))
+  var pm = p.asMutBytes()
+  var hs = hb.asBytes()
+  for (var i: usize = 0; i < 16; i++) pm[8 + i] = hs[i]
+  var path = srcPath(a, dir, FILE)
+  var ok = match fs.writeFileAtomic(a, path.asStr(), p.asBytes()) {
+    .Ok(_) => true,
+    .Err(_) => false,
+  }
+  if (!ok) return .None
+  return .Some(@cast<u64>(p.len()))
+}
+
+// ---------------------------------------------------------------- reading
+
+/// Read position; ok turns false at the first malformed or short field.
+struct Rd {
+  pos: usize,
+  ok: bool,
+}
+
+fn getU64(d: &[u8], r: &mut Rd) -> u64 {
+  if (!r.ok || d.len - r.pos < 8) {
+    r.ok = false
+    return 0
+  }
+  var v: u64 = 0
+  for (var i: usize = 0; i < 8; i++) {
+    v = v | (@cast<u64>(d[r.pos + i]) << @cast<u32>(i * 8))
+  }
+  r.pos = r.pos + 8
+  return v
+}
+
+fn getU8(d: &[u8], r: &mut Rd) -> u8 {
+  if (!r.ok || r.pos >= d.len) {
+    r.ok = false
+    return 0
+  }
+  var v = d[r.pos]
+  r.pos++
+  return v
+}
+
+fn getBool(d: &[u8], r: &mut Rd) -> bool {
+  var v = getU8(d, r)
+  if (v > 1) r.ok = false
+  return v == 1
+}
+
+/// A string field as a span of d.
+fn getStr(d: &[u8], r: &mut Rd) -> Span {
+  var n = getU64(d, r)
+  if (!r.ok || n > @cast<u64>(d.len - r.pos)) {
+    r.ok = false
+    return span(0, 0)
+  }
+  var s = span(r.pos, r.pos + @cast<usize>(n))
+  r.pos = s.end
+  return s
+}
+
+/// An element count; each element takes at least minSize bytes.
+fn getCount(d: &[u8], r: &mut Rd, minSize: u64) -> usize {
+  var n = getU64(d, r)
+  if (!r.ok || n > @cast<u64>(d.len - r.pos) / minSize) {
+    r.ok = false
+    return 0
+  }
+  return @cast<usize>(n)
+}
+
+/// A span into a buffer of length limit.
+fn getSpan(d: &[u8], r: &mut Rd, limit: usize) -> Span {
+  var s = getU64(d, r)
+  var e = getU64(d, r)
+  if (!r.ok || s > e || e > @cast<u64>(limit)) {
+    r.ok = false
+    return span(0, 0)
+  }
+  return span(@cast<usize>(s), @cast<usize>(e))
+}
+
+fn validRel(rel: &[u8]) -> bool {
+  return rel.len > 11 && startsWith(rel, "content/") && endsWith(rel, ".md")
+}
+
+/// Reads one page record (see writePage); appends its facts to all.
+fn readPage(a: AllocRef, d: &[u8], r: &mut Rd, all: &mut Vec<Facts>, terms: &mut Terms) {
+  var rel = slice(d, getStr(d, r))
+  if (!r.ok || !validRel(rel)) {
+    r.ok = false
+    return
+  }
+  var f = newFacts(a, rel)
+  f.hash = getU64(d, r)
+  f.draft = getBool(d, r)
+  f.weight = @cast<i64>(getU64(d, r))
+  f.templateOff = getU64(d, r)
+  _ = f.strs.pushBytes(slice(d, getStr(d, r)))
+  var sn = f.strs.len()
+  f.title = getSpan(d, r, sn)
+  f.template = getSpan(d, r, sn)
+  f.toc = getSpan(d, r, sn)
+  var n = getCount(d, r, 16)
+  for (var i: usize = 0; i < n && r.ok; i++) {
+    var s = getSpan(d, r, sn)
+    _ = f.tags.push(s)
+  }
+  n = getCount(d, r, 16)
+  for (var i: usize = 0; i < n && r.ok; i++) {
+    var s = getSpan(d, r, sn)
+    _ = f.anchorList.push(s)
+  }
+  n = getCount(d, r, 25)
+  for (var i: usize = 0; i < n && r.ok; i++) {
+    var off = getU64(d, r)
+    var x = getBool(d, r)
+    var s = getSpan(d, r, sn)
+    if (s.end == s.start) r.ok = false
+    _ = f.links.push({ .off = off, .xref = x, .dest = s })
+  }
+  n = getCount(d, r, 16)
+  for (var i: usize = 0; i < n && r.ok; i++) {
+    var t = getStr(d, r)
+    var c = getU64(d, r)
+    if (!r.ok) break
+    var id = terms.intern(a, slice(d, t))
+    _ = f.terms.push({ .id = id, .count = c })
+  }
+  f.hasBody = getBool(d, r)
+  if (f.hasBody) {
+    _ = f.body.html.pushBytes(slice(d, getStr(d, r)))
+    _ = f.body.rels.pushBytes(slice(d, getStr(d, r)))
+    n = getCount(d, r, 24)
+    var hl: u64 = @cast<u64>(f.body.html.len())
+    var prev: u64 = 0
+    for (var i: usize = 0; i < n && r.ok; i++) {
+      var pos = getU64(d, r)
+      var s = getSpan(d, r, f.body.rels.len())
+      if (pos < prev || pos > hl) r.ok = false
+      prev = pos
+      _ = f.body.slots.push({ .pos = @cast<usize>(pos), .rel = s })
+    }
+  }
+  // A published page always has a body.
+  if (!f.draft && !f.hasBody) r.ok = false
+  f.hasOutHash = getBool(d, r)
+  f.outHash = getU64(d, r)
+  if (!r.ok) return
+  f.indexAnchors()
+  _ = all.push(f)
+}
+
+/// Loads the cache in dir written for out. On success the old page facts
+/// are appended to all (which must be empty) and the result has ok set;
+/// otherwise all stays empty and ok is false (recovery build).
+pub fn loadCache(a: AllocRef, dir: &[u8], out: &[u8], all: &mut Vec<Facts>, terms: &mut Terms) -> OldCache {
+  var res = noCache(a)
+  var path = srcPath(a, dir, FILE)
+  var data = match fs.readFile(a, path.asStr()) {
+    .Ok(b) => b,
+    .Err(_) => { return res },
+  }
+  var fd = data.asBytes()
+  if (fd.len < HEADER || fd[0..8] != MAGIC) return res
+  var hr: Rd = { .pos = 8, .ok = true }
+  var n = getU64(fd, &mut hr)
+  var sum = getU64(fd, &mut hr)
+  if (n != @cast<u64>(fd.len - HEADER)) return res
+  var d = fd[HEADER..fd.len]
+  if (fnvAdd(fnv1a64(d), fd[8..16]) != sum) return res
+  var r: Rd = { .pos = 0, .ok = true }
+  if (slice(d, getStr(d, &mut r)) != SCHEMA) return res
+  if (!r.ok || slice(d, getStr(d, &mut r)) != out || !r.ok) return res
+  res.confHash = getU64(d, &mut r)
+  var nt = getCount(d, &mut r, 16)
+  for (var i: usize = 0; i < nt && r.ok; i++) {
+    var nm = ByteBuf.new(a)
+    _ = nm.pushBytes(slice(d, getStr(d, &mut r)))
+    _ = res.tplNames.push(nm)
+    _ = res.tplHashes.push(getU64(d, &mut r))
+  }
+  var np = getCount(d, &mut r, 64)
+  _ = all.reserve(np)
+  for (var i: usize = 0; i < np && r.ok; i++) readPage(a, d, &mut r, all, terms)
+  var no = getCount(d, &mut r, 16)
+  for (var i: usize = 0; i < no && r.ok; i++) {
+    var p = ByteBuf.new(a)
+    _ = p.pushBytes(slice(d, getStr(d, &mut r)))
+    _ = res.outPaths.push(p)
+    _ = res.outHashes.push(getU64(d, &mut r))
+  }
+  if (!r.ok || r.pos != d.len) {
+    all.clear()
+    return noCache(a)
+  }
+  res.ok = true
+  return res
+}

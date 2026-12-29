@@ -1,0 +1,96 @@
+--- a/cmd/sqlb/main.go
++++ b/cmd/sqlb/main.go
+@@ -125,7 +125,7 @@ func trace(path, tracePath, latPath string) (*sqlb.Stats, error) {
+ 
+ func run(args []string) (*sqlb.Stats, error) {
+ 	if len(args) == 0 {
+-		return nil, usageErr("missing command")
++		return nil, usageErr("missing_command")
+ 	}
+ 	cmd, a := args[0], args[1:]
+ 	switch {
+@@ -205,7 +205,7 @@ func run(args []string) (*sqlb.Stats, error) {
+ 		cols := sqlb.Columns(t)
+ 		var row sqlb.Row
+ 		var tmp []byte
+-		it := db.NewRangeIter(t, lo, hi)
++		it := db.NewRangeIter(t, lo, hi, 3)
+ 		for {
+ 			ok, err := it.Next(&row)
+ 			if err != nil {
+--- a/sqlb/btree.go
++++ b/sqlb/btree.go
+@@ -128,7 +128,7 @@ func (db *DB) Insert(table int, row *Row) error {
+ 		return nil
+ 	}
+ 
+-	// Leaf split: stage the LC + 1 rows in order, left keeps the first L.
++	// Leaf split: stage the LC + 1 rows in order, left keeps the first 3 * LC / 4.
+ 	if db.scratch == nil {
+ 		db.scratch = make([]byte, PageSize)
+ 	}
+@@ -136,7 +136,7 @@ func (db *DB) Insert(table int, row *Row) error {
+ 	copy(s, b[pageBody:off])
+ 	putRow(s[i*rb:], row, ti.cols)
+ 	copy(s[(i+1)*rb:], b[off:pageBody+n*rb])
+-	half := (lc + 1) / 2
++	half := 3 * lc / 4
+ 	right, err := db.allocate()
+ 	if err != nil {
+ 		return err
+@@ -241,17 +241,23 @@ type RangeIter struct {
+ 	done    bool
+ 	seen    bool // a row was returned; prev is valid
+ 	prev    int64
++	maxRows int // NoLimit, or the most rows to return
++	n       int // rows returned
+ }
+ 
+-// NewRangeIter starts a range; nothing is fetched before the first pull.
+-func (db *DB) NewRangeIter(table int, lo, hi int64) *RangeIter {
++// NoLimit is the maxRows argument of NewRangeIter for an unlimited range.
++const NoLimit = -1
++
++// NewRangeIter starts a range returning at most maxRows rows (NoLimit for
++// all); nothing is fetched before the first pull.
++func (db *DB) NewRangeIter(table int, lo, hi int64, maxRows int) *RangeIter {
+ 	ti := &tables[table]
+-	return &RangeIter{db: db, table: table, lo: lo, hi: hi, cols: ti.cols, rb: ti.rowBytes}
++	return &RangeIter{db: db, table: table, lo: lo, hi: hi, cols: ti.cols, rb: ti.rowBytes, maxRows: maxRows}
+ }
+ 
+ // Next fills row and returns true, or returns false at the end.
+ func (it *RangeIter) Next(row *Row) (bool, error) {
+-	if it.done {
++	if it.done || it.n == it.maxRows {
+ 		return false, nil
+ 	}
+ 	if !it.started {
+@@ -294,6 +300,7 @@ func (it *RangeIter) Next(row *Row) (bool, error) {
+ 	it.seen, it.prev = true, k
+ 	getRow(it.buf[pageBody+it.i*it.rb:], row, it.cols)
+ 	it.i++
++	it.n++
+ 	it.db.Stats.RowsVisited++
+ 	return true, nil
+ }
+--- a/sqlb/exec.go
++++ b/sqlb/exec.go
+@@ -176,7 +176,7 @@ func (e *Engine) open(x *txn, a *access) rowIter {
+ 		base = &lazyScan{db: e.db, table: a.table}
+ 	} else {
+ 		lo, hi = a.lo, a.hi
+-		base = e.db.NewRangeIter(a.table, lo, hi)
++		base = e.db.NewRangeIter(a.table, lo, hi, NoLimit)
+ 	}
+ 	if x == nil || len(x.t[a.table].rows) == 0 {
+ 		return base
+@@ -212,7 +212,7 @@ func passes(r *Row, filt []pred) bool {
+ 		case OpGt:
+ 			ok = v > p.val
+ 		default:
+-			ok = v >= p.val
++			ok = v > p.val
+ 		}
+ 		if !ok {
+ 			return false

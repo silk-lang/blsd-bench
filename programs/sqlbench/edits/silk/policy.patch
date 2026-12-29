@@ -1,0 +1,14 @@
+--- a/src/btree.silk
++++ b/src/btree.silk
+@@ -170,9 +170,9 @@ impl Tree {
+       self.pg.tables[ti].rows++
+       return .Ok(true)
+     }
+-    // Leaf split: form the LC + 1 rows in scratch, left keeps the first half.
++    // Leaf split: form the LC + 1 rows in scratch, left keeps three quarters of LC.
+     var total = n + 1
+-    var half = total / 2
++    var half = (3 * n) / 4
+     var oldNext: u64 = 0
+     {
+       var d = self.pg.buf.asSlice()

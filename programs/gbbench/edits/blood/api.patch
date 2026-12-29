@@ -1,0 +1,53 @@
+--- a/src/gb.blood
++++ b/src/gb.blood
+@@ -650,7 +650,7 @@ pub fn reset(mut gb: Gb) {
+     gb.s.accessed_oam_row = 0xFFu8
+     gb.s.dma_current_dest = 0xA1u8
+ 
+-    gbrun.timing.set_internal_div_counter(mut gb, 8u16)
++    gbrun.timing.set_internal_div_counter(mut gb, 8u16, false)
+     gb.s.is_odd_frame = gb.s.model > MODEL_CGB_E
+ 
+     reset_ram(mut gb)
+--- a/src/memory.blood
++++ b/src/memory.blood
+@@ -754,7 +754,7 @@ fn write_high_memory(mut gb: gbrun.gb.Gb, addr: u16, value_in: u8) {
+             }
+             0x04u64 => {
+                 gb.during_div_write = true
+-                gbrun.timing.set_internal_div_counter(mut gb, 0u16)
++                gbrun.timing.set_internal_div_counter(mut gb, 0u16, false)
+                 gb.during_div_write = false
+                 gb.s.div_state = 0i32
+                 gb.s.div_cycles = 0i32
+--- a/src/timing.blood
++++ b/src/timing.blood
+@@ -113,8 +113,8 @@ pub fn serial_master_edge(mut gb: gbrun.gb.Gb) {
+     }
+ }
+ 
+-// GB_set_internal_div_counter
+-pub fn set_internal_div_counter(mut gb: gbrun.gb.Gb, value: u16) {
++// GB_set_internal_div_counter. With clock_apu, the frame sequencer of the APU sees the edges too.
++pub fn set_internal_div_counter(mut gb: gbrun.gb.Gb, value: u16, clock_apu: bool) {
+     let triggers: u16 = gb.s.div_counter & (~value)
+     let tac: u8 = gb.s.io[gbrun.gb.IO_TAC]
+     if (tac & 4u8) != 0u8 && (triggers & TAC_TRIGGER_BITS[(tac & 3u8).to_u64()]) != 0u16 {
+@@ -125,7 +125,7 @@ pub fn set_internal_div_counter(mut gb: gbrun.gb.Gb, value: u16) {
+         serial_master_edge(mut gb)
+     }
+ 
+-    let apu_bit: u16 = if gb.s.cgb_double_speed { 0x2000u16 } else { 0x1000u16 }
++    let apu_bit: u16 = if !clock_apu { 0u16 } else if gb.s.cgb_double_speed { 0x2000u16 } else { 0x1000u16 }
+     if (triggers & apu_bit) != 0u16 {
+         gbrun.apu.apu_div_event(mut gb)
+     } else {
+@@ -169,7 +169,7 @@ fn timers_run(mut gb: gbrun.gb.Gb, cycles: u8) {
+         if !resume_at_2 {
+             advance_tima_state_machine(mut gb)
+             let v: u16 = gb.s.div_counter + 4u16
+-            set_internal_div_counter(mut gb, v)
++            set_internal_div_counter(mut gb, v, true)
+             let sh: u16 = if !gb.s.cgb_double_speed { 1u16 } else { 0u16 }
+             gb.s.apu.apu_cycles = gb.s.apu.apu_cycles + (1u16 << sh)
+             let sh32: u32 = if !gb.s.cgb_double_speed { 1u32 } else { 0u32 }

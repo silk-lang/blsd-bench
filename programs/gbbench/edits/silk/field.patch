@@ -1,0 +1,32 @@
+--- a/cpu.silk
++++ b/cpu.silk
+@@ -1646,6 +1646,7 @@ pub fn cpuRun(gb: &mut GB) {
+       gb.u.pendingCycles = 2
+       gb.ioRegisters[GB_IO_IF] &= ~(1 << interruptBit)
+       gb.registers[PC] = interruptBit * 8 + 0x40
++      gb.u.interruptsTaken++
+     } else {
+       gb.registers[PC] = 0
+     }
+--- a/main.silk
++++ b/main.silk
+@@ -419,6 +419,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
+   pushHex(&mut out, gb.registers[GB_REGISTER_SP], 4)
+   _ = out.pushStr(" pc=")
+   pushHex(&mut out, gb.registers[GB_REGISTER_PC], 4)
++  _ = out.pushStr("\ninterrupts ")
++  _ = out.pushU64(gb.u.interruptsTaken)
+   _ = out.push('\n')
+   io.writeStdout(out.asBytes())
+   if (haveTrace) {
+--- a/state.silk
++++ b/state.silk
+@@ -370,6 +370,8 @@ pub struct Unsaved {
+   pub turboDontSkip: bool,
+   pub bootRom: [0x900]u8,
+   pub vblankJustOccured: bool,
++  /// How many interrupts were taken since power-on.
++  pub interruptsTaken: u32,
+   pub cyclesSinceRun: u32,
+   pub clockMultiplier: f64,
+   pub wxJustChanged: bool,

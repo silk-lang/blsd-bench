@@ -1,0 +1,20 @@
+--- a/src/page.silk
++++ b/src/page.silk
+@@ -54,7 +54,7 @@ impl Page {
+   }
+ }
+ 
+-/// Inline trees, slugs (with -2, -3 ... suffixes in document order) and
++/// Inline trees, slugs (with _2, _3 ... suffixes in document order) and
+ /// the table of contents.
+ fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
+   var n = p.doc.nodes.len()
+@@ -75,7 +75,7 @@ fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
+     while (p.hasAnchor(s.asBytes())) {
+       s.clear()
+       _ = s.pushBytes(base.asBytes())
+-      _ = s.push('-')
++      _ = s.push('_')
+       _ = s.pushU64(k)
+       k++
+     }

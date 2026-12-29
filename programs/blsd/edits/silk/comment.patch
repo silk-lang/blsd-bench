@@ -1,0 +1,10 @@
+--- a/main.silk
++++ b/main.silk
+@@ -1580,6 +1580,7 @@ unsafe fn icon(o: &Options, r: Entry, n: str, unicode: bool) -> str<'static> {
+   }
+   return t.FANCY[id]
+ }
++// Append a file type suffix.
+ fn indicator(r: Entry, style: str) -> str<'static> {
+   if (style == "none") { return "" }
+   if (r.kind == 4) { return "/" }

@@ -1,0 +1,11 @@
+--- a/src/cli.blood
++++ b/src/cli.blood
+@@ -23,7 +23,7 @@ pub fn CliError.format_line(e: CliError) -> std.bytes.Bytes {
+     let out = std.bytes.Bytes.new()
+     match e {
+         .Usage { msg } => {
+-            out.push_str("rayb: error: usage: ")
++            out.push_str("rayb:_error: usage: ")
+             out.push_bytes(msg.view_of())
+         },
+         .Parse { path, line, msg } => {

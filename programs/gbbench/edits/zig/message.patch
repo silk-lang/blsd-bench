@@ -1,0 +1,11 @@
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -102,7 +102,7 @@ fn fail(io: Io, msg: []const u8, arg: []const u8) noreturn {
+ }
+ 
+ fn usage(io: Io) noreturn {
+-    Io.File.stderr().writeStreamingAll(io, "usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n") catch {};
++    Io.File.stderr().writeStreamingAll(io, "usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] [--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n") catch {};
+     std.process.exit(2);
+ }
+ 

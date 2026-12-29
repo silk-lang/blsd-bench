@@ -1,0 +1,86 @@
+// Proleptic Gregorian calendar arithmetic and English names (spec/standard.md 1).
+
+pub struct Ymd {
+  pub y: i64,
+  pub m: i64,
+  pub d: i64,
+}
+
+/// Floor division (b > 0).
+pub fn floorDiv(a: i64, b: i64) -> i64 {
+  var q = a / b
+  if ((a % b) != 0 && a < 0) q = q - 1
+  return q
+}
+
+/// Non-negative remainder (b > 0).
+pub fn floorMod(a: i64, b: i64) -> i64 {
+  return a - floorDiv(a, b) * b
+}
+
+/// Date of a day number (days since 1970-01-01).
+pub fn fromDays(days: i64) -> Ymd {
+  var z = days + 719468
+  var era = floorDiv(z, 146097)
+  var doe = z - era * 146097
+  var yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  var y = yoe + era * 400
+  var doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  var mp = (5 * doy + 2) / 153
+  var d = doy - (153 * mp + 2) / 5 + 1
+  var m = mp < 10 ? mp + 3 : mp - 9
+  return { .y = m <= 2 ? y + 1 : y, .m = m, .d = d }
+}
+
+/// Day number (days since 1970-01-01) of a date.
+pub fn toDays(year: i64, m: i64, d: i64) -> i64 {
+  var y = m <= 2 ? year - 1 : year
+  var era = floorDiv(y, 400)
+  var yoe = y - era * 400
+  var mp = m > 2 ? m - 3 : m + 9
+  var doy = (153 * mp + 2) / 5 + d - 1
+  var doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  return era * 146097 + doe - 719468
+}
+
+pub fn isLeap(y: i64) -> bool {
+  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+pub fn monthDays(y: i64, m: i64) -> i64 {
+  if (m == 2) return isLeap(y) ? 29 : 28
+  if (m == 4 || m == 6 || m == 9 || m == 11) return 30
+  return 31
+}
+
+/// 0 = Sunday .. 6 = Saturday.
+pub fn weekday(days: i64) -> i64 {
+  return floorMod(days + 4, 7)
+}
+
+/// English weekday name, 0 = Sunday.
+pub fn dayName(w: i64) -> str<'static> {
+  if (w == 0) return "Sunday"
+  if (w == 1) return "Monday"
+  if (w == 2) return "Tuesday"
+  if (w == 3) return "Wednesday"
+  if (w == 4) return "Thursday"
+  if (w == 5) return "Friday"
+  return "Saturday"
+}
+
+/// English month name, 1 = January.
+pub fn monthName(m: i64) -> str<'static> {
+  if (m == 1) return "January"
+  if (m == 2) return "February"
+  if (m == 3) return "March"
+  if (m == 4) return "April"
+  if (m == 5) return "May"
+  if (m == 6) return "June"
+  if (m == 7) return "July"
+  if (m == 8) return "August"
+  if (m == 9) return "September"
+  if (m == 10) return "October"
+  if (m == 11) return "November"
+  return "December"
+}

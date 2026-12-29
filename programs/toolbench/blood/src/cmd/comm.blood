@@ -1,0 +1,69 @@
+// comm [-123] FILE1 FILE2 (spec/standard.md)
+namespace toolb.cmd.comm
+
+fn bytes_cmp(a: [u8], b: [u8]) -> i32 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 }
+        }
+    }
+    if a.len() == b.len() { return 0 }
+    if a.len() < b.len() { -1 } else { 1 }
+}
+
+fn emit(col: u64, line: [u8], show0: bool, show1: bool, show2: bool, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    let visible = if col == 0u64 { show0 } else if col == 1u64 { show1 } else { show2 }
+    if !visible { return }
+    let tabs: u64 = 0u64
+    if col >= 1u64 && show0 { tabs = tabs + 1u64 }
+    if col >= 2u64 && show1 { tabs = tabs + 1u64 }
+    o.out_repeat(9u8, tabs)
+    o.out(line)
+    o.out_byte(10u8)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "123", mut d) else { return 2 }
+    if !p.check_operands(2u64, 2u64, mut d) { return 2 }
+    let show0 = !p.has(49u8)
+    let show1 = !p.has(50u8)
+    let show2 = !p.has(51u8)
+    let .Some(a) = toolb.shared.stream.read_input(p.operand(0u64), mut d) else { return 2 }
+    let .Some(b) = toolb.shared.stream.read_input(p.operand(1u64), mut d) else { return 2 }
+    let av = a.view_of()
+    let bv = b.view_of()
+    let sa = toolb.shared.lines.split_spans(av)
+    let sb = toolb.shared.lines.split_spans(bv)
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < sa.len() && j < sb.len() {
+        let (a0, a1) = sa[i]
+        let (b0, b1) = sb[j]
+        let la = toolb.shared.lines.content(av[a0..a1])
+        let lb = toolb.shared.lines.content(bv[b0..b1])
+        let c = bytes_cmp(la, lb)
+        if c < 0 {
+            emit(0u64, la, show0, show1, show2, mut o)
+            i = i + 1u64
+        } else if c > 0 {
+            emit(1u64, lb, show0, show1, show2, mut o)
+            j = j + 1u64
+        } else {
+            emit(2u64, la, show0, show1, show2, mut o)
+            i = i + 1u64
+            j = j + 1u64
+        }
+    }
+    while i < sa.len() {
+        let (a0, a1) = sa[i]
+        emit(0u64, toolb.shared.lines.content(av[a0..a1]), show0, show1, show2, mut o)
+        i = i + 1u64
+    }
+    while j < sb.len() {
+        let (b0, b1) = sb[j]
+        emit(1u64, toolb.shared.lines.content(bv[b0..b1]), show0, show1, show2, mut o)
+        j = j + 1u64
+    }
+    0
+}

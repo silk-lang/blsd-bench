@@ -1,0 +1,31 @@
+--- a/cmd/gbrun/main.go
++++ b/cmd/gbrun/main.go
+@@ -270,6 +270,11 @@ func main() {
+ 	}
+ 
+ 	fmt.Fprintf(out, "gbrun 1\n")
++	if gb.HeaderOK(rom) {
++		fmt.Fprintf(out, "header ok\n")
++	} else {
++		fmt.Fprintf(out, "header bad\n")
++	}
+ 	t1 := time.Now()
+ 	var cycles uint64
+ 	eventNext := 0
+--- /dev/null
++++ b/internal/gb/header.go
+@@ -0,0 +1,14 @@
++package gb
++
++// HeaderOK checks the cartridge header.
++// The boot ROM refuses a cartridge whose header checksum is wrong.
++func HeaderOK(rom []byte) bool {
++	if len(rom) < 0x150 {
++		return false
++	}
++	var sum uint8
++	for _, b := range rom[0x134:0x14D] {
++		sum -= b + 1
++	}
++	return sum == rom[0x14D]
++}

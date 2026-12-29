@@ -1,0 +1,82 @@
+// RBRAYS1 ray streams and RBHITS1 hit records (spec/m2.md).
+import std.collections { ByteBuf }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import std.num { f64ToBits, f64FromBits }
+import vecmath { Vec3, v3 }
+
+pub const MAX_RAYS: u64 = 100000000
+
+pub fn readU64(data: &[u8], at: usize) -> u64 {
+  var v: u64 = 0
+  for (var i: usize = 0; i < 8; i++) {
+    v = v | (@cast<u64>(data[at + i]) << @cast<u32>(8 * i))
+  }
+  return v
+}
+
+pub fn readF64(data: &[u8], at: usize) -> f64 {
+  return f64FromBits(readU64(data, at))
+}
+
+fn finiteBits(b: u64) -> bool {
+  return (b & 0x7FF0000000000000u64) != 0x7FF0000000000000u64
+}
+
+/// Validates a ray file; returns the ray count, or -1 if it is malformed.
+pub fn checkRays(data: &[u8]) -> i64 {
+  if (data.len < 16) return -1
+  var magic: str = "RBRAYS1\n"
+  for (var i: usize = 0; i < 8; i++) {
+    if (data[i] != magic[i]) return -1
+  }
+  var n = readU64(data, 8)
+  if (n > MAX_RAYS) return -1
+  if (@cast<u64>(data.len) != 16 + 48 * n) return -1
+  var cnt = @cast<usize>(n)
+  for (var r: usize = 0; r < cnt; r++) {
+    var at = 16 + 48 * r
+    for (var k: usize = 0; k < 6; k++) {
+      if (!finiteBits(readU64(data, at + 8 * k))) return -1
+    }
+    if (readF64(data, at + 24) == 0.0 && readF64(data, at + 32) == 0.0 && readF64(data, at + 40) == 0.0) return -1
+  }
+  return @cast<i64>(n)
+}
+
+pub fn rayOrigin(data: &[u8], r: usize) -> Vec3 {
+  var at = 16 + 48 * r
+  return v3(readF64(data, at), readF64(data, at + 8), readF64(data, at + 16))
+}
+
+pub fn rayDirection(data: &[u8], r: usize) -> Vec3 {
+  var at = 16 + 48 * r + 24
+  return v3(readF64(data, at), readF64(data, at + 8), readF64(data, at + 16))
+}
+
+pub fn pushU64Le(b: &mut ByteBuf, v: u64) -> Result<bool, AllocError> {
+  for (var i: u32 = 0; i < 8; i++) {
+    try b.push(@cast<u8>((v >> (8 * i)) & 0xFFu64))
+  }
+  return .Ok(true)
+}
+
+/// Hit file with its header and room for n records.
+pub fn newHits(a: AllocRef, n: usize) -> Result<ByteBuf, AllocError> {
+  var b = try ByteBuf.withCapacity(a, 16 + 16 * n)
+  try b.pushStr("RBHITS1\n")
+  try pushU64Le(&mut b, @cast<u64>(n))
+  return .Ok(b)
+}
+
+/// One record: i64 ID and binary64 distance (all zero bits on a miss).
+pub fn pushHit(b: &mut ByteBuf, id: i64, t: f64) -> Result<bool, AllocError> {
+  if (id < 0) {
+    try pushU64Le(b, 0xFFFFFFFFFFFFFFFFu64)
+    try pushU64Le(b, 0)
+  } else {
+    try pushU64Le(b, @cast<u64>(id))
+    try pushU64Le(b, f64ToBits(t))
+  }
+  return .Ok(true)
+}

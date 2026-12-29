@@ -1,0 +1,87 @@
+// wc [-l] [-w] [-c] [FILE] (spec/m1.md)
+namespace toolb.cmd.wc
+
+fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 11u8 || b == 12u8 || b == 13u8
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "lwc", mut d) else { return 2 }
+    if !p.check_operands(0u64, 1u64, mut d) {
+        return 2
+    }
+    let has_op = p.operand_count() == 1u64
+    let operand: [u8] = if has_op { p.operand(0u64) } else { "-" }
+    let .Some(inp) = toolb.shared.stream.open_input(operand, mut d) else { return 2 }
+
+    let show_l = p.has(108u8)
+    let show_w = p.has(119u8)
+    let show_c = p.has(99u8)
+    let all = !show_l && !show_w && !show_c
+    if all {
+        show_l = true
+        show_w = true
+        show_c = true
+    }
+
+    let lines_cnt: u64 = 0u64
+    let words_cnt: u64 = 0u64
+    let bytes_cnt: u64 = 0u64
+    let in_word = false
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let ok = loop {
+        let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+        match inp.read_buf(mut dst) {
+            .Ok(0u64) => break true,
+            .Ok(n) => {
+                bytes_cnt = bytes_cnt + n
+                let chunk = buf.view_range(0u64, n)
+                for i in 0..n {
+                    let b = chunk[i]
+                    if b == 10u8 {
+                        lines_cnt = lines_cnt + 1u64
+                    }
+                    if show_w {
+                        if is_ascii_ws(b) {
+                            in_word = false
+                        } else if !in_word {
+                            in_word = true
+                            words_cnt = words_cnt + 1u64
+                        }
+                    }
+                }
+            },
+            .Err(err) => {
+                let _ = toolb.shared.stream.fail_err(mut d, operand, err)
+                break false
+            },
+        }
+    }
+    inp.close()
+    if !ok {
+        return 2
+    }
+
+    let out = std.bytes.Bytes.new()
+    let first = true
+    if show_l {
+        toolb.shared.numconv.push_u64(mut out, lines_cnt)
+        first = false
+    }
+    if show_w {
+        if !first { out.push_byte(32u8) }
+        toolb.shared.numconv.push_u64(mut out, words_cnt)
+        first = false
+    }
+    if show_c {
+        if !first { out.push_byte(32u8) }
+        toolb.shared.numconv.push_u64(mut out, bytes_cnt)
+    }
+    if has_op {
+        out.push_byte(32u8)
+        out.push_bytes(operand)
+    }
+    out.push_byte(10u8)
+    o.out(out.view_of())
+    0
+}

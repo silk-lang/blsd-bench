@@ -1,0 +1,11 @@
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -2,7 +2,7 @@ namespace sqlb
+ 
+ // Thin CLI over the sqlb library (spec/m2.md section 1, spec/m3.md section 1, spec/m4.md section 2).
+ 
+-const USAGE: str = "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]"
++const USAGE: str = "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SCRIPT | get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]"
+ 
+ fn usage_err(msg: str) -> SqlbError {
+     let s: str = "usage: "

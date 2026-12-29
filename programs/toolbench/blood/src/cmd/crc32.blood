@@ -1,0 +1,56 @@
+// crc32 [FILE]... (spec/full.md): zlib CRC-32.
+namespace toolb.cmd.crc32
+
+fn hex_lower(v: u32) -> u8 {
+    let x = (v & 15u32).to_u8()
+    if x < 10u8 { 48u8 + x } else { 87u8 + x }
+}
+
+fn push_hex8(mut b: std.bytes.Bytes, v: u32) {
+    let i: u32 = 8u32
+    while i > 0u32 {
+        i = i - 1u32
+        b.push_byte(hex_lower(v >> (i * 4u32)))
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    let nops = p.operand_count()
+    let count: u64 = if nops == 0u64 { 1u64 } else { nops }
+    let buf = std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK)
+    let status = 0
+    for idx in 0..count {
+        let op: [u8] = if nops == 0u64 { "-" } else { p.operand(idx) }
+        let .Some(inp) = toolb.shared.stream.open_input(op, mut d) else {
+            status = 2
+            continue
+        }
+        let crc = toolb.shared.digest.Crc32.new()
+        let ok = loop {
+            let dst = buf.slice_mut(0u64, toolb.shared.stream.CHUNK)
+            match inp.read_buf(mut dst) {
+                .Ok(0u64) => break true,
+                .Ok(n) => {
+                    crc.update(buf.view_range(0u64, n))
+                },
+                .Err(err) => {
+                    let _ = toolb.shared.stream.fail_err(mut d, op, err)
+                    break false
+                },
+            }
+        }
+        inp.close()
+        if !ok {
+            status = 2
+            continue
+        }
+        let line = std.bytes.Bytes.new()
+        push_hex8(mut line, crc.value())
+        line.push_str("  ")
+        line.push_bytes(op)
+        line.push_byte(10u8)
+        o.out(line.view_of())
+    }
+    status
+}

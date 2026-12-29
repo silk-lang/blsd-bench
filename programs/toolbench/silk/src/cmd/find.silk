@@ -1,0 +1,198 @@
+// find [PATH]... [EXPRESSION] (spec/standard.md): pre-order, sorted, lstat.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.numconv
+import lib.stream
+
+struct Expr {
+  names: Vec<&'static [u8]>,
+  types: ByteBuf,
+  empty: bool,
+  mindepth: u64,
+  maxdepth: i64,
+}
+
+/// Glob match of pat[pi..] against name[ni..] (spec/standard.md 1).
+fn glob(pat: &[u8], pi0: usize, name: &[u8], ni0: usize) -> bool {
+  var pi = pi0
+  var ni = ni0
+  while (pi < pat.len) {
+    var c = pat[pi]
+    if (c == '*') {
+      while (pi < pat.len && pat[pi] == '*') pi++
+      if (pi == pat.len) return true
+      var k = ni
+      while (k <= name.len) {
+        if (glob(pat, pi, name, k)) return true
+        k = k + 1
+      }
+      return false
+    }
+    if (ni >= name.len) return false
+    if (c == '?') {
+      pi = pi + 1
+      ni = ni + 1
+      continue
+    }
+    if (c == '[') {
+      var end = pi + 1
+      if (end < pat.len && (pat[end] == '!' || pat[end] == '^')) end++
+      if (end < pat.len && pat[end] == ']') end++
+      while (end < pat.len && pat[end] != ']') end++
+      if (end < pat.len) {
+        var body = pat[pi + 1..end]
+        var neg = body.len > 0 && (body[0] == '!' || body[0] == '^')
+        if (neg) body = body[1..body.len]
+        var hit = false
+        var x = name[ni]
+        var k: usize = 0
+        while (k < body.len) {
+          if (k + 2 < body.len && body[k + 1] == '-') {
+            if (body[k] <= x && x <= body[k + 2]) hit = true
+            k = k + 3
+          } else {
+            if (body[k] == x) hit = true
+            k = k + 1
+          }
+        }
+        if (hit == neg) return false
+        pi = end + 1
+        ni = ni + 1
+        continue
+      }
+    }
+    if (c == '\\' && pi + 1 < pat.len) {
+      pi = pi + 1
+      c = pat[pi]
+    }
+    if (c != name[ni]) return false
+    pi = pi + 1
+    ni = ni + 1
+  }
+  return ni == name.len
+}
+
+/// Name of an operand: text without trailing slashes ("/" for only slashes).
+fn lastComponent(p: &[u8]) -> &[u8] {
+  var e = p.len
+  while (e > 0 && p[e - 1] == '/') e--
+  if (e == 0) return p.len > 0 ? p[0..1] : p
+  var s = e
+  while (s > 0 && p[s - 1] != '/') s--
+  return p[s..e]
+}
+
+fn matches(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat) -> bool {
+  var ns = ex.names.asSlice()
+  var i: usize = 0
+  while (i < ns.len) {
+    if (!glob(ns[i], 0, name, 0)) return false
+    i = i + 1
+  }
+  var ts = ex.types.asBytes()
+  i = 0
+  while (i < ts.len) {
+    var t = ts[i]
+    if (t == 'f' && !fsx.isReg(st.mode)) return false
+    if (t == 'd' && !fsx.isDir(st.mode)) return false
+    if (t == 'l' && !fsx.isLnk(st.mode)) return false
+    i = i + 1
+  }
+  if (ex.empty) {
+    if (fsx.isReg(st.mode)) {
+      if (st.size != 0) return false
+    } else if (fsx.isDir(st.mode)) {
+      var names = Vec<ByteBuf>.new(al)
+      if (fsx.listDir(al, path, &mut names) != 0) return false
+      if (names.len() != 0) return false
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth: u64) -> i32 {
+  var status: i32 = 0
+  if (depth >= ex.mindepth && matches(al, ex, path, name, st)) {
+    stream.write(path)
+    stream.byte('\n')
+  }
+  if (fsx.isDir(st.mode) && (ex.maxdepth < 0 || @cast<i64>(depth) < ex.maxdepth)) {
+    var names = Vec<ByteBuf>.new(al)
+    var err = fsx.listDir(al, path, &mut names)
+    if (err != 0) {
+      diag.fileError(path, diag.reason(err))
+      return 2
+    }
+    var ns = names.asSlice()
+    var sub = ByteBuf.new(al)
+    var i: usize = 0
+    while (i < ns.len) {
+      fsx.child(path, ns[i].asBytes(), &mut sub)
+      var cs = fsx.emptyStat()
+      if (!fsx.lstatOrReport(sub.asBytes(), &mut cs)) {
+        status = 2
+      } else if (visit(al, ex, sub.asBytes(), ns[i].asBytes(), &cs, depth + 1) != 0) {
+        status = 2
+      }
+      i = i + 1
+    }
+  }
+  return status
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var k: usize = 1
+  while (k < args.len && !(args[k].len > 0 && args[k][0] == '-')) k++
+  var firstExpr = k
+  var ex: Expr = { .names = Vec<&'static [u8]>.new(al), .types = ByteBuf.new(al), .empty = false, .mindepth = 0, .maxdepth = -1 }
+  while (k < args.len) {
+    var a = args[k]
+    if (a == "-print") {
+      k = k + 1
+      continue
+    }
+    if (a == "-empty") {
+      ex.empty = true
+      k = k + 1
+      continue
+    }
+    if (a != "-name" && a != "-type" && a != "-maxdepth" && a != "-mindepth") return diag.usage("invalid argument: ", a)
+    if (k + 1 >= args.len) return diag.usage("missing argument: ", a)
+    var v = args[k + 1]
+    if (a == "-name") {
+      _ = ex.names.push(v)
+    } else if (a == "-type") {
+      if (v.len != 1 || (v[0] != 'f' && v[0] != 'd' && v[0] != 'l')) return diag.usage("invalid argument: ", v)
+      _ = ex.types.push(v[0])
+    } else {
+      var n = numconv.parseCount(v)
+      if (n < 0) return diag.usage("invalid number: ", v)
+      if (a == "-maxdepth") {
+        ex.maxdepth = n
+      } else {
+        ex.mindepth = @cast<u64>(n)
+      }
+    }
+    k = k + 2
+  }
+  var status: i32 = 0
+  var p: usize = 1
+  while (p < firstExpr || (firstExpr == 1 && p == 1)) {
+    var op: &[u8] = firstExpr == 1 ? "." : args[p]
+    p = p + 1
+    var st = fsx.emptyStat()
+    if (!fsx.lstatOrReport(op, &mut st)) {
+      status = 2
+      continue
+    }
+    if (visit(al, &ex, op, lastComponent(op), &st, 0) != 0) status = 2
+  }
+  return status
+}

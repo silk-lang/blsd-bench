@@ -1,0 +1,24 @@
+--- a/internal/cli/cli.go
++++ b/internal/cli/cli.go
+@@ -288,6 +288,7 @@ func run(argv []string, stderr io.Writer) *Error {
+ 				fmt.Fprintf(&b, " %d", t)
+ 			}
+ 			b.WriteByte('\n')
++			fmt.Fprintf(&b, "checksum %d\n", ppm.Checksum(rgb))
+ 			io.WriteString(stderr, b.String())
+ 		}
+ 	case "build":
+--- /dev/null
++++ b/internal/ppm/checksum.go
+@@ -0,0 +1,11 @@
++package ppm
++
++// Checksum is the FNV-1a of the bytes, to compare two images without their
++// files.
++func Checksum(data []byte) uint64 {
++	h := uint64(0xcbf29ce484222325)
++	for _, b := range data {
++		h = (h ^ uint64(b)) * 0x100000001b3
++	}
++	return h
++}

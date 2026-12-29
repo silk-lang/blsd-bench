@@ -1,0 +1,29 @@
+--- a/src/mbc.blood
++++ b/src/mbc.blood
+@@ -138,6 +138,11 @@ pub fn reset_mbc(mut gb: gbrun.gb.Gb) {
+ 
+ const RAM_SIZES: [u32; 6] = [0u32, 0x800u32, 0x2000u32, 0x8000u32, 0x20000u32, 0x10000u32]
+ 
++// Cartridge RAM comes up with every other page cleared, so that games which rely on all ones are found.
++fn power_on_ram(at: u64) -> u8 {
++    if (at & 0x100u64) != 0u64 { 0x00u8 } else { 0xFFu8 }
++}
++
+ // GB_configure_cart
+ pub fn configure_cart(mut gb: gbrun.gb.Gb) -> Result<(), str> {
+     gb.mbc = gbrun.gb.new_mbc_state()
+@@ -193,7 +198,13 @@ pub fn configure_cart(mut gb: gbrun.gb.Gb) -> Result<(), str> {
+         }
+ 
+         if gb.mbc.mbc_ram_size != 0u32 && gb.mbc_ram.is_empty() {
+-            gb.mbc_ram = Vec.filled<u8>(gb.mbc.mbc_ram_size.to_u64(), 0xFFu8)
++            let ram_size: u64 = gb.mbc.mbc_ram_size.to_u64()
++            gb.mbc_ram = Vec.filled<u8>(ram_size, 0xFFu8)
++            let at: u64 = 0u64
++            while at < ram_size {
++                gb.mbc_ram[at] = power_on_ram(at)
++                at += 1u64
++            }
+         }
+     }
+ 

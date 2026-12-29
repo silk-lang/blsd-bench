@@ -1,0 +1,122 @@
+// HTML rendering of a page's block tree and table of contents
+// (spec/m2.md sections 6 and 7). Links must be resolved first; the body
+// keeps cross-reference labels as slots (body.silk).
+import std.collections { ByteBuf }
+import blocks { Doc, Node, Kind, NONE }
+import inline { renderInline }
+import escape { escapeText }
+import text { Span, slice }
+import page { Page }
+import body { Body }
+
+fn pushLevel(out: &mut ByteBuf, level: u8) {
+  _ = out.push('0' + level)
+}
+
+fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+  var doc = &p.doc
+  var nd = doc.node(i)
+  if (nd.kind == Kind.Heading) {
+    _ = out.html.pushStr("<h")
+    pushLevel(&mut out.html, nd.level)
+    _ = out.html.pushStr(" id=\"")
+    _ = out.html.pushBytes(p.slugs.asSlice()[nd.slug].asBytes())
+    _ = out.html.pushStr("\">")
+    renderInline(doc, nd.inl, out)
+    _ = out.html.pushStr("</h")
+    pushLevel(&mut out.html, nd.level)
+    _ = out.html.push('>')
+  } else if (nd.kind == Kind.Paragraph) {
+    _ = out.html.pushStr("<p>")
+    renderInline(doc, nd.inl, out)
+    _ = out.html.pushStr("</p>")
+  } else if (nd.kind == Kind.Code) {
+    var d = p.data.asBytes()
+    if (nd.lang.end > nd.lang.start) {
+      _ = out.html.pushStr("<pre><code class=\"language-")
+      escapeText(&mut out.html, slice(d, nd.lang))
+      _ = out.html.pushStr("\">")
+    } else {
+      _ = out.html.pushStr("<pre><code>")
+    }
+    var segs = doc.segs.asSlice()
+    for (var k: usize = 0; k < nd.segCount; k++) {
+      escapeText(&mut out.html, slice(d, segs[nd.segFirst + k]))
+      _ = out.html.push('\n')
+    }
+    _ = out.html.pushStr("</code></pre>")
+  } else if (nd.kind == Kind.Quote) {
+    if (nd.firstChild == NONE) {
+      _ = out.html.pushStr("<blockquote></blockquote>")
+    } else {
+      _ = out.html.pushStr("<blockquote>\n")
+      var c = nd.firstChild
+      while (c != NONE) {
+        if (c != nd.firstChild) { _ = out.html.push('\n') }
+        renderBlock(out, p, c)
+        c = doc.node(c).nextSibling
+      }
+      _ = out.html.pushStr("\n</blockquote>")
+    }
+  } else if (nd.kind == Kind.List) {
+    if (!nd.ordered) {
+      _ = out.html.pushStr("<ul>\n")
+    } else if (nd.start == 1) {
+      _ = out.html.pushStr("<ol>\n")
+    } else {
+      _ = out.html.pushStr("<ol start=\"")
+      _ = out.html.pushU64(nd.start)
+      _ = out.html.pushStr("\">\n")
+    }
+    var it = nd.firstChild
+    while (it != NONE) {
+      if (it != nd.firstChild) { _ = out.html.push('\n') }
+      _ = out.html.pushStr("<li>")
+      var c = doc.node(it).firstChild
+      while (c != NONE) {
+        var cn = doc.node(c)
+        if (c != doc.node(it).firstChild) { _ = out.html.push('\n') }
+        if (c == doc.node(it).firstChild && cn.kind == Kind.Paragraph) {
+          renderInline(doc, cn.inl, out)
+        } else {
+          renderBlock(out, p, c)
+        }
+        c = cn.nextSibling
+      }
+      _ = out.html.pushStr("</li>")
+      it = doc.node(it).nextSibling
+    }
+    _ = out.html.pushStr(nd.ordered ? "\n</ol>" : "\n</ul>")
+  }
+}
+
+fn renderChildren(out: &mut Body, p: &Page, parent: usize) {
+  var i = p.doc.node(parent).firstChild
+  while (i != NONE) {
+    if (i != p.doc.node(parent).firstChild) { _ = out.html.push('\n') }
+    renderBlock(out, p, i)
+    i = p.doc.node(i).nextSibling
+  }
+}
+
+/// Appends the rendered body: blocks joined with one LF, no outer LFs.
+pub fn renderBody(out: &mut Body, p: &Page) {
+  renderChildren(out, p, 0)
+}
+
+/// Appends the table of contents (nothing when it is empty).
+pub fn renderToc(out: &mut ByteBuf, p: &Page) {
+  var ts = p.toc.asSlice()
+  if (ts.len == 0) return
+  _ = out.pushStr("<ul class=\"toc\">\n")
+  for (var i: usize = 0; i < ts.len; i++) {
+    _ = out.pushStr("<li class=\"toc-")
+    pushLevel(out, ts[i].level)
+    _ = out.pushStr("\"><a href=\"#")
+    _ = out.pushBytes(p.slugs.asSlice()[ts[i].slug].asBytes())
+    _ = out.pushStr("\">")
+    escapeText(out, slice(p.tocText.asBytes(), ts[i].text))
+    _ = out.pushStr("</a></li>\n")
+  }
+  _ = out.pushStr("</ul>")
+}

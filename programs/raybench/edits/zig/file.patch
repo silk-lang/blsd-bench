@@ -1,0 +1,27 @@
+--- /dev/null
++++ b/src/checksum.zig
+@@ -0,0 +1,6 @@
++/// FNV-1a of the bytes, to compare two images without their files.
++pub fn checksum(data: []const u8) u64 {
++    var h: u64 = 0xcbf29ce484222325;
++    for (data) |b| h = (h ^ b) *% 0x100000001b3;
++    return h;
++}
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -9,6 +9,7 @@ const render = @import("render.zig");
+ const ppm = @import("ppm.zig");
+ const bvh_mod = @import("bvh.zig");
+ const rays_mod = @import("rays.zig");
++const checksum = @import("checksum.zig");
+ 
+ const EXIT_USAGE: u8 = 2;
+ const EXIT_PARSE: u8 = 3;
+@@ -128,6 +129,7 @@ pub fn main(init: std.process.Init) !void {
+                 line.print(arena, "workers {d} tiles", .{res.tiles.len}) catch {};
+                 for (res.tiles) |t| line.print(arena, " {d}", .{t}) catch {};
+                 line.append(arena, '\n') catch {};
++                line.print(arena, "checksum {d}\n", .{checksum.checksum(img.pixels())}) catch {};
+                 Io.File.stderr().writeStreamingAll(io, line.items) catch {};
+             }
+         },

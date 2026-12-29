@@ -1,0 +1,183 @@
+--- a/src/kernels.zig
++++ b/src/kernels.zig
+@@ -17,8 +17,8 @@ pub inline fn luma(r: u32, g: u32, b: u32) u32 {
+ 
+ pub fn gray(src: View, dst: MutView) void {
+     for (0..src.height) |y| {
+-        const s = src.row(y);
+-        const d = dst.row(y);
++        const s = src.scanline(y);
++        const d = dst.scanline(y);
+         for (0..src.width) |x| {
+             const v: u8 = @truncate(luma(s[4 * x], s[4 * x + 1], s[4 * x + 2]));
+             d[4 * x] = v;
+@@ -31,9 +31,9 @@ pub fn gray(src: View, dst: MutView) void {
+ 
+ pub fn composite(bg: View, fg: View, dst: MutView) void {
+     for (0..bg.height) |y| {
+-        const b = bg.row(y);
+-        const f = fg.row(y);
+-        const d = dst.row(y);
++        const b = bg.scanline(y);
++        const f = fg.scanline(y);
++        const d = dst.scanline(y);
+         for (0..bg.width) |x| {
+             const a: u32 = f[4 * x + 3];
+             const na: u32 = 255 - a;
+@@ -56,7 +56,7 @@ pub fn blur(src: View, tmp: []u16, dst: MutView) void {
+     const h = src.height;
+     const n: usize = @as(usize, w) * 4;
+     for (0..h) |y| {
+-        const s = src.row(y);
++        const s = src.scanline(y);
+         const t = tmp[y * n .. y * n + n];
+         for (0..w) |x| {
+             const xi: i64 = @intCast(x);
+@@ -82,7 +82,7 @@ pub fn blur(src: View, tmp: []u16, dst: MutView) void {
+         const r2 = tmp[y * n .. y * n + n];
+         const r3 = tmp[o3 .. o3 + n];
+         const r4 = tmp[o4 .. o4 + n];
+-        const d = dst.row(y);
++        const d = dst.scanline(y);
+         for (0..n) |i| {
+             const sum: u32 = @as(u32, r0[i]) + 4 * @as(u32, r1[i]) + 6 * @as(u32, r2[i]) + 4 * @as(u32, r3[i]) + @as(u32, r4[i]);
+             d[i] = @intCast((sum + 128) >> 8);
+@@ -93,15 +93,15 @@ pub fn blur(src: View, tmp: []u16, dst: MutView) void {
+ pub fn histogram(src: View, counts: *[256]u32) void {
+     for (counts) |*c| c.* = 0;
+     for (0..src.height) |y| {
+-        const s = src.row(y);
++        const s = src.scanline(y);
+         for (0..src.width) |x| counts[luma(s[4 * x], s[4 * x + 1], s[4 * x + 2])] += 1;
+     }
+ }
+ 
+ pub fn copy(src: View, dst: MutView) void {
+     for (0..src.height) |y| {
+-        const s = src.row(y);
+-        const d = dst.row(y);
++        const s = src.scanline(y);
++        const d = dst.scanline(y);
+         for (0..@as(usize, src.width) * 4) |i| d[i] = s[i];
+     }
+ }
+@@ -125,11 +125,11 @@ pub fn resizeTable(s: u32, d: u32, t: []AxisTap) void {
+ 
+ pub fn resize(src: View, xt: []const AxisTap, yt: []const AxisTap, dst: MutView) void {
+     for (0..dst.height) |y| {
+-        const s0 = src.row(yt[y].i0);
+-        const s1 = src.row(yt[y].i1);
++        const s0 = src.scanline(yt[y].i0);
++        const s1 = src.scanline(yt[y].i1);
+         const wy0 = yt[y].w0;
+         const wy1 = yt[y].w1;
+-        const d = dst.row(y);
++        const d = dst.scanline(y);
+         for (0..dst.width) |x| {
+             const a: usize = 4 * @as(usize, xt[x].i0);
+             const b: usize = 4 * @as(usize, xt[x].i1);
+@@ -147,9 +147,9 @@ pub fn resize(src: View, xt: []const AxisTap, yt: []const AxisTap, dst: MutView)
+ 
+ pub fn transpose(src: View, dst: MutView) void {
+     for (0..src.height) |y| {
+-        const s = src.row(y);
++        const s = src.scanline(y);
+         for (0..src.width) |x| {
+-            const d = dst.row(x)[4 * y ..][0..4];
++            const d = dst.scanline(x)[4 * y ..][0..4];
+             d[0] = s[4 * x];
+             d[1] = s[4 * x + 1];
+             d[2] = s[4 * x + 2];
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -69,7 +69,7 @@ fn contiguous(io: Io, v: View) Failure!View {
+     const rowb: usize = @as(usize, v.width) * 4;
+     if (v.stride == rowb) return v;
+     const p = alloc.alloc(u8, @max(rowb * v.height, 1)) catch return pam.failMemory(io);
+-    for (0..v.height) |y| @memcpy(p[rowb * y ..][0..rowb], v.row(y));
++    for (0..v.height) |y| @memcpy(p[rowb * y ..][0..rowb], v.scanline(y));
+     return .{ .data = p, .width = v.width, .height = v.height, .stride = rowb };
+ }
+ 
+@@ -98,7 +98,7 @@ fn run(io: Io, args: []const []const u8) Failure!void {
+             return pam.failInput(io, o.inputs[1], msg);
+         }
+         for (0..b.height) |y| {
+-            const r = b.row(y);
++            const r = b.scanline(y);
+             for (0..b.width) |x| {
+                 if (r[4 * x + 3] != 255) {
+                     var buf: [64]u8 = undefined;
+@@ -116,7 +116,7 @@ fn run(io: Io, args: []const []const u8) Failure!void {
+         const names = [2][]const u8{ "input", "input2" };
+         for (0..o.ninputs) |i| {
+             const nv = try allocView(io, &o, vs[i].width, vs[i].height, names[i], guard_in);
+-            for (0..nv.height) |y| @memcpy(nv.row(y), vs[i].row(y));
++            for (0..nv.height) |y| @memcpy(nv.scanline(y), vs[i].scanline(y));
+             vs[i].* = nv.view();
+         }
+     }
+--- a/src/vector.zig
++++ b/src/vector.zig
+@@ -70,8 +70,8 @@ pub fn gray(src: View, dst: MutView) void {
+     const rnd: U32x4 = @splat(128);
+     const w: usize = src.width;
+     for (0..src.height) |y| {
+-        const s = src.row(y);
+-        const d = dst.row(y);
++        const s = src.scanline(y);
++        const d = dst.scanline(y);
+         var x: usize = 0;
+         while (x + 4 <= w) : (x += 4) {
+             const v: U32x4 = @bitCast(load8(s, 4 * x));
+@@ -111,9 +111,9 @@ pub fn composite(bg: View, fg: View, dst: MutView) void {
+     const ma: U32x4 = @splat(0xff000000);
+     const w: usize = bg.width;
+     for (0..bg.height) |y| {
+-        const b = bg.row(y);
+-        const f = fg.row(y);
+-        const d = dst.row(y);
++        const b = bg.scanline(y);
++        const f = fg.scanline(y);
++        const d = dst.scanline(y);
+         var x: usize = 0;
+         while (x + 4 <= w) : (x += 4) {
+             const fv = load8(f, 4 * x);
+@@ -161,7 +161,7 @@ pub fn blur(src: View, tmp: []u16, dst: MutView) void {
+     const h = src.height;
+     const n: usize = @as(usize, w) * 4;
+     for (0..h) |y| {
+-        const s = src.row(y);
++        const s = src.scanline(y);
+         const t = tmp[y * n .. y * n + n];
+         var x: usize = 0;
+         while (x < w and x < 2) : (x += 1) scalarH(s, w, x, t);
+@@ -190,7 +190,7 @@ pub fn blur(src: View, tmp: []u16, dst: MutView) void {
+         const r2 = tmp[y * n .. y * n + n];
+         const r3 = tmp[o3 .. o3 + n];
+         const r4 = tmp[o4 .. o4 + n];
+-        const d = dst.row(y);
++        const d = dst.scanline(y);
+         var i: usize = 0;
+         while (i + 16 <= n) : (i += 16) {
+             var o: [2]U16x8 = undefined;
+--- a/src/view.zig
++++ b/src/view.zig
+@@ -13,7 +13,7 @@ pub const View = struct {
+     stride: usize,
+ 
+     /// The 4 * width pixel bytes of row `y` (padding excluded).
+-    pub fn row(v: View, y: usize) []const u8 {
++    pub fn scanline(v: View, y: usize) []const u8 {
+         const start = y * v.stride;
+         return v.data[start .. start + @as(usize, v.width) * 4];
+     }
+@@ -26,7 +26,7 @@ pub const MutView = struct {
+     height: u32,
+     stride: usize,
+ 
+-    pub fn row(v: MutView, y: usize) []u8 {
++    pub fn scanline(v: MutView, y: usize) []u8 {
+         const start = y * v.stride;
+         return v.data[start .. start + @as(usize, v.width) * 4];
+     }

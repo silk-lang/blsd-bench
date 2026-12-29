@@ -1,0 +1,294 @@
+// dc [FILE]... (spec/full.md section 6): a stack calculator on signed 64-bit
+// integers. The FILEs form one byte stream, each opened when reached.
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.numconv
+import lib.opts
+import lib.stream
+
+struct Src {
+  buf: ByteBuf,
+  pos: usize,
+  next: usize,
+  failed: bool,
+}
+
+fn fill(s: &mut Src, args: &[str<'static>], first: usize) -> bool {
+  while (s.pos >= s.buf.len()) {
+    if (s.next >= args.len) {
+      if (s.next == first && first == args.len) {
+        // no operands: stdin once
+        s.next++
+        s.buf.clear()
+        s.pos = 0
+        if (!stream.readOrReport("-", &mut s.buf)) {
+          s.failed = true
+          s.buf.clear()
+        }
+        continue
+      }
+      return false
+    }
+    var op: &[u8] = args[s.next]
+    s.next++
+    s.buf.clear()
+    s.pos = 0
+    if (!stream.readOrReport(op, &mut s.buf)) {
+      s.failed = true
+      s.buf.clear()
+    }
+  }
+  return true
+}
+
+fn peek(s: &mut Src, args: &[str<'static>], first: usize) -> i32 {
+  if (!fill(s, args, first)) return -1
+  return @cast<i32>(s.buf.asBytes()[s.pos])
+}
+
+fn take(s: &mut Src, args: &[str<'static>], first: usize) -> i32 {
+  var c = peek(s, args, first)
+  if (c >= 0) s.pos++
+  return c
+}
+
+fn isqrt(n: i64) -> i64 {
+  var lo: i64 = 0
+  var hi: i64 = 3037000499
+  while (lo < hi) {
+    var mid = lo + (hi - lo + 1) / 2
+    if (mid <= n / mid) {
+      lo = mid
+    } else {
+      hi = mid - 1
+    }
+  }
+  return lo
+}
+
+fn top(st: &Vec<i64>, k: usize) -> i64 {
+  var s = st.asSlice()
+  return s[s.len - 1 - k]
+}
+
+fn printNum(v: i64, nl: bool) {
+  var sys = SystemAllocator.new()
+  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  numconv.pushInt(&mut b, v)
+  if (nl) _ = b.push('\n')
+  stream.write(b.asBytes())
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var first = o.index
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var src: Src = { .buf = ByteBuf.new(a), .pos = 0, .next = first, .failed = false }
+  var st = Vec<i64>.new(a)
+  var regs: [256]i64 = {}
+  var errs = false
+  var one: [1]u8 = {}
+  while (true) {
+    var c = take(&mut src, args, first)
+    if (c < 0) break
+    if (c == ' ' || c == '\t' || c == '\n') continue
+    if ((c >= '0' && c <= '9') || c == '_') {
+      var neg = c == '_'
+      var v: u64 = neg ? 0 : @cast<u64>(c - '0')
+      var nd: usize = neg ? 0 : 1
+      var over = false
+      while (true) {
+        var p = peek(&mut src, args, first)
+        if (p < '0' || p > '9') break
+        _ = take(&mut src, args, first)
+        nd++
+        if (!over) {
+          if (v > 922337203685477580 || (v == 922337203685477580 && p - '0' > 8)) {
+            over = true
+          } else {
+            v = v * 10 + @cast<u64>(p - '0')
+          }
+        }
+      }
+      if (nd == 0) {
+        diag.say("unknown command: _")
+        errs = true
+        continue
+      }
+      if (over || (!neg && v > 9223372036854775807)) {
+        diag.say("integer overflow")
+        errs = true
+        continue
+      }
+      _ = st.push(neg ? -@cast<i64>(v - 1) - 1 : @cast<i64>(v))
+      if (neg && v == 0) {
+        {
+          var nl_ = st.len() - 1
+          st.truncate(nl_)
+        }
+        _ = st.push(0)
+      }
+      continue
+    }
+    if (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '^') {
+      if (st.len() < 2) {
+        diag.say("stack empty")
+        errs = true
+        continue
+      }
+      var x = top(&st, 1)
+      var y = top(&st, 0)
+      if ((c == '/' || c == '%') && y == 0) {
+        diag.say("division by zero")
+        errs = true
+        continue
+      }
+      if (c == '^' && y < 0) {
+        diag.say("negative exponent")
+        errs = true
+        continue
+      }
+      var r: i64 = 0
+      var ovf = false
+      if (c == '+') ovf = @addOverflow(x, y, &mut r)
+      if (c == '-') ovf = @subOverflow(x, y, &mut r)
+      if (c == '*') ovf = @mulOverflow(x, y, &mut r)
+      if (c == '/') {
+        if (x == -9223372036854775807 - 1 && y == -1) {
+          ovf = true
+        } else {
+          r = x / y
+        }
+      }
+      if (c == '%') r = y == -1 ? 0 : x % y
+      if (c == '^') {
+        if (x == 0) {
+          r = y == 0 ? 1 : 0
+        } else if (x == 1) {
+          r = 1
+        } else if (x == -1) {
+          r = y % 2 == 0 ? 1 : -1
+        } else if (y > 64) {
+          ovf = true
+        } else {
+          r = 1
+          var k: i64 = 0
+          while (k < y && !ovf) {
+            ovf = @mulOverflow(r, x, &mut r)
+            k++
+          }
+        }
+      }
+      if (ovf) {
+        diag.say("integer overflow")
+        errs = true
+        continue
+      }
+      {
+        var nl_ = st.len() - 2
+        st.truncate(nl_)
+      }
+      _ = st.push(r)
+      continue
+    }
+    if (c == 'v') {
+      if (st.len() == 0) {
+        diag.say("stack empty")
+        errs = true
+      } else if (top(&st, 0) < 0) {
+        diag.say("square root of negative number")
+        errs = true
+      } else {
+        var v = isqrt(top(&st, 0))
+        {
+          var nl_ = st.len() - 1
+          st.truncate(nl_)
+        }
+        _ = st.push(v)
+      }
+      continue
+    }
+    if (c == 'p' || c == 'n' || c == 'd') {
+      if (st.len() == 0) {
+        diag.say("stack empty")
+        errs = true
+      } else if (c == 'p') {
+        printNum(top(&st, 0), true)
+      } else if (c == 'n') {
+        printNum(top(&st, 0), false)
+        {
+          var nl_ = st.len() - 1
+          st.truncate(nl_)
+        }
+      } else {
+        _ = st.push(top(&st, 0))
+      }
+      continue
+    }
+    if (c == 'f') {
+      var k: usize = 0
+      while (k < st.len()) {
+        printNum(top(&st, k), true)
+        k++
+      }
+      continue
+    }
+    if (c == 'c') {
+      st.clear()
+      continue
+    }
+    if (c == 'r') {
+      if (st.len() < 2) {
+        diag.say("stack empty")
+        errs = true
+      } else {
+        var x = top(&st, 1)
+        var y = top(&st, 0)
+        {
+          var nl_ = st.len() - 2
+          st.truncate(nl_)
+        }
+        _ = st.push(y)
+        _ = st.push(x)
+      }
+      continue
+    }
+    if (c == 'z') {
+      _ = st.push(@cast<i64>(st.len()))
+      continue
+    }
+    if (c == 's' || c == 'l') {
+      var r = take(&mut src, args, first)
+      if (r < 0) {
+        diag.say(c == 's' ? "unknown command: s" : "unknown command: l")
+        errs = true
+        break
+      }
+      if (c == 'l') {
+        _ = st.push(regs[@cast<usize>(r)])
+      } else if (st.len() == 0) {
+        diag.say("stack empty")
+        errs = true
+      } else {
+        regs[@cast<usize>(r)] = top(&st, 0)
+        {
+          var nl_ = st.len() - 1
+          st.truncate(nl_)
+        }
+      }
+      continue
+    }
+    if (c == 'q') break
+    one[0] = @cast<u8>(c)
+    _ = diag.usage("unknown command: ", one[0..1])
+    errs = true
+  }
+  return errs || src.failed ? 2 : 0
+}

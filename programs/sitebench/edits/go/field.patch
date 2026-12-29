@@ -1,0 +1,142 @@
+--- a/internal/page/blocks.go
++++ b/internal/page/blocks.go
+@@ -24,6 +24,7 @@ type Block struct {
+ 	Kind  Kind
+ 	Off   int // offset of the block's first line (inside its container)
+ 	Level int // Heading: 1-6
++	Line  int // Heading: 1-based source line in the page file
+ 	// Inl is the inline content of a heading or paragraph.
+ 	Inl *Inline
+ 	// Code: language (possibly empty) and the verbatim lines.
+@@ -37,10 +38,12 @@ type Block struct {
+ 	Start   int
+ }
+ 
+-// srcLine is a line of a container's content with its file offset.
++// srcLine is a line of a container's content with its file offset and
++// 1-based file line number.
+ type srcLine struct {
+-	off int
+-	b   []byte
++	off  int
++	b    []byte
++	line int
+ }
+ 
+ func headingOf(l []byte) (level, start int, t []byte, ok bool) {
+@@ -165,7 +168,7 @@ type blockParser struct {
+ func ParseBody(lines []text.Line, path string) ([]Block, *diag.Error) {
+ 	src := make([]srcLine, len(lines))
+ 	for i, l := range lines {
+-		src[i] = srcLine{l.Off(), l.Text}
++		src[i] = srcLine{l.Off(), l.Text, l.No}
+ 	}
+ 	p := blockParser{path: path}
+ 	return p.parse(src, 0)
+@@ -197,8 +200,8 @@ func (p *blockParser) parse(lines []srcLine, depth int) ([]Block, *diag.Error) {
+ 			continue
+ 		}
+ 		if level, start, t, ok := headingOf(line); ok {
+-			blocks = append(blocks, Block{Kind: Heading, Off: off, Level: level,
+-				Inl: newInline([]srcLine{{off + start, t}})})
++			blocks = append(blocks, Block{Kind: Heading, Off: off, Level: level, Line: lines[i].line,
++				Inl: newInline([]srcLine{{off + start, t, lines[i].line}})})
+ 			i++
+ 			continue
+ 		}
+@@ -216,7 +219,7 @@ func (p *blockParser) parse(lines []srcLine, depth int) ([]Block, *diag.Error) {
+ 				if len(l.b) > 1 && l.b[1] == ' ' {
+ 					cut = 2
+ 				}
+-				sub = append(sub, srcLine{l.off + cut, l.b[cut:]})
++				sub = append(sub, srcLine{l.off + cut, l.b[cut:], l.line})
+ 			}
+ 			kids, d := p.parse(sub, depth+1)
+ 			if d != nil {
+@@ -263,7 +266,7 @@ func (p *blockParser) parse(lines []srcLine, depth int) ([]Block, *diag.Error) {
+ 			for lead < len(l.b) && text.IsSpaceTab(l.b[lead]) {
+ 				lead++
+ 			}
+-			segs = append(segs, srcLine{l.off + lead, text.TrimSpaceTab(l.b)})
++			segs = append(segs, srcLine{l.off + lead, text.TrimSpaceTab(l.b), l.line})
+ 			i++
+ 		}
+ 		blocks = append(blocks, Block{Kind: Paragraph, Off: segs[0].off, Inl: newInline(segs)})
+@@ -282,7 +285,7 @@ func (p *blockParser) listItem(lines []srcLine, i, depth int) ([]Block, int, *di
+ 	if len(first.b) > c {
+ 		fb = first.b[c:]
+ 	}
+-	content := []srcLine{{first.off + c, fb}}
++	content := []srcLine{{first.off + c, fb, first.line}}
+ 	j := i + 1
+ 	for j < n {
+ 		l := lines[j]
+@@ -294,7 +297,7 @@ func (p *blockParser) listItem(lines []srcLine, i, depth int) ([]Block, int, *di
+ 			if k < n && indentOf(lines[k].b) >= c {
+ 				for _, bl := range lines[j:k] {
+ 					cut := min(c, len(bl.b))
+-					content = append(content, srcLine{bl.off + cut, bl.b[cut:]})
++					content = append(content, srcLine{bl.off + cut, bl.b[cut:], bl.line})
+ 				}
+ 				j = k
+ 				continue
+@@ -302,7 +305,7 @@ func (p *blockParser) listItem(lines []srcLine, i, depth int) ([]Block, int, *di
+ 			break
+ 		}
+ 		if indentOf(l.b) >= c {
+-			content = append(content, srcLine{l.off + c, l.b[c:]})
++			content = append(content, srcLine{l.off + c, l.b[c:], l.line})
+ 			j++
+ 			continue
+ 		}
+--- a/internal/page/page_test.go
++++ b/internal/page/page_test.go
+@@ -62,11 +62,11 @@ func render(t *testing.T, body string) string {
+ 
+ func TestBodyRender(t *testing.T) {
+ 	cases := map[string]string{
+-		"# Hi\n## Hi":                     "<h1 id=\"hi\">Hi</h1>\n<h2 id=\"hi-2\">Hi</h2>",
++		"# Hi\n## Hi":                     "<h1 id=\"hi\" data-line=\"4\">Hi</h1>\n<h2 id=\"hi-2\" data-line=\"5\">Hi</h2>",
+ 		"a *b* **c** ***d*** \\* `x*` *":  "<p>a <em>b</em> <strong>c</strong> <strong>*d</strong>* * <code>x*</code> *</p>",
+ 		"[l *e*](u.md) [[t.md]] [x](a b)": "<p><a href=\"u.md\">l <em>e</em></a> <a href=\"t.md\">TT</a> [x](a b)</p>",
+ 		"- a\n- b\n\n  c\n\n3. x":         "<ul>\n<li>a</li>\n<li>b\n<p>c</p></li>\n</ul>\n<ol start=\"3\">\n<li>x</li>\n</ol>",
+-		"> q\n>\n> # h\n\n>":              "<blockquote>\n<p>q</p>\n<h1 id=\"h\">h</h1>\n</blockquote>\n<blockquote></blockquote>",
++		"> q\n>\n> # h\n\n>":              "<blockquote>\n<p>q</p>\n<h1 id=\"h\" data-line=\"6\">h</h1>\n</blockquote>\n<blockquote></blockquote>",
+ 		"```go x\n<a>\n```` \npara\n- i":  "<pre><code class=\"language-go\">&lt;a&gt;\n</code></pre>\n<p>para</p>\n<ul>\n<li>i</li>\n</ul>",
+ 	}
+ 	for in, want := range cases {
+--- a/internal/page/render.go
++++ b/internal/page/render.go
+@@ -53,6 +53,8 @@ func appendBlock(dst []byte, b *Block, res []Resolved, slots *[]Slot) []byte {
+ 		dst = append(dst, '<', 'h', lvl)
+ 		dst = append(dst, ` id="`...)
+ 		dst = append(dst, b.Inl.Slug...)
++		dst = append(dst, `" data-line="`...)
++		dst = strconv.AppendInt(dst, int64(b.Line), 10)
+ 		dst = append(dst, '"', '>')
+ 		dst = AppendInline(dst, b.Inl.Nodes, res, slots)
+ 		dst = append(dst, '<', '/', 'h', lvl, '>')
+--- a/internal/text/lines.go
++++ b/internal/text/lines.go
+@@ -9,10 +9,11 @@ type Span struct {
+ 
+ // Line is one line of a file: its bytes without the LF (and without a CR
+ // directly before the LF), and its span in the file, which excludes the
+-// line terminator.
++// line terminator. No is its 1-based line number.
+ type Line struct {
+ 	Text []byte
+ 	Span Span
++	No   int
+ }
+ 
+ // Off is the offset of the line's first byte in the file.
+@@ -34,7 +35,7 @@ func SplitLines(data []byte) []Line {
+ 		if nl >= 0 && lend > pos && data[lend-1] == '\r' {
+ 			lend--
+ 		}
+-		lines = append(lines, Line{Text: data[pos:lend:lend], Span: Span{pos, lend}})
++		lines = append(lines, Line{Text: data[pos:lend:lend], Span: Span{pos, lend}, No: len(lines) + 1})
+ 		if nl < 0 {
+ 			break
+ 		}

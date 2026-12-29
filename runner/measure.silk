@@ -1,0 +1,48 @@
+// Run a command through the launcher and read what it cost.
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+import std.proc { Command }
+import std.text
+import util as u
+
+pub struct Lab {
+  pub root: str<'static>,   // The folder with this benchmark.
+  pub work: str<'static>,   // Everything that a run makes, except its results.
+  pub stdlib: str<'static>, // Of the compiler that is measured.
+  pub launch: str<'static>,
+  pub cpu: str<'static>,    // The processor for programs under test. "-1" where a program cannot be pinned.
+}
+
+pub struct Cost {
+  pub ms: f64,
+  pub cpuUs: u64,
+  pub kib: u64,
+  pub code: u64,
+}
+
+pub fn outFile(a: AllocRef, lab: &Lab) -> str<'static> { return u.join(a, lab.work, "stdout") }
+pub fn errFile(a: AllocRef, lab: &Lab) -> str<'static> { return u.join(a, lab.work, "stderr") }
+
+/// `cmd` is the launcher with the environment and folder of the program.
+pub fn run(a: AllocRef, lab: &Lab, cmd: &mut Command, pinned: bool, seconds: str, program: str, args: &[str]) -> Cost {
+  var report = u.join(a, lab.work, "report")
+  u.write(a, report, "")
+  var head: [6]str = { pinned ? lab.cpu : "-1", seconds, report, outFile(a, lab), errFile(a, lab), program }
+  cmd.args(head[..])
+  cmd.args(args)
+  match cmd.status() {
+    .Ok(s) => { if (!s.ok()) u.fail("the launcher failed for", program) },
+    .Err(_) => { u.fail("cannot start", lab.launch) },
+  }
+  var fields = u.words(a, u.read(a, report))
+  if (fields.len() < 4) u.fail("no report about", program)
+  var v: [4]u64 = {}
+  for (var i: usize = 0; i < 4; i++) v[i] = match text.parseU64(*fields.at(i)) { .Some(n) => n, .None => 0 }
+  return { .ms = @cast<f64>(v[0]) / 1000000.0, .cpuUs = v[1], .kib = v[2], .code = v[3] }
+}
+
+/// The end of what the last command printed.
+pub fn message(a: AllocRef, lab: &Lab) -> str<'static> {
+  var s = u.cat2(a, u.read(a, outFile(a, lab)), u.read(a, errFile(a, lab)))
+  return text.trimAscii(s.len > 600 ? s[s.len - 600..] : s)
+}

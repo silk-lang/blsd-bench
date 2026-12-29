@@ -1,0 +1,25 @@
+--- /dev/null
++++ b/src/checksum.blood
+@@ -0,0 +1,11 @@
++namespace rayb.checksum
++
++// FNV-1a of the bytes, to compare two images without their files.
++@overflow(wrap)
++pub fn checksum(data: [u8]) -> u64 {
++    let h: u64 = 0xcbf29ce484222325u64
++    for b in data {
++        h = (h ^ b.to_u64()) * 0x100000001b3u64
++    }
++    h
++}
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -160,6 +160,8 @@ fn run_render(args: rayb.cli.RenderArgs, mut tm: Timer) -> Result<(), rayb.cli.C
+             out.push_byte(32u8)
+             out.push_u64(cv[i])
+         }
++        out.push_str("\nchecksum ")
++        out.push_u64(rayb.checksum.checksum(res.rgb.view_of()))
+         out.push_byte(10u8)
+         write_stderr(out.view_of())
+     }

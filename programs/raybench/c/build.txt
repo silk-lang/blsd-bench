@@ -1,0 +1,18 @@
+flags -std=c11 -Iinclude
+libs -lm -lpthread
+units
+bvh.c
+camera.c
+fileio.c
+hit.c
+lex.c
+main.c
+obj.c
+ppm.c
+rayio.c
+render.c
+sampling.c
+scene.c
+shade.c
+texture.c
+vec.c

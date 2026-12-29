@@ -1,0 +1,147 @@
+// xxd [-p] [-r] [-c COLS] [FILE] (spec/full.md): hex dumps and back.
+namespace toolb.cmd.xxd
+
+fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 11u8 || b == 12u8 || b == 13u8
+}
+
+fn find_pair(s: [u8], a: u8, b: u8) -> Option<u64> {
+    if s.len() < 2u64 {
+        return .None
+    }
+    let limit = s.len() - 1u64
+    for i in 0..limit {
+        if s[i] == a && s[i + 1u64] == b {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn dump_digits(c: [u8]) -> [u8] from { c } {
+    let .Some(colon) = find_pair(c, 58u8, 32u8) else {
+        return c[0u64..0u64]
+    }
+    let rest = c[colon + 2u64..c.len()]
+    let .Some(end_sp) = find_pair(rest, 32u8, 32u8) else {
+        return rest
+    }
+    rest[0u64..end_sp]
+}
+
+fn push_hex8_u64(mut b: std.bytes.Bytes, v: u64) {
+    let shift: u64 = 32u64
+    let extra = std.bytes.Bytes.new()
+    if v > 4294967295u64 {
+        let hi = v >> 32u64
+        let started = false
+        let s: u64 = 32u64
+        while s > 0u64 {
+            s = s - 4u64
+            let nib = ((hi >> s) & 15u64).to_u8()
+            if nib != 0u8 || started {
+                started = true
+                extra.push_byte(toolb.shared.codec.hex_digit(nib))
+            }
+        }
+        b.push_bytes(extra.view_of())
+    }
+    while shift > 0u64 {
+        shift = shift - 4u64
+        b.push_byte(toolb.shared.codec.hex_digit(((v >> shift) & 15u64).to_u8()))
+    }
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "prc:", mut d) else { return 2 }
+    let plain = p.has(112u8)
+    let cols: u64 = match p.value(99u8) {
+        .None => if plain { 30u64 } else { 16u64 },
+        .Some(v) => {
+            let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            n
+        },
+    }
+    let .Some(op_b) = p.single_input(mut d) else { return 2 }
+    let op = op_b.view_of()
+    let .Some(data) = toolb.shared.stream.read_input(op, mut d) else { return 2 }
+    let dv = data.view_of()
+
+    if p.has(114u8) {
+        if plain {
+            let digits = std.bytes.Bytes.new()
+            for i in 0..dv.len() {
+                if !is_space(dv[i]) {
+                    digits.push_byte(dv[i])
+                }
+            }
+            let .Some(decoded) = toolb.shared.codec.hex_decode(digits.view_of()) else {
+                return d.data_error(op)
+            }
+            o.out(decoded.view_of())
+            return 0
+        }
+        let spans = toolb.shared.lines.split_spans(dv)
+        let out_buf = std.bytes.Bytes.new()
+        let digits = std.bytes.Bytes.new()
+        for sp in spans {
+            let c = toolb.shared.lines.content(dv[sp.0..sp.1])
+            let raw = dump_digits(c)
+            digits.clear()
+            for i in 0..raw.len() {
+                if raw[i] != 32u8 {
+                    digits.push_byte(raw[i])
+                }
+            }
+            let .Some(decoded) = toolb.shared.codec.hex_decode(digits.view_of()) else {
+                return d.data_error(op)
+            }
+            out_buf.push_bytes(decoded.view_of())
+        }
+        o.out(out_buf.view_of())
+        return 0
+    }
+
+    let n = dv.len()
+    let off: u64 = 0u64
+    let width = 2u64 * cols + (cols + 1u64) / 2u64
+    while off < n {
+        let end = if n - off < cols { n } else { off + cols }
+        let row = dv[off..end]
+        let hex = toolb.shared.codec.hex_encode(row)
+        if plain {
+            o.out(hex.view_of())
+            o.out_byte(10u8)
+            off = end
+            continue
+        }
+        let line = std.bytes.Bytes.new()
+        push_hex8_u64(mut line, off)
+        line.push_str(": ")
+        let area = line.len()
+        for i in 0..row.len() {
+            line.push_byte(hex.byte(i * 2u64))
+            line.push_byte(hex.byte(i * 2u64 + 1u64))
+            if (i % 2u64) == 1u64 {
+                line.push_byte(32u8)
+            }
+        }
+        let used = line.len() - area
+        if width > used {
+            for _ in 0..(width - used) {
+                line.push_byte(32u8)
+            }
+        }
+        line.push_byte(32u8)
+        for i in 0..row.len() {
+            let b = row[i]
+            line.push_byte(if b >= 32u8 && b <= 126u8 { b } else { 46u8 })
+        }
+        line.push_byte(10u8)
+        o.out(line.view_of())
+        off = end
+    }
+    0
+}

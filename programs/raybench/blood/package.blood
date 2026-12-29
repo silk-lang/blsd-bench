@@ -1,0 +1,6 @@
+Package {
+    name: "rayb"
+    version: "0.1.0"
+    entry: "rayb.main"
+    ffi: Ffi {}
+}

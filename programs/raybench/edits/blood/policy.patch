@@ -1,0 +1,11 @@
+--- a/src/bvh.blood
++++ b/src/bvh.blood
+@@ -5,7 +5,7 @@
+ // the intersection data permuted into the same order).
+ namespace rayb.bvh
+ 
+-pub const LEAF_MAX: u64 = 4u64
++pub const LEAF_MAX: u64 = 2u64
+ const FNV_OFFSET: u64 = 0xcbf29ce484222325u64
+ const FNV_PRIME: u64 = 0x100000001b3u64
+ 

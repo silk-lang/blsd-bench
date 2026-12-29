@@ -1,0 +1,25 @@
+--- a/src/csv.blood
++++ b/src/csv.blood
+@@ -94,6 +94,11 @@ fn starts_with_bytes(d: [u8], prefix: [u8]) -> bool {
+     true
+ }
+ 
++// Whether an empty line starts at pos. Exports often end with one.
++fn at_blank_line(d: [u8], pos: u64) -> bool {
++    pos < d.len() && d[pos] == 10u8
++}
++
+ pub fn insert_csv(mut db: Db, t: u64, d: [u8]) needs { std.os.Libc } fails { SqlbError } {
+     let hdr_str: str = table_csv_header(t)
+     let hdr: [u8] = hdr_str
+@@ -107,6 +112,10 @@ pub fn insert_csv(mut db: Db, t: u64, d: [u8]) needs { std.os.Libc } fails { Sql
+     let row: Row = zero_row()
+     while pos < d.len() {
+         line = line + 1u64
++        if at_blank_line(d, pos) {
++            pos = pos + 1u64
++            continue
++        }
+         let c: u64 = 0u64
+         while c < cols {
+             let end: u8 = if c == last { 10u8 } else { 44u8 }

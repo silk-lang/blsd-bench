@@ -1,0 +1,11 @@
+--- a/cmd/head.c
++++ b/cmd/head.c
+@@ -12,7 +12,7 @@
+ int toolb_cmd_head(int argc, char **argv) {
+   tb_opts o;
+   tb_opts_init(&o, argc, argv);
+-  int64_t count = 10;
++  int64_t count = 12;
+   int c;
+   while ((c = tb_opts_next(&o, "n:")) != -1) {
+     if (c == '?') return 2;

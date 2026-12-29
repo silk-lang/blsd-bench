@@ -1,0 +1,564 @@
+// GB_gameboy_t (gb.h, apu.h, display.h) limited to the state the DMG-B and
+// CGB-E paths of SameBoy use, plus the shared constants and tiny helpers.
+
+// Models (GB_model_t).
+pub const GB_MODEL_DMG_B: u32 = 0x002
+pub const GB_MODEL_SGB: u32 = 0x004
+pub const GB_MODEL_MGB: u32 = 0x100
+pub const GB_MODEL_CGB_0: u32 = 0x200
+pub const GB_MODEL_CGB_A: u32 = 0x201
+pub const GB_MODEL_CGB_B: u32 = 0x202
+pub const GB_MODEL_CGB_C: u32 = 0x203
+pub const GB_MODEL_CGB_D: u32 = 0x204
+pub const GB_MODEL_CGB_E: u32 = 0x205
+pub const GB_MODEL_AGB_A: u32 = 0x207
+pub const GB_MODEL_FAMILY_MASK: u32 = 0xF00
+pub const GB_MODEL_DMG_FAMILY: u32 = 0x000
+pub const GB_MODEL_CGB_FAMILY: u32 = 0x200
+
+// GB_vblank_type_t
+pub const VBLANK_NORMAL: u32 = 0
+pub const VBLANK_LCD_OFF: u32 = 1
+pub const VBLANK_ARTIFICIAL: u32 = 2
+pub const VBLANK_REPEAT: u32 = 3
+pub const VBLANK_SKIPPED: u32 = 4
+
+pub const LCDC_PERIOD: u32 = 70224
+pub const CPU_FREQUENCY: u32 = 0x400000
+
+pub const GB_REGISTER_AF: u32 = 0
+pub const GB_REGISTER_BC: u32 = 1
+pub const GB_REGISTER_DE: u32 = 2
+pub const GB_REGISTER_HL: u32 = 3
+pub const GB_REGISTER_SP: u32 = 4
+pub const GB_REGISTER_PC: u32 = 5
+
+pub const GB_CARRY_FLAG: u8 = 0x10
+pub const GB_HALF_CARRY_FLAG: u8 = 0x20
+pub const GB_SUBTRACT_FLAG: u8 = 0x40
+pub const GB_ZERO_FLAG: u8 = 0x80
+
+pub const GB_LCDC_BG_EN: u8 = 1
+pub const GB_LCDC_OBJ_EN: u8 = 2
+pub const GB_LCDC_OBJ_SIZE: u8 = 4
+pub const GB_LCDC_BG_MAP: u8 = 8
+pub const GB_LCDC_TILE_SEL: u8 = 0x10
+pub const GB_LCDC_WIN_ENABLE: u8 = 0x20
+pub const GB_LCDC_WIN_MAP: u8 = 0x40
+pub const GB_LCDC_ENABLE: u8 = 0x80
+
+// IO register offsets (GB_IO_*).
+pub const GB_IO_JOYP: u32 = 0x00
+pub const GB_IO_SB: u32 = 0x01
+pub const GB_IO_SC: u32 = 0x02
+pub const GB_IO_DIV: u32 = 0x04
+pub const GB_IO_TIMA: u32 = 0x05
+pub const GB_IO_TMA: u32 = 0x06
+pub const GB_IO_TAC: u32 = 0x07
+pub const GB_IO_IF: u32 = 0x0F
+pub const GB_IO_NR10: u32 = 0x10
+pub const GB_IO_NR11: u32 = 0x11
+pub const GB_IO_NR12: u32 = 0x12
+pub const GB_IO_NR13: u32 = 0x13
+pub const GB_IO_NR14: u32 = 0x14
+pub const GB_IO_NR21: u32 = 0x16
+pub const GB_IO_NR22: u32 = 0x17
+pub const GB_IO_NR23: u32 = 0x18
+pub const GB_IO_NR24: u32 = 0x19
+pub const GB_IO_NR30: u32 = 0x1A
+pub const GB_IO_NR31: u32 = 0x1B
+pub const GB_IO_NR32: u32 = 0x1C
+pub const GB_IO_NR33: u32 = 0x1D
+pub const GB_IO_NR34: u32 = 0x1E
+pub const GB_IO_NR41: u32 = 0x20
+pub const GB_IO_NR42: u32 = 0x21
+pub const GB_IO_NR43: u32 = 0x22
+pub const GB_IO_NR44: u32 = 0x23
+pub const GB_IO_NR50: u32 = 0x24
+pub const GB_IO_NR51: u32 = 0x25
+pub const GB_IO_NR52: u32 = 0x26
+pub const GB_IO_WAV_START: u32 = 0x30
+pub const GB_IO_WAV_END: u32 = 0x3F
+pub const GB_IO_LCDC: u32 = 0x40
+pub const GB_IO_STAT: u32 = 0x41
+pub const GB_IO_SCY: u32 = 0x42
+pub const GB_IO_SCX: u32 = 0x43
+pub const GB_IO_LY: u32 = 0x44
+pub const GB_IO_LYC: u32 = 0x45
+pub const GB_IO_DMA: u32 = 0x46
+pub const GB_IO_BGP: u32 = 0x47
+pub const GB_IO_OBP0: u32 = 0x48
+pub const GB_IO_OBP1: u32 = 0x49
+pub const GB_IO_WY: u32 = 0x4A
+pub const GB_IO_WX: u32 = 0x4B
+pub const GB_IO_KEY0: u32 = 0x4C
+pub const GB_IO_KEY1: u32 = 0x4D
+pub const GB_IO_VBK: u32 = 0x4F
+pub const GB_IO_BANK: u32 = 0x50
+pub const GB_IO_HDMA1: u32 = 0x51
+pub const GB_IO_HDMA2: u32 = 0x52
+pub const GB_IO_HDMA3: u32 = 0x53
+pub const GB_IO_HDMA4: u32 = 0x54
+pub const GB_IO_HDMA5: u32 = 0x55
+pub const GB_IO_RP: u32 = 0x56
+pub const GB_IO_BGPI: u32 = 0x68
+pub const GB_IO_BGPD: u32 = 0x69
+pub const GB_IO_OBPI: u32 = 0x6A
+pub const GB_IO_OBPD: u32 = 0x6B
+pub const GB_IO_OPRI: u32 = 0x6C
+pub const GB_IO_SVBK: u32 = 0x70
+pub const GB_IO_PSM: u32 = 0x71
+pub const GB_IO_PSWX: u32 = 0x72
+pub const GB_IO_PSWY: u32 = 0x73
+pub const GB_IO_PSW: u32 = 0x74
+pub const GB_IO_PGB: u32 = 0x75
+pub const GB_IO_PCM12: u32 = 0x76
+pub const GB_IO_PCM34: u32 = 0x77
+
+pub const GB_TIMA_RUNNING: u8 = 0
+pub const GB_TIMA_RELOADING: u8 = 1
+pub const GB_TIMA_RELOADED: u8 = 2
+
+pub const GB_FRAMESKIP_LCD_TURNED_ON: u8 = 0
+pub const GB_FRAMESKIP_FIRST_FRAME_RENDERED: u8 = 1
+
+pub const GB_OBJECT_PRIORITY_X: u8 = 0
+pub const GB_OBJECT_PRIORITY_INDEX: u8 = 1
+
+pub const GB_KEY_MAX: u32 = 8
+
+// mbc.h
+pub const GB_NO_MBC: u8 = 0
+pub const GB_MBC1: u8 = 1
+pub const GB_MBC2: u8 = 2
+pub const GB_MBC3: u8 = 3
+pub const GB_MBC5: u8 = 4
+pub const GB_MBC7: u8 = 5
+pub const GB_MMM01: u8 = 6
+pub const GB_HUC1: u8 = 7
+pub const GB_HUC3: u8 = 8
+pub const GB_TPP1: u8 = 9
+pub const GB_CAMERA: u8 = 10
+
+pub const GB_STANDARD_MBC1_WIRING: u8 = 0
+pub const GB_MBC1M_WIRING: u8 = 1
+
+pub struct Cartridge {
+  pub mbcType: u8,
+  pub hasRam: bool,
+  pub hasBattery: bool,
+  pub hasRtc: bool,
+  pub hasRumble: bool,
+}
+
+// apu.h
+pub const GB_BAND_LIMITED_WIDTH: u32 = 64
+pub const GB_BAND_LIMITED_PHASES: u32 = 256
+pub const GB_QUICK_MULTIPLY_COUNT: u32 = 64
+pub const GB_BAND_LIMITED_ONE: i32 = 0x10000
+pub const DAC_DECAY_SPEED: u32 = 20000
+pub const DAC_ATTACK_SPEED: u32 = 20000
+pub const MAX_CH_AMP: u32 = 0xFF0
+pub const CH_STEP: u32 = 0xFF0 / 0xF / 8
+
+pub const GB_SQUARE_1: u32 = 0
+pub const GB_SQUARE_2: u32 = 1
+pub const GB_WAVE: u32 = 2
+pub const GB_NOISE: u32 = 3
+pub const GB_N_CHANNELS: u32 = 4
+
+pub const GB_SKIP_DIV_EVENT_INACTIVE: u8 = 0
+pub const GB_SKIP_DIV_EVENT_SKIPPED: u8 = 1
+pub const GB_SKIP_DIV_EVENT_SKIP: u8 = 2
+
+pub const GB_HIGHPASS_OFF: u32 = 0
+pub const GB_HIGHPASS_ACCURATE: u32 = 1
+pub const GB_HIGHPASS_REMOVE_DC_OFFSET: u32 = 2
+
+/// GB_sample_t
+pub struct Sample {
+  pub left: i16,
+  pub right: i16,
+}
+
+pub fn samplePacked(s: Sample) -> u32 {
+  return @cast<u32>(@cast<u16>(s.left)) | (@cast<u32>(@cast<u16>(s.right)) << 16)
+}
+
+/// GB_envelope_clock_t (bit-fields as bools)
+pub struct EnvelopeClock {
+  pub locked: bool,
+  pub clock: bool,
+  pub shouldLock: bool,
+}
+
+pub struct SquareChannel {
+  pub pulseLength: u16,
+  pub currentVolume: u8,
+  pub volumeCountdown: u8,
+  pub currentSampleIndex: u8,
+  pub sampleSurpressed: bool,
+  pub sampleCountdown: u16,
+  pub sampleLength: u16,
+  pub lengthEnabled: bool,
+  pub envelopeClock: EnvelopeClock,
+  pub delay: u8,
+  pub didTick: bool,
+  pub justReloaded: bool,
+}
+
+pub struct WaveChannel {
+  pub enable: bool,
+  pub pulseLength: u16,
+  pub shift: u8,
+  pub sampleLength: u16,
+  pub lengthEnabled: bool,
+  pub sampleCountdown: u16,
+  pub currentSampleIndex: u8,
+  pub currentSampleByte: u8,
+  pub waveFormJustRead: bool,
+  pub pulsed: bool,
+  pub buggedReadCountdown: u8,
+}
+
+pub struct NoiseChannel {
+  pub pulseLength: u16,
+  pub currentVolume: u8,
+  pub volumeCountdown: u8,
+  pub lfsr: u16,
+  pub narrow: bool,
+  pub counterCountdown: u8,
+  pub counter: u16,
+  pub lengthEnabled: bool,
+  pub alignment: u8,
+  pub currentLfsrSample: bool,
+  pub didStepCounter: bool,
+  pub countdownReloaded: bool,
+  pub dmgDelayedStart: u8,
+  pub envelopeClock: EnvelopeClock,
+}
+
+/// GB_apu_t
+pub struct Apu {
+  pub globalEnable: bool,
+  pub apuCycles: u16,
+  pub samples: [4]u8,
+  pub isActive: [4]bool,
+  pub divDivider: u8,
+  pub lfDiv: u8,
+  pub squareSweepCountdown: u8,
+  pub squareSweepCalculateCountdown: u8,
+  pub squareSweepCalculateCountdownReloadTimer: u8,
+  pub sweepLengthAddend: u16,
+  pub shadowSweepSampleLength: u16,
+  pub unshiftedSweep: bool,
+  pub squareSweepInstantCalculationDone: bool,
+  pub channel1RestartHold: u8,
+  pub channel1CompletedAddend: u16,
+  pub squareChannels: [2]SquareChannel,
+  pub waveChannel: WaveChannel,
+  pub noiseChannel: NoiseChannel,
+  pub skipDivEvent: u8,
+  pub pcmMask: [2]u8,
+  pub apuCyclesIn2mhz: bool,
+  pub pendingEnvelopeTick: bool,
+  pub noiseCounterActive: bool,
+  pub noiseBackgroundCounterActive: bool,
+  pub lfsrSteppedInNarrow: bool,
+  pub lfsrBit7BeforeStep: bool,
+  pub noiseStartedWithDacDisabled: bool,
+  pub noiseFeedbackLatch: bool,
+  pub squareClockActive: [2]bool,
+  pub squareDutyOutput: [2]bool,
+}
+
+pub struct Stereo32 {
+  pub left: i32,
+  pub right: i32,
+}
+
+/// GB_band_limited_t
+pub struct BandLimited {
+  pub buffer: [128]Stereo32,
+  pub output: Stereo32,
+  pub pos: u8,
+  pub input: Sample,
+  pub lastOutput: Sample,
+  pub silenceDetection: u32,
+}
+
+pub struct DacDelay {
+  pub multiplier: [4]u8,
+  pub enabled: u8,
+}
+
+/// GB_apu_output_t
+pub struct ApuOutput {
+  pub sampleRate: u32,
+  pub sampleCycles: u32,
+  pub maxCyclesPerSample: u32,
+  pub cyclesSinceRender: u32,
+  pub sampleFraction: u32,
+  pub quickFractionMultiplyCache: [64]u32,
+  pub bandLimited: [4]BandLimited,
+  pub dacDischarge: [4]f64,
+  pub dacDelay: [32]DacDelay,
+  pub dacDelayPos: u8,
+  pub channelMuted: [4]bool,
+  pub edgeTriggered: [4]bool,
+  pub highpassMode: u32,
+  pub highpassRate: f64,
+  pub highpassDiffLeft: f64,
+  pub highpassDiffRight: f64,
+  pub sampleCallback: *fn(gb: &mut GB, sample: &Sample),
+  pub interferenceVolume: f64,
+  pub interferenceHighpass: f64,
+  pub squareSweepDisableStepping: bool,
+}
+
+/// GB_fifo_item_t
+pub struct FifoItem {
+  pub pixel: u8,
+  pub palette: u8,
+  pub priority: u8,
+  pub bgPriority: bool,
+}
+
+pub const GB_FIFO_LENGTH: u32 = 8
+
+/// GB_fifo_t
+pub struct Fifo {
+  pub fifo: [8]FifoItem,
+  pub readEnd: u8,
+  pub size: u8,
+}
+
+/// GB_SECTION(unsaved): survives GB_reset.
+pub struct Unsaved {
+  pub rom: *u8,
+  pub romSize: u32,
+  pub cart: Cartridge,
+  pub mbc1Wiring: u8,
+  pub isMbc30: bool,
+  pub pendingCycles: u32,
+  pub ram: [0x8000]u8,
+  pub vram: [0x4000]u8,
+  pub mbcRam: *u8,
+  pub screen: [23040]u32,
+  pub backgroundPalettesRgb: [0x20]u32,
+  pub objectPalettesRgb: [0x20]u32,
+  pub keys: [8]bool,
+  pub fauxAnalogTicks: u8,
+  pub joypAccessed: bool,
+  pub illegalInputsAllowed: bool,
+  pub noBouncingEmulation: bool,
+  pub joypadIsStable: bool,
+  pub inputsChanged: bool,
+  pub cyclesSinceLastSync: u64,
+  pub clockRate: u32,
+  pub unmultipliedClockRate: u32,
+  pub dataBusDecay: u32,
+  pub apuOutput: ApuOutput,
+  pub rgbEncodeCallback: *fn(gb: &mut GB, r: u8, g: u8, b: u8) -> u32,
+  pub vblankCallback: *fn(gb: &mut GB, typ: u32),
+  pub executionCallback: *fn(gb: &mut GB, addr: u16, opcode: u8),
+  pub hasExecutionCallback: bool,
+  pub hasRgbEncodeCallback: bool,
+  pub hasVblankCallback: bool,
+  pub colorCorrectionMode: u32,
+  pub turbo: bool,
+  pub turboDontSkip: bool,
+  pub bootRom: [0x900]u8,
+  pub vblankJustOccured: bool,
+  pub cyclesSinceRun: u32,
+  pub clockMultiplier: f64,
+  pub wxJustChanged: bool,
+  pub tileSelGlitch: bool,
+  pub disableOamCorruption: bool,
+  pub inDmaRead: bool,
+  pub hdmaInProgress: bool,
+  pub returnedOpenBus: bool,
+  pub addrForHdmaConflict: u16,
+  pub duringDivWrite: bool,
+}
+
+/// GB_gameboy_t
+pub struct GB {
+  // core_state
+  pub registers: [6]u16,
+  pub ime: u8,
+  pub interruptEnable: u8,
+  pub cgbRamBank: u8,
+  pub model: u32,
+  pub cgbMode: bool,
+  pub cgbDoubleSpeed: bool,
+  pub halted: bool,
+  pub stopped: bool,
+  pub bootRomFinished: bool,
+  pub imeToggle: bool,
+  pub haltBug: bool,
+  pub justHalted: bool,
+  pub infraredInput: bool,
+  pub extraOam: [0x60]u8,
+  pub ramSize: u32,
+  pub irWarmup: i32,
+  pub effectiveIrInput: bool,
+  pub addressBus: u16,
+  pub dataBus: u8,
+  pub dataBusDecayCountdown: u32,
+  pub irDecay: i32,
+
+  // dma
+  pub hdmaOn: bool,
+  pub hdmaOnHblank: bool,
+  pub hdmaStepsLeft: u8,
+  pub hdmaCurrentSrc: u16,
+  pub hdmaCurrentDest: u16,
+  pub dmaCurrentDest: u8,
+  pub lastDmaRead: u8,
+  pub dmaCurrentSrc: u16,
+  pub dmaCycles: u16,
+  pub dmaCyclesModulo: i8,
+  pub dmaPpuVramConflict: bool,
+  pub dmaPpuVramConflictAddr: u16,
+  pub allowHdmaOnWake: bool,
+  pub dmaRestarting: bool,
+
+  // mbc (bit-field widths noted; stores mask explicitly)
+  pub mbcRomBank: u16,
+  pub mbcRom0Bank: u16,
+  pub mbcRamBank: u8,
+  pub mbcRamSize: u32,
+  pub mbcRamEnable: bool,
+  pub mbc1BankLow: u8, // :5
+  pub mbc1BankHigh: u8, // :2
+  pub mbc1Mode: u8, // :1
+  pub mbc2RomBank: u8, // :4
+  pub mbc3RomBank: u8,
+  pub mbc3RamBank: u8, // :3
+  pub mbc3RtcMapped: bool,
+  pub mbc5RomBankLow: u8,
+  pub mbc5RomBankHigh: u8, // :1
+  pub mbc5RamBank: u8, // :4
+  pub rumbleStrength: u8,
+  pub cartIr: bool,
+
+  // hram
+  pub hram: [0x7F]u8,
+  pub ioRegisters: [0x80]u8,
+
+  // timing
+  pub displayCycles: i32,
+  pub displayState: i32,
+  pub divCycles: i32,
+  pub divState: i32,
+  pub divCounter: u16,
+  pub timaReloadState: u8,
+  pub serialMasterClock: bool,
+  pub serialMask: u8,
+  pub doubleSpeedAlignment: u8,
+  pub serialCount: u8,
+  pub speedSwitchHaltCountdown: i32,
+  pub speedSwitchCountdown: u8,
+  pub speedSwitchFreeze: u8,
+  pub cyclesSinceVblankCallback: u32,
+  pub lcdDisabledOutsideOfVblank: bool,
+  pub allowedPendingCycles: i32,
+  pub mode3BatchingLength: u16,
+  pub joypSwitchingDelay: u8,
+  pub joypSwitchValue: u8,
+  pub keyBounceTiming: [8]u16,
+
+  // apu
+  pub apu: Apu,
+
+  // video
+  pub cgbVramBank: bool,
+  // oam[0..0xA0], then background_palettes_data and object_palettes_data, as one array so that
+  // SameBoy's OAM-bug accesses past oam[0x9F] land in the palette data as in C.
+  pub oam: [0x120]u8,
+  pub positionInLine: u8,
+  pub statInterruptLine: bool,
+  pub windowY: u8,
+  pub frameSkipState: u8,
+  pub oamReadBlocked: bool,
+  pub vramReadBlocked: bool,
+  pub oamWriteBlocked: bool,
+  pub vramWriteBlocked: bool,
+  pub currentLine: u8,
+  pub lyForComparison: u16,
+  pub bgFifo: Fifo,
+  pub oamFifo: Fifo,
+  pub fetcherY: u8,
+  pub cyclesForLine: u16,
+  pub currentTile: u8,
+  pub currentTileAttributes: u8,
+  pub currentTileData: [2]u8,
+  pub fetcherState: u8,
+  pub windowIsBeingFetched: bool,
+  pub wxTriggered: bool,
+  pub visibleObjs: [10]u8,
+  pub objectsX: [10]u8,
+  pub objectsY: [10]u8,
+  pub objectTileData: [2]u8,
+  pub mode2YBus: u8,
+  pub mode2XBus: u8, // union with object_flags
+  pub nVisibleObjs: u8,
+  pub origNVisibleObjs: u8,
+  pub oamSearchIndex: u8,
+  pub accessedOamRow: u8,
+  pub modeForInterrupt: u8,
+  pub lycInterruptLine: bool,
+  pub cgbPalettesBlocked: bool,
+  pub currentLcdLine: u8,
+  pub objectPriority: u8,
+  pub oamPpuBlocked: bool,
+  pub vramPpuBlocked: bool,
+  pub cgbPalettesPpuBlocked: bool,
+  pub objectFetchAborted: bool,
+  pub duringObjectFetch: bool,
+  pub objectLowLineAddress: u16,
+  pub wyTriggered: bool,
+  pub windowTileX: u8,
+  pub lcdX: u8,
+  pub isOddFrame: bool,
+  pub lastTileDataAddress: u16,
+  pub lastTileIndexAddress: u16,
+  pub dataForSelGlitch: u8,
+  pub delayedGlitchHblankInterrupt: bool,
+  pub frameRepeatCountdown: u32,
+  pub disableWindowPixelInsertionGlitch: bool,
+  pub insertBgPixel: bool,
+  pub cpuVramBus: u8,
+  pub frameParityTicks: u32,
+  pub lastTileset: bool,
+  pub cgbWxGlitch: bool,
+  pub lineHasFractionalScrolling: bool,
+  pub wyCheckModulo: u8,
+  pub wyCheckScheduled: bool,
+  pub wyJustChecked: bool,
+  pub wx166InterruptGlitch: bool,
+
+  pub u: Unsaved,
+}
+
+// Offsets in oam.
+pub const OAM_BASE: u32 = 0
+pub const BG_PAL_BASE: u32 = 0xA0
+pub const OBJ_PAL_BASE: u32 = 0xE0
+
+pub fn isCgb(gb: &GB) -> bool {
+  return (gb.model & GB_MODEL_FAMILY_MASK) == GB_MODEL_CGB_FAMILY
+}
+
+pub fn getClockRate(gb: &GB) -> u32 {
+  return gb.u.clockRate
+}
+
+pub fn getUnmultipliedClockRate(gb: &GB) -> u32 {
+  return gb.u.unmultipliedClockRate
+}
+
+// Register byte views (little-endian layout of the C union).
+pub fn regA(gb: &GB) -> u8 { return @cast<u8>(gb.registers[GB_REGISTER_AF] >> 8) }
+pub fn regF(gb: &GB) -> u8 { return @cast<u8>(gb.registers[GB_REGISTER_AF]) }

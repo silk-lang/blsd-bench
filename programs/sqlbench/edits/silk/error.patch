@@ -1,0 +1,11 @@
+--- a/src/btree.silk
++++ b/src/btree.silk
+@@ -84,7 +84,7 @@ impl Tree {
+         .Ok(_) => {},
+         .Err(_) => { return .Err(oom(a)) },
+       }
+-      p = child
++      p = m
+     }
+     var b = try self.pg.fetch(a, p, t, KIND_LEAF)
+     return .Ok({ .page = p, .base = b })

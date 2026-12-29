@@ -1,0 +1,249 @@
+// Backtracking matcher for the basic regular expression subset of sed
+// (spec/full.md section 7): literals, `.`, bracket sets, `^` `$` anchors,
+// `\(` `\)` groups, `\1`..`\9` back-references and `*` after a single
+// byte matcher or a back-reference. The leftmost match is found by trying
+// the longest repetition first.
+import std.collections { Vec }
+import std.mem.allocator { AllocRef }
+
+const K_LIT: u8 = 1
+const K_ANY: u8 = 2
+const K_SET: u8 = 3
+const K_BOL: u8 = 4
+const K_EOL: u8 = 5
+const K_OPEN: u8 = 6
+const K_CLOSE: u8 = 7
+const K_REF: u8 = 8
+const K_STAR: u8 = 9
+
+pub const MAX_CAPS: usize = 128
+
+struct Node {
+  kind: u8,
+  inner: u8,
+  arg: usize,
+}
+
+/// A compiled expression; caps slots 2k and 2k+1 hold group k (k = 0 is
+/// the whole match), -1 when unset.
+pub struct Regex {
+  nodes: Vec<Node>,
+  sets: Vec<u8>,
+  pub ngroups: usize,
+}
+
+pub fn new(a: AllocRef) -> Regex {
+  return { .nodes = Vec<Node>.new(a), .sets = Vec<u8>.new(a), .ngroups = 0 }
+}
+
+fn isSpecial(c: u8) -> bool {
+  return c == '.' || c == '*' || c == '[' || c == ']' || c == '\\' || c == '^' || c == '$' || c == '/'
+}
+
+/// Compiles rx (delim is the s or address delimiter); false for a script
+/// error (an empty RE included).
+pub fn compile(re: &mut Regex, rx: &[u8], delim: u8) -> bool {
+  re.nodes.clear()
+  re.sets.clear()
+  re.ngroups = 0
+  if (rx.len == 0) return false
+  var stack: [64]usize = {}
+  var depth: usize = 0
+  var closed: [64]bool = {}
+  var i: usize = 0
+  var n = rx.len
+  while (i < n) {
+    var c = rx[i]
+    var cnt = re.nodes.len()
+    if (c == '^' && i == 0) {
+      _ = re.nodes.push({ .kind = K_BOL, .inner = 0, .arg = 0 })
+      i++
+      continue
+    }
+    if (c == '$' && i == n - 1) {
+      _ = re.nodes.push({ .kind = K_EOL, .inner = 0, .arg = 0 })
+      i++
+      continue
+    }
+    if (c == '*') {
+      var pk: u8 = cnt > 0 ? re.nodes.asSlice()[cnt - 1].kind : 0
+      if (pk == K_CLOSE) return false
+      if (pk == K_LIT || pk == K_ANY || pk == K_SET || pk == K_REF) {
+        var ns = re.nodes.asMutSlice()
+        ns[cnt - 1].inner = pk
+        ns[cnt - 1].kind = K_STAR
+      } else {
+        _ = re.nodes.push({ .kind = K_LIT, .inner = 0, .arg = @cast<usize>(c) })
+      }
+      i++
+      continue
+    }
+    if (c == '\\') {
+      if (i + 1 >= n) return false
+      var d = rx[i + 1]
+      i = i + 2
+      if (d == delim) {
+        _ = re.nodes.push({ .kind = K_LIT, .inner = 0, .arg = @cast<usize>(d) })
+      } else if (d == '(') {
+        if (re.ngroups == 63) return false
+        re.ngroups++
+        stack[depth] = re.ngroups
+        depth++
+        _ = re.nodes.push({ .kind = K_OPEN, .inner = 0, .arg = re.ngroups })
+      } else if (d == ')') {
+        if (depth == 0) return false
+        depth--
+        var k = stack[depth]
+        closed[k] = true
+        _ = re.nodes.push({ .kind = K_CLOSE, .inner = 0, .arg = k })
+      } else if (d >= '1' && d <= '9') {
+        var k = @cast<usize>(d - '0')
+        if (!closed[k]) return false
+        _ = re.nodes.push({ .kind = K_REF, .inner = 0, .arg = k })
+      } else if (isSpecial(d)) {
+        _ = re.nodes.push({ .kind = K_LIT, .inner = 0, .arg = @cast<usize>(d) })
+      } else {
+        return false
+      }
+      continue
+    }
+    if (c == '[') {
+      i++
+      var neg = false
+      if (i < n && rx[i] == '^') {
+        neg = true
+        i++
+      }
+      var members: [256]bool = {}
+      var first = true
+      while (true) {
+        if (i >= n) return false
+        var b = rx[i]
+        if (b == ']' && !first) {
+          i++
+          break
+        }
+        first = false
+        if (b == '\\' && i + 1 < n && rx[i + 1] == delim) {
+          b = delim
+          i++
+        }
+        if (i + 2 < n && rx[i + 1] == '-' && rx[i + 2] != ']') {
+          var e = rx[i + 2]
+          var step: usize = 3
+          if (e == '\\' && i + 3 < n && rx[i + 3] == delim) {
+            e = delim
+            step = 4
+          }
+          if (e < b) return false
+          var x = @cast<usize>(b)
+          while (x <= @cast<usize>(e)) {
+            members[x] = true
+            x++
+          }
+          i = i + step
+        } else {
+          members[@cast<usize>(b)] = true
+          i++
+        }
+      }
+      var off = re.sets.len()
+      var x: usize = 0
+      while (x < 256) {
+        _ = re.sets.push(members[x] != neg ? 1 : 0)
+        x++
+      }
+      _ = re.nodes.push({ .kind = K_SET, .inner = 0, .arg = off })
+      continue
+    }
+    if (c == '.') {
+      _ = re.nodes.push({ .kind = K_ANY, .inner = 0, .arg = 0 })
+    } else {
+      _ = re.nodes.push({ .kind = K_LIT, .inner = 0, .arg = @cast<usize>(c) })
+    }
+    i++
+  }
+  if (depth != 0) return false
+  return true
+}
+
+fn oneOk(re: &Regex, kind: u8, arg: usize, b: u8) -> bool {
+  if (kind == K_LIT) return @cast<usize>(b) == arg
+  if (kind == K_ANY) return true
+  return re.sets.asSlice()[arg + @cast<usize>(b)] == 1
+}
+
+fn startsAt(s: &[u8], pos: usize, t: &[u8]) -> bool {
+  if (pos + t.len > s.len) return false
+  return s[pos..pos + t.len] == t
+}
+
+/// Matches nodes[i..] at pos; the end offset, or -1.
+fn m(re: &Regex, s: &[u8], i: usize, pos: usize, caps: &mut [128]i64) -> i64 {
+  var nodes = re.nodes.asSlice()
+  if (i == nodes.len) return @cast<i64>(pos)
+  var nd = nodes[i]
+  var k = nd.kind
+  var n = s.len
+  if (k == K_LIT || k == K_ANY || k == K_SET) {
+    if (pos < n && oneOk(re, k, nd.arg, s[pos])) return m(re, s, i + 1, pos + 1, caps)
+    return -1
+  }
+  if (k == K_BOL) return pos == 0 ? m(re, s, i + 1, pos, caps) : -1
+  if (k == K_EOL) return pos == n ? m(re, s, i + 1, pos, caps) : -1
+  if (k == K_OPEN || k == K_CLOSE) {
+    var slot = 2 * nd.arg + (k == K_OPEN ? 0 : 1)
+    var old = caps[slot]
+    caps[slot] = @cast<i64>(pos)
+    var r = m(re, s, i + 1, pos, caps)
+    if (r < 0) caps[slot] = old
+    return r
+  }
+  if (k == K_REF) {
+    var t = s[@cast<usize>(caps[2 * nd.arg])..@cast<usize>(caps[2 * nd.arg + 1])]
+    if (startsAt(s, pos, t)) return m(re, s, i + 1, pos + t.len, caps)
+    return -1
+  }
+  if (nd.inner == K_REF) {
+    var t = s[@cast<usize>(caps[2 * nd.arg])..@cast<usize>(caps[2 * nd.arg + 1])]
+    if (t.len == 0) return m(re, s, i + 1, pos, caps)
+    var e = pos
+    while (startsAt(s, e, t)) e = e + t.len
+    while (true) {
+      var r = m(re, s, i + 1, e, caps)
+      if (r >= 0) return r
+      if (e == pos) break
+      e = e - t.len
+    }
+    return -1
+  }
+  var e = pos
+  while (e < n && oneOk(re, nd.inner, nd.arg, s[e])) e++
+  while (true) {
+    var r = m(re, s, i + 1, e, caps)
+    if (r >= 0) return r
+    if (e == pos) break
+    e--
+  }
+  return -1
+}
+
+/// The leftmost match starting at or after pos: true with caps filled.
+pub fn search(re: &Regex, s: &[u8], pos: usize, caps: &mut [128]i64) -> bool {
+  var st = pos
+  while (st <= s.len) {
+    var j: usize = 0
+    while (j < MAX_CAPS) {
+      caps[j] = -1
+      j++
+    }
+    var end = m(re, s, 0, st, caps)
+    if (end >= 0) {
+      caps[0] = @cast<i64>(st)
+      caps[1] = end
+      return true
+    }
+    st++
+  }
+  return false
+}

@@ -1,0 +1,11 @@
+--- a/internal/render/render.go
++++ b/internal/render/render.go
+@@ -23,7 +23,7 @@ const Tile = 16
+ const Offset = 1e-6
+ 
+ // ambientGain scales the ambient term of shade.
+-const ambientGain = 1.0
++const ambientGain = 0.5
+ 
+ // Options mirror the command line.
+ type Options struct {

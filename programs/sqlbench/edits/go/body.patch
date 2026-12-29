@@ -1,0 +1,11 @@
+--- a/sqlb/exec.go
++++ b/sqlb/exec.go
+@@ -212,7 +212,7 @@ func passes(r *Row, filt []pred) bool {
+ 		case OpGt:
+ 			ok = v > p.val
+ 		default:
+-			ok = v >= p.val
++			ok = v > p.val
+ 		}
+ 		if !ok {
+ 			return false

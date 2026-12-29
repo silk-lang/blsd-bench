@@ -1,0 +1,206 @@
+// Base64 and base32 (RFC 4648, standard alphabet, "=" padding) and hexadecimal
+// encoding and decoding (spec/small.md base64, hex). Decoders validate
+// their whole input before appending anything.
+import std.collections { ByteBuf }
+
+const B64: str<'static> = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const HEX: str<'static> = "0123456789abcdef"
+const B32: str<'static> = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+/// Appends the padded base64 text of data to out (no line breaks).
+pub fn base64Encode(data: &[u8], out: &mut ByteBuf) {
+  _ = out.reserve((data.len + 2) / 3 * 4)
+  var i: usize = 0
+  while (i + 3 <= data.len) {
+    var v = (@cast<u32>(data[i]) << 16) | (@cast<u32>(data[i + 1]) << 8) | @cast<u32>(data[i + 2])
+    _ = out.push(B64[@cast<usize>((v >> 18) & 63)])
+    _ = out.push(B64[@cast<usize>((v >> 12) & 63)])
+    _ = out.push(B64[@cast<usize>((v >> 6) & 63)])
+    _ = out.push(B64[@cast<usize>(v & 63)])
+    i = i + 3
+  }
+  var rest = data.len - i
+  if (rest == 1) {
+    var v = @cast<u32>(data[i]) << 16
+    _ = out.push(B64[@cast<usize>((v >> 18) & 63)])
+    _ = out.push(B64[@cast<usize>((v >> 12) & 63)])
+    _ = out.push('=')
+    _ = out.push('=')
+  } else if (rest == 2) {
+    var v = (@cast<u32>(data[i]) << 16) | (@cast<u32>(data[i + 1]) << 8)
+    _ = out.push(B64[@cast<usize>((v >> 18) & 63)])
+    _ = out.push(B64[@cast<usize>((v >> 12) & 63)])
+    _ = out.push(B64[@cast<usize>((v >> 6) & 63)])
+    _ = out.push('=')
+  }
+}
+
+/// Value of a base64 alphabet byte, or -1.
+fn b64Value(c: u8) -> i32 {
+  if (c >= 'A' && c <= 'Z') return @cast<i32>(c - 'A')
+  if (c >= 'a' && c <= 'z') return @cast<i32>(c - 'a') + 26
+  if (c >= '0' && c <= '9') return @cast<i32>(c - '0') + 52
+  if (c == '+') return 62
+  if (c == '/') return 63
+  return -1
+}
+
+/// Decodes text (no line breaks): a multiple of 4 alphabet characters with
+/// "=" only as the last one or two. Trailing bits are not checked. Returns
+/// false, appending nothing, when text is invalid.
+pub fn base64Decode(text: &[u8], out: &mut ByteBuf) -> bool {
+  var n = text.len
+  if (n % 4 != 0) return false
+  var pad: usize = 0
+  var i: usize = 0
+  while (i < n) {
+    var c = text[i]
+    if (c == '=') {
+      if (n - i > 2) return false
+      pad = pad + 1
+    } else {
+      if (pad > 0 || b64Value(c) < 0) return false
+    }
+    i = i + 1
+  }
+  _ = out.reserve(n / 4 * 3)
+  i = 0
+  while (i < n) {
+    var v: u32 = 0
+    var k: usize = 0
+    while (k < 4) {
+      var c = text[i + k]
+      var d: u32 = c == '=' ? 0 : @cast<u32>(b64Value(c))
+      v = (v << 6) | d
+      k = k + 1
+    }
+    var keep: usize = 3
+    if (i + 4 == n) keep = 3 - pad
+    _ = out.push(@cast<u8>((v >> 16) & 255))
+    if (keep > 1) _ = out.push(@cast<u8>((v >> 8) & 255))
+    if (keep > 2) _ = out.push(@cast<u8>(v & 255))
+    i = i + 4
+  }
+  return true
+}
+
+/// Appends the lowercase hexadecimal text of data to out.
+pub fn hexEncode(data: &[u8], out: &mut ByteBuf) {
+  _ = out.reserve(data.len * 2)
+  var i: usize = 0
+  while (i < data.len) {
+    var b = data[i]
+    _ = out.push(HEX[@cast<usize>(b >> 4)])
+    _ = out.push(HEX[@cast<usize>(b & 15)])
+    i = i + 1
+  }
+}
+
+/// Value of a hex digit of either case, or -1.
+pub fn hexValue(c: u8) -> i32 {
+  if (c >= '0' && c <= '9') return @cast<i32>(c - '0')
+  if (c >= 'a' && c <= 'f') return @cast<i32>(c - 'a') + 10
+  if (c >= 'A' && c <= 'F') return @cast<i32>(c - 'A') + 10
+  return -1
+}
+
+/// Decodes an even number of hex digits (no whitespace). Returns false,
+/// appending nothing, when digits is invalid.
+pub fn hexDecode(digits: &[u8], out: &mut ByteBuf) -> bool {
+  if (digits.len % 2 != 0) return false
+  var i: usize = 0
+  while (i < digits.len) {
+    if (hexValue(digits[i]) < 0) return false
+    i = i + 1
+  }
+  _ = out.reserve(digits.len / 2)
+  i = 0
+  while (i < digits.len) {
+    var hi = hexValue(digits[i])
+    var lo = hexValue(digits[i + 1])
+    _ = out.push(@cast<u8>(hi * 16 + lo))
+    i = i + 2
+  }
+  return true
+}
+
+/// Appends the padded base32 text of data to out (no line breaks).
+pub fn base32Encode(data: &[u8], out: &mut ByteBuf) {
+  _ = out.reserve((data.len + 4) / 5 * 8)
+  var i: usize = 0
+  while (i < data.len) {
+    var n = data.len - i < 5 ? data.len - i : 5
+    var bits: u64 = 0
+    var k: usize = 0
+    while (k < 5) {
+      var b: u64 = k < n ? @cast<u64>(data[i + k]) : 0
+      bits = (bits << 8) | b
+      k = k + 1
+    }
+    var used: usize = 8
+    if (n == 1) used = 2
+    if (n == 2) used = 4
+    if (n == 3) used = 5
+    if (n == 4) used = 7
+    k = 0
+    while (k < 8) {
+      if (k < used) {
+        _ = out.push(B32[@cast<usize>((bits >> @cast<u64>(35 - 5 * k)) & 31)])
+      } else {
+        _ = out.push('=')
+      }
+      k = k + 1
+    }
+    i = i + n
+  }
+}
+
+/// Value of a base32 alphabet byte, or -1.
+fn b32Value(c: u8) -> i32 {
+  if (c >= 'A' && c <= 'Z') return @cast<i32>(c - 'A')
+  if (c >= '2' && c <= '7') return @cast<i32>(c - '2') + 26
+  return -1
+}
+
+/// Decodes text (no line breaks): groups of 8 characters, "=" padding only
+/// at the end of the final group with 0, 1, 3, 4 or 6 "=". Trailing bits
+/// are not checked. Returns false, appending nothing, when text is invalid.
+pub fn base32Decode(text: &[u8], out: &mut ByteBuf) -> bool {
+  var n = text.len
+  if (n % 8 != 0) return false
+  var g: usize = 0
+  while (g < n) {
+    var body: usize = 8
+    while (body > 0 && text[g + body - 1] == '=') body = body - 1
+    var pad = 8 - body
+    if (pad != 0 && g + 8 != n) return false
+    if (pad == 2 || pad == 5 || pad > 6) return false
+    var k: usize = 0
+    while (k < body) {
+      if (b32Value(text[g + k]) < 0) return false
+      k = k + 1
+    }
+    g = g + 8
+  }
+  g = 0
+  while (g < n) {
+    var body: usize = 8
+    while (body > 0 && text[g + body - 1] == '=') body = body - 1
+    var bits: u64 = 0
+    var k: usize = 0
+    while (k < body) {
+      bits = (bits << 5) | @cast<u64>(b32Value(text[g + k]))
+      k = k + 1
+    }
+    var nbits = 5 * body
+    var nbytes = nbits / 8
+    bits = bits >> @cast<u64>(nbits - 8 * nbytes)
+    k = nbytes
+    while (k > 0) {
+      k = k - 1
+      _ = out.push(@cast<u8>((bits >> @cast<u64>(8 * k)) & 255))
+    }
+    g = g + 8
+  }
+  return true
+}

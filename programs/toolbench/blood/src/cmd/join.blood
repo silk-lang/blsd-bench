@@ -1,0 +1,210 @@
+// join [-t SEP] [-1 FIELD] [-2 FIELD] [-a N] [-v N] FILE1 FILE2 (spec/standard.md)
+namespace toolb.cmd.join
+
+struct Row {
+    key_s: u64
+    key_e: u64
+    rest: Vec<(u64, u64)>
+}
+
+fn bytes_cmp(a: [u8], b: [u8]) -> i32 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 }
+        }
+    }
+    if a.len() == b.len() { return 0 }
+    if a.len() < b.len() { -1 } else { 1 }
+}
+
+fn is_blank(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+fn parse_rows(data: [u8], field: u64, has_sep: bool, sep: u8) -> Vec<Row> {
+    let spans = toolb.shared.lines.split_spans(data)
+    let out: Vec<Row> = []
+    for k in 0..spans.len() {
+        let (ls, le) = spans[k]
+        let c = toolb.shared.lines.content(data[ls..le])
+        let clen = c.len()
+        let fields: Vec<(u64, u64)> = []
+        if has_sep {
+            let fstart: u64 = 0u64
+            for i in 0..clen {
+                if c[i] == sep {
+                    fields.push((ls + fstart, ls + i))
+                    fstart = i + 1u64
+                }
+            }
+            fields.push((ls + fstart, ls + clen))
+        } else {
+            let i: u64 = 0u64
+            while i < clen {
+                while i < clen && is_blank(c[i]) {
+                    i = i + 1u64
+                }
+                if i >= clen { break }
+                let fs = i
+                while i < clen && !is_blank(c[i]) {
+                    i = i + 1u64
+                }
+                fields.push((ls + fs, ls + i))
+            }
+        }
+        let ks: u64 = 0u64
+        let ke: u64 = 0u64
+        let rest: Vec<(u64, u64)> = []
+        let target = field - 1u64
+        for idx in 0..fields.len() {
+            if idx == target {
+                let (s, e) = fields[idx]
+                ks = s
+                ke = e
+            } else {
+                rest.push(fields[idx])
+            }
+        }
+        out.push(Row { key_s: ks, key_e: ke, rest: move rest })
+    }
+    out
+}
+
+fn row_key(data: [u8], r: Row) -> [u8] from { data } {
+    data[r.key_s..r.key_e]
+}
+
+fn group_end(data: [u8], rows: [Row], i: u64) -> u64 {
+    let k = data[rows[i].key_s..rows[i].key_e]
+    let e = i + 1u64
+    while e < rows.len() && bytes_cmp(data[rows[e].key_s..rows[e].key_e], k) == 0 {
+        e = e + 1u64
+    }
+    e
+}
+
+fn put_row(data: [u8], r: Row, osep: u8, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    o.out(data[r.key_s..r.key_e])
+    for idx in 0..r.rest.len() {
+        let (fs, fe) = r.rest[idx]
+        o.out_byte(osep)
+        o.out(data[fs..fe])
+    }
+    o.out_byte(10u8)
+}
+
+fn put_pair(da: [u8], ra: Row, db: [u8], rb: Row, osep: u8, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    o.out(da[ra.key_s..ra.key_e])
+    for idx in 0..ra.rest.len() {
+        let (fs, fe) = ra.rest[idx]
+        o.out_byte(osep)
+        o.out(da[fs..fe])
+    }
+    for idx in 0..rb.rest.len() {
+        let (fs, fe) = rb.rest[idx]
+        o.out_byte(osep)
+        o.out(db[fs..fe])
+    }
+    o.out_byte(10u8)
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "t:1:2:a:v:", mut d) else { return 2 }
+    let has_sep = false
+    let sep: u8 = 0u8
+    let f1: u64 = 1u64
+    let f2: u64 = 1u64
+    let unp0 = false
+    let unp1 = false
+    let only0 = false
+    let only1 = false
+    let ec = p.entry_count()
+    for i in 0..ec {
+        let fl = p.entry_flag(i)
+        let v = p.entry_val(i)
+        if fl == 116u8 {
+            if v.len() != 1u64 {
+                return toolb.shared.opts.invalid_argument(mut d, v)
+            }
+            has_sep = true
+            sep = v[0u64]
+        } else if fl == 49u8 || fl == 50u8 {
+            let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
+                return toolb.shared.opts.invalid_number(mut d, v)
+            }
+            if fl == 49u8 { f1 = n } else { f2 = n }
+        } else {
+            let file: i32 = if v.len() == 1u64 && v[0u64] == 49u8 { 0 }
+                else if v.len() == 1u64 && v[0u64] == 50u8 { 1 }
+                else { return toolb.shared.opts.invalid_argument(mut d, v) }
+            if fl == 97u8 {
+                if file == 0 { unp0 = true } else { unp1 = true }
+            } else {
+                if file == 0 { only0 = true } else { only1 = true }
+            }
+        }
+    }
+    if !p.check_operands(2u64, 2u64, mut d) { return 2 }
+    let .Some(da) = toolb.shared.stream.read_input(p.operand(0u64), mut d) else { return 2 }
+    let .Some(db) = toolb.shared.stream.read_input(p.operand(1u64), mut d) else { return 2 }
+    let products = !only0 && !only1
+    let show0 = unp0 || only0
+    let show1 = unp1 || only1
+    let osep: u8 = if has_sep { sep } else { 32u8 }
+    let av = da.view_of()
+    let bv = db.view_of()
+    let a = parse_rows(av, f1, has_sep, sep)
+    let b = parse_rows(bv, f2, has_sep, sep)
+    let aslice = a.view_of()
+    let bslice = b.view_of()
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    while i < aslice.len() && j < bslice.len() {
+        let ka = row_key(av, aslice[i])
+        let kb = row_key(bv, bslice[j])
+        let c = bytes_cmp(ka, kb)
+        if c < 0 {
+            let e = group_end(av, aslice, i)
+            if show0 {
+                for x in i..e {
+                    put_row(av, aslice[x], osep, mut o)
+                }
+            }
+            i = e
+        } else if c > 0 {
+            let e = group_end(bv, bslice, j)
+            if show1 {
+                for y in j..e {
+                    put_row(bv, bslice[y], osep, mut o)
+                }
+            }
+            j = e
+        } else {
+            let ea = group_end(av, aslice, i)
+            let eb = group_end(bv, bslice, j)
+            if products {
+                for x in i..ea {
+                    for y in j..eb {
+                        put_pair(av, aslice[x], bv, bslice[y], osep, mut o)
+                    }
+                }
+            }
+            i = ea
+            j = eb
+        }
+    }
+    if show0 {
+        while i < aslice.len() {
+            put_row(av, aslice[i], osep, mut o)
+            i = i + 1u64
+        }
+    }
+    if show1 {
+        while j < bslice.len() {
+            put_row(bv, bslice[j], osep, mut o)
+            j = j + 1u64
+        }
+    }
+    0
+}

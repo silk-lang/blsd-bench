@@ -1,0 +1,68 @@
+namespace siteb.diag
+
+// Diagnostics: `error CATEGORY PATH OFFSET\n`.
+
+@derive(Copy, Eq)
+pub enum Category {
+    Usage,
+    MissingInput,
+    BadUtf8,
+    FrontMatter,
+    MissingTitle,
+    BadValue,
+    Template,
+    Io,
+    BadPath,
+    Config,
+    TemplateCycle,
+    UnclosedFence,
+    TooDeep,
+    OutputCollision,
+    BrokenLink,
+    BrokenAnchor,
+}
+
+pub fn Category.name(c: Category) -> str {
+    match c {
+        .Usage => "usage",
+        .MissingInput => "missing-input",
+        .BadUtf8 => "bad-utf8",
+        .FrontMatter => "front-matter",
+        .MissingTitle => "missing-title",
+        .BadValue => "bad-value",
+        .Template => "template",
+        .Io => "io",
+        .BadPath => "bad-path",
+        .Config => "config",
+        .TemplateCycle => "template-cycle",
+        .UnclosedFence => "unclosed-fence",
+        .TooDeep => "too-deep",
+        .OutputCollision => "output-collision",
+        .BrokenLink => "broken-link",
+        .BrokenAnchor => "broken-anchor",
+    }
+}
+
+pub struct SiteError {
+    pub category: Category,
+    pub path: Vec<u8>,
+    pub offset: u64,
+}
+
+pub fn make_err(category: Category, path: [u8], offset: u64) -> SiteError {
+    let p = Vec.with_capacity<u8>(path.len())
+    p.push_bytes(path)
+    SiteError { category, path: p, offset }
+}
+
+pub fn SiteError.line(e: SiteError) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(e.path.len() + 32u64)
+    out.push_str("error ")
+    out.push_str(e.category.name())
+    out.push_byte(32u8)
+    out.push_bytes(e.path.view_of())
+    out.push_byte(32u8)
+    out.push_u64(e.offset)
+    out.push_byte(10u8)
+    out
+}

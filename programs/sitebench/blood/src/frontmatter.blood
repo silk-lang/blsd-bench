@@ -1,0 +1,219 @@
+namespace siteb.frontmatter
+
+// `key: value` entries (site.conf and front matter) and page front matter.
+
+fn is_key_byte(b: u8) -> bool {
+    siteb.text.is_ascii_alnum(b) || b == 95u8 || b == 45u8
+}
+
+/// One `key: value` line: key `[A-Za-z0-9_-]+` at column 0, `:`, then end of
+/// line or space/tab and the value (trimmed). `None` if not an entry.
+pub fn parse_entry(data: [u8], s: siteb.text.Span) -> Option<(siteb.text.Span, siteb.text.Span)> {
+    let text: [u8] = s.of(data)
+    let .Some(colon) = siteb.text.find_byte(text, 58u8, 0u64) else {
+        return .None
+    }
+    if colon == 0u64 {
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < colon {
+        if !is_key_byte(text[i]) {
+            return .None
+        }
+        i = i + 1u64
+    }
+    let rest = siteb.text.span_new(s.start + colon + 1u64, s.end)
+    if !rest.is_empty() && !siteb.text.is_ws(data[rest.start]) {
+        return .None
+    }
+    .Some((siteb.text.span_new(s.start, s.start + colon), siteb.text.trim_span(data, rest)))
+}
+
+/// `-?[0-9]+`, no leading zeros, no `-0`, absolute value <= 1000000.
+pub fn parse_weight(v: [u8]) -> Option<i32> {
+    if v.len() == 0u64 {
+        return .None
+    }
+    let neg = false
+    let start: u64 = 0u64
+    if v[0u64] == 45u8 {
+        neg = true
+        start = 1u64
+    }
+    let dlen = v.len() - start
+    if dlen == 0u64 || dlen > 7u64 {
+        return .None
+    }
+    if dlen > 1u64 && v[start] == 48u8 {
+        return .None
+    }
+    let acc: i32 = 0i32
+    let i = start
+    while i < v.len() {
+        let c = v[i]
+        if !siteb.text.is_ascii_digit(c) {
+            return .None
+        }
+        acc = acc * 10i32 + (c - 48u8).to_i32()
+        i = i + 1u64
+    }
+    if neg && dlen == 1u64 && v[start] == 48u8 {
+        return .None
+    }
+    if acc > 1000000i32 {
+        return .None
+    }
+    if neg { .Some(0i32 - acc) } else { .Some(acc) }
+}
+
+fn is_tag_byte(b: u8) -> bool {
+    siteb.text.is_ascii_lower(b) || siteb.text.is_ascii_digit(b) || b == 45u8
+}
+
+/// `[a, b]` with items `[a-z0-9-]+` (trimmed of spaces), no duplicates.
+pub fn parse_tags(v: [u8]) -> Option<Vec<Vec<u8>>> {
+    let n = v.len()
+    if n < 2u64 || v[0u64] != 91u8 || v[n - 1u64] != 93u8 {
+        return .None
+    }
+    let inner: [u8] = v[1u64..n - 1u64]
+    let tags = Vec.new<Vec<u8>>()
+    if siteb.text.trim_spaces(inner).len() == 0u64 {
+        return .Some(tags)
+    }
+    let pos: u64 = 0u64
+    let len = inner.len()
+    loop {
+        let comma = len
+        let done = true
+        match siteb.text.find_byte(inner, 44u8, pos) {
+            .Some(ci) => {
+                comma = ci
+                done = false
+            }
+            .None => {}
+        }
+        let t: [u8] = siteb.text.trim_spaces(inner[pos..comma])
+        if t.len() == 0u64 {
+            return .None
+        }
+        let j: u64 = 0u64
+        while j < t.len() {
+            if !is_tag_byte(t[j]) {
+                return .None
+            }
+            j = j + 1u64
+        }
+        for existing in tags {
+            if siteb.text.bytes_eq(existing.view_of(), t) {
+                return .None
+            }
+        }
+        tags.push(siteb.text.clone_bytes(t))
+        if done {
+            break
+        }
+        pos = comma + 1u64
+    }
+    .Some(tags)
+}
+
+pub struct FrontMatter {
+    pub title: Vec<u8>,
+    pub weight: i32,
+    pub tags: Vec<Vec<u8>>,
+    pub draft: bool,
+    pub template: Vec<u8>,
+    pub template_off: Option<u64>,
+    pub body_line: u64,
+}
+
+/// Parse and validate the front matter.
+pub fn parse(data: [u8], lines: [siteb.text.Span], path: [u8], tpls: siteb.template.Templates) -> FrontMatter fails { siteb.diag.SiteError } {
+    if lines.len() == 0u64 || !siteb.text.bytes_eq(lines[0u64].of(data), "---") {
+        fail siteb.diag.make_err(.FrontMatter, path, 0u64)
+    }
+    let title = Vec.new<u8>()
+    let weight: i32 = 0i32
+    let tags = Vec.new<Vec<u8>>()
+    let draft = false
+    let template = siteb.text.clone_bytes("page")
+    let template_off: Option<u64> = .None
+    let seen_title = false
+    let seen_weight = false
+    let seen_tags = false
+    let seen_draft = false
+    let seen_template = false
+    let i: u64 = 1u64
+    let n = lines.len()
+    while i < n {
+        let s = lines[i]
+        let off = s.start
+        if siteb.text.bytes_eq(s.of(data), "---") {
+            if !seen_title {
+                fail siteb.diag.make_err(.MissingTitle, path, off)
+            }
+            return FrontMatter {
+                title,
+                weight,
+                tags,
+                draft,
+                template,
+                template_off,
+                body_line: i + 1u64,
+            }
+        }
+        if siteb.text.is_blank(data, s) {
+            i = i + 1u64
+            continue
+        }
+        let .Some(kv) = parse_entry(data, s) else {
+            fail siteb.diag.make_err(.FrontMatter, path, off)
+        }
+        let k: [u8] = kv.0.of(data)
+        let v: [u8] = kv.1.of(data)
+        if siteb.text.bytes_eq(k, "title") {
+            if seen_title { fail siteb.diag.make_err(.FrontMatter, path, off) }
+            seen_title = true
+            if v.len() == 0u64 { fail siteb.diag.make_err(.BadValue, path, off) }
+            title = siteb.text.clone_bytes(v)
+        } else if siteb.text.bytes_eq(k, "weight") {
+            if seen_weight { fail siteb.diag.make_err(.FrontMatter, path, off) }
+            seen_weight = true
+            let .Some(w) = parse_weight(v) else {
+                fail siteb.diag.make_err(.BadValue, path, off)
+            }
+            weight = w
+        } else if siteb.text.bytes_eq(k, "tags") {
+            if seen_tags { fail siteb.diag.make_err(.FrontMatter, path, off) }
+            seen_tags = true
+            let .Some(ts) = parse_tags(v) else {
+                fail siteb.diag.make_err(.BadValue, path, off)
+            }
+            tags = ts
+        } else if siteb.text.bytes_eq(k, "draft") {
+            if seen_draft { fail siteb.diag.make_err(.FrontMatter, path, off) }
+            seen_draft = true
+            if siteb.text.bytes_eq(v, "true") {
+                draft = true
+            } else if siteb.text.bytes_eq(v, "false") {
+                draft = false
+            } else {
+                fail siteb.diag.make_err(.BadValue, path, off)
+            }
+        } else if siteb.text.bytes_eq(k, "template") {
+            if seen_template { fail siteb.diag.make_err(.FrontMatter, path, off) }
+            seen_template = true
+            template = siteb.text.clone_bytes(v)
+            template_off = .Some(off)
+            if !tpls.is_page_template(v) {
+                fail siteb.diag.make_err(.BadValue, path, off)
+            }
+        } else {
+            fail siteb.diag.make_err(.FrontMatter, path, off)
+        }
+        i = i + 1u64
+    }
+    fail siteb.diag.make_err(.FrontMatter, path, data.len())
+}

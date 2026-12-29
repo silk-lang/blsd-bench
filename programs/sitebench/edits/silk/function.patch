@@ -1,0 +1,38 @@
+--- a/src/render.silk
++++ b/src/render.silk
+@@ -5,7 +5,7 @@ import std.collections { ByteBuf }
+ import blocks { Doc, Node, Kind, NONE }
+ import inline { renderInline }
+ import escape { escapeText }
+-import text { Span, slice }
++import text { Span, slice, bytesEq }
+ import page { Page }
+ import body { Body }
+ 
+@@ -13,6 +13,17 @@ fn pushLevel(out: &mut ByteBuf, level: u8) {
+   _ = out.push('0' + level)
+ }
+ 
++/// The language of a code block under the name that syntax highlighters use for it.
++fn renderLang(out: &mut ByteBuf, lang: &[u8]) {
++  if (bytesEq(lang, "console")) {
++    _ = out.pushStr("shell-session")
++  } else if (bytesEq(lang, "sh")) {
++    _ = out.pushStr("bash")
++  } else {
++    escapeText(out, lang)
++  }
++}
++
+ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+   var doc = &p.doc
+   var nd = doc.node(i)
+@@ -34,7 +45,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+     var d = p.data.asBytes()
+     if (nd.lang.end > nd.lang.start) {
+       _ = out.html.pushStr("<pre><code class=\"language-")
+-      escapeText(&mut out.html, slice(d, nd.lang))
++      renderLang(&mut out.html, slice(d, nd.lang))
+       _ = out.html.pushStr("\">")
+     } else {
+       _ = out.html.pushStr("<pre><code>")

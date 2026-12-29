@@ -1,0 +1,185 @@
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -15,8 +15,8 @@ pub fn luma(r: u32, g: u32, b: u32) -> u32 {
+ 
+ pub fn gray(src: &View, dst: &mut ViewMut) {
+     for y in 0..src.height {
+-        let s = src.row(y);
+-        let d = dst.row_mut(y);
++        let s = src.scanline(y);
++        let d = dst.scanline_mut(y);
+         for x in 0..src.width {
+             let v = luma(s[4 * x] as u32, s[4 * x + 1] as u32, s[4 * x + 2] as u32) as u8;
+             d[4 * x] = v;
+@@ -29,9 +29,9 @@ pub fn gray(src: &View, dst: &mut ViewMut) {
+ 
+ pub fn composite(bg: &View, fg: &View, dst: &mut ViewMut) {
+     for y in 0..bg.height {
+-        let b = bg.row(y);
+-        let f = fg.row(y);
+-        let d = dst.row_mut(y);
++        let b = bg.scanline(y);
++        let f = fg.scanline(y);
++        let d = dst.scanline_mut(y);
+         for x in 0..bg.width {
+             let a = f[4 * x + 3] as u32;
+             let na = 255 - a;
+@@ -60,7 +60,7 @@ pub fn blur(src: &View, tmp: &mut [u16], dst: &mut ViewMut) {
+     let h = src.height;
+     let n = w * 4;
+     for y in 0..h {
+-        let s = src.row(y);
++        let s = src.scanline(y);
+         let t = &mut tmp[y * n..(y + 1) * n];
+         for x in 0..w {
+             let x0 = clampi(x as i64 - 2, w);
+@@ -82,7 +82,7 @@ pub fn blur(src: &View, tmp: &mut [u16], dst: &mut ViewMut) {
+         let r2 = &tmp[y * n..][..n];
+         let r3 = &tmp[clampi(y as i64 + 1, h) * n..][..n];
+         let r4 = &tmp[clampi(y as i64 + 2, h) * n..][..n];
+-        let d = dst.row_mut(y);
++        let d = dst.scanline_mut(y);
+         for i in 0..n {
+             let s = r0[i] as u32 + 4 * r1[i] as u32 + 6 * r2[i] as u32 + 4 * r3[i] as u32 + r4[i] as u32;
+             d[i] = ((s + 128) >> 8) as u8;
+@@ -95,7 +95,7 @@ pub fn histogram(src: &View, counts: &mut [u32; 256]) {
+         counts[i] = 0;
+     }
+     for y in 0..src.height {
+-        let s = src.row(y);
++        let s = src.scanline(y);
+         for x in 0..src.width {
+             counts[luma(s[4 * x] as u32, s[4 * x + 1] as u32, s[4 * x + 2] as u32) as usize] += 1;
+         }
+@@ -104,8 +104,8 @@ pub fn histogram(src: &View, counts: &mut [u32; 256]) {
+ 
+ pub fn copy(src: &View, dst: &mut ViewMut) {
+     for y in 0..src.height {
+-        let s = src.row(y);
+-        let d = dst.row_mut(y);
++        let s = src.scanline(y);
++        let d = dst.scanline_mut(y);
+         for i in 0..src.width * 4 {
+             d[i] = s[i];
+         }
+@@ -141,12 +141,12 @@ pub fn resize_table(s: u32, d: u32, t: &mut [AxisTap]) {
+ 
+ pub fn resize(src: &View, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ViewMut) {
+     for y in 0..dst.height {
+-        let s0 = src.row(yt[y].i0 as usize);
+-        let s1 = src.row(yt[y].i1 as usize);
++        let s0 = src.scanline(yt[y].i0 as usize);
++        let s1 = src.scanline(yt[y].i1 as usize);
+         let wy0 = yt[y].w0;
+         let wy1 = yt[y].w1;
+         let dw = dst.width;
+-        let d = dst.row_mut(y);
++        let d = dst.scanline_mut(y);
+         for x in 0..dw {
+             let a = 4 * xt[x].i0 as usize;
+             let b = 4 * xt[x].i1 as usize;
+@@ -167,9 +167,9 @@ pub fn resize(src: &View, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ViewMut) {
+ 
+ pub fn transpose(src: &View, dst: &mut ViewMut) {
+     for y in 0..src.height {
+-        let s = src.row(y);
++        let s = src.scanline(y);
+         for x in 0..src.width {
+-            let d = &mut dst.row_mut(x)[4 * y..4 * y + 4];
++            let d = &mut dst.scanline_mut(x)[4 * y..4 * y + 4];
+             d[0] = s[4 * x];
+             d[1] = s[4 * x + 1];
+             d[2] = s[4 * x + 2];
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -107,7 +107,7 @@ impl Buf {
+         out.try_reserve_exact(rowb * self.height).map_err(|_| Fail::memory())?;
+         let v = self.view();
+         for y in 0..self.height {
+-            out.extend_from_slice(v.row(y));
++            out.extend_from_slice(v.scanline(y));
+         }
+         Ok(std::borrow::Cow::Owned(out))
+     }
+@@ -146,7 +146,7 @@ fn run(args: &[Vec<u8>]) -> Result<(), Fail> {
+             return Err(Fail::input(&o.inputs[1], &msg));
+         }
+         for y in 0..b.height {
+-            let row = b.row(y);
++            let row = b.scanline(y);
+             for x in 0..b.width {
+                 if row[4 * x + 3] != 255 {
+                     return Err(Fail::input(&o.inputs[0], &format!("background not opaque at {},{}", x, y)));
+@@ -165,7 +165,7 @@ fn run(args: &[Vec<u8>]) -> Result<(), Fail> {
+             let v = img.view();
+             let mut nv = nb.view_mut();
+             for y in 0..img.height {
+-                nv.row_mut(y).copy_from_slice(v.row(y));
++                nv.scanline_mut(y).copy_from_slice(v.scanline(y));
+             }
+             in_bufs.push(nb);
+         }
+--- a/src/vector.rs
++++ b/src/vector.rs
+@@ -44,8 +44,8 @@ mod sse2 {
+     pub fn gray(src: &View, dst: &mut ViewMut) {
+         let w = src.width;
+         for y in 0..src.height {
+-            let s = src.row(y);
+-            let d = dst.row_mut(y);
++            let s = src.scanline(y);
++            let d = dst.scanline_mut(y);
+             let mut x = 0;
+             unsafe {
+                 let m8 = _mm_set1_epi32(0xff);
+@@ -102,9 +102,9 @@ mod sse2 {
+     pub fn composite(bg: &View, fg: &View, dst: &mut ViewMut) {
+         let w = bg.width;
+         for y in 0..bg.height {
+-            let b = bg.row(y);
+-            let f = fg.row(y);
+-            let d = dst.row_mut(y);
++            let b = bg.scanline(y);
++            let f = fg.scanline(y);
++            let d = dst.scanline_mut(y);
+             let mut x = 0;
+             unsafe {
+                 let z = _mm_setzero_si128();
+@@ -165,7 +165,7 @@ mod sse2 {
+         let h = src.height;
+         let n = w * 4;
+         for y in 0..h {
+-            let s = src.row(y);
++            let s = src.scanline(y);
+             let t = &mut tmp[y * n..(y + 1) * n];
+             let mut x = 0;
+             while x < w && x < 2 {
+@@ -212,7 +212,7 @@ mod sse2 {
+             let r2 = &tmp[y * n..][..n];
+             let r3 = &tmp[clampi(y as i64 + 1, h) * n..][..n];
+             let r4 = &tmp[clampi(y as i64 + 2, h) * n..][..n];
+-            let d = dst.row_mut(y);
++            let d = dst.scanline_mut(y);
+             let mut i = 0;
+             unsafe {
+                 let rnd = _mm_set1_epi16(128);
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -13,7 +13,7 @@ pub struct View<'a> {
+ impl<'a> View<'a> {
+     /// The `width * 4` pixel bytes of row `y`.
+     #[inline]
+-    pub fn row(&self, y: usize) -> &'a [u8] {
++    pub fn scanline(&self, y: usize) -> &'a [u8] {
+         let start = y * self.stride;
+         &self.data[start..start + self.width * 4]
+     }
+@@ -30,7 +30,7 @@ pub struct ViewMut<'a> {
+ impl<'a> ViewMut<'a> {
+     /// The `width * 4` pixel bytes of row `y`.
+     #[inline]
+-    pub fn row_mut(&mut self, y: usize) -> &mut [u8] {
++    pub fn scanline_mut(&mut self, y: usize) -> &mut [u8] {
+         let start = y * self.stride;
+         &mut self.data[start..start + self.width * 4]
+     }

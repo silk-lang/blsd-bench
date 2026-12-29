@@ -1,0 +1,112 @@
+// test EXPRESSION (spec/standard.md): POSIX evaluation by argument count.
+namespace toolb.cmd.test_
+
+fn eq_str(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn is_unary(op: [u8]) -> bool {
+    eq_str(op, "-e") || eq_str(op, "-f") || eq_str(op, "-d")
+        || eq_str(op, "-h") || eq_str(op, "-L") || eq_str(op, "-p")
+        || eq_str(op, "-s") || eq_str(op, "-n") || eq_str(op, "-z")
+}
+
+fn is_binary(op: [u8]) -> bool {
+    eq_str(op, "=") || eq_str(op, "!=") || eq_str(op, "-eq") || eq_str(op, "-ne")
+        || eq_str(op, "-lt") || eq_str(op, "-le") || eq_str(op, "-gt") || eq_str(op, "-ge")
+}
+
+fn eval_unary(op: [u8], x: [u8]) -> bool needs { toolb.posix.Posix } {
+    if eq_str(op, "-n") { return x.len() > 0u64 }
+    if eq_str(op, "-z") { return x.len() == 0u64 }
+    if eq_str(op, "-h") || eq_str(op, "-L") {
+        return match toolb.shared.fsx.lstat(x) {
+            .Ok(m) => toolb.shared.fsx.is_link_meta(m),
+            .Err(_) => false,
+        }
+    }
+    match toolb.shared.fsx.stat(x) {
+        .Err(_) => false,
+        .Ok(m) => {
+            if eq_str(op, "-f") { toolb.shared.fsx.is_reg_meta(m) }
+            else if eq_str(op, "-d") { toolb.shared.fsx.is_dir_meta(m) }
+            else if eq_str(op, "-p") { toolb.shared.fsx.is_fifo_meta(m) }
+            else if eq_str(op, "-s") { m.size() > 0i64 }
+            else { true }
+        },
+    }
+}
+
+fn eval_binary(x: [u8], op: [u8], y: [u8], mut d: toolb.shared.diag.Diag) -> Result<bool, i32> needs { std.os.Libc } {
+    if eq_str(op, "=") { return .Ok(eq_str(x, y)) }
+    if eq_str(op, "!=") { return .Ok(!eq_str(x, y)) }
+    let .Some(a) = toolb.shared.numconv.parse_int(x) else {
+        return .Err(toolb.shared.opts.invalid_number(mut d, x))
+    }
+    let .Some(b) = toolb.shared.numconv.parse_int(y) else {
+        return .Err(toolb.shared.opts.invalid_number(mut d, y))
+    }
+    if eq_str(op, "-eq") { .Ok(a == b) }
+    else if eq_str(op, "-ne") { .Ok(a != b) }
+    else if eq_str(op, "-lt") { .Ok(a < b) }
+    else if eq_str(op, "-le") { .Ok(a <= b) }
+    else if eq_str(op, "-gt") { .Ok(a > b) }
+    else { .Ok(a >= b) }
+}
+
+fn eval(a: [std.bytes.Bytes], from: u64, len: u64, mut d: toolb.shared.diag.Diag) -> Result<bool, i32> needs { std.os.Libc, toolb.posix.Posix } {
+    if len == 0u64 { return .Ok(false) }
+    let a0 = a[from].view_of()
+    if len == 1u64 { return .Ok(a0.len() > 0u64) }
+    let a1 = a[from + 1u64].view_of()
+    if len == 2u64 {
+        if eq_str(a0, "!") {
+            let r = eval(a, from + 1u64, 1u64, mut d)?
+            return .Ok(!r)
+        }
+        if is_unary(a0) {
+            return .Ok(eval_unary(a0, a1))
+        }
+        return .Err(toolb.shared.opts.invalid_argument(mut d, a0))
+    }
+    let a2 = a[from + 2u64].view_of()
+    if len == 3u64 {
+        if is_binary(a1) {
+            return eval_binary(a0, a1, a2, mut d)
+        }
+        if eq_str(a0, "!") {
+            let r = eval(a, from + 1u64, 2u64, mut d)?
+            return .Ok(!r)
+        }
+        if eq_str(a0, "(") && eq_str(a2, ")") {
+            return eval(a, from + 1u64, 1u64, mut d)
+        }
+        return .Err(toolb.shared.opts.invalid_argument(mut d, a1))
+    }
+    let a3 = a[from + 3u64].view_of()
+    if len == 4u64 {
+        if eq_str(a0, "!") {
+            let r = eval(a, from + 1u64, 3u64, mut d)?
+            return .Ok(!r)
+        }
+        if eq_str(a0, "(") && eq_str(a3, ")") {
+            return eval(a, from + 1u64, 2u64, mut d)
+        }
+        return .Err(toolb.shared.opts.invalid_argument(mut d, a0))
+    }
+    .Err(d.usage("extra operand: ", a[from + 4u64].view_of()))
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let count = if args.len() > 0u64 { args.len() - 1u64 } else { 0u64 }
+    match eval(args, 1u64, count, mut d) {
+        .Ok(true) => 0,
+        .Ok(false) => 1,
+        .Err(status) => status,
+    }
+}

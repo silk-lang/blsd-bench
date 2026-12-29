@@ -1,0 +1,119 @@
+// Line iteration over an input of any line length. Each line keeps its LF;
+// the last may lack one (spec/m1.md 1.1).
+namespace toolb.shared.lines
+
+pub struct Lines {
+    src: toolb.shared.stream.Input
+    operand: std.bytes.Bytes
+    buf: std.bytes.Bytes
+    start: u64
+    end: u64
+    eof: bool
+}
+
+pub fn open(operand: [u8], mut d: toolb.shared.diag.Diag) -> Option<Lines> needs { std.os.Libc } {
+    let .Some(inp) = toolb.shared.stream.open_input(operand, mut d) else { return .None }
+    .Some(new_lines(move inp, operand))
+}
+
+pub fn new_lines(move src: toolb.shared.stream.Input, operand: [u8]) -> Lines {
+    Lines {
+        src: move src,
+        operand: toolb.shared.stream.dup_bytes(operand),
+        buf: std.bytes.Bytes.zeroed(toolb.shared.stream.CHUNK),
+        start: 0u64,
+        end: 0u64,
+        eof: false,
+    }
+}
+
+pub fn Lines.close(mut l: Lines) needs { std.os.Libc } {
+    l.src.close()
+}
+
+pub enum NextLine {
+    Line { bytes: std.bytes.Bytes }
+    Eof
+    Error
+}
+
+/// Read the next line into `dst` (clearing `dst` first). Zero-allocation after warmup!
+/// Returns Ok(true) if a line was read, Ok(false) on EOF, Err(2) after reporting read error.
+pub fn Lines.next_into(mut l: Lines, mut dst: std.bytes.Bytes, mut d: toolb.shared.diag.Diag) -> Result<bool, i32> needs { std.os.Libc } {
+    dst.clear()
+    let scan = l.start
+    loop {
+        let cur = l.buf.view_range(scan, l.end)
+        for i in 0..cur.len() {
+            if cur[i] == 10u8 {
+                let s = l.start
+                let e = scan + i + 1u64
+                l.start = e
+                dst.push_bytes(l.buf.view_range(s, e))
+                return .Ok(true)
+            }
+        }
+        if l.eof {
+            if l.start < l.end {
+                let s = l.start
+                let e = l.end
+                l.start = e
+                dst.push_bytes(l.buf.view_range(s, e))
+                return .Ok(true)
+            }
+            return .Ok(false)
+        }
+        if l.start > 0u64 {
+            let keep = l.end - l.start
+            if keep > 0u64 {
+                l.buf.copy_within(0u64, l.start, keep)
+            }
+            l.end = keep
+            l.start = 0u64
+        }
+        if l.end == l.buf.len() {
+            let new_len = l.buf.len() * 2u64
+            l.buf.resize(new_len, 0u8)
+        }
+        scan = l.end
+        let cap = l.buf.len()
+        let dst = l.buf.slice_mut(l.end, cap)
+        match l.src.read_buf(mut dst) {
+            .Ok(got) => {
+                if got == 0u64 {
+                    l.eof = true
+                }
+                l.end = l.end + got
+            },
+            .Err(err) => {
+                let _ = toolb.shared.stream.fail_err(mut d, l.operand.view_of(), err)
+                return .Err(2)
+            },
+        }
+    }
+}
+
+/// Content of a line without its terminating LF.
+pub fn content(line: [u8]) -> [u8] from { line } {
+    if line.len() > 0u64 && line[line.len() - 1u64] == 10u8 {
+        return line[0u64..line.len() - 1u64]
+    }
+    line
+}
+
+/// Find byte spans [start, end) of lines inside `data`, each keeping its LF.
+pub fn split_spans(data: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0u64
+    let n = data.len()
+    for i in 0..n {
+        if data[i] == 10u8 {
+            out.push((start, i + 1u64))
+            start = i + 1u64
+        }
+    }
+    if start < n {
+        out.push((start, n))
+    }
+    out
+}

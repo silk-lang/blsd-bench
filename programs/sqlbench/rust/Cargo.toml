@@ -1,0 +1,15 @@
+[package]
+name = "sqlb"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "sqlb"
+path = "src/bin/sqlb.rs"
+
+# Profiles stay at Cargo defaults (dev and release). No LTO, PGO or
+# target-cpu tuning, matching the baseline in docs/PATHS.md.

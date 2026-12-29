@@ -1,0 +1,28 @@
+--- /dev/null
++++ b/src/header.zig
+@@ -0,0 +1,7 @@
++/// The boot ROM refuses a cartridge whose header checksum is wrong.
++pub fn headerOk(rom: []const u8) bool {
++    if (rom.len < 0x150) return false;
++    var sum: u8 = 0;
++    for (rom[0x134..0x14D]) |b| sum = sum -% b -% 1;
++    return sum == rom[0x14D];
++}
+--- a/src/main.zig
++++ b/src/main.zig
+@@ -8,6 +8,7 @@ const GB = gbm.GB;
+ const apu = @import("apu.zig");
+ const display = @import("display.zig");
+ const joypad = @import("joypad.zig");
++const header = @import("header.zig");
+ 
+ const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+ const FNV_PRIME: u64 = 0x100000001b3;
+@@ -290,6 +291,7 @@ pub fn main(init: std.process.Init) !u8 {
+     }
+ 
+     try out.writeAll("gbrun 1\n");
++    try out.writeAll(if (header.headerOk(rom)) "header ok\n" else "header bad\n");
+     const t1 = nowMs(io);
+     var cycles: u64 = 0;
+     while (frames_done < frames_target) {

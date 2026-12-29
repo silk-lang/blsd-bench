@@ -1,0 +1,44 @@
+// The shared image-view API: interleaved RGBA8, `stride` bytes per row.
+// `data` starts at the first pixel and ends after the last pixel of the last row.
+
+pub struct ImgView<'a> {
+  pub data: &'a [u8],
+  pub width: usize,
+  pub height: usize,
+  pub stride: usize,
+}
+
+pub struct ImgViewMut<'a> {
+  pub data: &'a mut [u8],
+  pub width: usize,
+  pub height: usize,
+  pub stride: usize,
+}
+
+/// The width*4 pixel bytes of row y.
+pub fn row<'a>(v: &ImgView<'a>, y: usize) -> &'a [u8] {
+  var o = y * v.stride
+  return v.data[o..o + v.width * 4]
+}
+
+pub fn rowMut<'a, 'b>(v: &'b mut ImgViewMut<'a>, y: usize) -> &'b mut [u8] {
+  var o = y * v.stride
+  return v.data[o..o + v.width * 4]
+}
+
+/// Bytes a view of this shape spans.
+pub fn span(width: usize, height: usize, stride: usize) -> usize {
+  return (height - 1) * stride + width * 4
+}
+
+pub fn asConst<'a, 'b>(v: &'b ImgViewMut<'a>) -> ImgView<'b> {
+  return { .data = v.data, .width = v.width, .height = v.height, .stride = v.stride }
+}
+
+/// One resize tap pair for an output coordinate (spec/m2.md).
+pub struct AxisTap {
+  pub p0: u32,
+  pub p1: u32,
+  pub w0: u32,
+  pub w1: u32,
+}

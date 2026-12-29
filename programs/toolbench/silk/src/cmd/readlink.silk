@@ -1,0 +1,29 @@
+// readlink PATH... (spec/standard.md): failures only set status 1.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  if (opts.next(&mut o, args, "") != -1) return 2
+  if (o.index >= args.len) return diag.usageMsg("missing operand")
+  var sys = SystemAllocator.new()
+  var al = sys.syncAllocRef().asAllocRef()
+  var res = ByteBuf.new(al)
+  var status: i32 = 0
+  var k = o.index
+  while (k < args.len) {
+    res.clear()
+    if (fsx.readLink(args[k], &mut res) != 0) {
+      status = 1
+    } else {
+      stream.write(res.asBytes())
+      stream.byte('\n')
+    }
+    k = k + 1
+  }
+  return status
+}

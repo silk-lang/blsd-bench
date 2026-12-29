@@ -1,0 +1,11 @@
+--- a/src/shared/diag.blood
++++ b/src/shared/diag.blood
+@@ -45,7 +45,7 @@ pub fn emit_line(line: [u8]) needs { std.os.Libc } {
+ 
+ pub fn start_line() -> std.bytes.Bytes {
+     let b = std.bytes.Bytes.new()
+-    b.push_str("toolb: ")
++    b.push_str("toolb: error: ")
+     b
+ }
+ 

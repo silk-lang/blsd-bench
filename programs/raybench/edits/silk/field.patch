@@ -1,0 +1,46 @@
+--- a/render.silk
++++ b/render.silk
+@@ -204,6 +204,7 @@ fn trace(v: &View, wk: &mut Wk, o: Vec3, d: Vec3, k: u64) -> Vec3 {
+   if (kind == MAT_DIFFUSE || kind == MAT_TEXTURED) {
+     var alb = m.col
+     if (kind == MAT_TEXTURED) alb = texel(v, &v.texs[@cast<usize>(m.tex)], su, sv)
++    alb = v3(alb.x * m.diffuseGain, alb.y * m.diffuseGain, alb.z * m.diffuseGain)
+     return shade(v, wk, p, n, alb)
+   }
+   if (k == 0) return v3(0.0, 0.0, 0.0)
+--- a/scene.silk
++++ b/scene.silk
+@@ -23,13 +23,15 @@ pub const MAT_GLASS: u8 = 3
+ pub const MAT_TEXTURED: u8 = 4
+ 
+ /// Shared by the parser and the shader. rgb: flat/diffuse/mirror color as
+-/// written, col = rgb / 255.0; ior: glass; tex: index in Scene.texs.
++/// written, col = rgb / 255.0; ior: glass; tex: index in Scene.texs;
++/// diffuseGain: albedo scale of diffuse and textured surfaces.
+ pub struct Material {
+   pub kind: u8,
+   pub rgb: [3]u8,
+   pub col: Vec3,
+   pub ior: f64,
+   pub tex: u32,
++  pub diffuseGain: f64,
+ }
+ 
+ /// Texture: w x h texels (RGB, top row first) at Scene.texData[off..].
+@@ -498,7 +500,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
+       var kind: str = raw[tk.s[2]..tk.e[2]]
+       if (!isName(name)) return .Err(parseFail(a, path, no, "bad name"))
+       if (names.contains(&name)) return .Err(parseFail(a, path, no, "duplicate material"))
+-      var mat: Material = { .kind = MAT_FLAT, .rgb = { 0, 0, 0 }, .col = ZERO3, .ior = 1.0, .tex = 0 }
++      var mat: Material = { .kind = MAT_FLAT, .rgb = { 0, 0, 0 }, .col = ZERO3, .ior = 1.0, .tex = 0, .diffuseGain = 1.0 }
+       if (kind == "flat" || kind == "diffuse" || kind == "mirror") {
+         if (nargs != 5) return .Err(parseFail(a, path, no, "wrong number of fields"))
+         var ok = true
+@@ -536,6 +538,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
+       } else {
+         return .Err(parseFail(a, path, no, "unknown material kind"))
+       }
++      if (mat.kind == MAT_DIFFUSE || mat.kind == MAT_TEXTURED) mat.diffuseGain = 0.75
+       if (sc.mats.len() >= MAX_MATERIALS) return .Err(parseFail(a, path, no, "too many materials"))
+       match names.insert(name, @cast<u32>(sc.mats.len())) {
+         .Ok(_) => {},

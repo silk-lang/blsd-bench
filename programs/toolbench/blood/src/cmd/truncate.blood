@@ -1,0 +1,70 @@
+// truncate -s SIZE FILE... (spec/full.md 2)
+namespace toolb.cmd.truncate
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "s:", mut d) else { return 2 }
+    let .Some(arg) = p.value(115u8) else {
+        return d.usage("missing option", "")
+    }
+    let sign: u8 = if arg.len() > 0u64 && (arg[0u64] == 43u8 || arg[0u64] == 45u8) {
+        arg[0u64]
+    } else {
+        0u8
+    }
+    let body = if sign != 0u8 { arg[1u64..arg.len()] } else { arg }
+    let .Some(size) = toolb.shared.numconv.parse_size(body) else {
+        return toolb.shared.opts.invalid_number(mut d, arg)
+    }
+    if !p.check_operands(1u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let limit: u64 = 9223372036854775808u64
+    let status = 0
+    for idx in 0..p.operand_count() {
+        let f = p.operand(idx)
+        let fd = match toolb.shared.fsx.open_write(f, false, 438u32, toolb.shared.fsx.O_NONBLOCK_LINUX) {
+            .Ok(fdv) => fdv,
+            .Err(e) => {
+                d.file_error(f, toolb.shared.diag.reason(e))
+                status = 2
+                continue
+            },
+        }
+        let m = match toolb.shared.fsx.fstat(fd) {
+            .Ok(mm) => mm,
+            .Err(e) => {
+                toolb.shared.fsx.close_fd(fd)
+                d.file_error(f, toolb.shared.diag.reason(e))
+                status = 2
+                continue
+            },
+        }
+        let cur: u64 = if m.size() < 0i64 { 0u64 } else { m.size().to_u64() }
+        let ok_len = true
+        let new_len: u64 = size
+        if sign == 43u8 {
+            if cur >= limit || size >= limit - cur {
+                ok_len = false
+            } else {
+                new_len = cur + size
+            }
+        } else if sign == 45u8 {
+            new_len = if size >= cur { 0u64 } else { cur - size }
+        }
+        if !ok_len {
+            d.file_error(f, "Input/output error")
+            status = 2
+        } else {
+            match toolb.shared.fsx.ftruncate(fd, new_len.to_i64()) {
+                .Ok(()) => (),
+                .Err(e) => {
+                    d.file_error(f, toolb.shared.diag.reason(e))
+                    status = 2
+                },
+            }
+        }
+        toolb.shared.fsx.close_fd(fd)
+    }
+    status
+}

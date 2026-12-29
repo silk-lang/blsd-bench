@@ -1,0 +1,11 @@
+--- a/shade.c
++++ b/shade.c
+@@ -9,7 +9,7 @@
+ 
+ /* Scale of the ambient term (spec m4.1 edit "ambient"). x * 1.0 == x, so
+  * the baseline images are unchanged. */
+-static const double AMBIENT_GAIN = 1.0;
++static const double AMBIENT_GAIN = 0.5;
+ 
+ static inline double dot3(const double *a, const double *b)
+ {

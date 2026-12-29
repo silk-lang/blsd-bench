@@ -1,0 +1,90 @@
+--- a/internal/render/render.go
++++ b/internal/render/render.go
+@@ -260,6 +260,10 @@ func texel(tex *scene.Texture, s, t float64) Color {
+ 	return Color{float64(tex.Data[k]) / 255.0, float64(tex.Data[k+1]) / 255.0, float64(tex.Data[k+2]) / 255.0}
+ }
+ 
++func scale(c Color, g float64) Color {
++	return Color{c[0] * g, c[1] * g, c[2] * g}
++}
++
+ func (w *worker) trace(o, d vec.Vec3, k int) Color {
+ 	id, t := w.tr.Closest(o, d)
+ 	if id < 0 {
+@@ -283,7 +287,7 @@ func (w *worker) trace(o, d vec.Vec3, k int) Color {
+ 	}
+ 	switch m.Kind {
+ 	case scene.Diffuse:
+-		return w.shade(p, n, m.color)
++		return w.shade(p, n, scale(m.color, m.DiffuseGain))
+ 	case scene.Textured:
+ 		var u, v float64
+ 		if sf.kind == scene.KindSphere {
+@@ -300,7 +304,7 @@ func (w *worker) trace(o, d vec.Vec3, k int) Color {
+ 				v = float64(float64(uvs[0][1]*bw)+float64(uvs[1][1]*bu)) + float64(uvs[2][1]*bv)
+ 			}
+ 		}
+-		return w.shade(p, n, texel(m.Tex, u, v))
++		return w.shade(p, n, scale(texel(m.Tex, u, v), m.DiffuseGain))
+ 	}
+ 	if k == 0 {
+ 		return Color{}
+--- a/internal/scene/parse.go
++++ b/internal/scene/parse.go
+@@ -375,13 +375,13 @@ func (p *parser) material(sc *Scene, args []string) (*ParseError, *IoError) {
+ 		if err != nil {
+ 			return err, nil
+ 		}
+-		mk := Flat
++		mk, gain := Flat, 1.0
+ 		if kind == "diffuse" {
+-			mk = Diffuse
++			mk, gain = Diffuse, 0.75
+ 		} else if kind == "mirror" {
+ 			mk = Mirror
+ 		}
+-		mat = Material{Kind: mk, Color: c}
++		mat = Material{Kind: mk, Color: c, DiffuseGain: gain}
+ 	case "glass":
+ 		if len(args) != 3 {
+ 			return p.fail("wrong number of fields"), nil
+@@ -393,7 +393,7 @@ func (p *parser) material(sc *Scene, args []string) (*ParseError, *IoError) {
+ 		if !(ior >= 1.0 && ior <= 10.0) {
+ 			return p.fail("bad index of refraction"), nil
+ 		}
+-		mat = Material{Kind: Glass, IOR: ior}
++		mat = Material{Kind: Glass, IOR: ior, DiffuseGain: 1.0}
+ 	case "textured":
+ 		if len(args) != 3 {
+ 			return p.fail("wrong number of fields"), nil
+@@ -413,7 +413,7 @@ func (p *parser) material(sc *Scene, args []string) (*ParseError, *IoError) {
+ 		if perr != nil {
+ 			return perr, nil
+ 		}
+-		mat = Material{Kind: Textured, Tex: tex}
++		mat = Material{Kind: Textured, Tex: tex, DiffuseGain: 0.75}
+ 	default:
+ 		return p.fail("unknown material kind"), nil
+ 	}
+--- a/internal/scene/scene.go
++++ b/internal/scene/scene.go
+@@ -38,12 +38,14 @@ type Texture struct {
+ }
+ 
+ // Material is a surface description. Color is used by flat, diffuse and
+-// mirror; IOR by glass; Tex by textured.
++// mirror; IOR by glass; Tex by textured. DiffuseGain scales the albedo of
++// diffuse and textured surfaces.
+ type Material struct {
+-	Kind  MaterialKind
+-	Color [3]uint8
+-	IOR   float64
+-	Tex   *Texture
++	Kind        MaterialKind
++	Color       [3]uint8
++	IOR         float64
++	Tex         *Texture
++	DiffuseGain float64
+ }
+ 
+ // Light is a point light with linear RGB intensity.

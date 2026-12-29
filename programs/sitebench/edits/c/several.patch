@@ -1,0 +1,96 @@
+--- a/cli/main.c
++++ b/cli/main.c
+@@ -5,7 +5,7 @@
+ #include <string.h>
+ 
+ static int usage(void) {
+-    fputs("error usage - 0\n", stderr);
++    fputs("error_usage - 0\n", stderr);
+     return 2;
+ }
+ 
+--- a/include/sb_render.h
++++ b/include/sb_render.h
+@@ -20,8 +20,9 @@ typedef struct {
+ } sb_slots;
+ 
+ /* Render blocks joined by one LF, no leading/trailing LF. Cross-reference
+- * labels are left out; their positions and target pages go to `slots`. */
+-void sb_render_blocks(sb_buf *out, sb_slots *slots, const sb_blocks *blocks);
++ * labels are left out; their positions and target pages go to `slots`.
++ * With `self_link`, every heading starts with a link to its own anchor. */
++void sb_render_blocks(sb_buf *out, sb_slots *slots, const sb_blocks *blocks, int self_link);
+ /* The table of contents fragment (empty without level 2/3 headings). */
+ void sb_render_toc(sb_buf *out, const sb_page *page);
+ 
+--- a/src/build.c
++++ b/src/build.c
+@@ -216,7 +216,7 @@ static int cmp_url(const void *a, const void *b) {
+ static void render_body(sb_page *p, sb_buf *scratch, sb_slots *slots) {
+     sb_buf_clear(scratch);
+     slots->count = 0;
+-    sb_render_blocks(scratch, slots, &p->blocks);
++    sb_render_blocks(scratch, slots, &p->blocks, 1);
+     p->body = sb_arena_slice(&p->arena, sb_buf_view(scratch));
+     p->nslots = slots->count;
+     p->slots = sb_arena_alloc(&p->arena, (slots->count ? slots->count : 1) * sizeof *p->slots);
+--- a/src/escape.c
++++ b/src/escape.c
+@@ -10,10 +10,7 @@ static void escape(sb_buf *out, sb_slice s, int apos) {
+         case '<': rep = "&lt;"; break;
+         case '>': rep = "&gt;"; break;
+         case '"': rep = "&quot;"; break;
+-        case '\'':
+-            if (!apos) continue;
+-            rep = "&apos;";
+-            break;
++        case '\'': rep = apos ? "&apos;" : "&#39;"; break;
+         default: continue;
+         }
+         sb_buf_push(out, s.ptr + run, i - run);
+--- a/src/facts.c
++++ b/src/facts.c
+@@ -69,7 +69,7 @@ static void heading_facts(facts *f, sb_block *b) {
+     size_t base = f->slug.len;
+     for (unsigned long k = 2; sb_map_get(&page->anchors, sb_buf_view(&f->slug)); k++) {
+         f->slug.len = base;
+-        sb_buf_byte(&f->slug, '-');
++        sb_buf_byte(&f->slug, '_');
+         sb_buf_uint(&f->slug, k);
+     }
+     b->slug = sb_arena_slice(&page->arena, sb_buf_view(&f->slug));
+--- a/src/render.c
++++ b/src/render.c
+@@ -4,6 +4,7 @@
+ typedef struct {
+     sb_buf *out;
+     sb_slots *slots;
++    int self_link; /* headings start with <a class="anchor" href="#slug"> */
+ } emitter;
+ 
+ 
+@@ -88,6 +89,11 @@ static void render_block(emitter *em, const sb_block *b) {
+         sb_buf_str(out, " id=\"");
+         sb_buf_slice(out, b->slug);
+         sb_buf_str(out, "\">");
++        if (em->self_link) {
++            sb_buf_str(out, "<a class=\"anchor\" href=\"#");
++            sb_buf_slice(out, b->slug);
++            sb_buf_str(out, "\">#</a>");
++        }
+         render_inline(em, b->inl.nodes, b->inl.nnodes);
+         sb_buf_str(out, "</h");
+         sb_buf_byte(out, lv);
+@@ -133,10 +139,11 @@ static void render_blocks(emitter *em, const sb_blocks *blocks) {
+     }
+ }
+ 
+-void sb_render_blocks(sb_buf *out, sb_slots *slots, const sb_blocks *blocks) {
++void sb_render_blocks(sb_buf *out, sb_slots *slots, const sb_blocks *blocks, int self_link) {
+     emitter em;
+     em.out = out;
+     em.slots = slots;
++    em.self_link = self_link;
+     render_blocks(&em, blocks);
+ }
+ 

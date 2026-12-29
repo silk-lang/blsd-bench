@@ -1,0 +1,165 @@
+// Per page facts (spec/m3.md section 3): everything later phases and later
+// builds need about a page without its syntax. A reparsed page gets its
+// facts from the parsed Page; an unchanged page gets them from the cache.
+// Text values are spans into Facts.strs, which is complete before the
+// anchor map (keys point into it) is built.
+import std.collections { ByteBuf, Vec, HashMap }
+import std.mem.allocator { AllocRef }
+import text { keyText, Span, span, slice }
+import blocks { IKind, NONE }
+import template { Templates }
+import page { Page }
+import render { renderToc }
+import index { Terms, TermCount }
+import body { Body, newBody }
+
+/// templateOff when the front matter has no `template:` line.
+pub const NO_OFF: u64 = 0xffffffffffffffffu64
+
+/// One link or cross-reference in offset order.
+pub struct Link {
+  pub off: u64,
+  pub xref: bool,
+  /// Raw destination (link) or target (cross-reference) in strs.
+  pub dest: Span,
+}
+
+pub struct Facts {
+  /// `content/P.md`.
+  pub rel: ByteBuf,
+  /// `P.html`.
+  pub url: ByteBuf,
+  /// Number of directories in url.
+  pub dirs: usize,
+  /// FNV-1a 64 of the source file.
+  pub hash: u64,
+  pub draft: bool,
+  pub strs: ByteBuf,
+  pub title: Span,
+  pub weight: i64,
+  pub tags: Vec<Span>,
+  /// Template name (`page` when absent) and the offset of its line.
+  pub template: Span,
+  pub templateOff: u64,
+  pub anchorList: Vec<Span>,
+  /// Anchor -> index in anchorList (keys point into strs).
+  pub anchors: HashMap<str, usize>,
+  /// Rendered table of contents.
+  pub toc: Span,
+  pub links: Vec<Link>,
+  /// Term counts (empty for drafts).
+  pub terms: Vec<TermCount>,
+  /// Rendered body with label slots; published pages only.
+  pub hasBody: bool,
+  pub body: Body,
+  /// Hash of the last rendered output; published pages only.
+  pub hasOutHash: bool,
+  pub outHash: u64,
+  /// Parsed this build: index into the build's parsed pages, else NONE.
+  pub page: usize,
+}
+
+/// Empty facts for the page at rel (`content/P.md`): URL and depth set.
+pub fn newFacts(a: AllocRef, rel: &[u8]) -> Facts {
+  var r = ByteBuf.new(a)
+  _ = r.pushBytes(rel)
+  var url = ByteBuf.new(a)
+  _ = url.pushBytes(rel[8..rel.len - 3])
+  _ = url.pushStr(".html")
+  var dirs: usize = 0
+  var ub = url.asBytes()
+  for (var i: usize = 0; i < ub.len; i++) {
+    if (ub[i] == '/') dirs++
+  }
+  return {
+    .rel = r, .url = url, .dirs = dirs, .hash = 0, .draft = false, .strs = ByteBuf.new(a),
+    .title = span(0, 0), .weight = 0, .tags = Vec<Span>.new(a), .template = span(0, 0), .templateOff = NO_OFF,
+    .anchorList = Vec<Span>.new(a), .anchors = HashMap<str, usize>.new(a), .toc = span(0, 0),
+    .links = Vec<Link>.new(a), .terms = Vec<TermCount>.new(a), .hasBody = false, .body = newBody(a),
+    .hasOutHash = false, .outHash = 0, .page = NONE,
+  }
+}
+
+impl Facts {
+  /// Appends bytes to strs and returns their span.
+  pub fn addStr(self: &mut Self, b: &[u8]) -> Span {
+    var s = self.strs.len()
+    _ = self.strs.pushBytes(b)
+    return span(s, self.strs.len())
+  }
+
+  pub fn str(self: &Self, s: Span) -> &[u8] {
+    return slice(self.strs.asBytes(), s)
+  }
+
+  pub fn titleBytes(self: &Self) -> &[u8] {
+    return slice(self.strs.asBytes(), self.title)
+  }
+
+  pub fn templateName(self: &Self) -> &[u8] {
+    return slice(self.strs.asBytes(), self.template)
+  }
+
+  pub fn tag(self: &Self, i: usize) -> &[u8] {
+    return slice(self.strs.asBytes(), self.tags.asSlice()[i])
+  }
+
+  pub fn tocBytes(self: &Self) -> &[u8] {
+    return slice(self.strs.asBytes(), self.toc)
+  }
+
+  pub fn hasAnchor(self: &Self, frag: &[u8]) -> bool {
+    var k: str = frag
+    return self.anchors.contains(&k)
+  }
+
+  /// Builds the anchor map once strs is complete.
+  pub fn indexAnchors(self: &mut Self) {
+    var al = self.anchorList.asSlice()
+    for (var i: usize = 0; i < al.len; i++) {
+      var key = keyText(slice(self.strs.asBytes(), al[i]))
+      _ = self.anchors.insert(key, i)
+    }
+  }
+
+  pub fn isReparsed(self: &Self) -> bool {
+    return self.page != NONE
+  }
+}
+
+/// Facts of a page parsed this build (pi: its index in the parsed pages).
+/// The body is rendered later, after link resolution.
+pub fn factsFromPage(a: AllocRef, p: &Page, pi: usize, hash: u64, ts: &Templates, terms: &mut Terms) -> Facts {
+  var f = newFacts(a, p.rel.asBytes())
+  f.hash = hash
+  f.draft = p.draft
+  f.page = pi
+  f.title = f.addStr(p.titleBytes())
+  f.weight = p.weight
+  var d = p.data.asBytes()
+  var tg = p.tags.asSlice()
+  for (var i: usize = 0; i < tg.len; i++) {
+    var s = f.addStr(slice(d, tg[i]))
+    _ = f.tags.push(s)
+  }
+  f.template = f.addStr(ts.tpl(p.template).name.asBytes())
+  f.templateOff = p.templateOff == NONE ? NO_OFF : @cast<u64>(p.templateOff)
+  var sl = p.slugs.asSlice()
+  for (var i: usize = 0; i < sl.len; i++) {
+    var s = f.addStr(sl[i].asBytes())
+    _ = f.anchorList.push(s)
+  }
+  var toc = ByteBuf.new(a)
+  renderToc(&mut toc, p)
+  f.toc = f.addStr(toc.asBytes())
+  var it = p.doc.itext.asBytes()
+  var ls = p.doc.links.asSlice()
+  for (var i: usize = 0; i < ls.len; i++) {
+    var nd = p.doc.inodes.at(ls[i])
+    var s = f.addStr(slice(it, nd.text))
+    _ = f.links.push({ .off = @cast<u64>(nd.off), .xref = nd.kind == IKind.Xref, .dest = s })
+  }
+  if (!p.draft) terms.pageTerms(a, p, &mut f.terms)
+  f.indexAnchors()
+  return f
+}

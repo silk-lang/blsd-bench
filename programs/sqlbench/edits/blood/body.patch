@@ -1,0 +1,11 @@
+--- a/src/parser.blood
++++ b/src/parser.blood
+@@ -19,7 +19,7 @@ pub fn op_test(op: Op, v: i64, k: i64) -> bool {
+         Op.Lt => v < k,
+         Op.Le => v <= k,
+         Op.Gt => v > k,
+-        Op.Ge => v >= k,
++        Op.Ge => v > k,
+     }
+ }
+ 

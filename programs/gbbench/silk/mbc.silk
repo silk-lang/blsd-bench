@@ -1,0 +1,281 @@
+// mbc.c: cartridge table and bank mapping for ROM only, MBC1 (with MBC1M
+// multicart detection), MBC2, MBC3 (no RTC) and MBC5.
+import std.mem.allocator { AllocRef }
+import std.mem.allocator { allocRawArray }
+import state { GB, Cartridge }
+import state {
+  GB_NO_MBC, GB_MBC1, GB_MBC2, GB_MBC3, GB_MBC5, GB_MBC7, GB_MMM01, GB_HUC1, GB_HUC3, GB_TPP1, GB_CAMERA
+}
+import state { GB_STANDARD_MBC1_WIRING, GB_MBC1M_WIRING }
+
+pub fn resetMbc(gb: &mut GB)
+
+fn cartDef(index: u32) -> Cartridge {
+  var m: u8 = GB_NO_MBC
+  var ram = false
+  var bat = false
+  var rtc = false
+  var rumble = false
+  switch (index) {
+    case 0x00: break
+    case 0x01: m = GB_MBC1
+      break
+    case 0x02: m = GB_MBC1
+      ram = true
+      break
+    case 0x03: m = GB_MBC1
+      ram = true
+      bat = true
+      break
+    case 0x05: m = GB_MBC2
+      ram = true
+      break
+    case 0x06: m = GB_MBC2
+      ram = true
+      bat = true
+      break
+    case 0x08: ram = true
+      break
+    case 0x09: ram = true
+      bat = true
+      break
+    case 0x0B: m = GB_MMM01
+      break
+    case 0x0C: m = GB_MMM01
+      ram = true
+      break
+    case 0x0D: m = GB_MMM01
+      ram = true
+      bat = true
+      break
+    case 0x0F: m = GB_MBC3
+      bat = true
+      rtc = true
+      break
+    case 0x10: m = GB_MBC3
+      ram = true
+      bat = true
+      rtc = true
+      break
+    case 0x11: m = GB_MBC3
+      break
+    case 0x12: m = GB_MBC3
+      ram = true
+      break
+    case 0x13: m = GB_MBC3
+      ram = true
+      bat = true
+      break
+    case 0x19: m = GB_MBC5
+      break
+    case 0x1A: m = GB_MBC5
+      ram = true
+      break
+    case 0x1B: m = GB_MBC5
+      ram = true
+      bat = true
+      break
+    case 0x1C: m = GB_MBC5
+      rumble = true
+      break
+    case 0x1D: m = GB_MBC5
+      ram = true
+      rumble = true
+      break
+    case 0x1E: m = GB_MBC5
+      ram = true
+      bat = true
+      rumble = true
+      break
+    case 0x22: m = GB_MBC7
+      ram = true
+      bat = true
+      break
+    case 0xFC: m = GB_CAMERA
+      ram = true
+      bat = true
+      break
+    case 0xFD: break
+    case 0xFE: m = GB_HUC3
+      ram = true
+      bat = true
+      rtc = true
+      break
+    case 0xFF: m = GB_HUC1
+      ram = true
+      bat = true
+      break
+    default: break
+  }
+  return { .mbcType = m, .hasRam = ram, .hasBattery = bat, .hasRtc = rtc, .hasRumble = rumble }
+}
+
+fn sameCart(a: Cartridge, b: Cartridge) -> bool {
+  return a.mbcType == b.mbcType && a.hasRam == b.hasRam && a.hasBattery == b.hasBattery &&
+    a.hasRtc == b.hasRtc && a.hasRumble == b.hasRumble
+}
+
+fn romAt(gb: &GB, addr: u32) -> u8 {
+  return unsafe { gb.u.rom[addr] }
+}
+
+fn romRangesEqual(gb: &GB, a: u32, b: u32, n: u32) -> bool {
+  for (var i: u32 = 0; i < n; i++) {
+    if (romAt(gb, a + i) != romAt(gb, b + i)) return false
+  }
+  return true
+}
+
+pub fn updateMbcMappings(gb: &mut GB) {
+  switch (gb.u.cart.mbcType) {
+    case GB_NO_MBC: return
+    case GB_MBC1:
+      if (gb.u.mbc1Wiring == GB_STANDARD_MBC1_WIRING) {
+        gb.mbcRomBank = gb.mbc1BankLow | (gb.mbc1BankHigh << 5)
+        if (gb.mbc1Mode == 0) {
+          gb.mbcRamBank = 0
+          gb.mbcRom0Bank = 0
+        } else {
+          gb.mbcRamBank = gb.mbc1BankHigh
+          gb.mbcRom0Bank = gb.mbc1BankHigh << 5
+        }
+        if ((gb.mbcRomBank & 0x1F) == 0) {
+          gb.mbcRomBank++
+        }
+      } else {
+        gb.mbcRomBank = (gb.mbc1BankLow & 0xF) | (gb.mbc1BankHigh << 4)
+        if (gb.mbc1Mode == 0) {
+          gb.mbcRamBank = 0
+          gb.mbcRom0Bank = 0
+        } else {
+          gb.mbcRom0Bank = gb.mbc1BankHigh << 4
+          gb.mbcRamBank = 0
+        }
+        if ((gb.mbc1BankLow & 0x1F) == 0) {
+          gb.mbcRomBank++
+        }
+      }
+      break
+    case GB_MBC2:
+      gb.mbcRomBank = gb.mbc2RomBank
+      if ((gb.mbcRomBank & 0xF) == 0) {
+        gb.mbcRomBank = 1
+      }
+      break
+    case GB_MBC3:
+      gb.mbcRomBank = gb.mbc3RomBank
+      gb.mbcRamBank = gb.mbc3RamBank
+      if (!gb.u.isMbc30) {
+        gb.mbcRomBank &= 0x7F
+      }
+      if (gb.mbcRomBank == 0) {
+        gb.mbcRomBank = 1
+      }
+      break
+    case GB_MBC5:
+      gb.mbcRomBank = gb.mbc5RomBankLow | (gb.mbc5RomBankHigh << 8)
+      gb.mbcRamBank = gb.mbc5RamBank
+      break
+    default:
+      break
+  }
+}
+
+/// GB_configure_cart. Returns false for cartridge types this port leaves out.
+pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
+  // memset of the mbc section
+  gb.mbcRomBank = 0
+  gb.mbcRom0Bank = 0
+  gb.mbcRamBank = 0
+  gb.mbcRamSize = 0
+  gb.mbcRamEnable = false
+  gb.mbc1BankLow = 0
+  gb.mbc1BankHigh = 0
+  gb.mbc1Mode = 0
+  gb.mbc2RomBank = 0
+  gb.mbc3RomBank = 0
+  gb.mbc3RamBank = 0
+  gb.mbc3RtcMapped = false
+  gb.mbc5RomBankLow = 0
+  gb.mbc5RomBankHigh = 0
+  gb.mbc5RamBank = 0
+  gb.rumbleStrength = 0
+  gb.cartIr = false
+
+  var cartIndex: u32 = romAt(gb, 0x147)
+  if (cartDef(cartIndex).mbcType == GB_MMM01) {
+    return false
+  } else if (gb.u.romSize > 0x8000) {
+    var maybeIndex: u32 = romAt(gb, gb.u.romSize - 0x8000 + 0x147)
+    if (romRangesEqual(gb, 0x104, gb.u.romSize - 0x8000 + 0x104, 0x30)) {
+      if (cartDef(maybeIndex).mbcType == GB_MMM01) {
+        return false
+      } else if (maybeIndex == 0x11) {
+        return false
+      }
+    }
+  }
+  if (romAt(gb, 0x147) == 0xBC && romAt(gb, 0x149) == 0xC1 && romAt(gb, 0x14A) == 0x65) {
+    return false // TPP1
+  }
+  if (romAt(gb, 0x147) == 0 && gb.u.romSize > 0x8000) {
+    cartIndex = 0x11
+  }
+  var cart = cartDef(cartIndex)
+  if (!cart.hasRam && cart.mbcType != GB_NO_MBC && cart.mbcType != GB_TPP1 && romAt(gb, 0x149)) {
+    cartIndex++
+    cart = cartDef(cartIndex)
+  }
+  var m = cart.mbcType
+  if (m != GB_NO_MBC && m != GB_MBC1 && m != GB_MBC2 && m != GB_MBC3 && m != GB_MBC5) {
+    return false
+  }
+  if (m == GB_NO_MBC && romAt(gb, 0x147) != 0 && sameCart(cart, cartDef(0))) {
+    // "Cartridge type %02x is not yet supported" (logged only); behaves as ROM only.
+  }
+  gb.u.cart = cart
+
+  gb.mbcRamSize = 0
+  if (cart.hasRam) {
+    if (m == GB_MBC2) {
+      gb.mbcRamSize = 0x200
+    } else {
+      var ramSizes: [6]u32 = { 0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000 }
+      var code: u32 = romAt(gb, 0x149)
+      gb.mbcRamSize = code < 6 ? ramSizes[code] : 0
+    }
+    if (gb.mbcRamSize) {
+      var p = match allocRawArray<u8>(a, gb.mbcRamSize) {
+        .Ok(v) => v,
+        .Err(_) => { return false },
+      }
+      gb.u.mbcRam = p
+      for (var i: u32 = 0; i < gb.mbcRamSize; i++) {
+        unsafe { gb.u.mbcRam[i] = 0xFF }
+      }
+    }
+  }
+
+  if (m == GB_MBC1) {
+    if (gb.u.romSize >= 0x44000 && romRangesEqual(gb, 0x104, 0x40104, 0x30)) {
+      gb.u.mbc1Wiring = GB_MBC1M_WIRING
+    }
+  }
+  if (m == GB_MBC3) {
+    if (gb.u.romSize > 0x200000 || gb.mbcRamSize > 0x8000) {
+      gb.u.isMbc30 = true
+    }
+  }
+  resetMbc(gb)
+  return true
+}
+
+pub fn resetMbc(gb: &mut GB) {
+  gb.mbcRom0Bank = 0
+  if (gb.u.cart.mbcType == GB_MBC5) {
+    gb.mbc5RomBankLow = 1
+    gb.mbcRomBank = 1
+  } else {
+    gb.mbcRomBank = 1
+  }
+}

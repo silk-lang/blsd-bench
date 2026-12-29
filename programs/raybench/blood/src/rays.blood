@@ -1,0 +1,101 @@
+// RBRAYS1 ray streams and RBHITS1 hit records (spec m2.2).
+namespace rayb.rays
+
+const MAX_RAYS: u64 = 100000000u64
+
+@derive(Copy)
+pub struct RayRec {
+    ox: f64
+    oy: f64
+    oz: f64
+    dx: f64
+    dy: f64
+    dz: f64
+}
+
+@derive(Copy)
+pub struct HitRec {
+    id: i64
+    t: f64
+}
+
+fn read_u64_le(b: [u8], off: u64) -> u64 {
+    b[off].to_u64()
+        | (b[off + 1u64].to_u64() << 8u64)
+        | (b[off + 2u64].to_u64() << 16u64)
+        | (b[off + 3u64].to_u64() << 24u64)
+        | (b[off + 4u64].to_u64() << 32u64)
+        | (b[off + 5u64].to_u64() << 40u64)
+        | (b[off + 6u64].to_u64() << 48u64)
+        | (b[off + 7u64].to_u64() << 56u64)
+}
+
+fn read_f64_le(b: [u8], off: u64) -> f64 {
+    std.f64.from_bits(read_u64_le(b, off))
+}
+
+fn is_rays_magic(b: [u8]) -> bool {
+    let m: [u8] = "RBRAYS1\n"
+    if b.len < 8u64 {
+        return false
+    }
+    for i in 0u64..8u64 {
+        if b[i] != m[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Parses RBRAYS1 data; returns Err(message) for `parse: <path>:0: <msg>`.
+pub fn parse_rays(data: [u8]) -> Result<Vec<RayRec>, str> {
+    if data.len < 16u64 || !is_rays_magic(data) {
+        return .Err("bad ray file header")
+    }
+    let n = read_u64_le(data, 8u64)
+    if n > MAX_RAYS || data.len != 16u64 + 48u64 * n {
+        return .Err("bad ray file size")
+    }
+    let rays: Vec<RayRec> = Vec.with_capacity<RayRec>(n)
+    for i in 0u64..n {
+        let base = 16u64 + 48u64 * i
+        let ox = read_f64_le(data, base)
+        let oy = read_f64_le(data, base + 8u64)
+        let oz = read_f64_le(data, base + 16u64)
+        let dx = read_f64_le(data, base + 24u64)
+        let dy = read_f64_le(data, base + 32u64)
+        let dz = read_f64_le(data, base + 40u64)
+        if !std.f64.is_finite(ox)
+            || !std.f64.is_finite(oy)
+            || !std.f64.is_finite(oz)
+            || !std.f64.is_finite(dx)
+            || !std.f64.is_finite(dy)
+            || !std.f64.is_finite(dz)
+        {
+            return .Err("non-finite ray")
+        }
+        if dx == 0.0 && dy == 0.0 && dz == 0.0 {
+            return .Err("zero ray direction")
+        }
+        rays.push(RayRec { ox, oy, oz, dx, dy, dz })
+    }
+    .Ok(move rays)
+}
+
+/// Encode hits; a miss (id < 0) is written as -1 with distance 0.0.
+pub fn encode_hits(hits: [HitRec]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(16u64 + 16u64 * hits.len)
+    out.push_str("RBHITS1\n")
+    out.push_u64_le(hits.len)
+    for i in 0u64..hits.len {
+        let h = hits[i]
+        if h.id >= 0i64 {
+            out.push_u64_le(h.id.to_u64())
+            out.push_u64_le(h.t.to_bits())
+        } else {
+            out.push_u64_le(0xffffffffffffffffu64)
+            out.push_u64_le(0u64)
+        }
+    }
+    out
+}

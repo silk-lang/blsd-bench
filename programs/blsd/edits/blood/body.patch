@@ -1,0 +1,11 @@
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -18,7 +18,7 @@ priv fn indicator(r: Entry,style: str) -> str {
+     if r.kind == 4 { return "/" }
+     if style == "slash" { return "" }
+     match r.kind {
+-        1 => "|", 10 => "@", 12 => "=", 8 if style == "classify" && r.mode & 0o111 != 0 => "*",
++        1 => "|", 10 => "@", 12 => "=", 8 if style == "classify" && r.mode & 0o111 != 0 => "+",
+         _ => "",
+     }
+ }

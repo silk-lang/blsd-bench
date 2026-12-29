@@ -1,0 +1,11 @@
+--- a/src/btree.rs
++++ b/src/btree.rs
+@@ -163,7 +163,7 @@ impl Db {
+             tmp[(i + 1) * rb..(n + 1) * rb].copy_from_slice(&src[i * rb..]);
+         }
+         let old_next = leaf_next(b);
+-        let half = lc.div_ceil(2); // floor((LC + 1) / 2)
++        let half = 3 * lc / 4; // floor(3 * LC / 4)
+         let total = n + 1;
+         let (rp, rfi) = self.pager.allocate()?;
+         {

@@ -1,0 +1,67 @@
+// uniq [-cdu] [FILE] (spec/small.md): groups of adjacent equal lines.
+import std.collections { ByteBuf }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.opts
+import lib.stream
+
+fn emit(content: &[u8], n: u64, count: bool, dup: bool, uni: bool) {
+  if (dup && n < 2) return
+  if (uni && n > 1) return
+  if (count) {
+    stream.decimalPad(n, 7)
+    stream.byte(' ')
+  }
+  stream.write(content)
+  stream.byte('\n')
+}
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var count = false
+  var dup = false
+  var uni = false
+  while (true) {
+    var c = opts.next(&mut o, args, "cdu")
+    if (c == -1) break
+    if (c == '?') return 2
+    if (c == 'c') count = true
+    if (c == 'd') dup = true
+    if (c == 'u') uni = true
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  var r = lines.open(a, fd)
+  var prev = ByteBuf.new(a)
+  var size: u64 = 0
+  while (true) {
+    var got = lines.next(&mut r)
+    if (got < 0) {
+      stream.closeInput(fd)
+      diag.fileError(op, diag.reason(r.err))
+      return 2
+    }
+    if (got == 0) break
+    var body = lines.chomp(lines.line(&r))
+    if (size > 0 && body == prev.asBytes()) {
+      size = size + 1
+      continue
+    }
+    if (size > 0) emit(prev.asBytes(), size, count, dup, uni)
+    prev.clear()
+    _ = prev.pushBytes(body)
+    size = 1
+  }
+  if (size > 0) emit(prev.asBytes(), size, count, dup, uni)
+  stream.closeInput(fd)
+  return 0
+}

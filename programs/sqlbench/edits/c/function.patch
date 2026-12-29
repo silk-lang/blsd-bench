@@ -1,0 +1,25 @@
+--- a/src/csv.c
++++ b/src/csv.c
+@@ -55,6 +55,11 @@ static int parse_field(const unsigned char *d, size_t len, size_t *pos, unsigned
+   return 1;
+ }
+ 
++/* Whether an empty line starts at pos. Exports often end with one. */
++static int at_blank_line(const unsigned char *d, size_t len, size_t pos) {
++  return pos < len && d[pos] == '\n';
++}
++
+ int sqlb_insert_csv(sqlb_pager *p, uint32_t table, const char *path, sqlb_err *e) {
+   const char *header = HEADERS[table], *name = SQLB_TABLE_NAMES[table];
+   size_t len, pos, hlen = strlen(header);
+@@ -72,6 +77,10 @@ int sqlb_insert_csv(sqlb_pager *p, uint32_t table, const char *path, sqlb_err *e
+   while (pos < len) {
+     int64_t row[SQLB_NCOLS];
+     line++;
++    if (at_blank_line(d, len, pos)) {
++      pos++;
++      continue;
++    }
+     for (c = 0; c < ncols; c++) {
+       if (!parse_field(d, len, &pos, c == ncols - 1 ? '\n' : ',', &row[c])) {
+         sqlb_fail(e, 2, "csv %s at line %llu: bad field", name, (unsigned long long)line);

@@ -1,0 +1,321 @@
+namespace sqlb
+
+// Shared error type with spec exit codes: 1 for query errors, 2 otherwise.
+pub struct SqlbError {
+    code: i32,
+    msg: str,
+}
+
+pub fn fail_err(code: i32, move msg: str) -> SqlbError {
+    SqlbError { code, msg }
+}
+
+pub fn format_err(msg: str) -> SqlbError {
+    let s: str = "format: "
+    s.push(msg)
+    SqlbError { code: 2i32, msg: s }
+}
+
+pub fn io_err(prefix: str, path: str) -> SqlbError {
+    let s: str = prefix.clone()
+    s.push(path)
+    SqlbError { code: 2i32, msg: s }
+}
+
+pub fn query_err(cat: str, off: u64, msg: str) -> SqlbError {
+    let b = std.bytes.Bytes.new()
+    b.push_str(cat)
+    b.push_str(" at ")
+    b.push_u64(off)
+    b.push_str(": ")
+    b.push_str(msg)
+    let s: str = try { b.to_str()? } catch { std.Malformed { .. } => "error" }
+    SqlbError { code: 1i32, msg: s }
+}
+
+// File format version 2 constants and byte helpers (spec/format.md sections 1 to 4).
+pub const PAGE_SIZE: u64 = 4096u64
+pub const VERSION: u32 = 2u32
+pub const TABLE_COUNT: u32 = 2u32
+pub const MAX_DEPTH: u32 = 16u32
+
+pub const LEAF: u32 = 1u32
+pub const INTERNAL: u32 = 2u32
+
+pub const IC: u64 = 253u64
+pub const LEAF_ROWS: u64 = 32u64
+pub const LEAF_NEXT: u64 = 16u64
+pub const INTERNAL_CHILD0: u64 = 32u64
+pub const INTERNAL_PAIRS: u64 = 40u64
+
+pub const NCOLS: u64 = 5u64
+pub const COL_ID: u64 = 0u64
+pub const CUSTOMERS: u64 = 0u64
+pub const ORDERS: u64 = 1u64
+
+@derive(Copy)
+pub struct Row {
+    c: [i64; 5],
+}
+
+pub fn zero_row() -> Row {
+    Row { c: [0i64, 0i64, 0i64, 0i64, 0i64] }
+}
+
+@derive(Copy)
+pub struct Tuple7 {
+    c: [i64; 7],
+}
+
+pub fn zero_tuple7() -> Tuple7 {
+    Tuple7 { c: [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64] }
+}
+
+pub fn table_name(t: u64) -> str {
+    if t == CUSTOMERS {
+        "customers"
+    } else {
+        "orders"
+    }
+}
+
+pub fn table_cols(t: u64) -> u64 {
+    if t == CUSTOMERS {
+        2u64
+    } else {
+        5u64
+    }
+}
+
+pub fn table_row_bytes(t: u64) -> u64 {
+    if t == CUSTOMERS {
+        16u64
+    } else {
+        40u64
+    }
+}
+
+pub fn table_lc(t: u64) -> u64 {
+    if t == CUSTOMERS {
+        254u64
+    } else {
+        101u64
+    }
+}
+
+pub fn table_csv_header(t: u64) -> str {
+    if t == CUSTOMERS {
+        "id,region\n"
+    } else {
+        "id,customer_id,day,amount_cents,status\n"
+    }
+}
+
+pub fn table_id(name: str) -> Option<u64> {
+    if name == "customers" {
+        Option.Some(CUSTOMERS)
+    } else if name == "orders" {
+        Option.Some(ORDERS)
+    } else {
+        Option.None
+    }
+}
+
+pub fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+pub fn eq_ignore_ascii_case(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if ascii_lower(a[i]) != ascii_lower(b[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn eq_ignore_case_str(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    eq_ignore_ascii_case(ab, bb)
+}
+
+pub fn get_u32_le(p: [u8], off: u64) -> u32 {
+    let b0: u32 = p[off].to_u32()
+    let b1: u32 = p[off + 1u64].to_u32() << 8u32
+    let b2: u32 = p[off + 2u64].to_u32() << 16u32
+    let b3: u32 = p[off + 3u64].to_u32() << 24u32
+    b0 | b1 | b2 | b3
+}
+
+pub fn get_u64_le(p: [u8], off: u64) -> u64 {
+    let b0: u64 = p[off].to_u64()
+    let b1: u64 = p[off + 1u64].to_u64() << 8u64
+    let b2: u64 = p[off + 2u64].to_u64() << 16u64
+    let b3: u64 = p[off + 3u64].to_u64() << 24u64
+    let b4: u64 = p[off + 4u64].to_u64() << 32u64
+    let b5: u64 = p[off + 5u64].to_u64() << 40u64
+    let b6: u64 = p[off + 6u64].to_u64() << 48u64
+    let b7: u64 = p[off + 7u64].to_u64() << 56u64
+    b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7
+}
+
+pub fn get_i64_le(p: [u8], off: u64) -> i64 {
+    get_u64_le(p, off).to_i64()
+}
+
+pub fn put_u32_le(mut p: [u8], off: u64, v: u32) {
+    p[off] = (v & 0xFFu32).to_u8()
+    p[off + 1u64] = ((v >> 8u32) & 0xFFu32).to_u8()
+    p[off + 2u64] = ((v >> 16u32) & 0xFFu32).to_u8()
+    p[off + 3u64] = ((v >> 24u32) & 0xFFu32).to_u8()
+}
+
+pub fn put_u64_le(mut p: [u8], off: u64, v: u64) {
+    p[off] = (v & 0xFFu64).to_u8()
+    p[off + 1u64] = ((v >> 8u64) & 0xFFu64).to_u8()
+    p[off + 2u64] = ((v >> 16u64) & 0xFFu64).to_u8()
+    p[off + 3u64] = ((v >> 24u64) & 0xFFu64).to_u8()
+    p[off + 4u64] = ((v >> 32u64) & 0xFFu64).to_u8()
+    p[off + 5u64] = ((v >> 40u64) & 0xFFu64).to_u8()
+    p[off + 6u64] = ((v >> 48u64) & 0xFFu64).to_u8()
+    p[off + 7u64] = ((v >> 56u64) & 0xFFu64).to_u8()
+}
+
+pub fn put_i64_le(mut p: [u8], off: u64, v: i64) {
+    put_u64_le(mut p, off, v.to_u64())
+}
+
+pub fn has_magic(p: [u8]) -> bool {
+    let magic: [u8] = "SQLBENCH"
+    if p.len() < 8u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if p[i] != magic[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+pub fn write_magic(mut p: [u8]) {
+    let magic: [u8] = "SQLBENCH"
+    let i: u64 = 0u64
+    while i < 8u64 {
+        p[i] = magic[i]
+        i = i + 1u64
+    }
+}
+
+pub fn page_kind(p: [u8]) -> u32 {
+    get_u32_le(p, 0u64)
+}
+
+pub fn page_table(p: [u8]) -> u32 {
+    get_u32_le(p, 4u64)
+}
+
+pub fn page_count_field(p: [u8]) -> u64 {
+    get_u32_le(p, 8u64).to_u64()
+}
+
+pub fn leaf_key(p: [u8], rb: u64, i: u64) -> i64 {
+    get_i64_le(p, LEAF_ROWS + i * rb)
+}
+
+pub fn leaf_next(p: [u8]) -> u64 {
+    get_u64_le(p, LEAF_NEXT)
+}
+
+pub fn internal_key(p: [u8], i: u64) -> i64 {
+    get_i64_le(p, INTERNAL_PAIRS + 16u64 * i)
+}
+
+pub fn internal_child(p: [u8], i: u64) -> u64 {
+    if i == 0u64 {
+        get_u64_le(p, INTERNAL_CHILD0)
+    } else {
+        get_u64_le(p, INTERNAL_PAIRS + 16u64 * (i - 1u64) + 8u64)
+    }
+}
+
+pub fn validate_page(p: [u8], page_count: u64) fails { SqlbError } {
+    let table: u64 = page_table(p).to_u64()
+    if table >= 2u64 {
+        fail format_err("bad table id")
+    }
+    let n: u64 = page_count_field(p)
+    let kind: u32 = page_kind(p)
+    if kind == LEAF {
+        let lc: u64 = table_lc(table)
+        let rb: u64 = table_row_bytes(table)
+        if n < 1u64 || n > lc {
+            fail format_err("bad leaf row count")
+        }
+        if leaf_next(p) >= page_count {
+            fail format_err("bad next pointer")
+        }
+        let prev: i64 = leaf_key(p, rb, 0u64)
+        let i: u64 = 1u64
+        while i < n {
+            let k: i64 = leaf_key(p, rb, i)
+            if k <= prev {
+                fail format_err("keys out of order")
+            }
+            prev = k
+            i = i + 1u64
+        }
+    } else if kind == INTERNAL {
+        if n < 1u64 || n > IC {
+            fail format_err("bad key count")
+        }
+        let j: u64 = 0u64
+        while j <= n {
+            let c: u64 = internal_child(p, j)
+            if c < 1u64 || c >= page_count {
+                fail format_err("bad child pointer")
+            }
+            j = j + 1u64
+        }
+        let prev: i64 = internal_key(p, 0u64)
+        let i: u64 = 1u64
+        while i < n {
+            let k: i64 = internal_key(p, i)
+            if k <= prev {
+                fail format_err("keys out of order")
+            }
+            prev = k
+            i = i + 1u64
+        }
+    } else {
+        fail format_err("bad page kind")
+    }
+}
+
+pub fn fill_zero(mut p: [u8], from: u64, to: u64) {
+    let i: u64 = from
+    while i < to {
+        p[i] = 0u8
+        i = i + 1u64
+    }
+}
+
+pub fn copy_bytes(mut dst: [u8], dst_off: u64, src: [u8], src_off: u64, len: u64) {
+    let i: u64 = 0u64
+    while i < len {
+        dst[dst_off + i] = src[src_off + i]
+        i = i + 1u64
+    }
+}

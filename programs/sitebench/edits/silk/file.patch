@@ -1,0 +1,24 @@
+--- /dev/null
++++ b/src/percent.silk
+@@ -0,0 +1,4 @@
++/// Part of whole in percent, rounded down; 0 when there is nothing.
++pub fn percent(part: u64, whole: u64) -> u64 {
++  return whole > 0 ? part * 100 / whole : 0
++}
+--- a/src/stats.silk
++++ b/src/stats.silk
+@@ -1,6 +1,7 @@
+ // Work counters (spec/m2.md section 11, spec/m3.md section 6).
+ import std.collections { ByteBuf }
+ import std.mem.allocator { AllocRef }
++import percent { percent }
+ 
+ pub struct Stats {
+   pub filesDiscovered: u64,
+@@ -45,5 +46,6 @@ pub fn formatStats(a: AllocRef, s: &Stats) -> ByteBuf {
+   line(&mut b, "terms_changed", s.termsChanged)
+   line(&mut b, "cache_used", s.cacheUsed)
+   line(&mut b, "cache_bytes", s.cacheBytes)
++  line(&mut b, "rendered_percent", percent(s.pagesRendered, s.filesDiscovered))
+   return b
+ }

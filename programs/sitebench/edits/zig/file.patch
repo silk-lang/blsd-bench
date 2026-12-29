@@ -1,0 +1,35 @@
+--- /dev/null
++++ b/src/percent.zig
+@@ -0,0 +1,4 @@
++/// Part of whole in percent, rounded down; 0 when there is nothing.
++pub fn percent(part: u64, whole: u64) u64 {
++    return if (whole > 0) part * 100 / whole else 0;
++}
+--- a/src/root.zig
++++ b/src/root.zig
+@@ -10,6 +10,7 @@ pub const blocks = @import("blocks.zig");
+ pub const @"inline" = @import("inline.zig");
+ pub const slug = @import("slug.zig");
+ pub const page = @import("page.zig");
++pub const percent = @import("percent.zig");
+ pub const links = @import("links.zig");
+ pub const render = @import("render.zig");
+ pub const template = @import("template.zig");
+--- a/src/stats.zig
++++ b/src/stats.zig
+@@ -1,6 +1,7 @@
+ //! Work counters (spec/m3.md section 6).
+ 
+ const std = @import("std");
++const percent = @import("percent.zig").percent;
+ 
+ pub const Stats = struct {
+     files_discovered: u64 = 0,
+@@ -28,6 +29,7 @@ pub const Stats = struct {
+         inline for (@typeInfo(Stats).@"struct".field_names) |name| {
+             try out.print(gpa, "{s} {d}\n", .{ name, @field(s, name) });
+         }
++        try out.print(gpa, "rendered_percent {d}\n", .{percent(s.pages_rendered, s.files_discovered)});
+         return out.toOwnedSlice(gpa);
+     }
+ };

@@ -1,0 +1,11 @@
+--- a/src/render.blood
++++ b/src/render.blood
+@@ -6,7 +6,7 @@ namespace rayb.render
+ pub const OFFSET: f64 = 1e-6
+ pub const TILE: u32 = 16u32
+ // Scale of the ambient term in `shade`.
+-const AMBIENT_GAIN: f64 = 1.0
++const AMBIENT_GAIN: f64 = 0.5
+ 
+ @derive(Copy)
+ pub struct Options {

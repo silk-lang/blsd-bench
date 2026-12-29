@@ -1,0 +1,23 @@
+// unlink FILE (spec/full.md section 2).
+import lib.diag
+import lib.fsx
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  while (true) {
+    var c = opts.next(&mut o, args, "")
+    if (c == -1) break
+    if (c == '?') return 2
+  }
+  var n = args.len - o.index
+  if (n < 1) return diag.usageMsg("missing operand")
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var r = fsx.unlink(args[o.index])
+  if (r != 0) {
+    diag.fileError(args[o.index], diag.reason(r))
+    return 2
+  }
+  return 0
+}

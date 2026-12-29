@@ -1,0 +1,148 @@
+// primes START STOP (spec/full.md)
+namespace toolb.cmd.primes
+
+const BOUND: u64 = 1048576u64
+const SEGMENT: u64 = 65536u64
+
+fn add_mod(a: u64, b: u64, m: u64) -> u64 {
+    if a >= m - b {
+        a - (m - b)
+    } else {
+        a + b
+    }
+}
+
+fn mul_mod(a: u64, b: u64, m: u64) -> u64 {
+    let r: u64 = 0u64
+    let x = a % m
+    let y = b % m
+    while y > 0u64 {
+        if (y & 1u64) == 1u64 {
+            r = add_mod(r, x, m)
+        }
+        x = add_mod(x, x, m)
+        y = y >> 1u64
+    }
+    r
+}
+
+fn pow_mod(a_in: u64, e_in: u64, m: u64) -> u64 {
+    let r: u64 = 1u64
+    let a = a_in % m
+    let e = e_in
+    while e > 0u64 {
+        if (e & 1u64) == 1u64 {
+            r = mul_mod(r, a, m)
+        }
+        a = mul_mod(a, a, m)
+        e = e >> 1u64
+    }
+    r
+}
+
+fn is_prime(n: u64) -> bool {
+    let d = n - 1u64
+    let s: u64 = 0u64
+    while (d & 1u64) == 0u64 {
+        d = d >> 1u64
+        s = s + 1u64
+    }
+    let bases: Vec<u64> = [2u64, 3u64, 5u64, 7u64, 11u64, 13u64, 17u64, 19u64, 23u64, 29u64, 31u64, 37u64]
+    for i in 0..bases.len() {
+        let x = pow_mod(bases[i], d, n)
+        if x == 1u64 || x == n - 1u64 {
+            continue
+        }
+        let witness = true
+        for _ in 1..s {
+            x = mul_mod(x, x, n)
+            if x == n - 1u64 {
+                witness = false
+                break
+            }
+        }
+        if witness {
+            return false
+        }
+    }
+    true
+}
+
+fn small_primes(limit: u64) -> Vec<u64> {
+    let composite = std.bytes.Bytes.zeroed(limit)
+    let out: Vec<u64> = []
+    for i in 2..limit {
+        if composite.byte(i) == 0u8 {
+            out.push(i)
+            let j = i * i
+            while j < limit {
+                composite.set(j, 1u8)
+                j = j + i
+            }
+        }
+    }
+    out
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let .Some(p) = toolb.shared.opts.parse(args, "", mut d) else { return 2 }
+    if !p.check_operands(2u64, 2u64, mut d) {
+        return 2
+    }
+    let s0 = p.operand(0u64)
+    let s1 = p.operand(1u64)
+    let .Some(start) = toolb.shared.numconv.parse_count(s0) else { return toolb.shared.opts.invalid_number(mut d, s0) }
+    let .Some(stop) = toolb.shared.numconv.parse_count(s1) else { return toolb.shared.opts.invalid_number(mut d, s1) }
+    if stop < start {
+        return 0
+    }
+    let root = std.u64.isqrt(stop) + 1u64
+    let bound = if root < BOUND { root } else { BOUND }
+    if bound < 2u64 {
+        bound = 2u64
+    }
+    let base = small_primes(bound)
+    let max_u64: u64 = 18446744073709551615u64
+    let bound_sq = if bound > max_u64 / bound { max_u64 } else { bound * bound }
+
+    let lo = if start < 2u64 { 2u64 } else { start }
+    let line = std.bytes.Bytes.new()
+    while lo <= stop {
+        let hi_cand = if lo > max_u64 - (SEGMENT - 1u64) { max_u64 } else { lo + (SEGMENT - 1u64) }
+        let hi = if hi_cand < stop { hi_cand } else { stop }
+        let span = hi - lo + 1u64
+        let composite = std.bytes.Bytes.zeroed(span)
+        for bi in 0..base.len() {
+            let pr = base[bi]
+            if pr > hi / pr {
+                break
+            }
+            let sq = pr * pr
+            let mult = ((lo + pr - 1u64) / pr) * pr
+            let j = if sq > mult { sq } else { mult }
+            while j <= hi {
+                composite.set(j - lo, 1u8)
+                if j > hi - pr {
+                    break
+                }
+                j = j + pr
+            }
+        }
+        for k in 0..span {
+            if composite.byte(k) == 0u8 {
+                let n = lo + k
+                if n < bound_sq || is_prime(n) {
+                    line.clear()
+                    line.push_u64(n)
+                    line.push_byte(10u8)
+                    o.out(line.view_of())
+                }
+            }
+        }
+        if hi == stop {
+            break
+        }
+        lo = hi + 1u64
+    }
+    0
+}

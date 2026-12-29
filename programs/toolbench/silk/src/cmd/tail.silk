@@ -1,0 +1,72 @@
+// tail [-n COUNT] [FILE] (spec/m1.md): a ring of the last COUNT lines.
+import std.collections { ByteBuf, Vec }
+import std.mem.system { SystemAllocator }
+import lib.diag
+import lib.lines
+import lib.numconv
+import lib.opts
+import lib.stream
+
+pub fn main(args: &[str<'static>]) -> i32 {
+  var o = opts.init()
+  var count: i64 = 10
+  while (true) {
+    var c = opts.next(&mut o, args, "n:")
+    if (c == -1) break
+    if (c == '?') return 2
+    count = numconv.parseCount(o.arg)
+    if (count < 0) return diag.usage("invalid number: ", o.arg)
+  }
+  var n = args.len - o.index
+  if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
+  var op: &[u8] = n > 0 ? args[o.index] : "-"
+  var fd = stream.openInput(op)
+  if (fd < 0) {
+    diag.fileError(op, diag.reason(stream.errno()))
+    return 2
+  }
+  if (count == 0) {
+    stream.closeInput(fd)
+    return 0
+  }
+  var sys = SystemAllocator.new()
+  var a = sys.syncAllocRef().asAllocRef()
+  // Slots grow up to COUNT, so memory follows the input, not COUNT.
+  var ring = Vec<ByteBuf>.new(a)
+  var limit = @cast<usize>(count)
+  var next: usize = 0
+  var r = lines.open(a, fd)
+  var status: i32 = 0
+  while (true) {
+    var got = lines.next(&mut r)
+    if (got < 0) {
+      diag.fileError(op, diag.reason(r.err))
+      status = 2
+      break
+    }
+    if (got == 0) break
+    if (ring.len() < limit) {
+      var b = ByteBuf.new(a)
+      _ = b.pushBytes(lines.line(&r))
+      _ = ring.push(b)
+      next = ring.len() - 1
+    } else {
+      next = (next + 1) % ring.len()
+      var slot = ring.asMutSlice()
+      slot[next].clear()
+      _ = slot[next].pushBytes(lines.line(&r))
+    }
+  }
+  if (status == 0) {
+    var used = ring.len()
+    var start: usize = used == limit ? (next + 1) % used : 0
+    var i: usize = 0
+    var s = ring.asSlice()
+    while (i < used) {
+      stream.write(s[(start + i) % used].asBytes())
+      i = i + 1
+    }
+  }
+  stream.closeInput(fd)
+  return status
+}

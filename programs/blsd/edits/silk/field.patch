@@ -1,0 +1,11 @@
+--- a/main.silk
++++ b/main.silk
+@@ -876,7 +876,7 @@ extern fn getdents64(fd: i32, p: *u8, n: usize) -> i64
+ extern fn readlinkat(fd: i32, n: *const u8, b: *u8, size: usize) -> i64
+ extern fn llistxattr(p: *const u8, b: *u8, n: usize) -> i64
+ struct Entry {
+-  start: u32, end: u32, mode: u16, kind: u8, git: u8, marker: bool, broken: bool, linksDir: bool, failed: bool
++  start: u32, end: u32, mode: u16, kind: u8, git: u8, spare: bool, marker: bool, broken: bool, linksDir: bool, failed: bool
+ }
+ struct Meta { size: u64, uid: u32, gid: u32, sec: i64, nano: u32, links: u32 }
+ struct TargetName { idx: u32, text: Buf }

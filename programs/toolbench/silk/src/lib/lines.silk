@@ -1,0 +1,115 @@
+// Line reader over an fd (spec/m1.md 1.1). A line keeps its LF; the last
+// may lack one. Lines of any length are kept whole.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import lib.stream
+
+pub struct Lines {
+  fd: i32,
+  buf: ByteBuf,
+  start: usize,
+  end: usize,
+  lineStart: usize,
+  lineEnd: usize,
+  eof: bool,
+  pub err: i32,
+}
+
+pub fn open(a: AllocRef, fd: i32) -> Lines {
+  var b = ByteBuf.new(a)
+  _ = b.pushRepeated(0, 65536)
+  return { .fd = fd, .buf = b, .start = 0, .end = 0, .lineStart = 0, .lineEnd = 0, .eof = false, .err = 0 }
+}
+
+/// The current line (valid until the next call of next).
+pub fn line(r: &Lines) -> &[u8] {
+  return r.buf.asBytes()[r.lineStart..r.lineEnd]
+}
+
+/// 1: a line is available through line(); 0: end of input; -1: read
+/// error (errno in r.err).
+pub fn next(r: &mut Lines) -> i32 {
+  var scan = r.start
+  while (true) {
+    var data = r.buf.asBytes()
+    var i = scan
+    while (i < r.end && data[i] != '\n') i++
+    if (i < r.end) {
+      r.lineStart = r.start
+      r.lineEnd = i + 1
+      r.start = i + 1
+      return 1
+    }
+    if (r.eof) {
+      if (r.start < r.end) {
+        r.lineStart = r.start
+        r.lineEnd = r.end
+        r.start = r.end
+        return 1
+      }
+      return 0
+    }
+    var partial = r.end - r.start
+    if (r.start > 0) {
+      if (partial > 0) {
+        var mb = r.buf.asMutBytes()
+        unsafe { _ = @memmove(@cast<*void>(&mut mb[0]), @cast<*const void>(&mb[r.start]), partial) }
+      }
+      r.start = 0
+      r.end = partial
+    }
+    var cap = r.buf.len()
+    if (r.end == cap) {
+      _ = r.buf.pushRepeated(0, cap)
+    }
+    scan = r.end
+    var total = r.buf.len()
+    var got = stream.read(r.fd, r.buf.asMutBytes()[r.end..total])
+    if (got < 0) {
+      r.err = stream.errno()
+      return -1
+    }
+    if (got == 0) r.eof = true
+    r.end = r.end + @cast<usize>(got)
+  }
+  return 0
+}
+
+/// The content of a line: the line without its LF.
+pub fn chomp(l: &[u8]) -> &[u8] {
+  if (l.len > 0 && l[l.len - 1] == '\n') return l[0..l.len - 1]
+  return l
+}
+
+/// End of the line of data that starts at pos: one past its LF, or
+/// data.len for an unterminated last line.
+pub fn endOf(data: &[u8], pos: usize) -> usize {
+  var i = pos
+  while (i < data.len && data[i] != '\n') i++
+  return i < data.len ? i + 1 : data.len
+}
+
+/// Line index of data: the start offset of every line, then data.len, so
+/// line k is data[out[k]..out[k + 1]] (with its LF) and there are
+/// out.len() - 1 lines.
+pub fn index(data: &[u8], out: &mut Vec<usize>) {
+  out.clear()
+  var pos: usize = 0
+  while (pos < data.len) {
+    _ = out.push(pos)
+    pos = endOf(data, pos)
+  }
+  _ = out.push(data.len)
+}
+
+/// Unsigned byte order of a and b: -1, 0 or 1.
+pub fn compare(a: &[u8], b: &[u8]) -> i32 {
+  var n = a.len < b.len ? a.len : b.len
+  if (n > 0) {
+    var c = unsafe { @memcmp(@cast<*const void>(a.ptr), @cast<*const void>(b.ptr), n) }
+    if (c < 0) return -1
+    if (c > 0) return 1
+  }
+  if (a.len == b.len) return 0
+  return a.len < b.len ? -1 : 1
+}

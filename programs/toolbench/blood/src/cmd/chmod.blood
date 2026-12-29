@@ -1,0 +1,73 @@
+// chmod [-R] MODE PATH... (spec/full.md 2)
+namespace toolb.cmd.chmod
+
+fn apply_one(path: [u8], m: toolb.shared.fsx.Meta, mode: toolb.shared.fsx.Mode, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, toolb.posix.Posix } {
+    let bits = mode.apply(m.mode_bits(), toolb.shared.fsx.is_dir_meta(m))
+    match toolb.shared.fsx.chmod(path, bits) {
+        .Ok(()) => true,
+        .Err(e) => {
+            d.file_error(path, toolb.shared.diag.reason(e))
+            false
+        },
+    }
+}
+
+fn apply_below(path: [u8], mode: toolb.shared.fsx.Mode, mut d: toolb.shared.diag.Diag) -> bool needs { std.os.Libc, toolb.posix.Posix } {
+    let .Some(names) = toolb.shared.fsx.list_dir_or_report(path, mut d) else { return false }
+    let ok = true
+    for nm in names {
+        let c = toolb.shared.fsx.child(path, nm.view_of())
+        let cv = c.view_of()
+        let m = match toolb.shared.fsx.lstat(cv) {
+            .Ok(mm) => mm,
+            .Err(e) => {
+                d.file_error(cv, toolb.shared.diag.reason(e))
+                ok = false
+                continue
+            },
+        }
+        if toolb.shared.fsx.is_link_meta(m) {
+            continue
+        }
+        if !apply_one(cv, m, mode, mut d) {
+            ok = false
+        }
+        if toolb.shared.fsx.is_dir_meta(m) {
+            if !apply_below(cv, mode, mut d) {
+                ok = false
+            }
+        }
+    }
+    ok
+}
+
+pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
+    let _ = o
+    let .Some(p) = toolb.shared.opts.parse(args, "R", mut d) else { return 2 }
+    if !p.check_operands(2u64, 18446744073709551615u64, mut d) {
+        return 2
+    }
+    let .Some(mode) = toolb.shared.fsx.parse_mode(p.operand(0u64), mut d) else { return 2 }
+    let rec = p.has(82u8)
+    let status = 0
+    for idx in 1..p.operand_count() {
+        let path = p.operand(idx)
+        let m = match toolb.shared.fsx.stat(path) {
+            .Ok(mm) => mm,
+            .Err(e) => {
+                d.file_error(path, toolb.shared.diag.reason(e))
+                status = 2
+                continue
+            },
+        }
+        if !apply_one(path, m, mode, mut d) {
+            status = 2
+        }
+        if rec && toolb.shared.fsx.is_dir_meta(m) {
+            if !apply_below(path, mode, mut d) {
+                status = 2
+            }
+        }
+    }
+    status
+}

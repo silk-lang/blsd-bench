@@ -1,0 +1,18 @@
+--- a/sqlb/check.go
++++ b/sqlb/check.go
+@@ -129,5 +129,5 @@ func Check(path string) (string, error) {
+ 			return "", fail(2, "format: page %d belongs to no tree", p)
+ 		}
+ 	}
+-	return fmt.Sprintf("ok customers=%d orders=%d pages=%d", db.hdr.t[0].rows, db.hdr.t[1].rows, pc), nil
++	return fmt.Sprintf("ok customers=%d orders=%d pages=%d kib=%d", db.hdr.t[0].rows, db.hdr.t[1].rows, pc, pagesKiB(pc)), nil
+ }
+--- /dev/null
++++ b/sqlb/units.go
+@@ -0,0 +1,6 @@
++package sqlb
++
++// pagesKiB is the size of so many pages in KiB.
++func pagesKiB(pages uint64) uint64 {
++	return pages * (PageSize / 1024)
++}

@@ -1,0 +1,11 @@
+--- a/src/memory.blood
++++ b/src/memory.blood
+@@ -426,7 +426,7 @@ fn read_high_memory(mut gb: gbrun.gb.Gb, addr: u16) -> u8 {
+             0x06u64 | 0x40u64 | 0x42u64 | 0x43u64 | 0x44u64 | 0x45u64 | 0x47u64 | 0x48u64
+             | 0x49u64 | 0x4Au64 | 0x4Bu64 | 0x02u64 | 0x01u64 | 0x46u64 => gb.s.io[reg],
+             0x05u64 => {
+-                if gb.s.tima_reload_state == gbrun.gb.TIMA_RELOADING { return 0u8 }
++                if gb.s.tima_reload_state == gbrun.gb.TIMA_RELOADING { return gb.s.io[gbrun.gb.IO_TMA] }
+                 gb.s.io[gbrun.gb.IO_TIMA]
+             }
+             0x04u64 => (gb.s.div_counter >> 8u16).to_u8(),

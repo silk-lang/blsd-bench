@@ -1,0 +1,389 @@
+// Resolution and planning (spec/m3.md sections 4 and 5).
+//
+// Values of a joined row live in one array of 7 "slots": customers id and
+// region in slots 0 and 1, orders id, customer_id, day, amount_cents and
+// status in slots 2 to 6.
+import std.collections { ByteBuf, Vec }
+import std.mem.allocator { AllocRef }
+import std.mem.layout { AllocError }
+import lexer { eqIgnoreCase }
+import parser { Stmt, ColRef, Item, Pred, ItemKind, Op }
+import fail { Fail, fail, failAt }
+
+pub const NSLOTS: usize = 7
+const I64_MIN: i64 = -9223372036854775807i64 - 1
+const I64_MAX: i64 = 9223372036854775807i64
+
+pub enum AccKind { Scan, Lookup, Range }
+
+pub struct Access {
+  pub kind: AccKind,
+  pub lo: i64,
+  pub hi: i64,
+}
+
+/// A select item resolved to a slot (unused for COUNT).
+pub struct PItem {
+  pub kind: ItemKind,
+  pub slot: usize,
+  pub off: usize,
+}
+
+/// A predicate on column `col` of its table's row.
+pub struct PPred {
+  pub col: usize,
+  pub op: Op,
+  pub val: i64,
+}
+
+pub enum KeyKind { Col, Agg }
+
+/// A sort key: a slot (Col) or the index of the select item holding the
+/// aggregate (Agg).
+pub struct SKey {
+  pub kind: KeyKind,
+  pub idx: usize,
+  pub desc: bool,
+}
+
+pub struct Plan {
+  pub joined: bool,
+  pub driving: u32,
+  pub items: Vec<PItem>,
+  pub drive: Access,
+  pub driveFilt: Vec<PPred>,
+  pub build: Access,
+  pub buildFilt: Vec<PPred>,
+  pub aggregating: bool,
+  pub groupSlots: Vec<usize>,
+  pub sortNeeded: bool,
+  pub keys: Vec<SKey>,
+  pub hasLimit: bool,
+  pub limit: i64,
+}
+
+const CUSTOMER_COLS: [2]str = { "id", "region" }
+const ORDER_COLS: [5]str = { "id", "customer_id", "day", "amount_cents", "status" }
+
+fn failed(r: Result<bool, AllocError>) -> bool {
+  return match r {
+    .Ok(_) => false,
+    .Err(_) => true,
+  }
+}
+
+fn oom(a: AllocRef) -> Fail {
+  return fail(a, 2, "io: out of memory")
+}
+
+pub fn slotBase(t: u32) -> usize {
+  return t == 0 ? 0 : 2
+}
+
+pub fn slotTable(slot: usize) -> u32 {
+  return slot < 2 ? 0u32 : 1u32
+}
+
+/// Table name at sql[off..off+len] to its id, or `unknown_table`.
+pub fn tableOf(a: AllocRef, sql: str, off: usize, len: usize) -> Result<u32, Fail> {
+  if (eqIgnoreCase(sql, off, len, "customers")) return .Ok(0)
+  if (eqIgnoreCase(sql, off, len, "orders")) return .Ok(1)
+  return .Err(failAt(a, 1, "unknown_table at", @cast<u64>(off), "no such table"))
+}
+
+/// Column index of the name in table t, or tableCols(t) when absent.
+pub fn colIndex(sql: str, off: usize, len: usize, t: u32) -> usize {
+  if (t == 0) {
+    for (var i: usize = 0; i < 2; i++) {
+      if (eqIgnoreCase(sql, off, len, CUSTOMER_COLS[i])) return i
+    }
+    return 2
+  }
+  for (var i: usize = 0; i < 5; i++) {
+    if (eqIgnoreCase(sql, off, len, ORDER_COLS[i])) return i
+  }
+  return 5
+}
+
+fn ncols(t: u32) -> usize {
+  return t == 0 ? 2 : 5
+}
+
+/// Resolves a column reference against the FROM tables (tabs[0..n]) to a slot.
+pub fn resolveCol(a: AllocRef, sql: str, c: &ColRef, tabs: &[u32]) -> Result<usize, Fail> {
+  if (c.qual) {
+    var t: u32 = 2
+    if (eqIgnoreCase(sql, c.qoff, c.qlen, "customers")) {
+      t = 0
+    } else if (eqIgnoreCase(sql, c.qoff, c.qlen, "orders")) {
+      t = 1
+    }
+    var found = false
+    for (var i: usize = 0; i < tabs.len; i++) {
+      if (tabs[i] == t) found = true
+    }
+    if (!found) return .Err(failAt(a, 1, "unknown_table at", @cast<u64>(c.qoff), "no such table"))
+    var ci = colIndex(sql, c.noff, c.nlen, t)
+    if (ci == ncols(t)) return .Err(failAt(a, 1, "unknown_column at", @cast<u64>(c.noff), "no such column"))
+    return .Ok(slotBase(t) + ci)
+  }
+  var hits: usize = 0
+  var slot: usize = 0
+  for (var i: usize = 0; i < tabs.len; i++) {
+    var t = tabs[i]
+    var ci = colIndex(sql, c.noff, c.nlen, t)
+    if (ci != ncols(t)) {
+      hits++
+      slot = slotBase(t) + ci
+    }
+  }
+  if (hits == 0) return .Err(failAt(a, 1, "unknown_column at", @cast<u64>(c.off), "no such column"))
+  if (hits > 1) return .Err(failAt(a, 1, "ambiguous_column at", @cast<u64>(c.off), "ambiguous column"))
+  return .Ok(slot)
+}
+
+fn isCol(sql: str, c: &ColRef, q: str, n: str) -> bool {
+  return c.qual && eqIgnoreCase(sql, c.qoff, c.qlen, q) && eqIgnoreCase(sql, c.noff, c.nlen, n)
+}
+
+fn semantic(a: AllocRef, off: usize) -> Fail {
+  return failAt(a, 1, "semantic at", @cast<u64>(off), "invalid query")
+}
+
+fn contains(xs: &[usize], x: usize) -> bool {
+  for (var i: usize = 0; i < xs.len; i++) {
+    if (xs[i] == x) return true
+  }
+  return false
+}
+
+/// Access path and filters of table t from the resolved WHERE predicates
+/// (spec/m3.md section 5.1). `slots[i]` is the slot of preds[i].
+pub fn accessFor(a: AllocRef, t: u32, preds: &[Pred], slots: &[usize], filt: &mut Vec<PPred>) -> Result<Access, Fail> {
+  var lo = I64_MIN
+  var hi = I64_MAX
+  var narrowed = false
+  var idSlot = slotBase(t)
+  for (var i: usize = 0; i < preds.len; i++) {
+    if (slotTable(slots[i]) != t) continue
+    var p = preds[i]
+    if (failed(filt.push({ .col = slots[i] - idSlot, .op = p.op, .val = p.val }))) return .Err(oom(a))
+    if (slots[i] != idSlot) continue
+    var k = p.val
+    if (p.op == .Eq) {
+      if (k > lo) lo = k
+      if (k < hi) hi = k
+      narrowed = true
+    } else if (p.op == .Ge) {
+      if (k > lo) lo = k
+      narrowed = true
+    } else if (p.op == .Gt) {
+      narrowed = true
+      if (k == I64_MAX) {
+        lo = I64_MAX
+        hi = I64_MIN
+      } else if (k + 1 > lo) {
+        lo = k + 1
+      }
+    } else if (p.op == .Le) {
+      if (k < hi) hi = k
+      narrowed = true
+    } else if (p.op == .Lt) {
+      narrowed = true
+      if (k == I64_MIN) {
+        lo = I64_MAX
+        hi = I64_MIN
+      } else if (k - 1 < hi) {
+        hi = k - 1
+      }
+    }
+  }
+  if (!narrowed) return .Ok({ .kind = .Scan, .lo = I64_MIN, .hi = I64_MAX })
+  if (lo == hi) return .Ok({ .kind = .Lookup, .lo = lo, .hi = hi })
+  return .Ok({ .kind = .Range, .lo = lo, .hi = hi })
+}
+
+fn sameAgg(x: ItemKind, xs: usize, y: &PItem) -> bool {
+  if (x != y.kind) return false
+  return x == .Count || xs == y.slot
+}
+
+/// Resolves a SELECT (spec/m3.md section 4.1) and plans it (section 5).
+pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
+  var tabsArr: [2]u32 = { 0, 0 }
+  var ntabs: usize = 1
+  tabsArr[0] = try tableOf(a, sql, s.tabOff, s.tabLen)
+  if (s.hasJoin) {
+    var jt = try tableOf(a, sql, s.joinOff, s.joinLen)
+    if (!(tabsArr[0] == 1 && jt == 0)) return .Err(semantic(a, s.joinOff))
+    tabsArr[1] = jt
+    ntabs = 2
+    var ok = (isCol(sql, &s.ja, "orders", "customer_id") && isCol(sql, &s.jb, "customers", "id")) ||
+      (isCol(sql, &s.jb, "orders", "customer_id") && isCol(sql, &s.ja, "customers", "id"))
+    if (!ok) return .Err(semantic(a, s.ja.off))
+  }
+  var tabs = tabsArr[0..ntabs]
+  // Column references in source order.
+  var items = Vec<PItem>.new(a)
+  var its = s.items.asSlice()
+  var naggs: usize = 0
+  for (var i: usize = 0; i < its.len; i++) {
+    var slot: usize = 0
+    if (its[i].kind != .Count) slot = try resolveCol(a, sql, &its[i].col, tabs)
+    if (its[i].kind != .Col) naggs++
+    if (failed(items.push({ .kind = its[i].kind, .slot = slot, .off = its[i].off }))) return .Err(oom(a))
+  }
+  if (s.hasJoin) {
+    _ = try resolveCol(a, sql, &s.ja, tabs)
+    _ = try resolveCol(a, sql, &s.jb, tabs)
+  }
+  var preds = s.preds.asSlice()
+  var predSlots = Vec<usize>.new(a)
+  for (var i: usize = 0; i < preds.len; i++) {
+    var sl = try resolveCol(a, sql, &preds[i].col, tabs)
+    if (failed(predSlots.push(sl))) return .Err(oom(a))
+  }
+  var groupSlots = Vec<usize>.new(a)
+  var grp = s.group.asSlice()
+  for (var i: usize = 0; i < grp.len; i++) {
+    var sl = try resolveCol(a, sql, &grp[i], tabs)
+    if (failed(groupSlots.push(sl))) return .Err(oom(a))
+  }
+  var ord = s.order.asSlice()
+  var orderSlots = Vec<usize>.new(a)
+  for (var i: usize = 0; i < ord.len; i++) {
+    var sl: usize = 0
+    if (ord[i].kind != .Count) sl = try resolveCol(a, sql, &ord[i].col, tabs)
+    if (failed(orderSlots.push(sl))) return .Err(oom(a))
+  }
+  // Grouping.
+  var pits = items.asSlice()
+  var gs = groupSlots.asSlice()
+  if (gs.len > 0) {
+    for (var i: usize = 0; i < pits.len; i++) {
+      if (pits[i].kind == .Col && !contains(gs, pits[i].slot)) return .Err(semantic(a, pits[i].off))
+    }
+  } else if (naggs > 0) {
+    for (var i: usize = 0; i < pits.len; i++) {
+      if (pits[i].kind == .Col) return .Err(semantic(a, pits[i].off))
+    }
+  }
+  var aggOnly = naggs > 0 && gs.len == 0
+  var aggregating = naggs > 0 || gs.len > 0
+  // Ordering.
+  var osl = orderSlots.asSlice()
+  var keys = Vec<SKey>.new(a)
+  for (var i: usize = 0; i < ord.len; i++) {
+    if (aggOnly) return .Err(semantic(a, ord[i].off))
+    var k: SKey = { .kind = .Col, .idx = osl[i], .desc = ord[i].desc }
+    if (ord[i].kind != .Col) {
+      var found = false
+      for (var j: usize = 0; j < pits.len; j++) {
+        if (sameAgg(ord[i].kind, osl[i], &pits[j])) {
+          found = true
+          k.kind = .Agg
+          k.idx = j
+          break
+        }
+      }
+      if (!found) return .Err(semantic(a, ord[i].off))
+    } else if (gs.len > 0 && !contains(gs, osl[i])) {
+      return .Err(semantic(a, ord[i].off))
+    }
+    if (failed(keys.push(k))) return .Err(oom(a))
+  }
+  if (s.hasLimit && ord.len == 0) return .Err(semantic(a, s.limitOff))
+
+  // Plan.
+  var driving = tabsArr[0]
+  var driveFilt = Vec<PPred>.new(a)
+  var buildFilt = Vec<PPred>.new(a)
+  var ps = predSlots.asSlice()
+  var drive = try accessFor(a, driving, preds, ps, &mut driveFilt)
+  var build: Access = { .kind = .Scan, .lo = I64_MIN, .hi = I64_MAX }
+  if (s.hasJoin) build = try accessFor(a, 0, preds, ps, &mut buildFilt)
+  var sortNeeded = ord.len > 0
+  var idSlot = slotBase(driving)
+  if (sortNeeded && !aggregating) {
+    if (ord[0].kind == .Col && osl[0] == idSlot && !ord[0].desc) sortNeeded = false
+  }
+  // Implicit ascending tie-breakers: group columns (or the driving id) not already a column key.
+  var explicitCols = Vec<usize>.new(a)
+  for (var i: usize = 0; i < ord.len; i++) {
+    if (ord[i].kind == .Col) {
+      if (failed(explicitCols.push(osl[i]))) return .Err(oom(a))
+    }
+  }
+  var ec = explicitCols.asSlice()
+  if (aggregating) {
+    for (var i: usize = 0; i < gs.len; i++) {
+      if (!contains(ec, gs[i])) {
+        if (failed(keys.push({ .kind = .Col, .idx = gs[i], .desc = false }))) return .Err(oom(a))
+      }
+    }
+  } else if (!contains(ec, idSlot)) {
+    if (failed(keys.push({ .kind = .Col, .idx = idSlot, .desc = false }))) return .Err(oom(a))
+  }
+  return .Ok({
+    .joined = s.hasJoin, .driving = driving, .items = items, .drive = drive, .driveFilt = driveFilt,
+    .build = build, .buildFilt = buildFilt, .aggregating = aggregating, .groupSlots = groupSlots,
+    .sortNeeded = sortNeeded, .keys = keys, .hasLimit = s.hasLimit, .limit = s.limit,
+  })
+}
+
+fn accText(b: &mut ByteBuf, acc: &Access, nfilt: usize) {
+  if (acc.kind == .Scan) {
+    _ = b.pushStr("scan")
+  } else if (acc.kind == .Lookup) {
+    _ = b.pushStr("lookup ")
+    _ = b.pushI64(acc.lo)
+  } else {
+    _ = b.pushStr("range ")
+    _ = b.pushI64(acc.lo)
+    _ = b.push(' ')
+    _ = b.pushI64(acc.hi)
+  }
+  if (nfilt > 0) {
+    _ = b.pushStr(" filter ")
+    _ = b.pushU64(@cast<u64>(nfilt))
+  }
+  _ = b.push('\n')
+}
+
+/// The EXPLAIN text of a plan (spec/m3.md section 5).
+pub fn explainText(b: &mut ByteBuf, p: &Plan) {
+  if (p.joined) {
+    _ = b.pushStr("build customers ")
+    accText(b, &p.build, p.buildFilt.len())
+    _ = b.pushStr("probe orders ")
+    accText(b, &p.drive, p.driveFilt.len())
+  } else {
+    _ = b.pushStr(p.driving == 0 ? "from customers " : "from orders ")
+    accText(b, &p.drive, p.driveFilt.len())
+  }
+  var its = p.items.asSlice()
+  if (p.aggregating) {
+    var naggs: u64 = 0
+    for (var i: usize = 0; i < its.len; i++) {
+      if (its[i].kind != .Col) naggs++
+    }
+    _ = b.pushStr("aggregate keys=")
+    _ = b.pushU64(@cast<u64>(p.groupSlots.len()))
+    _ = b.pushStr(" aggs=")
+    _ = b.pushU64(naggs)
+    _ = b.push('\n')
+  }
+  if (p.sortNeeded) {
+    _ = b.pushStr("sort keys=")
+    _ = b.pushU64(@cast<u64>(p.keys.len()))
+    _ = b.push('\n')
+  }
+  if (p.hasLimit) {
+    _ = b.pushStr("limit ")
+    _ = b.pushI64(p.limit)
+    _ = b.push('\n')
+  }
+  _ = b.pushStr("output columns=")
+  _ = b.pushU64(@cast<u64>(its.len))
+  _ = b.push('\n')
+}

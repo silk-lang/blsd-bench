@@ -1,0 +1,37 @@
+--- a/src/escape.silk
++++ b/src/escape.silk
+@@ -6,7 +6,7 @@ fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+   var run: usize = 0
+   for (var i: usize = 0; i < text.len; i++) {
+     var c = text[i]
+-    if (c != '&' && c != '<' && c != '>' && c != '"' && !(apos && c == '\'')) continue
++    if (c != '&' && c != '<' && c != '>' && c != '"' && c != '\'') continue
+     if (i > run) { _ = out.pushBytes(text[run..i]) }
+     if (c == '&') {
+       _ = out.pushStr("&amp;")
+@@ -16,20 +16,22 @@ fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+       _ = out.pushStr("&gt;")
+     } else if (c == '"') {
+       _ = out.pushStr("&quot;")
+-    } else {
++    } else if (apos) {
+       _ = out.pushStr("&apos;")
++    } else {
++      _ = out.pushStr("&#39;")
+     }
+     run = i + 1
+   }
+   if (text.len > run) { _ = out.pushBytes(text[run..text.len]) }
+ }
+ 
+-/// Appends text with & < > " replaced by entities; other bytes are copied.
++/// Appends text with & < > " ' replaced by entities; other bytes are copied.
+ pub fn escapeText(out: &mut ByteBuf, text: &[u8]) {
+   escapeImpl(out, text, false)
+ }
+ 
+-/// escapeText plus `'` as `&apos;`.
++/// escapeText with `'` as `&apos;` instead of `&#39;`.
+ pub fn escapeXml(out: &mut ByteBuf, text: &[u8]) {
+   escapeImpl(out, text, true)
+ }
