@@ -420,7 +420,7 @@ fn Source.next(
             match src.build.get_view(r.c[1u64]) {
                 Option.Some(reg) => {
                     t.c[0u64] = r.c[1u64]
-                    t.c[1u64] = reg.to_owned()
+                    t.c[1u64] = reg
                 }
                 Option.None => { continue }
             }

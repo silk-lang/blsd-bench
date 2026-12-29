@@ -341,7 +341,7 @@ fn Pager.take_frame(mut p: Pager) -> u32 needs { std.os.Libc } fails { SqlbError
 pub fn Pager.fetch(mut p: Pager, pg: u64, table: u64, kind: u32) -> u64 needs { std.os.Libc } fails { SqlbError } {
     let fi: u64 = match p.map.get_view(pg) {
         Option.Some(v) => {
-            let f32: u32 = v.to_owned()
+            let f32: u32 = v
             p.stats.cache_hits = p.stats.cache_hits + 1u64
             if p.head != f32 {
                 p.unlink(f32)
