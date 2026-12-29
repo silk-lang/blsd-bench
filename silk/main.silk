@@ -1,0 +1,2299 @@
+import tables as t
+extern fn realloc(p: *void, n: usize) -> *void
+extern fn free(p: *void)
+extern fn abort()
+struct V<T> { data: *T, n: usize, cap: usize }
+impl<T> V<T> {
+  unsafe fn push(self: &mut Self, v: T) {
+    if (self.n == self.cap) {
+      self.cap = self.cap == 0 ? 8 : self.cap * 2
+      self.data = @cast<*T>(realloc(@cast<*void>(self.data), self.cap * Type.sizeOf<T>()))
+      if (self.data == nullptr) { abort() }
+    }
+    self.data[self.n] = v
+    self.n++
+  }
+  unsafe fn dropAll(self: &mut Self) {
+    free(@cast<*void>(self.data))
+    self.n = 0
+    self.cap = 0
+    self.data = nullptr
+  }
+}
+
+extern fn strlen(s: *const u8) -> usize
+extern fn memcpy(d: *u8, s: *const u8, n: usize) -> *u8
+extern fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32
+extern fn getenv(k: *const u8) -> *u8
+extern fn write(fd: i32, p: *const u8, n: usize) -> i64
+extern fn read(fd: i32, p: *u8, n: usize) -> i64
+extern fn close(fd: i32) -> i32
+extern fn open(p: *const u8, flags: i32) -> i32
+extern fn __errno_location() -> *i32
+extern fn strerror(e: i32) -> *u8
+extern fn signal(sig: i32, h: usize) -> usize
+extern fn exit(code: i32)
+extern fn isatty(fd: i32) -> i32
+extern fn ioctl(fd: i32, r: usize, p: *u16) -> i32
+extern fn time(p: *i64) -> i64
+extern fn fnmatch(p: *const u8, n: *const u8, f: i32) -> i32
+extern fn towlower(c: u32) -> u32
+extern fn setlocale(cat: i32, name: *const u8) -> *u8
+extern fn realpath(p: *const u8, b: *u8) -> *u8
+extern fn gethostname(p: *u8, n: usize) -> i32
+unsafe fn cs(p: *const u8) -> str<'static> {
+  if (p == nullptr) { return "" }
+  return { .ptr = p, .len = strlen(p) }
+}
+unsafe fn env(k: str) -> str<'static> { return cs(getenv(k.ptr)) }
+fn min(a: usize, b: usize) -> usize { return a < b ? a : b }
+fn max(a: usize, b: usize) -> usize { return a > b ? a : b }
+fn starts(s: str, p: str) -> bool { return s.len >= p.len && s[0..p.len] == p }
+fn ends(s: str, p: str) -> bool { return s.len >= p.len && s[s.len - p.len..s.len] == p }
+fn find(s: str, c: u8, i: usize) -> usize {
+  var j = i
+  while (j < s.len && s[j] != c) { j++ }
+  return j
+}
+fn digit(c: u8) -> bool { return c >= 48 && c <= 57 }
+fn validGlob(v: str) -> bool {
+  for (var i: usize = 0; i < v.len; i++) {
+    if (v[i] == 91) {
+      var j = find(v, 93, i + 1)
+      if (j == v.len || j == i + 1) { return false }
+      i = j
+    } else if (v[i] == 92) {
+      i++
+      if (i == v.len) { return false }
+    }
+  }
+  return true
+}
+fn validDate(v: str) -> bool {
+  if (!starts(v, "+")) { return false }
+  var flags: str = ".:#_-0369"
+  var spec: str = "AaBbCcDdeFfGgHhIjklMmNnPpRrSsTtUuVvWwXxYyZz+%"
+  for (var i: usize = 1; i < v.len; i++) {
+    if (v[i] == 37) {
+      i++
+      while (i < v.len && find(flags, v[i], 0) < flags.len) { i++ }
+      if (i == v.len || find(spec, v[i], 0) == spec.len) { return false }
+    }
+  }
+  return true
+}
+struct Buf { p: *u8, n: usize, cap: usize }
+impl Buf {
+  unsafe fn room(self: &mut Self, n: usize) {
+    if (n > ~0usize - self.n - 1) { abort() }
+    if (self.n + n >= self.cap) {
+      self.cap = max(64, max(self.n + n + 1, self.cap * 2))
+      self.p = @cast<*u8>(realloc(@cast<*void>(self.p), self.cap))
+      if (self.p == nullptr) { abort() }
+    }
+  }
+  unsafe fn put(self: &mut Self, s: str) {
+    self.room(s.len)
+    if (s.len > 0) { _ = memcpy(self.p + self.n, s.ptr, s.len) }
+    self.n += s.len
+    self.p[self.n] = 0
+  }
+  unsafe fn byte(self: &mut Self, c: u8) {
+    self.room(1)
+    self.p[self.n] = c
+    self.n++
+    self.p[self.n] = 0
+  }
+  unsafe fn number(self: &mut Self, n: u64) { self.radix(n, 10, 1) }
+  unsafe fn radix(self: &mut Self, n: u64, b: u64, w: usize) {
+    var temp: [32]u8 = {}
+    var pos: usize = 32
+    var x = n
+    var digits: str = "0123456789abcdef"
+    while (pos == 32 || pos + w > 32 || x != 0) {
+      pos--
+      temp[pos] = digits[@cast<usize>(x % b)]
+      x /= b
+    }
+    self.put(temp[pos..32])
+  }
+  unsafe fn view(self: &Self) -> str { return { .ptr = self.p, .len = self.n } }
+  unsafe fn clear(self: &mut Self) { self.n = 0 }
+  unsafe fn destroy(self: &mut Self) {
+    free(@cast<*void>(self.p))
+    self.n = 0
+    self.cap = 0
+    self.p = nullptr
+  }
+  unsafe fn pad(self: &mut Self, n: usize) {
+    for (var i: usize = 0; i < n; i++) { self.byte(32) }
+  }
+  unsafe fn path(self: &mut Self, a: str, b: str) {
+    self.clear()
+    if (a.len > 0 && !starts(b, "/")) {
+      self.put(a)
+      if (!ends(a, "/")) { self.byte(47) }
+    }
+    self.put(b)
+  }
+  unsafe fn flush(self: &mut Self) {
+    var pos: usize = 0
+    while (pos < self.n) {
+      var n = write(1, self.p + pos, self.n - pos)
+      if (n < 0) {
+        var e = *__errno_location()
+        if (e == 4) { continue }
+        exit(e == 32 ? 141 : 2)
+      }
+      pos += @cast<usize>(n)
+    }
+    self.n = 0
+  }
+}
+unsafe fn err(s: str) { _ = write(2, s.ptr, s.len) }
+unsafe fn has(v: V<str>, x: str) -> bool {
+  for (var i: usize = 0; i < v.n; i++) { if (v.data[i] == x) { return true } }
+  return false
+}
+unsafe fn matches(v: V<str>, n: str) -> bool {
+  for (var i: usize = 0; i < v.n; i++) {
+    var b: Buf = {}
+    b.put(v.data[i])
+    var hit = fnmatch(b.p, n.ptr, 0) == 0
+    b.destroy()
+    if (hit) { return true }
+  }
+  return false
+}
+
+struct Options {
+  colors: V<Pair>, icons: V<Pair>,
+  ls: str, pale: bool,
+  dirs: bool,
+  longList: bool,
+  numeric: bool,
+  recursive: bool,
+  allocated: bool,
+  total: bool,
+  reverse: bool,
+  first: bool,
+  inode: bool,
+  context: bool,
+  git: bool,
+  gitignore: bool,
+  noattr: bool,
+  header: bool,
+  literal: bool,
+  nolink: bool,
+  classic: bool,
+  json: bool,
+  skip: bool,
+  human: bool,
+  show: str,
+  layout: str,
+  configured: str,
+  follow: str,
+  action: str,
+  arrow: str,
+  paths: V<str>,
+  defaults: V<str>,
+  dark: str,
+  light: str,
+  width: usize,
+  depth: usize,
+  limit: usize,
+  truncate: usize,
+  marker: str,
+  separator: str,
+  config: str,
+  indicator: str,
+  size: str,
+  thousands: str,
+  sort: str,
+  field: str,
+  group: str,
+  color: str,
+  icon: str,
+  theme: str,
+  link: str,
+  perm: str,
+  date: str,
+  ignores: V<str>,
+  filters: V<str>,
+  blocks: V<str>,
+}
+fn defaults() -> Options {
+  var o: Options = {}
+  o.show = "visible-only"
+  o.configured = "grid"
+  o.follow = "never"
+  o.arrow = "⇒"
+  o.dark = "default"
+  o.light = "default"
+  o.depth = ~0usize
+  o.limit = ~0usize
+  o.truncate = ~0usize
+  o.separator = " "
+  o.indicator = "none"
+  o.size = "default"
+  o.thousands = "none"
+  o.sort = "name"
+  o.field = "mtime"
+  o.group = "none"
+  o.color = "auto"
+  o.icon = "auto"
+  o.theme = "fancy"
+  o.link = "never"
+  o.perm = "rwx"
+  o.date = "date"
+  return o
+}
+unsafe fn toggle(o: &mut Options, k: str) -> bool {
+  if (k == "a" || k == "all") {
+    o.show = "all"
+    return true
+  }
+  if (k == "A" || k == "almost-all") {
+    o.show = "almost-all"
+    return true
+  }
+  if (k == "d" || k == "directory-only") {
+    o.dirs = true
+    return true
+  }
+  if (k == "l" || k == "long") {
+    o.longList = true
+    return true
+  }
+  if (k == "n" || k == "numeric-uid-gid" || k == "numeric") {
+    o.numeric = true
+    return true
+  }
+  if (k == "1" || k == "oneline") {
+    o.layout = "oneline"
+    return true
+  }
+  if (k == "grid") {
+    o.layout = "grid"
+    return true
+  }
+  if (k == "R" || k == "recursive") {
+    o.recursive = true
+    return true
+  }
+  if (k == "tree") {
+    o.layout = "tree"
+    return true
+  }
+  if (k == "F" || k == "classify") {
+    o.indicator = "classify"
+    return true
+  }
+  if (k == "p" || k == "slash") {
+    o.indicator = "slash"
+    return true
+  }
+  if (k == "file-type") {
+    o.indicator = "file-type"
+    return true
+  }
+  if (k == "h" || k == "human-readable") {
+    o.size = "default"
+    o.human = true
+    return true
+  }
+  if (k == "si") {
+    o.size = "si"
+    return true
+  }
+  if (k == "s" || k == "allocated-size") {
+    o.allocated = true
+    return true
+  }
+  if (k == "total-size") {
+    o.total = true
+    return true
+  }
+  if (k == "S" || k == "sizesort") {
+    o.sort = "size"
+    return true
+  }
+  if (k == "t" || k == "timesort") {
+    o.sort = "time"
+    return true
+  }
+  if (k == "X" || k == "extensionsort") {
+    o.sort = "Extension"
+    return true
+  }
+  if (k == "v" || k == "versionsort") {
+    o.sort = "version"
+    return true
+  }
+  if (k == "G" || k == "gitsort") {
+    o.sort = "git"
+    return true
+  }
+  if (k == "namesort") {
+    o.sort = "name"
+    return true
+  }
+  if (k == "U" || k == "no-sort") {
+    o.sort = "none"
+    return true
+  }
+  if (k == "f") {
+    o.sort = "none"
+    o.show = "all"
+    return true
+  }
+  if (k == "r" || k == "reverse") {
+    o.reverse = true
+    return true
+  }
+  if (k == "group-directories-first") {
+    o.first = true
+    return true
+  }
+  if (k == "i" || k == "inode") {
+    o.inode = true
+    return true
+  }
+  if (k == "Z" || k == "context") {
+    o.context = true
+    return true
+  }
+  if (k == "L" || k == "dereference") {
+    o.follow = "all"
+    return true
+  }
+  if (k == "H" || k == "dereference-command-line") {
+    o.follow = "args"
+    return true
+  }
+  if (k == "g" || k == "git") {
+    o.git = true
+    return true
+  }
+  if (k == "gitignore") {
+    o.gitignore = true
+    return true
+  }
+  if (k == "no-xattr") {
+    o.noattr = true
+    return true
+  }
+  if (k == "header") {
+    o.header = true
+    return true
+  }
+  if (k == "N" || k == "literal") {
+    o.literal = true
+    return true
+  }
+  if (k == "no-symlink") {
+    o.nolink = true
+    return true
+  }
+  if (k == "classic") {
+    o.classic = true
+    return true
+  }
+  if (k == "json") {
+    o.json = true
+    return true
+  }
+  if (k == "ignore-config") {
+    o.skip = true
+    return true
+  }
+  if (k == "generate-config") {
+    o.action = "config"
+    return true
+  }
+  if (k == "V" || k == "version") {
+    o.action = "version"
+    return true
+  }
+  if (k == "help") {
+    o.action = "help"
+    return true
+  }
+  return false
+}
+unsafe fn option(o: &mut Options, k: str, v: str<'static>) -> bool {
+  if (k == "width") {
+    if (v.len == 0) { return false }
+    var n: usize = 0
+    for (var i: usize = 0; i < v.len; i++) {
+      if (!digit(v[i]) || n > (~0usize - @cast<usize>(v[i] - 48)) / 10) { return false }
+      n = n * 10 + @cast<usize>(v[i] - 48)
+    }
+    o.width = n
+    return true
+  }
+  if (k == "depth") {
+    if (v.len == 0) { return false }
+    var n: usize = 0
+    for (var i: usize = 0; i < v.len; i++) {
+      if (!digit(v[i]) || n > (~0usize - @cast<usize>(v[i] - 48)) / 10) { return false }
+      n = n * 10 + @cast<usize>(v[i] - 48)
+    }
+    o.depth = n
+    return true
+  }
+  if (k == "max-shown") {
+    if (v.len == 0) { return false }
+    var n: usize = 0
+    for (var i: usize = 0; i < v.len; i++) {
+      if (!digit(v[i]) || n > (~0usize - @cast<usize>(v[i] - 48)) / 10) { return false }
+      n = n * 10 + @cast<usize>(v[i] - 48)
+    }
+    o.limit = n
+    return true
+  }
+  if (k == "truncate-owner-after") {
+    if (v.len == 0) { return false }
+    var n: usize = 0
+    for (var i: usize = 0; i < v.len; i++) {
+      if (!digit(v[i]) || n > (~0usize - @cast<usize>(v[i] - 48)) / 10) { return false }
+      n = n * 10 + @cast<usize>(v[i] - 48)
+    }
+    o.truncate = n
+    return true
+  }
+  if (k == "truncate-owner-marker") {
+    o.marker = v
+    return true
+  }
+  if (k == "icon-separator") {
+    o.separator = v
+    return true
+  }
+  if (k == "config-file") {
+    if (v.len == 0) { return false }
+    o.config = v
+    return true
+  }
+  if (k == "indicator-style") {
+    if (!(v == "none" || v == "slash" || v == "file-type" || v == "classify")) { return false }
+    o.indicator = v
+    return true
+  }
+  if (k == "size") {
+    if (!(v == "default" || v == "short" || v == "iec" || v == "si" || v == "bytes")) { return false }
+    o.human = false
+    o.size = v
+    return true
+  }
+  if (k == "size-separator") {
+    if (!(v == "none" || v == "en")) { return false }
+    o.thousands = v
+    return true
+  }
+  if (k == "sort") {
+    if (!(v == "name" || v == "Name" || v == "size" || v == "time" || v == "version" || v == "extension" || v == "Extension" || v == "git" || v == "git-status" || v == "none")) { return false }
+    o.sort = v
+    return true
+  }
+  if (k == "ftime") {
+    if (!(v == "mtime" || v == "btime" || v == "ctime" || v == "atime")) { return false }
+    o.field = v
+    return true
+  }
+  if (k == "group-dirs") {
+    if (!(v == "none" || v == "first" || v == "last")) { return false }
+    o.group = v
+    return true
+  }
+  if (k == "color") {
+    if (!(v == "auto" || v == "always" || v == "never")) { return false }
+    o.color = v
+    return true
+  }
+  if (k == "icon") {
+    if (!(v == "auto" || v == "always" || v == "never")) { return false }
+    o.icon = v
+    return true
+  }
+  if (k == "icon-theme") {
+    if (!(v == "fancy" || v == "unicode")) { return false }
+    o.theme = v
+    return true
+  }
+  if (k == "hyperlink") {
+    if (!(v == "auto" || v == "always" || v == "never")) { return false }
+    o.link = v
+    return true
+  }
+  if (k == "permission") {
+    if (!(v == "rwx" || v == "octal" || v == "attributes" || v == "disable")) { return false }
+    o.perm = v
+    return true
+  }
+  if (k == "date") {
+    if (!(v == "date" || v == "iso" || v == "locale" || v == "relative" || validDate(v))) { return false }
+    o.date = v
+    return true
+  }
+  if (k == "ignore-glob") {
+    if (!validGlob(v)) { return false }
+    o.ignores.push(v)
+    return true
+  }
+  if (k == "tree-filter") {
+    if (!validGlob(v)) { return false }
+    o.filters.push(v)
+    return true
+  }
+  if (k == "blocks") {
+    var start: usize = 0
+    for (var j: usize = 0; j <= v.len; j++) {
+      if (j == v.len || v[j] == 44) {
+        var b = v[start..j]
+        if (!(b == "permission" || b == "user" || b == "group" || b == "context" || b == "size" || b == "allocated_size" || b == "size_value" || b == "date" || b == "name" || b == "inode" || b == "links" || b == "git")) { return false }
+        o.blocks.push(b)
+        start = j + 1
+      }
+    }
+    return true
+  }
+  return false
+}
+
+unsafe fn parse(o: &mut Options, argc: i32, argv: **u8) -> str<'static> {
+  var pos = false
+  for (var i = 1; i < argc; i++) {
+    var a = cs(argv[i])
+    if (pos || a == "-" || !starts(a, "-")) {
+      o.paths.push(a)
+      continue
+    }
+    if (a == "--") {
+      pos = true
+      continue
+    }
+    var full = starts(a, "--")
+    var p: usize = full ? 2 : 1
+    while (p < a.len) {
+      var end = full ? find(a, 61, p) : p + 1
+      var k = a[p..end]
+      p = end
+      if (full && k.len < 2) { return a }
+      if (toggle(o, k)) {
+        if (full && p < a.len) { return a }
+        continue
+      }
+      if (k == "w") { k = "width" } else if (k == "I") { k = "ignore-glob" } else if (!full) { return a }
+      var v: str = ""
+      if (p < a.len) {
+        if (a[p] == 61) { p++ }
+        v = a[p..a.len]
+      } else {
+        i++
+        if (i == argc) { return a }
+        v = cs(argv[i])
+      }
+      if (!option(o, k, v)) { return a }
+      break
+    }
+  }
+  return ""
+}
+unsafe fn resolve(o: &mut Options) -> bool {
+  if (o.paths.n == 0) { o.paths.push(".") }
+  if (o.numeric) { o.longList = true }
+  if (o.recursive && (o.dirs || o.layout == "tree")) { return false }
+  if (o.first) { o.group = "first" }
+  if (o.classic) {
+    o.color = "never"
+    o.icon = "never"
+    o.link = "never"
+    o.group = "none"
+    o.size = "bytes"
+    o.date = "date"
+    o.perm = "rwx"
+    o.arrow = "->"
+  }
+  if (o.sort == "git-status") { o.sort = "git" }
+  if (o.json) { o.layout = "json" }
+  var tty = isatty(1) != 0
+  var win: [4]u16 = {}
+  if (tty) { _ = ioctl(1, 0x5413, &mut win[0]) } else { o.literal = true }
+  if (o.layout == "") {
+    o.layout = o.longList || o.inode || o.context || o.blocks.n > 1 || (o.allocated && o.configured != "tree") ? "oneline" : o.configured
+    if (o.layout == "grid" && o.width == 0 && (!tty || win[1] == 0)) { o.layout = "oneline" }
+  }
+  if (o.width == 0) { o.width = win[1] == 0 ? 80 : @cast<usize>(win[1]) }
+  if (o.blocks.n == 0) {
+    if (!o.longList) { o.blocks.push("name") } else if (o.defaults.n > 0) { o.blocks = o.defaults } else { _ = option(o, "blocks", "permission,user,group,size,date,name") }
+  }
+  var f: V<str> = {}
+  if (o.inode && !has(o.blocks, "inode")) { f.push("inode") }
+  if (o.allocated && !has(o.blocks, "allocated_size")) { f.push("allocated_size") }
+  var ctx = o.context && !has(o.blocks, "context")
+  var after = has(o.blocks, "group") ? "group" : (has(o.blocks, "user") ? "user" : "")
+  if (ctx && after == "") { f.push("context") }
+  var git = o.git && o.longList && !has(o.blocks, "git")
+  for (var j: usize = 0; j < o.blocks.n; j++) {
+    var k = o.blocks.data[j]
+    if (k == "name" && git) { f.push("git") }
+    if (k != "permission" || o.perm != "disable") { f.push(k) }
+    if (ctx && k == after) { f.push("context") }
+  }
+  if (git && !has(f, "git")) { f.push("git") }
+  o.blocks.dropAll()
+  o.blocks = f
+  o.color = !o.json && (o.color == "always" || (tty && o.color == "auto")) ? "always" : "never"
+  o.icon = !o.json && (o.icon == "always" || (tty && o.icon == "auto")) ? "always" : "never"
+  o.link = !o.json && (o.link == "always" || (tty && o.link == "auto")) ? "always" : "never"
+  return true
+}
+// Configuration strings borrow immutable process-lifetime file buffers.
+unsafe fn configKey(o: &mut Options, k: str, v: str<'static>) -> bool {
+  var yes = v == "true"
+  if (k == "icons.when") { return option(o, "icon", v) }
+  if (k == "icons.theme") { return option(o, "icon-theme", v) }
+  if (k == "icons.separator") { o.separator = v }
+  else if (k == "color.when") { return option(o, "color", v) }
+  else if (k == "color.theme") {
+    o.dark = v
+    o.light = v
+  }
+  else if (k == "color.theme.dark") { o.dark = v }
+  else if (k == "color.theme.light") { o.light = v }
+  else if (k == "sorting.column") { return option(o, "sort", v) }
+  else if (k == "sorting.dir-grouping") { return option(o, "group-dirs", v) }
+  else if (k == "sorting.reverse") { o.reverse = yes }
+  else if (k == "display") {
+    o.show = v
+    o.dirs = v == "directory-only"
+  }
+  else if (k == "layout") { o.configured = v }
+  else if (k == "symlink-arrow") { o.arrow = v }
+  else if (k == "recursion.depth") { return option(o, "depth", v) }
+  else if (k == "recursion.enabled") { o.recursive = yes }
+  else if (k == "ignore-globs") { return option(o, "ignore-glob", v) }
+  else if (k == "truncate-owner.after") { return option(o, "truncate-owner-after", v) }
+  else if (k == "truncate-owner.marker") { o.marker = v }
+  else if (k == "indicators") { if (yes) { o.indicator = "classify" } }
+  else if (yes || v == "false") { if (yes) { return toggle(o, k) } }
+  else { return option(o, k, v) }
+  return true
+}
+fn unquote(v: str) -> str {
+  if (v.len > 1 && (v[0] == 34 || v[0] == 39) && v[0] == v[v.len - 1]) { return v[1..v.len - 1] }
+  return v
+}
+struct Pair { key: Buf, value: Buf }
+unsafe fn custom(values: V<Pair>, prefix: str, k: str) -> str<'static> {
+  var i = values.n
+  while (i > 0) {
+    i--
+    var p = values.data[i]
+    var key = p.key.view()
+    if (starts(key, prefix) && folded(key[prefix.len..key.len], k) == 0) { return cs(p.value.p) }
+  }
+  return ""
+}
+unsafe fn colorCode(b: &mut Buf, v: str) -> bool {
+  var names: [16]str = {
+    "black", "dark_red", "dark_green", "dark_yellow", "dark_blue", "dark_magenta", "dark_cyan", "grey", "dark_grey", "red", "green", "yellow", "blue", "magenta", "cyan", "white"
+  }
+  for (var i: usize = 0; i < 16; i++) {
+    if (v == names[i]) {
+      b.put("38;5;")
+      b.number(i)
+      return true
+    }
+  }
+  var rgb = find(v, 44, 0) < v.len
+  b.put(rgb ? "38;2" : "38;5")
+  var pos: usize = 0
+  var count = 0
+  while (pos < v.len) {
+    var j = find(v, 44, pos)
+    var s = trim(v[pos..j])
+    var number: usize = 0
+    if (s.len == 0) { return false }
+    for (var i: usize = 0; i < s.len; i++) {
+      if (!digit(s[i])) { return false }
+      number = number * 10 + @cast<usize>(s[i] - 48)
+      if (number > 255) { return false }
+    }
+    b.byte(59)
+    b.number(number)
+    count++
+    pos = j + 1
+  }
+  return count == (rgb ? 3 : 1)
+}
+unsafe fn themeFile(o: &mut Options, name: str, kind: i32) {
+  var p: Buf = {}
+  var b: Buf = {}
+  for (var j = 0; j < 4; j++) {
+    var base = j < 2 ? env("HOME") : env("XDG_CONFIG_HOME")
+    if (starts(name, "/")) {
+      p.clear()
+      p.put(name)
+    }
+    else {
+      if (base == "" || (j >= 2 && !starts(base, "/"))) { continue }
+      p.path(base, j < 2 ? ".config/lsd/" : "lsd/")
+      p.put(name)
+    }
+    if (!ends(name, ".yml") && !ends(name, ".yaml")) { p.put(j % 2 == 0 ? ".yaml" : ".yml") }
+    if (readFile(&mut b, p.view())) {
+      if (!yaml(o, cs(b.p), p.view(), kind)) {
+        err("blsd: warning: cannot load custom theme ")
+        err(p.view())
+        err(" (invalid color)\n")
+        o.colors.n = 0
+      }
+      p.destroy()
+      return
+    }
+  }
+  p.destroy()
+  if (name != "colors" && name != "icons") {
+    err("blsd: warning: cannot load custom theme ")
+    err(name)
+    err(" (missing)\n")
+  }
+}
+unsafe fn yaml(o: &mut Options, v: str<'static>, path: str, kind: i32) -> bool {
+  var key: Buf = {}
+  var i: usize = 0
+  var stack: V<usize> = {}
+  var indents: V<usize> = {}
+  while (i < v.len) {
+    var j = find(v, 10, i)
+    var a = trim(v[i..j])
+    var indent: usize = 0
+    while (i + indent < j && v[i + indent] == 32) { indent++ }
+    i = j + 1
+    if (a.len == 0 || starts(a, "#") || a == "---" || a == "...") { continue }
+    var item = starts(a, "- ")
+    while (stack.n > 0 && (indents.data[stack.n - 1] > indent || (!item && indents.data[stack.n - 1] == indent))) {
+      stack.n--
+      key.n = stack.data[stack.n]
+    }
+    var prev = key.n
+    var sep = find(a, 58, 0)
+    if (!item) {
+      if (sep == a.len) { return false }
+      if (prev > 0) { key.byte(46) }
+      key.put(trim(a[0..sep]))
+    }
+    var value = trim(a[item ? 2 : sep + 1..a.len])
+    if (value.len == 0) {
+      stack.push(prev)
+      indents.push(indent)
+      continue
+    }
+    var list = starts(value, "[") && ends(value, "]")
+    var split = list && kind == 0
+    if (list) { value = value[1..value.len - 1] }
+    var pos: usize = 0
+    while (pos < value.len) {
+      var end = split ? find(value, 44, pos) : value.len
+      var x = unquote(trim(value[pos..end]))
+      if (kind != 0) {
+        var pair: Pair = {}
+        pair.key.put(key.view())
+        if (kind == 2) {
+          pair.value.put(x)
+          o.icons.push(pair)
+        } else if (key.view() == "ls_colors" || key.view() == "ls-colors") { o.ls = x }
+        else {
+          if (!colorCode(&mut pair.value, x)) { return false }
+          o.colors.push(pair)
+        }
+      } else if (!configKey(o, key.view(), x)) {
+        err("blsd: warning: invalid configuration field ")
+        err(key.view())
+        err(" in ")
+        err(path)
+        err("\n")
+      }
+      pos = end + 1
+    }
+    key.n = prev
+  }
+  key.destroy()
+  stack.dropAll()
+  indents.dropAll()
+  return true
+}
+unsafe fn configure(o: &mut Options, flags: &Options) -> bool {
+  if (flags.skip) { return true }
+  var path: Buf = {}
+  var b: Buf = {}
+  var found = false
+  if (flags.config != "") {
+    path.put(flags.config)
+    found = readFile(&mut b, path.view())
+    if (!found) {
+      err("blsd: warning: cannot read ")
+      err(path.view())
+      err("\n")
+      return false
+    }
+  }
+  else {
+    for (var i = 0; i < 4; i++) {
+      var base = i < 2 ? env("HOME") : env("XDG_CONFIG_HOME")
+      if (base == "" || (i >= 2 && !starts(base, "/"))) { continue }
+      path.path(base, i < 2 ? ".config/lsd/config" : "lsd/config")
+      path.put(i % 2 == 0 ? ".yaml" : ".yml")
+      if (readFile(&mut b, path.view())) {
+        found = true
+        break
+      }
+    }
+  }
+  if (found) {
+    if (!yaml(o, cs(b.p), path.view(), 0)) {
+      err("blsd: warning: invalid YAML\n")
+      return flags.config == ""
+    }
+    o.defaults = o.blocks
+    var empty: V<str> = {}
+    o.blocks = empty
+  }
+  path.destroy()
+  return true
+}
+
+// glibc x86-64 ABI. The kernel returns variable-length linux_dirent64 records.
+struct Stamp { sec: i64, ns: i64 }
+struct Stat {
+  dev: u64, ino: u64, links: u64, mode: u32, uid: u32, gid: u32, pad: u32, device: u64, size: u64, block: u64, blocks: u64, at: Stamp, mt: Stamp, ct: Stamp, res: [3]i64
+}
+extern fn fstatat(fd: i32, n: *const u8, s: *Stat, flags: i32) -> i32
+extern fn fstat(fd: i32, s: *Stat) -> i32
+extern fn getdents64(fd: i32, p: *u8, n: usize) -> i64
+extern fn readlinkat(fd: i32, n: *const u8, b: *u8, size: usize) -> i64
+extern fn llistxattr(p: *const u8, b: *u8, n: usize) -> i64
+struct Entry {
+  start: u32, end: u32, mode: u16, kind: u8, git: u8, marker: bool, broken: bool, linksDir: bool, failed: bool
+}
+struct Meta { size: u64, uid: u32, gid: u32, sec: i64, nano: u32, links: u32 }
+struct TargetName { idx: u32, text: Buf }
+struct Batch {
+  names: Buf, rows: V<Entry>, meta: V<Meta>, inodes: V<u64>, allocated: V<u64>, targets: V<TargetName>, order: V<u32>
+}
+impl Batch {
+  unsafe fn name(self: &Self, i: u32) -> str {
+    var r = self.rows.data[i]
+    return self.names.view()[r.start..r.end]
+  }
+  unsafe fn destroy(self: &mut Self) {
+    for (var i: usize = 0; i < self.targets.n; i++) { self.targets.data[i].text.destroy() }
+    self.names.destroy()
+    self.rows.dropAll()
+    self.meta.dropAll()
+    self.inodes.dropAll()
+    self.allocated.dropAll()
+    self.targets.dropAll()
+    self.order.dropAll()
+  }
+}
+struct Need {
+  stat: bool, meta: bool, inode: bool, alloc: bool, xattr: bool, target: bool, follow: bool, git: bool
+}
+unsafe fn requirements(o: &Options) -> Need {
+  var n: Need = {}
+  n.inode = o.json || has(o.blocks, "inode")
+  n.alloc = has(o.blocks, "allocated_size")
+  n.meta = o.json || o.sort == "size" || o.sort == "time" || has(o.blocks, "user") || has(o.blocks, "group") || has(o.blocks, "date") || has(o.blocks, "links") || has(o.blocks, "size") || has(o.blocks, "size_value")
+  var style = o.icon == "always" || o.color == "always"
+  n.stat = n.meta || n.inode || n.alloc || has(o.blocks, "permission") || style || o.indicator == "classify" || o.follow == "all"
+  n.follow = style || o.group != "none" || o.dirs || o.follow == "all"
+  n.target = !o.nolink && o.layout != "grid" && (o.json || has(o.blocks, "name"))
+  n.xattr = !o.noattr && !o.json && o.layout != "grid" && has(o.blocks, "permission")
+  n.git = o.git || o.sort == "git" || has(o.blocks, "git")
+  return n
+}
+struct Scan { need: Need, buf: Buf, path: Buf, code: i32, git: Buf, rules: V<Rule> }
+unsafe fn issue(s: &mut Scan, level: i32, path: str, why: str) {
+  err("blsd: ")
+  var b: Buf = {}
+  escape(&mut b, path, true, false)
+  err(b.view())
+  b.destroy()
+  err(": ")
+  err(why)
+  err("\n")
+  if (level > s.code) { s.code = level }
+}
+unsafe fn collect(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, parent: str, n: str, kind: u8, arg: bool) {
+  if (!arg && (((o.show == "visible-only" || o.dirs) && starts(n, ".")) || matches(o.ignores, n))) { return }
+  var need = s.need
+  var r: Entry = {}
+  r.kind = kind
+  var st: Stat = {}
+  if (arg || need.stat || kind == 0) {
+    if (fstatat(fd, n.ptr, &mut st, 256) != 0) {
+      var reason = cs(strerror(*__errno_location()))
+      s.path.path(parent, n)
+      issue(s, arg ? 2 : 1, cs(s.path.p), reason)
+      return
+    }
+    r.mode = @cast<u16>(st.mode)
+    r.kind = @cast<u8>(r.mode >> 12)
+  }
+  if (r.kind == 10) {
+    var follow = o.follow == "all" || (arg && o.follow == "args")
+    if (follow || need.follow) {
+      var dest: Stat = {}
+      if (fstatat(fd, n.ptr, &mut dest, 0) == 0) {
+        r.linksDir = dest.mode >> 12 == 4
+        if (follow) {
+          st = dest
+          r.mode = @cast<u16>(st.mode)
+          r.kind = @cast<u8>(r.mode >> 12)
+        }
+      } else {
+        r.broken = true
+        r.failed = follow
+        if (follow) {
+          var reason = cs(strerror(*__errno_location()))
+          s.path.path(parent, n)
+          issue(s, 1, cs(s.path.p), reason)
+        }
+      }
+    }
+  }
+  if (!arg && o.layout == "tree" && r.kind != 4 && (o.dirs || (o.filters.n > 0 && !matches(o.filters, n)))) { return }
+  if (need.git || o.gitignore) {
+    s.path.path(parent, n)
+    if (o.gitignore && !arg && ignored(s, s.path.view(), n, r.kind == 4)) { return }
+    if (need.git) { r.git = state(s, s.path.view()) }
+  }
+  var idx = @cast<u32>(b.rows.n)
+  if (need.target && r.kind == 10 && !r.failed) {
+    var a: [4096]u8 = {}
+    var len = readlinkat(fd, n.ptr, &mut a[0], 4096)
+    if (len >= 0) {
+      var target: TargetName = {}
+      target.idx = idx
+      target.text.put(a[0..@cast<usize>(len)])
+      b.targets.push(target)
+    }
+  }
+  if (need.xattr && !r.failed) {
+    s.path.path(parent, n)
+    r.marker = llistxattr(s.path.p, nullptr, 0) > 0
+  }
+  if (b.names.n + n.len > 4294967295) { exit(2) }
+  r.start = @cast<u32>(b.names.n)
+  b.names.put(n)
+  r.end = @cast<u32>(b.names.n)
+  if (need.meta) {
+    var tm = st.mt
+    if (o.field == "atime") { tm = st.at } else if (o.field == "ctime") { tm = st.ct } else if (o.field == "btime") {
+      tm.sec = -9223372036854775807
+      tm.ns = 0
+    }
+    var m: Meta = {
+      r.kind == 2 || r.kind == 6 ? st.device : st.size, st.uid, st.gid, tm.sec, @cast<u32>(tm.ns), @cast<u32>(st.links)
+    }
+    if (o.total && r.kind == 4 && ((!arg && n != "." && n != "..") || (arg && (o.dirs || o.layout == "tree")))) {
+      s.path.path(parent, n)
+      m.size += totalSize(s.path.view())
+    }
+    b.meta.push(m)
+  }
+  if (need.inode) { b.inodes.push(st.ino) }
+  if (need.alloc) { b.allocated.push(st.blocks * 512) }
+  b.rows.push(r)
+  b.order.push(idx)
+}
+unsafe fn scanDir(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, path: str) {
+  if (o.show == "all" && o.layout != "tree" && !o.dirs) {
+    collect(b, s, o, fd, path, ".", 0, false)
+    collect(b, s, o, fd, path, "..", 0, false)
+  }
+  s.buf.room(65536)
+  while (true) {
+    var len = getdents64(fd, s.buf.p, 65536)
+    if (len <= 0) {
+      if (len < 0) { issue(s, 1, path, cs(strerror(*__errno_location()))) }
+      break
+    }
+    var at: usize = 0
+    while (at < @cast<usize>(len)) {
+      var p = s.buf.p + at
+      var name = cs(p + 19)
+      if (name != "." && name != "..") { collect(b, s, o, fd, path, name, p[18], false) }
+      at += @cast<usize>(p[16]) + @cast<usize>(p[17]) * 256
+    }
+  }
+}
+fn extension(n: str) -> str {
+  var i = n.len
+  while (i > 1) {
+    i--
+    if (n[i] == 46) { return n[i + 1..n.len] }
+  }
+  return n[0..0]
+}
+fn decode(n: str, i: usize) -> u32 {
+  var c = @cast<u32>(n[i])
+  if (c < 128) { return c }
+  var len: usize = c < 224 ? 2 : (c < 240 ? 3 : 4)
+  if (c < 194 || c > 244 || i + len > n.len) { return 65533 }
+  c = c & (127 >> len)
+  for (var j: usize = 1; j < len; j++) {
+    if ((n[i + j] & 192) != 128) { return 65533 }
+    c = c * 64 + @cast<u32>(n[i + j] & 63)
+  }
+  if ((len == 3 && c < 2048) || (len == 4 && c < 65536) || (c >= 55296 && c <= 57343) || c > 1114111) { return 65533 }
+  return c
+}
+fn step(c: u32) -> usize { return c < 128 ? 1 : (c < 2048 ? 2 : (c < 65536 ? 3 : 4)) }
+fn lower(c: u8) -> u8 { return c >= 65 && c <= 90 ? c + 32 : c }
+unsafe fn folded(a: str, b: str) -> i32 {
+  var i: usize = 0
+  var j: usize = 0
+  while (i < a.len && j < b.len) {
+    var x = a[i]
+    var y = b[j]
+    if (x < 128 && y < 128) {
+      var d = @cast<i32>(lower(x)) - @cast<i32>(lower(y))
+      if (d != 0) { return d }
+      i++
+      j++
+    } else {
+      var u = decode(a, i)
+      var v = decode(b, j)
+      var d = @cast<i32>(towlower(u)) - @cast<i32>(towlower(v))
+      if (d != 0) { return d }
+      i += u == 65533 ? 1 : step(u)
+      j += v == 65533 ? 1 : step(v)
+    }
+  }
+  return @cast<i32>(a.len - i) - @cast<i32>(b.len - j)
+}
+unsafe fn rawCmp(a: str, b: str) -> i32 {
+  var d = memcmp(a.ptr, b.ptr, min(a.len, b.len))
+  return d != 0 ? d : @cast<i32>(a.len) - @cast<i32>(b.len)
+}
+fn letter(c: u8) -> bool { return lower(c) >= 97 && lower(c) <= 122 }
+fn rank(s: str, i: usize) -> i32 {
+  if (i == s.len) { return -1 }
+  var c = s[i]
+  return c == 126 ? -2 : (digit(c) ? 0 : @cast<i32>(c) + (letter(c) ? 0 : 256))
+}
+fn part(a: str, b: str) -> i32 {
+  var i: usize = 0
+  var j: usize = 0
+  while (i < a.len || j < b.len) {
+    while ((i < a.len && !digit(a[i])) || (j < b.len && !digit(b[j]))) {
+      var d = rank(a, i) - rank(b, j)
+      if (d != 0) { return d }
+      i++
+      j++
+    }
+    while (i < a.len && a[i] == 48) { i++ }
+    while (j < b.len && b[j] == 48) { j++ }
+    var cmp = 0
+    while (i < a.len && j < b.len && digit(a[i]) && digit(b[j])) {
+      if (cmp == 0) { cmp = @cast<i32>(a[i]) - @cast<i32>(b[j]) }
+      i++
+      j++
+    }
+    if (i < a.len && digit(a[i])) { return 1 }
+    if (j < b.len && digit(b[j])) { return -1 }
+    if (cmp != 0) { return cmp }
+  }
+  return 0
+}
+fn stem(s: str) -> str {
+  var end = s.len
+  while (end > 1) {
+    var i = end
+    while (i > 1 && (digit(s[i - 1]) || letter(s[i - 1]) || s[i - 1] == 126)) { i-- }
+    if (i == end || i < 2 || s[i - 1] != 46 || digit(s[i])) { break }
+    end = i - 1
+  }
+  return s[0..end]
+}
+fn dot(n: str) -> i32 { return n == "." ? 0 : (n == ".." ? 1 : (starts(n, ".") ? 2 : 3)) }
+unsafe fn compare(b: &Batch, o: &Options, i: u32, j: u32) -> i32 {
+  var r = b.rows.data[i]
+  var s = b.rows.data[j]
+  if (o.group != "none") {
+    var x = r.kind == 4 || r.linksDir
+    var y = s.kind == 4 || s.linksDir
+    if (x != y) { return x == (o.group == "first") ? -1 : 1 }
+  }
+  var a = b.name(i)
+  var z = b.name(j)
+  var c = 0
+  if (o.sort == "size" || o.sort == "time") {
+    var x = b.meta.data[i]
+    var y = b.meta.data[j]
+    if (o.sort == "size") { c = x.size == y.size ? 0 : (x.size > y.size ? -1 : 1) } else {
+      c = x.sec == y.sec ? (@cast<i32>(y.nano) - @cast<i32>(x.nano)) : (x.sec > y.sec ? -1 : 1)
+    }
+  } else if (o.sort == "git") { c = @cast<i32>(r.git) - @cast<i32>(s.git) } else if (o.sort == "Name") { c = rawCmp(a, z) } else if (o.sort == "extension" || o.sort == "Extension") {
+    var x = extension(a)
+    var y = extension(z)
+    c = o.sort == "extension" ? folded(x, y) : rawCmp(x, y)
+    if (x.len == 0 && y.len == 0) {
+      var l = ends(a, ".") && a.len > 1 && a != ".."
+      var h = ends(z, ".") && z.len > 1 && z != ".."
+      if (l != h) { c = l ? 1 : -1 }
+    }
+  } else if (o.sort == "version") {
+    c = dot(a) - dot(z)
+    if (c == 0) { c = part(stem(a), stem(z)) }
+    if (c == 0) { c = part(a, z) }
+  }
+  if (c == 0) { c = folded(a, z) }
+  if (c == 0) { c = rawCmp(a, z) }
+  return o.reverse ? -c : c
+}
+// Index quicksort, smaller half first to bound the call stack.
+unsafe fn sortRange(b: &Batch, o: &Options, v: *u32, start: i64, end: i64) {
+  var lo = start
+  var hi = end
+  while (lo < hi) {
+    var i = lo
+    var j = hi
+    var pivot = v[(i + j) / 2]
+    while (i <= j) {
+      while (compare(b, o, v[i], pivot) < 0) { i++ }
+      while (compare(b, o, v[j], pivot) > 0) { j-- }
+      if (i <= j) {
+        var tmp = v[i]
+        v[i] = v[j]
+        v[j] = tmp
+        i++
+        j--
+      }
+    }
+    if (j - lo < hi - i) {
+      sortRange(b, o, v, lo, j)
+      lo = i
+    } else {
+      sortRange(b, o, v, i, hi)
+      hi = j
+    }
+  }
+}
+unsafe fn sortBatch(b: &Batch, o: &Options) {
+  if (o.sort != "none") { sortRange(b, o, b.order.data, 0, @cast<i64>(b.order.n) - 1) }
+}
+struct Rule { base: Buf, text: Buf, neg: bool, dir: bool, anchor: bool }
+unsafe fn ignored(s: &Scan, path: str, name: str, dir: bool) -> bool {
+  var hit = false
+  for (var i: usize = 0; i < s.rules.n; i++) {
+    var r = s.rules.data[i]
+    if (r.dir && !dir) { continue }
+    var base = r.base.view()
+    if (starts(path, base) && fnmatch(r.text.p, r.anchor ? path.ptr + base.len : name.ptr, 1) == 0) { hit = !r.neg }
+  }
+  return hit
+}
+unsafe fn readFile(b: &mut Buf, p: str) -> bool {
+  var fd = open(p.ptr, 0)
+  if (fd < 0) { return false }
+  while (b.n < 16777216) {
+    b.room(8192)
+    var n = read(fd, b.p + b.n, 8192)
+    if (n <= 0) { break }
+    b.n += @cast<usize>(n)
+  }
+  _ = close(fd)
+  b.p[b.n] = 0
+  return true
+}
+fn trim(s: str) -> str {
+  var i: usize = 0
+  var j = s.len
+  while (i < j && s[i] <= 32) { i++ }
+  while (j > i && s[j - 1] <= 32) { j-- }
+  return s[i..j]
+}
+unsafe fn rules(s: &mut Scan, path: str) {
+  var p: Buf = {}
+  p.path(path, ".gitignore")
+  var b: Buf = {}
+  if (readFile(&mut b, p.view())) {
+    var v = b.view()
+    var i: usize = 0
+    while (i < v.len) {
+      var j = find(v, 10, i)
+      var a = trim(v[i..j])
+      i = j + 1
+      if (a.len == 0 || starts(a, "#")) { continue }
+      var r: Rule = {}
+      r.neg = starts(a, "!")
+      if (r.neg) { a = a[1..a.len] }
+      r.dir = ends(a, "/")
+      if (r.dir) { a = a[0..a.len - 1] }
+      r.anchor = find(a, 47, 0) < a.len
+      if (starts(a, "/")) { a = a[1..a.len] }
+      r.text.put(a)
+      r.base.path(path, "")
+      s.rules.push(r)
+    }
+  }
+  b.destroy()
+  p.destroy()
+}
+unsafe fn state(s: &Scan, path: str) -> u8 {
+  var v = s.git.view()
+  var code: u8 = 0
+  var i: usize = 0
+  while (i < v.len) {
+    var j = find(v, 0, i)
+    if (j - i >= 2) {
+      var a = v[i + 1..j]
+      if (a == path || (starts(a, path) && a.len > path.len && a[path.len] == 47)) { code = @cast<u8>(max(code & 240, v[i] & 240) | max(code & 15, v[i] & 15)) }
+    }
+    i = j + 1
+  }
+  return code
+}
+extern fn fork() -> i32
+extern fn pipe(f: *i32) -> i32
+extern fn dup2(f: i32, to: i32) -> i32
+extern fn execvp(file: *const u8, args: **const u8) -> i32
+extern fn waitpid(pid: i32, status: *i32, opts: i32) -> i32
+extern fn _exit(code: i32)
+fn gitRank(c: u8) -> u8 {
+  var sym: str = "-.I A?TDRMC"
+  if (c == 33) { return 2 }
+  if (c == 85) { return 9 }
+  if (c == 67) { return 7 }
+  var i = find(sym, c, 4)
+  return i == sym.len ? 1 : @cast<u8>(i - 1)
+}
+unsafe fn status(s: &mut Scan, path: str) -> bool {
+  var f: [2]i32 = {}
+  if (pipe(&mut f[0]) < 0) { return false }
+  var pid = fork()
+  if (pid == 0) {
+    _ = dup2(f[1], 1)
+    _ = close(f[0])
+    _ = close(f[1])
+    var dev = open("/dev/null", 1)
+    if (dev >= 0) { _ = dup2(dev, 2) }
+    var args: [13]*const u8 = {
+      "git", "-C", path.ptr, "--no-optional-locks", "-c", "core.quotepath=false", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=matching", "--", "."
+    }
+    var av: [14]*const u8 = {}
+    for (var k: usize = 0; k < 13; k++) { av[k] = args[k] }
+    _ = execvp("git", &mut av[0])
+    _exit(127)
+  }
+  _ = close(f[1])
+  var buf: Buf = {}
+  while (buf.n < 67108864) {
+    buf.room(8192)
+    var n = read(f[0], buf.p + buf.n, 8192)
+    if (n <= 0) { break }
+    buf.n += @cast<usize>(n)
+  }
+  _ = close(f[0])
+  var result = 0
+  _ = waitpid(pid, &mut result, 0)
+  if (result != 0 || pid < 0) {
+    buf.destroy()
+    return false
+  }
+  var v = buf.view()
+  var i: usize = 0
+  while (i < v.len) {
+    var j = find(v, 0, i)
+    var tag = v[i]
+    var fields = tag == 49 ? 8 : (tag == 50 ? 9 : (tag == 117 ? 10 : 1))
+    var c: u8 = 16 + gitRank(tag)
+    if (tag == 117) { c = 25 } else if (fields > 1 && i + 3 < j) { c = gitRank(v[i + 2]) * 16 + gitRank(v[i + 3]) }
+    for (var k = 0; k < fields && i < j; k++) { i = min(j, find(v[0..j], 32, i) + 1) }
+    if (i < j) {
+      var end = j
+      if (v[j - 1] == 47) { end-- }
+      s.git.byte(c)
+      s.git.put(path)
+      if (!ends(path, "/")) { s.git.byte(47) }
+      s.git.put(v[i..end])
+      s.git.byte(0)
+    }
+    i = j + 1
+    if (tag == 50 && i < v.len) { i = find(v, 0, i) + 1 }
+  }
+  buf.destroy()
+  return true
+}
+struct Id { dev: u64, ino: u64 }
+unsafe fn seen(ids: V<Id>, st: Stat) -> bool {
+  for (var i: usize = 0; i < ids.n; i++) { if (ids.data[i].dev == st.dev && ids.data[i].ino == st.ino) { return true } }
+  return false
+}
+unsafe fn totalSize(path: str) -> u64 {
+  var todo: V<Buf> = {}
+  var root: Buf = {}
+  root.put(path)
+  todo.push(root)
+  var sum: u64 = 0
+  var ids: V<Id> = {}
+  var buf: Buf = {}
+  buf.room(65536)
+  while (todo.n > 0) {
+    todo.n--
+    var p = todo.data[todo.n]
+    var fd = open(p.p, p.view() == path ? 65536 : 196608)
+    if (fd >= 0) {
+      var st: Stat = {}
+      if (fstat(fd, &mut st) == 0 && !seen(ids, st)) {
+        ids.push(Id { st.dev, st.ino })
+        while (true) {
+          var len = getdents64(fd, buf.p, 65536)
+          if (len <= 0) { break }
+          var i: usize = 0
+          while (i < @cast<usize>(len)) {
+            var q = buf.p + i
+            i += @cast<usize>(q[16]) + @cast<usize>(q[17]) * 256
+            var n = cs(q + 19)
+            if (n == "." || n == ".." || fstatat(fd, n.ptr, &mut st, 256) != 0) { continue }
+            if (st.mode >> 12 == 4) {
+              var child: Buf = {}
+              child.path(p.view(), n)
+              todo.push(child)
+            }
+            else if (st.mode >> 12 != 8) { continue } else if (st.links > 1) {
+              if (seen(ids, st)) { continue }
+              ids.push(Id { st.dev, st.ino })
+            }
+            sum += st.size
+          }
+        }
+      }
+      _ = close(fd)
+    }
+    p.destroy()
+  }
+  todo.dropAll()
+  ids.dropAll()
+  buf.destroy()
+  return sum
+}
+
+fn control(c: u32) -> bool {
+  return c < 32 || (c >= 127 && c <= 159) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0x200b || c == 0x200e || c == 0x200f || c == 0xfeff
+}
+unsafe fn escape(b: &mut Buf, n: str, literal: bool, json: bool) {
+  var quote = starts(n, "#") || starts(n, "~") || n == "{" || n == "}"
+  var apostrophe = false
+  var simple = true
+  var dirty = false
+  var special: str = "!\"$&()*;<=>?[\\^`|"
+  var i: usize = 0
+  while (i < n.len) {
+    var c = decode(n, i)
+    if (control(c) || c == 65533) {
+      dirty = true
+      quote = true
+      simple = false
+    }
+    else if (c == 39) {
+      apostrophe = true
+      quote = true
+    } else if (c == 32) { quote = true }
+    else if (c < 128 && find(special, @cast<u8>(c), 0) < special.len) {
+      quote = true
+      simple = false
+    }
+    else if ((i > 0 && (c == 35 || c == 126)) || c == 123 || c == 125) { simple = false }
+    i += c == 65533 ? 1 : step(c)
+  }
+  quote = quote && !literal
+  if (!dirty && !quote && !json) {
+    b.put(n)
+    return
+  }
+  var delim: u8 = apostrophe && simple ? 34 : 39
+  if (quote) { b.byte(delim) }
+  if (json) { b.byte(34) }
+  i = 0
+  while (i < n.len) {
+    var c = decode(n, i)
+    var len = step(c)
+    if (c == 10) { b.put("\\n") } else if (c == 9) { b.put("\\t") } else if (c == 13) { b.put("\\r") }
+    else if (json && (c == 34 || c == 92)) {
+      b.byte(92)
+      b.byte(@cast<u8>(c))
+    }
+    else if (json && c < 32) {
+      b.put("\\u")
+      b.radix(c, 16, 4)
+    }
+    else if (!json && control(c)) {
+      b.put("\\u{")
+      b.radix(c, 16, 1)
+      b.byte(125)
+    }
+    else if (c == 39 && quote && delim == 39) { b.put("'\\''") }
+    else if (c == 65533) {
+      b.put("�")
+      len = starts(n[i..n.len], "�") ? 3 : 1
+    }
+    else { b.put(n[i..i + len]) }
+    i += len
+  }
+  if (quote) { b.byte(delim) }
+  if (json) { b.byte(34) }
+}
+fn width(v: str) -> usize {
+  var i: usize = 0
+  var w: usize = 0
+  var prev: usize = 0
+  var join = false
+  while (i < v.len) {
+    var x = v[i]
+    if (x == 27 && i + 1 < v.len) {
+      var osc = v[i + 1] == 93
+      i += 2
+      while (i < v.len) {
+        var ch = v[i]
+        i++
+        if (!osc && ch >= 64 && ch <= 126) { break }
+        if (osc && ch == 27 && i < v.len && v[i] == 92) {
+          i++
+          break
+        }
+      }
+    }
+    else if (x < 128) {
+      if (x >= 32) { w++ }
+      prev = 1
+      i++
+    } else {
+      var c = decode(v, i)
+      i += c == 65533 ? 1 : step(c)
+      if (c == 65039 && prev == 1) {
+        w++
+        prev = 2
+      } else if (c == 8205) { join = true }
+      else if ((c >= 768 && c <= 879) || (c >= 65024 && c <= 65039) || (c >= 127995 && c <= 127999)) { continue }
+      else {
+        prev = ((c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe10 && c <= 0xfe6f) || (c >= 0xff01 && c <= 0xff60) || (c >= 0x1f300 && c <= 0x1faff) || (c >= 0x20000 && c <= 0x3fffd)) ? 2 : 1
+        if (!join) { w += prev }
+        join = false
+      }
+    }
+  }
+  return w
+}
+unsafe fn sizeText(b: &mut Buf, n: u64, mode: str, sep: bool, value: bool) {
+  var base: u64 = mode == "si" ? 1000 : 1024
+  if (mode == "bytes" || n < base) {
+    if (sep && n >= 1000) {
+      var p: u64 = 1
+      while (p <= n / 1000) { p *= 1000 }
+      b.number(n / p)
+      while (p > 1) {
+        p /= 1000
+        b.byte(44)
+        b.radix(n / p % 1000, 10, 3)
+      }
+    } else { b.number(n) }
+    if (mode != "bytes" && !value) { b.put(mode == "short" ? "B" : " B") }
+    return
+  }
+  var unit = base
+  var k: usize = 0
+  while (k < 3 && n > unit * (base - 1)) {
+    k++
+    unit *= base
+  }
+  var x = n / unit * 10 + (n % unit * 10 + unit / 2) / unit
+  if (x < 100) {
+    b.number(x / 10)
+    b.byte(46)
+    b.number(x % 10)
+  } else { b.number((x + 5) / 10) }
+  if (!value) {
+    if (mode != "short") { b.byte(32) }
+    var powers: str = "KMGT"
+    b.byte(powers[k])
+    if (mode == "iec") { b.byte(105) }
+    if (mode != "short") { b.byte(66) }
+  }
+}
+fn typeId(r: Entry) -> usize {
+  if (r.kind == 4) { return 0 }
+  if (r.kind == 8) { return (r.mode & 73) != 0 ? 4 : 1 }
+  if (r.kind == 10) { return r.linksDir ? 5 : 6 }
+  return r.kind == 1 ? 2 : (r.kind == 12 ? 3 : (r.kind == 2 ? 7 : (r.kind == 6 ? 8 : 9)))
+}
+unsafe fn lookup(table: str<'static>, n: str) -> str<'static> {
+  if (n.len == 0 || n.len > 32) { return "" }
+  var lo: usize = 0
+  var hi = table.len
+  while (lo < hi) {
+    var mid = (lo + hi) / 2
+    while (mid > lo && table[mid - 1] != 10) { mid-- }
+    var space = find(table, 32, mid)
+    if (space >= hi) { break }
+    var end = find(table, 10, space)
+    var cmp = folded(n, table[mid..space])
+    if (cmp == 0) { return table[space + 1..end] }
+    if (cmp < 0) { hi = mid } else { lo = end + 1 }
+  }
+  return ""
+}
+unsafe fn icon(o: &Options, r: Entry, n: str, unicode: bool) -> str<'static> {
+  var id = typeId(r)
+  if (unicode) { return t.UNICODE[id] }
+  if (o.icons.n > 0 && (r.kind == 4 || r.kind == 8)) {
+    var result = custom(o.icons, r.kind == 4 ? "dir-name." : "name.", n)
+    if (result != "") { return result }
+  }
+  if (r.kind == 4) {
+    for (var j: usize = 0; j < 20; j++) {
+      if (folded(t.DIR_NAMES[j], n) == 0) {
+        var glyph = lookup(t.FILENAMES, n)
+        if (glyph != "") { return glyph }
+      }
+    }
+  }
+  if (r.kind == 8) {
+    var glyph = lookup(t.FILENAMES, n)
+    if (glyph != "") { return glyph }
+    if (o.icons.n > 0) {
+      glyph = custom(o.icons, "extension.", extension(n))
+      if (glyph != "") { return glyph }
+    }
+    glyph = lookup(t.EXTENSIONS, extension(n))
+    if (glyph != "") { return glyph }
+    if (n.len >= 3 && folded(n[0..3], "log") == 0 && (n.len == 3 || digit(n[3]) || n[3] == 46 || n[3] == 45 || n[3] == 95)) { return "" }
+  }
+  if (o.icons.n > 0) {
+    var result = custom(o.icons, "filetype.", t.TYPES[id])
+    if (result != "") { return result }
+  }
+  return t.FANCY[id]
+}
+fn indicator(r: Entry, style: str) -> str<'static> {
+  if (style == "none") { return "" }
+  if (r.kind == 4) { return "/" }
+  if (style == "slash") { return "" }
+  if (r.kind == 8 && style == "classify" && (r.mode & 73) != 0) { return "*" }
+  return r.kind == 1 ? "|" : (r.kind == 10 ? "@" : (r.kind == 12 ? "=" : ""))
+}
+const RESET: str = "\x1b[0m"
+unsafe fn paint(b: &mut Buf, o: &Options, k: str, c: u64) {
+  if (o.colors.n > 0) {
+    var code = custom(o.colors, "", k)
+    if (code != "") {
+      b.put("\x1b[")
+      b.put(code)
+      b.byte(109)
+      return
+    }
+  }
+  b.put("\x1b[38;5;")
+  b.number(c)
+  b.byte(109)
+}
+unsafe fn paintName(b: &mut Buf, r: Entry, n: str, o: &Options) {
+  var id = typeId(r)
+  var ls = o.ls
+  var i: usize = 0
+  var best: str = ""
+  var priority = 0
+  while (i < ls.len) {
+    var j = find(ls, 58, i)
+    var a = ls[i..j]
+    i = j + 1
+    var k = find(a, 61, 0)
+    if (k == a.len) { continue }
+    var key = a[0..k]
+    var code = a[k + 1..a.len]
+    var valid = true
+    for (var p: usize = 0; p < code.len; p++) { if (!digit(code[p]) && code[p] != 59) { valid = false } }
+    var rankKey = key == "no" ? 1 : 0
+    if (key == (r.broken ? "or" : t.INDICATORS[id])) { rankKey = 2 }
+    if (id == 1 && starts(key, "*") && ends(n, key[1..key.len])) { rankKey = 3 }
+    if (rankKey >= priority && valid) {
+      priority = rankKey
+      best = code
+    }
+  }
+  if (priority > 0) {
+    b.put("\x1b[")
+    b.put(best)
+    b.byte(109)
+    return
+  }
+  paint(b, o, r.broken ? "file-type.symlink.broken" : t.COLOR_KEYS[id], r.broken ? 124 : (o.pale ? t.LIGHT[id] : t.DARK[id]))
+  if ((r.mode & 3072) != 0) { b.put("\x1b[48;5;124m") }
+}
+unsafe fn permissions(b: &mut Buf, r: Entry, o: &Options) {
+  var style = o.color == "always"
+  var types: str = "d.|s.llcb?"
+  if (style) { paintName(b, r, "", o) }
+  b.byte(types[typeId(r)])
+  if (style) { b.put(RESET) }
+  if (r.failed) { b.put("?????????") } else if (o.perm == "attributes") { b.byte(45) }
+  else if (o.perm == "octal") {
+    if (style) { paint(b, o, "permission.octal", 6) }
+    b.radix(r.mode & 4095, 8, 4)
+    if (style) { b.put(RESET) }
+  } else {
+    var rwx: str = "rwx"
+    for (var i: usize = 0; i < 9; i++) {
+      var set = ((r.mode >> (8 - i)) & 1) != 0
+      var c: u8 = set ? rwx[i % 3] : 45
+      if (i % 3 == 2 && ((r.mode >> (11 - i / 3)) & 1) != 0) { c = i == 8 ? (set ? 116 : 84) : (set ? 115 : 83) }
+      if (style) {
+        paint(b, o, c == 114 ? "permission.read" : (c == 119 ? "permission.write" : (c == 120 ? "permission.exec" : (c == 45 ? "permission.no-access" : "permission.exec-sticky"))), c == 114 ? 2 : (c == 119 ? 3 : (c == 120 ? 1 : (c == 45 ? (o.pale ? 240 : 245) : 5))))
+      }
+      b.byte(c)
+      if (style) { b.put(RESET) }
+    }
+  }
+  if (r.marker) { b.byte(64) }
+}
+extern fn getpwuid(id: u32) -> **u8
+extern fn getgrgid(id: u32) -> **u8
+extern fn localtime_r(sec: *i64, tm: *u64) -> *u64
+extern fn gmtime_r(sec: *i64, tm: *u64) -> *u64
+extern fn strftime(p: *u8, n: usize, f: *const u8, tm: *u64) -> usize
+struct Owner { id: u32, user: bool, value: Buf }
+struct Render {
+  line: Buf, field: Buf, writer: Buf, path: Buf, owners: V<Owner>, now: i64, emitted: bool, host: Buf, absolute: Buf
+}
+unsafe fn owner(b: &mut Buf, owners: &mut V<Owner>, id: u32, user: bool, o: &Options) {
+  for (var i: usize = 0; i < owners.n; i++) {
+    var a = owners.data[i]
+    if (a.id == id && a.user == user) {
+      b.put(a.value.view())
+      return
+    }
+  }
+  var a: Owner = {}
+  a.id = id
+  a.user = user
+  var p: **u8 = nullptr
+  if (!o.numeric) { p = user ? getpwuid(id) : getgrgid(id) }
+  if (p == nullptr) { a.value.number(id) } else {
+    var s = cs(*p)
+    var i: usize = 0
+    var j: usize = 0
+    while (i < s.len && j < o.truncate) {
+      i = min(s.len, i + step(decode(s, i)))
+      j++
+    }
+    escape(&mut a.value, s[0..i], true, false)
+    if (i < s.len) { a.value.put(o.marker) }
+  }
+  b.put(a.value.view())
+  owners.push(a)
+}
+unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
+  var sec = m.sec
+  if (sec < -9223372036 || sec > 9223372035) {
+    b.put(json ? "null" : "-")
+    return
+  }
+  if (mode == "relative" && !json) {
+    var delta = sec - now
+    var n = @cast<u64>(delta < 0 ? -delta : delta)
+    if (n < 11) {
+      b.put("now")
+      return
+    }
+    var div: [7]u64 = { 1, 60, 3600, 86400, 604800, 2592000, 31536000 }
+    var unit: [7]str = { "second", "minute", "hour", "day", "week", "month", "year" }
+    var k: usize = 6
+    while (n < div[k]) { k-- }
+    n /= div[k]
+    if (delta > 0) { b.put("in ") }
+    if (n == 1) { b.put(k == 2 ? "an" : "a") } else { b.number(n) }
+    b.byte(32)
+    b.put(unit[k])
+    if (n > 1) { b.byte(115) }
+    if (delta < 0) { b.put(" ago") }
+    return
+  }
+  var tm: [8]u64 = {}
+  var recent = sec <= now && sec > now - 15778476
+  var fmt: str = "%a %b %e %T %Y"
+  var temp: Buf = {}
+  if (json) {
+    _ = gmtime_r(&mut sec, &mut tm[0])
+    fmt = "%FT%T"
+    b.byte(34)
+  }
+  else {
+    _ = localtime_r(&mut sec, &mut tm[0])
+    if (mode == "iso") { fmt = recent ? "%m-%d %H:%M" : "%F" }
+    if (starts(mode, "+")) {
+      var j = find(mode, 10, 1)
+      var f = recent && j < mode.len ? mode[j + 1..mode.len] : mode[1..j]
+      for (var i: usize = 0; i < f.len; i++) {
+        if (f[i] == 37 && i + 1 < f.len) {
+          var pos = i + 1
+          var dotFlag = f[pos] == 46
+          if (dotFlag) { pos++ }
+          var digits: usize = 9
+          if (pos < f.len && digit(f[pos])) {
+            digits = @cast<usize>(f[pos] - 48)
+            pos++
+          }
+          if (pos < f.len && (f[pos] == 102 || f[pos] == 78)) {
+            if (dotFlag) { temp.byte(46) }
+            var frac: Buf = {}
+            frac.radix(m.nano, 10, 9)
+            temp.put(frac.view()[0..digits])
+            frac.destroy()
+            i = pos
+            continue
+          }
+        }
+        temp.byte(f[i])
+      }
+      temp.put("")
+      fmt = temp.view()
+    }
+  }
+  var a: [1024]u8 = {}
+  var count = strftime(&mut a[0], 1024, fmt.ptr, &mut tm[0])
+  b.put(a[0..count])
+  temp.destroy()
+  if (json) {
+    if (m.nano > 0) {
+      b.byte(46)
+      b.radix(m.nano, 10, 9)
+      while (b.p[b.n - 1] == 48) { b.n-- }
+    }
+    b.put("Z\"")
+  }
+}
+unsafe fn uri(b: &mut Buf, s: str) {
+  var hex: str = "0123456789ABCDEF"
+  for (var i: usize = 0; i < s.len; i++) {
+    var c = s[i]
+    if (letter(c) || digit(c) || c == 47 || c == 45 || c == 95 || c == 46 || c == 126) { b.byte(c) } else {
+      b.byte(37)
+      b.byte(hex[c >> 4])
+      b.byte(hex[c & 15])
+    }
+  }
+}
+unsafe fn target(b: &Batch, i: u32) -> str {
+  var lo: usize = 0
+  var hi = b.targets.n
+  while (lo < hi) {
+    var mid = (lo + hi) / 2
+    var a = b.targets.data[mid]
+    if (a.idx == i) { return cs(a.text.p) }
+    if (a.idx < i) { lo = mid + 1 } else { hi = mid }
+  }
+  return ""
+}
+fn fileName(n: str) -> str {
+  var end = n.len
+  while (end > 1 && n[end - 1] == 47) { end-- }
+  var i = end
+  while (i > 0 && n[i - 1] != 47) { i-- }
+  return i == end ? n : n[i..end]
+}
+unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: str, o: &Options, batch: &Batch, i: u32, k: str) {
+  b.clear()
+  var r = batch.rows.data[i]
+  var style = o.color == "always"
+  if (k == "name") {
+    var n = batch.name(i)
+    var name = o.layout == "tree" && dir == "" ? fileName(n) : n
+    if (o.link == "always") {
+      b.put("\x1b]8;;file://")
+      uri(b, host)
+      if (!starts(n, "/")) {
+        uri(b, dir)
+        if (!ends(dir, "/")) { b.byte(47) }
+      }
+      uri(b, n)
+      b.put("\x1b\\")
+    }
+    if (style) { paintName(b, r, name, o) }
+    if (o.icon == "always") {
+      b.put(icon(o, r, name, o.theme == "unicode"))
+      b.put(o.separator)
+    }
+    escape(b, name, o.literal, false)
+    if (style) { b.put(RESET) }
+    if (o.link == "always") { b.put("\x1b]8;;\x1b\\") }
+    b.put(indicator(r, o.indicator))
+    if (r.kind == 10) {
+      var dest = target(batch, i)
+      if (dest.len > 0) {
+        b.byte(32)
+        b.put(o.arrow)
+        b.byte(32)
+        if (style) { paintName(b, r, dest, o) }
+        escape(b, dest, true, false)
+        if (style) { b.put(RESET) }
+      }
+    }
+    return
+  }
+  if (k == "permission") {
+    permissions(b, r, o)
+    return
+  }
+  if (k == "git") {
+    var sym: str = "-.IN?TDRMC"
+    var colors: [10]u64 = { 245, 245, 245, 2, 2, 3, 1, 2, 3, 1 }
+    for (var j = 0; j < 2; j++) {
+      var x = j == 0 ? r.git >> 4 : r.git & 15
+      if (style) { paint(b, o, "git-status.default", colors[x]) }
+      b.byte(sym[x])
+      if (style) { b.put(RESET) }
+    }
+    return
+  }
+  if (r.failed || k == "context") {
+    b.byte(63)
+    return
+  }
+  if (k == "inode" || k == "allocated_size") {
+    if (style) { paint(b, o, "inode.valid", o.pale ? 90 : 13) }
+    if (k == "inode") { b.number(batch.inodes.data[i]) } else if (o.human) { sizeText(b, batch.allocated.data[i], o.size, false, false) } else { b.number((batch.allocated.data[i] + 1023) / 1024) }
+  }
+  else {
+    var m = batch.meta.data[i]
+    if (k == "user" || k == "group") {
+      if (style) { paint(b, o, k, k == "user" ? (o.pale ? 26 : 230) : (o.pale ? 28 : 187)) }
+      owner(b, owners, k == "user" ? m.uid : m.gid, k == "user", o)
+    }
+    else if (k == "links") {
+      if (style) { paint(b, o, "links.valid", o.pale ? 90 : 13) }
+      b.number(m.links)
+    }
+    else if (k == "date") {
+      if (style) {
+        paint(b, o, m.sec > now - 3600 ? "date.hour-old" : (m.sec > now - 86400 ? "date.day-old" : "date.older"), m.sec > now - 3600 ? (o.pale ? 28 : 40) : (m.sec > now - 86400 ? (o.pale ? 34 : 42) : (o.pale ? 30 : 36)))
+      }
+      dateText(b, m, o.date, now, false)
+    }
+    else {
+      var x = m.size
+      if (style) {
+        paint(b, o, x < 1048576 ? "size.small" : (x < 1073741824 ? "size.medium" : "size.large"), x < 1048576 ? (o.pale ? 130 : 229) : (x < 1073741824 ? (o.pale ? 166 : 216) : (o.pale ? 124 : 172)))
+      }
+      if (r.kind == 2 || r.kind == 6) {
+        b.number(((x >> 8) & 4095) | ((x >> 32) & 0xfffff000))
+        b.put(", ")
+        b.number((x & 255) | ((x >> 12) & 0xffffff00))
+      }
+      else { sizeText(b, x, o.size, o.thousands == "en", k == "size_value") }
+    }
+  }
+  if (style) { b.put(RESET) }
+}
+
+unsafe fn jsonEntry(b: &mut Buf, path: &mut Buf, batch: &Batch, i: u32, parent: str) {
+  var n = batch.name(i)
+  var r = batch.rows.data[i]
+  var m = batch.meta.data[i]
+  var types: [10]str = {
+    "directory", "file", "pipe", "socket", "file", "symlink", "symlink", "char-device", "block-device", "special"
+  }
+  b.put("{\"name\":")
+  escape(b, n, true, true)
+  b.put(",\"path\":")
+  path.path(parent, n)
+  escape(b, path.view(), true, true)
+  b.put(",\"type\":")
+  escape(b, types[typeId(r)], true, true)
+  b.put(",\"size\":")
+  b.number(m.size)
+  b.put(",\"uid\":")
+  b.number(m.uid)
+  b.put(",\"gid\":")
+  b.number(m.gid)
+  b.put(",\"mode\":")
+  b.number(r.mode)
+  b.put(",\"inode\":")
+  b.number(batch.inodes.data[i])
+  b.put(",\"links\":")
+  b.number(m.links)
+  b.put(",\"date\":")
+  dateText(b, m, "", 0, true)
+  if (r.kind == 10) {
+    var dest = target(batch, i)
+    if (dest.len > 0) {
+      b.put(",\"target\":")
+      escape(b, dest, true, true)
+    }
+  }
+  b.byte(125)
+}
+unsafe fn emit(r: &mut Render, json: bool) {
+  if (!json) { r.line.byte(10) }
+  if (r.writer.n + r.line.n > 65536) { r.writer.flush() }
+  r.writer.put(r.line.view())
+  r.line.clear()
+  r.emitted = true
+}
+fn title(k: str) -> str<'static> {
+  if (k == "permission") { return "Permissions" }
+  if (k == "date") { return "Date Modified" }
+  if (k == "size" || k == "size_value") { return "Size" }
+  if (k == "allocated_size") { return "Allocated Size" }
+  if (k == "user") { return "User" }
+  if (k == "group") { return "Group" }
+  if (k == "inode") { return "INode" }
+  if (k == "git") { return "Git" }
+  if (k == "links") { return "Links" }
+  return k == "context" ? "Context" : "Name"
+}
+fn right(k: str) -> bool { return k == "size" || k == "size_value" || k == "links" || k == "inode" || k == "allocated_size" }
+unsafe fn edge(b: &mut Buf, levels: V<bool>, last: bool, o: &Options) {
+  if (o.color == "always") { paint(b, o, "tree-edge", o.pale ? 240 : 245) }
+  for (var j: usize = 0; j < levels.n; j++) { b.put(levels.data[j] ? "│   " : "    ") }
+  b.put(last ? "└── " : "├── ")
+  if (o.color == "always") { b.put(RESET) }
+}
+unsafe fn measure(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, lo: usize, hi: usize) -> V<usize> {
+  var sizes: V<usize> = {}
+  for (var j: usize = 0; j < o.blocks.n; j++) {
+    var k = o.blocks.data[j]
+    var w: usize = o.header && o.layout != "grid" ? title(k).len : 0
+    if (j + 1 < o.blocks.n || o.layout == "grid" || right(k) || o.header) {
+      for (var p = lo; p < hi; p++) {
+        field(&mut r.field, &mut r.owners, r.now, r.host.view(), dir, o, b, v.data[p], k)
+        w = max(w, width(r.field.view()))
+      }
+    }
+    sizes.push(w)
+  }
+  return sizes
+}
+unsafe fn headings(r: &mut Render, sizes: V<usize>, o: &Options, indent: usize) {
+  r.line.pad(indent)
+  for (var j: usize = 0; j < sizes.n; j++) {
+    var label = title(o.blocks.data[j])
+    var gap = max(sizes.data[j], label.len) - label.len
+    if (j > 0) { r.line.byte(32) }
+    if (o.color == "always") { r.line.put("\x1b[4m") }
+    r.line.pad(gap / 2)
+    r.line.put(label)
+    if (j + 1 < sizes.n || o.color == "always") { r.line.pad(gap - gap / 2) }
+    if (o.color == "always") { r.line.put(RESET) }
+  }
+  emit(r, false)
+}
+unsafe fn cell(r: &mut Render, b: &Batch, i: u32, o: &Options, dir: str, sizes: V<usize>, pad: bool, levels: V<bool>, branch: bool, last: bool) {
+  var at: usize = 0
+  if (branch) {
+    while (at < o.blocks.n && o.blocks.data[at] != "name") { at++ }
+    if (at == o.blocks.n) { at = 0 }
+  }
+  for (var j: usize = 0; j < o.blocks.n; j++) {
+    var k = o.blocks.data[j]
+    if (j > 0) { r.line.byte(32) }
+    if (branch && j == at) { edge(&mut r.line, levels, last, o) }
+    field(&mut r.field, &mut r.owners, r.now, r.host.view(), dir, o, b, i, k)
+    var align = right(k) || pad || j + 1 < o.blocks.n
+    var gap: usize = 0
+    if (align) {
+      var w = width(r.field.view())
+      if (w < sizes.data[j]) { gap = sizes.data[j] - w }
+    }
+    if (right(k)) { r.line.pad(gap) }
+    r.line.put(r.field.view())
+    if (!right(k)) { r.line.pad(gap) }
+  }
+}
+fn columns(available: usize, w: usize, n: usize) -> usize { return max(1, min(n, (min(available, ~0usize - 2) + 2) / (w + 2))) }
+unsafe fn listing(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, parent: str, indent: usize) {
+  if (o.json) {
+    for (var p: usize = 0; p < v.n; p++) {
+      if (r.emitted) { r.line.put(",\n") }
+      jsonEntry(&mut r.line, &mut r.path, b, v.data[p], parent)
+      emit(r, true)
+    }
+    return
+  }
+  var sizes = measure(r, b, v, o, dir, 0, v.n)
+  if (o.header && o.layout != "grid") { headings(r, sizes, o, indent) }
+  var w: usize = sizes.n == 0 ? 0 : sizes.n - 1
+  for (var j: usize = 0; j < sizes.n; j++) { w += sizes.data[j] }
+  var cols: usize = o.layout == "grid" ? columns(max(o.width, indent) - indent, w, v.n) : 1
+  var rows = (v.n + cols - 1) / cols
+  var per: V<V<usize>> = {}
+  if (cols > 1 && sizes.n > 1) {
+    for (var p: usize = 0; p < v.n; p += rows) { per.push(measure(r, b, v, o, dir, p, min(p + rows, v.n))) }
+  }
+  var levels: V<bool> = {}
+  for (var j: usize = 0; j < rows; j++) {
+    r.line.pad(indent)
+    for (var p = j; p < v.n; p += rows) {
+      if (p != j) { r.line.pad(2) }
+      var widths = sizes
+      if (per.n != 0) { widths = per.data[p / rows] }
+      cell(r, b, v.data[p], o, dir, widths, p + rows < v.n, levels, false, false)
+    }
+    emit(r, false)
+  }
+  for (var k: usize = 0; k < per.n; k++) { per.data[k].dropAll() }
+  per.dropAll()
+  sizes.dropAll()
+}
+struct Frame {
+  path: Buf, absolute: Buf, depth: usize, b: Batch, widths: V<usize>, pos: usize, opened: bool, rules: usize, weight: usize
+}
+unsafe fn truncateRules(s: &mut Scan, n: usize) {
+  while (s.rules.n > n) {
+    s.rules.n--
+    s.rules.data[s.rules.n].base.destroy()
+    s.rules.data[s.rules.n].text.destroy()
+  }
+}
+unsafe fn walk(r: &mut Render, s: &mut Scan, o: &Options, root: str, multiple: bool) {
+  var stack: V<Frame> = {}
+  var levels: V<bool> = {}
+  var ids: V<Id> = {}
+  var tree = o.layout == "tree"
+  var first: Frame = {}
+  first.path.put(root)
+  stack.push(first)
+  var retained: usize = 0
+  var budget: usize = 262144
+  while (stack.n > 0) {
+    stack.n--
+    var f = stack.data[stack.n]
+    retained -= f.weight
+    if (!f.opened) {
+      if (f.pos > 0) {
+        truncateRules(s, f.rules)
+        ids.n = f.depth
+      }
+      f.rules = s.rules.n
+      if (o.gitignore) { rules(s, f.path.view()) }
+      var fd = open(f.path.p, 65536)
+      var st: Stat = {}
+      if (fd < 0) {
+        issue(s, f.depth == 0 ? 2 : 1, f.path.view(), cs(strerror(*__errno_location())))
+      }
+      else if (o.follow == "all" && fstat(fd, &mut st) == 0 && seen(ids, st)) {
+        issue(s, 1, f.path.view(), "Symbolic link loop detected")
+        _ = close(fd)
+      }
+      else {
+        scanDir(&mut f.b, s, o, fd, f.path.view())
+        _ = close(fd)
+        ids.push(Id { st.dev, st.ino })
+        sortBatch(&f.b, o)
+        if (o.link == "always") {
+          var p = realpath(f.path.p, nullptr)
+          f.absolute.put(cs(p))
+          free(@cast<*void>(p))
+        } else if (tree) { f.absolute.put(f.path.view()) }
+        budget = max(budget, f.b.names.n + f.b.order.n * 80 + f.b.targets.n * 4096)
+        f.opened = true
+        if (tree) {
+          f.widths = measure(r, &f.b, f.b.order, o, f.absolute.view(), 0, f.b.order.n)
+        }
+        else {
+          if (f.pos == 0) {
+            if (!o.json && (multiple || o.recursive)) {
+              if (r.emitted) { r.line.byte(10) }
+              r.line.pad(f.depth * 2)
+              escape(&mut r.line, f.path.view(), true, false)
+              r.line.byte(58)
+              emit(r, false)
+            }
+            listing(r, &f.b, f.b.order, o, f.absolute.view(), f.path.view(), o.recursive ? (f.depth + 1) * 2 : 0)
+            if (o.recursive) { r.writer.flush() }
+          }
+          var pending: Batch = {}
+          if (o.recursive && f.depth + 1 < o.depth) {
+            for (var j: usize = 0; j < f.b.order.n; j++) {
+              var i = f.b.order.data[j]
+              var row = f.b.rows.data[i]
+              if (row.kind != 4) { continue }
+              var n = f.b.name(i)
+              if (n == "." || n == "..") { continue }
+              row.start = @cast<u32>(pending.names.n)
+              pending.names.put(n)
+              row.end = @cast<u32>(pending.names.n)
+              pending.order.push(@cast<u32>(pending.rows.n))
+              pending.rows.push(row)
+            }
+          }
+          f.b.destroy()
+          f.b = pending
+        }
+      }
+    }
+    var descend = false
+    while (f.pos < f.b.order.n) {
+      if (tree && f.pos >= o.limit) {
+        edge(&mut r.line, levels, true, o)
+        r.line.put("... and ")
+        r.line.number(f.b.order.n - f.pos)
+        r.line.put(" more")
+        emit(r, false)
+        break
+      }
+      var i = f.b.order.data[f.pos]
+      f.pos++
+      var last = f.pos == f.b.order.n
+      if (tree) {
+        cell(r, &f.b, i, o, f.absolute.view(), f.widths, false, levels, true, last)
+        emit(r, false)
+      }
+      if (f.b.rows.data[i].kind != 4 || f.depth + 1 >= o.depth) { continue }
+      var n = f.b.name(i)
+      if (n == "." || n == "..") { continue }
+      var child: Frame = {}
+      child.path.path(f.path.view(), n)
+      child.depth = f.depth + 1
+      if (tree) {
+        levels.push(!last)
+        r.writer.flush()
+      }
+      f.weight = f.b.names.n + f.b.order.n * 80 + f.b.targets.n * 4096
+      if (last || retained + f.weight > budget) {
+        f.b.destroy()
+        f.widths.dropAll()
+        f.absolute.destroy()
+        f.weight = 0
+        f.opened = last
+      }
+      retained += f.weight
+      stack.push(f)
+      stack.push(child)
+      descend = true
+      break
+    }
+    if (!descend) {
+      truncateRules(s, f.rules)
+      ids.n = f.depth
+      if (tree && f.depth > 0) { levels.n = f.depth - 1 }
+      f.path.destroy()
+      f.absolute.destroy()
+      f.b.destroy()
+      f.widths.dropAll()
+    }
+  }
+  stack.dropAll()
+  ids.dropAll()
+  levels.dropAll()
+}
+unsafe fn runApp(o: &mut Options) -> i32 {
+  var scan: Scan = {}
+  scan.need = requirements(o)
+  var r: Render = {}
+  r.now = time(nullptr)
+  r.writer.room(65536)
+  if (o.link == "always") {
+    r.host.room(256)
+    if (gethostname(r.host.p, 256) == 0) { r.host.n = strlen(r.host.p) }
+    var p = realpath(".", nullptr)
+    r.absolute.put(cs(p))
+    free(@cast<*void>(p))
+  }
+  if (scan.need.git) {
+    var found = false
+    for (var i: usize = 0; i < o.paths.n; i++) { if (status(&mut scan, o.paths.data[i])) { found = true } }
+    if (!found && o.blocks.n > 1) {
+      var count: usize = 0
+      for (var j: usize = 0; j < o.blocks.n; j++) {
+        if (o.blocks.data[j] != "git") {
+          o.blocks.data[count] = o.blocks.data[j]
+          count++
+        }
+      }
+      o.blocks.n = count
+    }
+  }
+  var args: Batch = {}
+  for (var j: usize = 0; j < o.paths.n; j++) { collect(&mut args, &mut scan, o, -100, ".", o.paths.data[j], 0, true) }
+  sortBatch(&args, o)
+  if (o.json) { r.writer.byte(91) }
+  if (o.layout == "tree") {
+    var sizes = measure(&mut r, &args, args.order, o, "", 0, args.order.n)
+    if (o.header) { headings(&mut r, sizes, o, 0) }
+    var levels: V<bool> = {}
+    for (var j: usize = 0; j < args.order.n; j++) {
+      var i = args.order.data[j]
+      cell(&mut r, &args, i, o, "", sizes, false, levels, false, false)
+      emit(&mut r, false)
+      r.writer.flush()
+      if (args.rows.data[i].kind == 4 && o.depth > 0) { walk(&mut r, &mut scan, o, args.name(i), false) }
+    }
+  }
+  else {
+    var files: V<u32> = {}
+    var dirs: V<u32> = {}
+    for (var j: usize = 0; j < args.order.n; j++) {
+      var i = args.order.data[j]
+      if (args.rows.data[i].kind == 4 && !o.dirs) { dirs.push(i) } else { files.push(i) }
+    }
+    if (files.n > 0) {
+      var cwd = cs(r.absolute.p)
+      listing(&mut r, &args, files, o, cwd, "", 0)
+    }
+    for (var j: usize = 0; j < dirs.n; j++) { walk(&mut r, &mut scan, o, args.name(dirs.data[j]), args.order.n > 1) }
+  }
+  if (o.json) { r.writer.put("]\n") }
+  r.writer.flush()
+  return scan.code
+}
+unsafe fn cli(argc: i32, argv: **u8) -> i32 {
+  _ = signal(13, 1)
+  _ = setlocale(0, "C.UTF-8")
+  var flags = defaults()
+  var bad = parse(&mut flags, argc, argv)
+  if (bad != "") {
+    err("blsd: invalid option or value: ")
+    var b: Buf = {}
+    escape(&mut b, bad, true, false)
+    err(b.view())
+    err("\n")
+    return 2
+  }
+  var o = defaults()
+  if (flags.action != "") { o = flags } else {
+    if (!configure(&mut o, &flags)) { return 2 }
+    if (o.color == "auto" && env("NO_COLOR") != "") { o.color = "never" }
+    _ = option(&mut o, "ftime", env("LSD_FILE_TIME"))
+    var style = env("TIME_STYLE")
+    _ = option(&mut o, "date", style == "long-iso" ? "+%F %H:%M" : (style == "full-iso" ? "+%F %T.%f %z" : style))
+    if (flags.ignores.n > 0) { o.ignores.n = 0 }
+    if (flags.filters.n > 0) { o.filters.n = 0 }
+    _ = parse(&mut o, argc, argv)
+  }
+  if (!resolve(&mut o)) {
+    err("blsd: -R conflicts with -d and --tree\n")
+    return 2
+  }
+  if (o.action != "") {
+    var buf: Buf = {}
+    buf.put(o.action == "help" ? t.HELP : (o.action == "config" ? t.CONFIG : "blsd 0.1.0\n"))
+    buf.flush()
+    return 0
+  }
+  o.pale = env("TERM_BACKGROUND") == "light"
+  var theme = o.pale ? o.light : o.dark
+  if (o.color == "always") {
+    if (theme == "no-color") { o.color = "never" } else if (theme != "no-lscolors") {
+      o.ls = env("LS_COLORS")
+      if (!o.skip) { themeFile(&mut o, theme == "default" ? "colors" : theme, 1) }
+    }
+  }
+  if (!o.skip && o.icon == "always" && o.theme == "fancy") { themeFile(&mut o, "icons", 2) }
+  return runApp(&mut o)
+}
+fn main(argc: i32, argv: **u8) -> i32 { unsafe { return cli(argc, argv) } }

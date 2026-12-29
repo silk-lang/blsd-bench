@@ -1,0 +1,67 @@
+[
+  {
+    "workload": "Startup",
+    "entries": 20,
+    "command": "tiny"
+  },
+  {
+    "workload": "Names",
+    "entries": 12000,
+    "command": "flat"
+  },
+  {
+    "workload": "Large names",
+    "entries": 50000,
+    "command": "large"
+  },
+  {
+    "workload": "Unsorted",
+    "entries": 50002,
+    "command": "-f large"
+  },
+  {
+    "workload": "Version",
+    "entries": 12000,
+    "command": "-v flat"
+  },
+  {
+    "workload": "Grid",
+    "entries": 12000,
+    "command": "--grid -w 120 flat"
+  },
+  {
+    "workload": "Long",
+    "entries": 12002,
+    "command": "-la flat"
+  },
+  {
+    "workload": "Size sort",
+    "entries": 12000,
+    "command": "-S flat"
+  },
+  {
+    "workload": "JSON",
+    "entries": 12000,
+    "command": "--json flat"
+  },
+  {
+    "workload": "Styled",
+    "entries": 2000,
+    "command": "--color always --icon always -l styled"
+  },
+  {
+    "workload": "Recursive",
+    "entries": 8256,
+    "command": "-R broad"
+  },
+  {
+    "workload": "Tree",
+    "entries": 8257,
+    "command": "--tree broad"
+  },
+  {
+    "workload": "Deep",
+    "entries": 121,
+    "command": "--tree deep"
+  }
+]

@@ -1,0 +1,335 @@
+{
+  "date -u": "Tue Dec 29 00:08:36 UTC 2026",
+  "uname -a": "Linux a4b1d8ef9cb9 6.18.64 #1 SMP Fri Nov 20 00:21:14 UTC 2026 x86_64 GNU/Linux",
+  "cat /etc/os-release": "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"13\"\nVERSION=\"13 (trixie)\"\nVERSION_CODENAME=trixie\nDEBIAN_VERSION_FULL=13.6\nID=debian\nHOME_URL=\"https://www.debian.org/\"\nSUPPORT_URL=\"https://www.debian.org/support\"\nBUG_REPORT_URL=\"https://bugs.debian.org/\"",
+  "lscpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           46 bits physical, 57 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  5\nOn-line CPU(s) list:                     0-4\nVendor ID:                               GenuineIntel\nModel name:                              INTEL(R) XEON(R) PLATINUM 8573C\nCPU family:                              6\nModel:                                   207\nThread(s) per core:                      1\nCore(s) per socket:                      5\nSocket(s):                               1\nStepping:                                2\nBogoMIPS:                                4599.99\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx_vnni avx512_bf16 arat avx512vbmi umip waitpkg avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid cldemote movdiri movdir64b fsrm serialize tsxldtrk avx512_fp16 arch_capabilities\nHypervisor vendor:                       KVM\nVirtualization type:                     full\nL1d cache:                               144 KiB (3 instances)\nL1i cache:                               96 KiB (3 instances)\nL2 cache:                                6 MiB (3 instances)\nL3 cache:                                260 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-4\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Vulnerable\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Vulnerable\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Vulnerable\nVulnerability Spectre v1:                Vulnerable: __user pointer sanitization and usercopy barriers only; no swapgs barriers\nVulnerability Spectre v2:                Vulnerable; STIBP: disabled; PBRSB-eIBRS: Not affected; BHI: Vulnerable\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected",
+  "cat /sys/fs/cgroup/cpu.max": "400000 100000",
+  "cat /sys/fs/cgroup/memory.max": "17179869184",
+  "stat -f -c %T .": "overlayfs",
+  "blood --version": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+  "silk --version --json": "{\"version\":\"0.1.0-dev.13290+g23af84aff411\",\"id\":\"13290-23af84aff411\",\"commit\":\"23af84aff4118d6657a5ca77497a9f784240b1d3\",\"target\":\"x86_64-unknown-linux-gnu\"}",
+  "rustc +stable -Vv": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-unknown-linux-gnu\nrelease: 1.101.0\nLLVM version: 23.1.8",
+  "rustc +nightly -Vv": "rustc 1.103.0-nightly (69d1f356e 2026-12-27)\nbinary: rustc\ncommit-hash: 69d1f356ef897d81becf3a29c0cfa47f9e467a63\ncommit-date: 2026-12-27\nhost: x86_64-unknown-linux-gnu\nrelease: 1.103.0-nightly\nLLVM version: 23.1.8",
+  "rustup component list --toolchain nightly --installed": "cargo-x86_64-unknown-linux-gnu\nrust-std-x86_64-unknown-linux-gnu\nrustc-x86_64-unknown-linux-gnu\nrustc-codegen-cranelift-x86_64-unknown-linux-gnu\nrustfmt-x86_64-unknown-linux-gnu",
+  "cargo +stable -V": "cargo 1.101.0 (6b5fa4792 2026-12-16)",
+  "cargo +nightly -V": "cargo 1.103.0-nightly (02e765c49 2026-12-25)",
+  "clang --version": "clang version 23.1.8 (https://github.com/llvm/llvm-project 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /workspace/llvm23/bin",
+  "ld --version": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "strip --version": "GNU strip (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) any later version.\nThis program has absolutely no warranty.",
+  "ldd --version": "ldd (Debian GLIBC 2.41-12+deb13u3) 2.41\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\nWritten by Roland McGrath and Ulrich Drepper.",
+  "gcc --version": "gcc (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "python -V": "Python 3.12.14",
+  "git --version": "git version 2.52.0",
+  "affinity": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "commands": {
+    "Blood-LLVM-debug": {
+      "argv": [
+        "blood",
+        "build",
+        "blsd.main",
+        "--dev",
+        "--opt",
+        "0",
+        "--lto",
+        "off",
+        "-o",
+        "/workspace/comparison/.work/trial/app"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Blood-LLVM-release": {
+      "argv": [
+        "blood",
+        "build",
+        "blsd.main",
+        "--release",
+        "--opt",
+        "2",
+        "--lto",
+        "off",
+        "-o",
+        "/workspace/comparison/.work/trial/app"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Silk-LLVM-debug": {
+      "argv": [
+        "silk",
+        "--backend=llvm",
+        "-O0",
+        "-fbounds-checks",
+        "-L/lib/x86_64-linux-gnu",
+        "-l:libc.so.6",
+        "--cache-dir",
+        "/workspace/comparison/.work/trial/cache",
+        "-o",
+        "/workspace/comparison/.work/trial/app",
+        "main.silk"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Silk-LLVM-release": {
+      "argv": [
+        "silk",
+        "--backend=llvm",
+        "-O2",
+        "-fbounds-checks",
+        "-L/lib/x86_64-linux-gnu",
+        "-l:libc.so.6",
+        "--cache-dir",
+        "/workspace/comparison/.work/trial/cache",
+        "-o",
+        "/workspace/comparison/.work/trial/app",
+        "main.silk"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Silk-Direct-debug": {
+      "argv": [
+        "silk",
+        "--backend=direct",
+        "-O0",
+        "-fbounds-checks",
+        "-L/lib/x86_64-linux-gnu",
+        "-l:libc.so.6",
+        "--cache-dir",
+        "/workspace/comparison/.work/trial/cache",
+        "-o",
+        "/workspace/comparison/.work/trial/app",
+        "main.silk"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Silk-Direct-release": {
+      "argv": [
+        "silk",
+        "--backend=direct",
+        "-O2",
+        "-fbounds-checks",
+        "-L/lib/x86_64-linux-gnu",
+        "-l:libc.so.6",
+        "--cache-dir",
+        "/workspace/comparison/.work/trial/cache",
+        "-o",
+        "/workspace/comparison/.work/trial/app",
+        "main.silk"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Rust-LLVM-debug": {
+      "argv": [
+        "/home/agent/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--frozen",
+        "--offline",
+        "-j4"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "RUSTC": "/home/agent/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+        "RUSTFLAGS": "",
+        "CARGO_TARGET_DIR": "/workspace/comparison/.work/trial/cache",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Rust-LLVM-release": {
+      "argv": [
+        "/home/agent/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--frozen",
+        "--offline",
+        "-j4",
+        "--release"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "RUSTC": "/home/agent/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
+        "RUSTFLAGS": "",
+        "CARGO_TARGET_DIR": "/workspace/comparison/.work/trial/cache",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Rust-LLVM-nightly-debug": {
+      "argv": [
+        "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--frozen",
+        "--offline",
+        "-j4"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "RUSTC": "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
+        "RUSTFLAGS": "",
+        "CARGO_TARGET_DIR": "/workspace/comparison/.work/trial/cache",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Rust-LLVM-nightly-release": {
+      "argv": [
+        "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--frozen",
+        "--offline",
+        "-j4",
+        "--release"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "RUSTC": "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
+        "RUSTFLAGS": "",
+        "CARGO_TARGET_DIR": "/workspace/comparison/.work/trial/cache",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Rust-Cranelift-debug": {
+      "argv": [
+        "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--frozen",
+        "--offline",
+        "-j4"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "RUSTC": "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
+        "RUSTFLAGS": "-Zcodegen-backend=cranelift",
+        "CARGO_TARGET_DIR": "/workspace/comparison/.work/trial/cache",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    },
+    "Rust-Cranelift-release": {
+      "argv": [
+        "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo",
+        "build",
+        "--frozen",
+        "--offline",
+        "-j4",
+        "--release"
+      ],
+      "env": {
+        "XDG_CACHE_HOME": "/workspace/comparison/.work/trial/cache",
+        "SILK_NO_LLVM_DAEMON": "1",
+        "BLOOD_JOBS": "4",
+        "BLOOD_CPU": "generic",
+        "BLOOD_CC": "/workspace/llvm23/bin/clang",
+        "RUSTC": "/home/agent/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
+        "RUSTFLAGS": "-Zcodegen-backend=cranelift",
+        "CARGO_TARGET_DIR": "/workspace/comparison/.work/trial/cache",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      }
+    }
+  },
+  "sources": {
+    "blood/LICENSE": "600cc67cc4cb2f5ea317dcfc687ad1c74dc4bec8782bbe9db0afd83513b935b7",
+    "blood/LICENSE-lsd": "600cc67cc4cb2f5ea317dcfc687ad1c74dc4bec8782bbe9db0afd83513b935b7",
+    "blood/package.blood": "ecaed3e9d665e06d975443a31cdbca51d1ce367905a7c4fc780e50370eb0d3a3",
+    "blood/src/glob.blood": "7b16e80d02804ff94dcf11f05da580f6fa37b3146c85a848e2907b59d4725df0",
+    "blood/src/sort.blood": "f31ea240a9b633d1cea8299d98309fbe6337440a36fe4745e45914db072ab88c",
+    "blood/src/icons.blood": "4e28c634e9af80cf22586dfc95330034c933a1783b94e0449df6dfe21d8421f1",
+    "blood/src/cli.blood": "3b6b527673774f53c2905e0176a039b068cfb8a5de4e1e8350ed8a933d5b2c8d",
+    "blood/src/listing_tests.blood": "d41b86a92411faac862bfe21fd112e27dbe81dc35f25fb95213cdb56c43d9596",
+    "blood/src/render.blood": "7fd15bfc84923e0171ff85316067c9ad9ff3b6c403625868e40b4543a13c94c7",
+    "blood/src/format_tests.blood": "50e48d46e3bb58cae258ca82ec3a08b02a7ab3ce917838c7ba5e7e95ed83fa13",
+    "blood/src/main.blood": "2eeb89e233188ca093877195499065223dffc1edcb9db1c94e0ce715d09591cd",
+    "blood/src/format.blood": "ff2875104c8772489d23266dbd16cc9b3bfdca1f38b34b4f4a32396fb0fac21e",
+    "blood/src/escape.blood": "aac861f2ed063da766505731a53b1d6d6252a173667f9a127c025f89e5944176",
+    "blood/src/scan.blood": "0f668a6023516c7dff58f2024d48c5b48536566c998f33fd8ffa1c83ef550910",
+    "blood/src/config.blood": "44c987fc9e1261ec029bc2d95aaa45d976ae25875cd9dd14d93353cd2d8e2c7d",
+    "blood/src/sys.blood": "49fc4df55392bbad56dc614bcacee2dfe81b75b59782c98b759cc99893b0fd58",
+    "blood/src/grid.blood": "7643a91dfefb3de977deec530dfeac353cf01c05f50d7629c2798c5c7fbb01f3",
+    "blood/src/entry.blood": "ebb2c45e546689dfd621de9626e2854293a28f193d760e36f586c137d1f17168",
+    "blood/src/walk.blood": "077c8b697599e5643f820d009e5b79f9cbaeacf774e4f083ca25007410c9a835",
+    "blood/src/style.blood": "a5052fdfe31228c0ef3594649bf9b62f85a37a4eea61c6446b9729be2935e363",
+    "blood/src/cli_tests.blood": "bd19ba9fab8b23b0de8345ab2e162cd2ff1e959035f961e9db8bfa7b04aa2173",
+    "blood/src/git.blood": "3c162fedd61a348d4e0aabbb1c6cb4526f9b3dd55af2b738d4cd1d8de7bc8a1b",
+    "rust/Cargo.lock": "24fec6864c27e55090a322be441b28fc6ca37c356b3565bf990cd24c6fa7d847",
+    "rust/main.rs": "7a47bc78de423b2e838bb58485604706b57002308020b5567f6364e9aea5bdb8",
+    "rust/cli.rs": "cd70fdf5154cdc37bfdd8cbb2071a176af501d3ee3422b33589cb7f44059fe83",
+    "rust/tables.rs": "f2b15993422dbb85239bac87b832e5765686e9f50ff8f1b43f5179527f0d1b15",
+    "rust/scan.rs": "2564a1868c7a9bd8e996ca5968c011542912771c08c14d73710bc18fa97b0ca2",
+    "rust/Cargo.toml": "4e161ba453e7b8e89e373878ae58e64ae272340c776f97bff256ad2ad568470e",
+    "rust/render.rs": "71d4b8748e40e982802740a30cd2a6504e62bcab36cb453e10b2b021e2315b3d",
+    "silk/tables.silk": "026e559e0a708d7ac2cd2ca665dee38df0b46097001a3d11c07c791d44c73b84",
+    "silk/main.silk": "f191fd51becf65f97142431fa4610264e8d14c6da3f9a712fd800844195c4a21"
+  }
+}

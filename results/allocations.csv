@@ -1,0 +1,469 @@
+language,backend,profile,rep,workload,calls,requested_bytes
+Rust,Cranelift,debug,1,Large names,124,4268777
+Rust,LLVM,release,1,Large names,124,4268774
+Rust,LLVM-nightly,debug,1,Large names,124,4268780
+Blood,LLVM,debug,1,Large names,56,4669165
+Rust,Cranelift,release,1,Large names,124,4268779
+Blood,LLVM,release,1,Large names,56,4669169
+Silk,Direct,debug,1,Large names,79,4854936
+Silk,LLVM,debug,1,Large names,79,4854936
+Silk,Direct,release,1,Large names,79,4854936
+Rust,LLVM-nightly,release,1,Large names,124,4268782
+Silk,LLVM,release,1,Large names,79,4854936
+Rust,LLVM,debug,1,Large names,124,4268772
+Rust,Cranelift,release,1,Tree,1390,761869
+Rust,Cranelift,debug,1,Tree,1390,761867
+Silk,LLVM,release,1,Tree,1266,727808
+Blood,LLVM,release,1,Tree,41,149369
+Silk,LLVM,debug,1,Tree,1266,727808
+Blood,LLVM,debug,1,Tree,41,149365
+Rust,LLVM-nightly,release,1,Tree,1390,761872
+Silk,Direct,debug,1,Tree,1266,727808
+Rust,LLVM,debug,1,Tree,1390,761862
+Silk,Direct,release,1,Tree,1266,727808
+Rust,LLVM,release,1,Tree,1390,761864
+Rust,LLVM-nightly,debug,1,Tree,1390,761870
+Rust,LLVM-nightly,release,1,Names,120,1167656
+Silk,Direct,release,1,Names,73,1315992
+Blood,LLVM,debug,1,Names,52,1371405
+Rust,LLVM,release,1,Names,120,1167648
+Rust,Cranelift,release,1,Names,120,1167653
+Silk,Direct,debug,1,Names,73,1315992
+Silk,LLVM,debug,1,Names,73,1315992
+Rust,LLVM-nightly,debug,1,Names,120,1167654
+Rust,Cranelift,debug,1,Names,120,1167651
+Rust,LLVM,debug,1,Names,120,1167646
+Silk,LLVM,release,1,Names,73,1315992
+Blood,LLVM,release,1,Names,52,1371409
+Silk,Direct,release,1,Startup,46,138648
+Blood,LLVM,debug,1,Startup,28,139725
+Blood,LLVM,release,1,Startup,28,139729
+Rust,LLVM-nightly,debug,1,Startup,102,138645
+Rust,LLVM-nightly,release,1,Startup,102,138647
+Rust,LLVM,release,1,Startup,102,138639
+Rust,Cranelift,debug,1,Startup,102,138642
+Silk,LLVM,debug,1,Startup,46,138648
+Rust,LLVM,debug,1,Startup,102,138637
+Silk,Direct,debug,1,Startup,46,138648
+Rust,Cranelift,release,1,Startup,102,138644
+Silk,LLVM,release,1,Startup,46,138648
+Silk,LLVM,debug,1,Grid,74,1316120
+Rust,LLVM,release,1,Grid,128,1167919
+Blood,LLVM,debug,1,Grid,52,1371405
+Rust,LLVM-nightly,release,1,Grid,128,1167927
+Silk,LLVM,release,1,Grid,74,1316120
+Silk,Direct,release,1,Grid,74,1316120
+Rust,LLVM-nightly,debug,1,Grid,128,1167925
+Rust,LLVM,debug,1,Grid,128,1167917
+Blood,LLVM,release,1,Grid,52,1371409
+Rust,Cranelift,release,1,Grid,128,1167924
+Silk,Direct,debug,1,Grid,74,1316120
+Rust,Cranelift,debug,1,Grid,128,1167922
+Rust,Cranelift,debug,1,Recursive,1337,764345
+Blood,LLVM,release,1,Recursive,42,149633
+Rust,LLVM-nightly,debug,1,Recursive,1337,764348
+Silk,LLVM,debug,1,Recursive,1212,726968
+Blood,LLVM,debug,1,Recursive,42,149629
+Rust,Cranelift,release,1,Recursive,1337,764347
+Rust,LLVM,release,1,Recursive,1337,764342
+Rust,LLVM,debug,1,Recursive,1337,764340
+Rust,LLVM-nightly,release,1,Recursive,1337,764350
+Silk,Direct,debug,1,Recursive,1212,726968
+Silk,LLVM,release,1,Recursive,1212,726968
+Silk,Direct,release,1,Recursive,1212,726968
+Rust,LLVM-nightly,release,1,Unsorted,132,4662043
+Rust,Cranelift,debug,1,Unsorted,132,4662038
+Rust,LLVM,debug,1,Unsorted,132,4662033
+Silk,LLVM,release,1,Unsorted,79,4854936
+Rust,LLVM-nightly,debug,1,Unsorted,132,4662041
+Silk,Direct,release,1,Unsorted,79,4854936
+Silk,Direct,debug,1,Unsorted,79,4854936
+Rust,Cranelift,release,1,Unsorted,132,4662040
+Blood,LLVM,debug,1,Unsorted,56,4669173
+Rust,LLVM,release,1,Unsorted,132,4662035
+Blood,LLVM,release,1,Unsorted,56,4669177
+Silk,LLVM,debug,1,Unsorted,79,4854936
+Silk,LLVM,release,1,JSON,106,2631665
+Rust,Cranelift,debug,1,JSON,24156,2812582
+Silk,LLVM,debug,1,JSON,106,2631665
+Rust,LLVM-nightly,debug,1,JSON,24156,2812585
+Rust,LLVM,debug,1,JSON,24156,2812577
+Rust,Cranelift,release,1,JSON,24156,2812584
+Blood,LLVM,release,1,JSON,77,2682201
+Blood,LLVM,debug,1,JSON,77,2682197
+Rust,LLVM,release,1,JSON,24156,2812579
+Rust,LLVM-nightly,release,1,JSON,24156,2812587
+Silk,Direct,release,1,JSON,106,2631665
+Silk,Direct,debug,1,JSON,106,2631665
+Rust,LLVM-nightly,release,1,Styled,214,434779
+Silk,Direct,debug,1,Styled,111,440632
+Silk,LLVM,release,1,Styled,111,440632
+Rust,Cranelift,release,1,Styled,214,434776
+Rust,LLVM,release,1,Styled,214,434771
+Silk,Direct,release,1,Styled,111,440632
+Rust,Cranelift,debug,1,Styled,214,434774
+Blood,LLVM,release,1,Styled,91,570331
+Rust,LLVM-nightly,debug,1,Styled,214,434777
+Silk,LLVM,debug,1,Styled,111,440632
+Rust,LLVM,debug,1,Styled,214,434769
+Blood,LLVM,debug,1,Styled,91,570327
+Rust,LLVM-nightly,debug,1,Version,124,1167690
+Blood,LLVM,debug,1,Version,52,1371405
+Rust,LLVM,debug,1,Version,124,1167682
+Silk,LLVM,debug,1,Version,73,1315992
+Silk,Direct,release,1,Version,73,1315992
+Rust,Cranelift,release,1,Version,124,1167689
+Silk,Direct,debug,1,Version,73,1315992
+Silk,LLVM,release,1,Version,73,1315992
+Blood,LLVM,release,1,Version,52,1371409
+Rust,Cranelift,debug,1,Version,124,1167687
+Rust,LLVM-nightly,release,1,Version,124,1167692
+Rust,LLVM,release,1,Version,124,1167684
+Rust,Cranelift,release,1,Size sort,138,2216253
+Silk,Direct,debug,1,Size sort,86,2364568
+Rust,LLVM,release,1,Size sort,138,2216248
+Blood,LLVM,debug,1,Size sort,66,2420093
+Rust,Cranelift,debug,1,Size sort,138,2216251
+Rust,LLVM-nightly,debug,1,Size sort,138,2216254
+Silk,LLVM,debug,1,Size sort,86,2364568
+Silk,Direct,release,1,Size sort,86,2364568
+Rust,LLVM-nightly,release,1,Size sort,138,2216256
+Silk,LLVM,release,1,Size sort,86,2364568
+Rust,LLVM,debug,1,Size sort,138,2216246
+Blood,LLVM,release,1,Size sort,66,2420097
+Silk,LLVM,debug,1,Deep,461,224769
+Blood,LLVM,debug,1,Deep,97,202126
+Rust,LLVM,release,1,Deep,529,216977
+Silk,Direct,debug,1,Deep,461,224769
+Rust,Cranelift,debug,1,Deep,529,216980
+Blood,LLVM,release,1,Deep,97,202130
+Rust,LLVM,debug,1,Deep,529,216975
+Rust,LLVM-nightly,debug,1,Deep,529,216983
+Silk,Direct,release,1,Deep,461,224769
+Rust,LLVM-nightly,release,1,Deep,529,216985
+Rust,Cranelift,release,1,Deep,529,216982
+Silk,LLVM,release,1,Deep,461,224769
+Rust,LLVM-nightly,debug,1,Long,185,2339119
+Blood,LLVM,debug,1,Long,102,2445431
+Silk,Direct,release,1,Long,117,2388858
+Silk,LLVM,release,1,Long,117,2388858
+Rust,Cranelift,debug,1,Long,185,2339116
+Rust,Cranelift,release,1,Long,185,2339118
+Blood,LLVM,release,1,Long,102,2445435
+Rust,LLVM,debug,1,Long,185,2339111
+Rust,LLVM-nightly,release,1,Long,185,2339121
+Rust,LLVM,release,1,Long,185,2339113
+Silk,LLVM,debug,1,Long,117,2388858
+Silk,Direct,debug,1,Long,117,2388858
+Rust,LLVM,debug,2,Long,185,2339111
+Silk,LLVM,debug,2,Long,117,2388858
+Rust,LLVM-nightly,debug,2,Long,185,2339119
+Silk,Direct,release,2,Long,117,2388858
+Blood,LLVM,release,2,Long,102,2445435
+Rust,Cranelift,release,2,Long,185,2339118
+Rust,LLVM,release,2,Long,185,2339113
+Blood,LLVM,debug,2,Long,102,2445431
+Silk,LLVM,release,2,Long,117,2388858
+Silk,Direct,debug,2,Long,117,2388858
+Rust,LLVM-nightly,release,2,Long,185,2339121
+Rust,Cranelift,debug,2,Long,185,2339116
+Silk,Direct,debug,2,Version,73,1315992
+Rust,LLVM-nightly,debug,2,Version,124,1167690
+Rust,Cranelift,release,2,Version,124,1167689
+Blood,LLVM,debug,2,Version,52,1371405
+Silk,Direct,release,2,Version,73,1315992
+Rust,LLVM-nightly,release,2,Version,124,1167692
+Blood,LLVM,release,2,Version,52,1371409
+Rust,LLVM,release,2,Version,124,1167684
+Rust,Cranelift,debug,2,Version,124,1167687
+Rust,LLVM,debug,2,Version,124,1167682
+Silk,LLVM,debug,2,Version,73,1315992
+Silk,LLVM,release,2,Version,73,1315992
+Silk,Direct,debug,2,Unsorted,79,4854936
+Silk,LLVM,debug,2,Unsorted,79,4854936
+Rust,LLVM-nightly,debug,2,Unsorted,132,4662041
+Blood,LLVM,release,2,Unsorted,56,4669177
+Silk,Direct,release,2,Unsorted,79,4854936
+Rust,LLVM,release,2,Unsorted,132,4662035
+Rust,Cranelift,debug,2,Unsorted,132,4662038
+Blood,LLVM,debug,2,Unsorted,56,4669173
+Rust,Cranelift,release,2,Unsorted,132,4662040
+Rust,LLVM-nightly,release,2,Unsorted,132,4662043
+Silk,LLVM,release,2,Unsorted,79,4854936
+Rust,LLVM,debug,2,Unsorted,132,4662033
+Rust,Cranelift,release,2,Startup,102,138644
+Blood,LLVM,release,2,Startup,28,139729
+Silk,LLVM,release,2,Startup,46,138648
+Rust,LLVM,release,2,Startup,102,138639
+Rust,LLVM-nightly,release,2,Startup,102,138647
+Blood,LLVM,debug,2,Startup,28,139725
+Silk,Direct,debug,2,Startup,46,138648
+Silk,LLVM,debug,2,Startup,46,138648
+Rust,LLVM-nightly,debug,2,Startup,102,138645
+Rust,Cranelift,debug,2,Startup,102,138642
+Silk,Direct,release,2,Startup,46,138648
+Rust,LLVM,debug,2,Startup,102,138637
+Rust,Cranelift,release,2,Names,120,1167653
+Rust,LLVM-nightly,release,2,Names,120,1167656
+Rust,LLVM,debug,2,Names,120,1167646
+Silk,LLVM,release,2,Names,73,1315992
+Silk,LLVM,debug,2,Names,73,1315992
+Blood,LLVM,debug,2,Names,52,1371405
+Rust,LLVM,release,2,Names,120,1167648
+Blood,LLVM,release,2,Names,52,1371409
+Silk,Direct,release,2,Names,73,1315992
+Rust,Cranelift,debug,2,Names,120,1167651
+Silk,Direct,debug,2,Names,73,1315992
+Rust,LLVM-nightly,debug,2,Names,120,1167654
+Silk,LLVM,debug,2,Size sort,86,2364568
+Silk,Direct,release,2,Size sort,86,2364568
+Silk,Direct,debug,2,Size sort,86,2364568
+Silk,LLVM,release,2,Size sort,86,2364568
+Blood,LLVM,debug,2,Size sort,66,2420093
+Rust,LLVM-nightly,release,2,Size sort,138,2216256
+Blood,LLVM,release,2,Size sort,66,2420097
+Rust,LLVM,release,2,Size sort,138,2216248
+Rust,Cranelift,debug,2,Size sort,138,2216251
+Rust,Cranelift,release,2,Size sort,138,2216253
+Rust,LLVM-nightly,debug,2,Size sort,138,2216254
+Rust,LLVM,debug,2,Size sort,138,2216246
+Rust,Cranelift,debug,2,Deep,529,216980
+Rust,LLVM,release,2,Deep,529,216977
+Blood,LLVM,debug,2,Deep,97,202126
+Rust,LLVM-nightly,release,2,Deep,529,216985
+Silk,Direct,release,2,Deep,461,224769
+Silk,LLVM,debug,2,Deep,461,224769
+Rust,LLVM-nightly,debug,2,Deep,529,216983
+Silk,LLVM,release,2,Deep,461,224769
+Rust,Cranelift,release,2,Deep,529,216982
+Silk,Direct,debug,2,Deep,461,224769
+Rust,LLVM,debug,2,Deep,529,216975
+Blood,LLVM,release,2,Deep,97,202130
+Silk,Direct,debug,2,Recursive,1212,726968
+Rust,LLVM,debug,2,Recursive,1337,764340
+Rust,LLVM-nightly,debug,2,Recursive,1337,764348
+Rust,LLVM,release,2,Recursive,1337,764342
+Blood,LLVM,release,2,Recursive,42,149633
+Blood,LLVM,debug,2,Recursive,42,149629
+Rust,Cranelift,release,2,Recursive,1337,764347
+Silk,LLVM,debug,2,Recursive,1212,726968
+Rust,LLVM-nightly,release,2,Recursive,1337,764350
+Rust,Cranelift,debug,2,Recursive,1337,764345
+Silk,LLVM,release,2,Recursive,1212,726968
+Silk,Direct,release,2,Recursive,1212,726968
+Rust,LLVM-nightly,debug,2,Grid,128,1167925
+Rust,Cranelift,release,2,Grid,128,1167924
+Rust,LLVM,release,2,Grid,128,1167919
+Silk,Direct,debug,2,Grid,74,1316120
+Silk,LLVM,release,2,Grid,74,1316120
+Silk,Direct,release,2,Grid,74,1316120
+Blood,LLVM,release,2,Grid,52,1371409
+Rust,LLVM,debug,2,Grid,128,1167917
+Rust,Cranelift,debug,2,Grid,128,1167922
+Rust,LLVM-nightly,release,2,Grid,128,1167927
+Silk,LLVM,debug,2,Grid,74,1316120
+Blood,LLVM,debug,2,Grid,52,1371405
+Blood,LLVM,debug,2,Tree,41,149365
+Silk,Direct,debug,2,Tree,1266,727808
+Silk,LLVM,release,2,Tree,1266,727808
+Rust,LLVM,debug,2,Tree,1390,761862
+Silk,LLVM,debug,2,Tree,1266,727808
+Rust,LLVM-nightly,release,2,Tree,1390,761872
+Rust,LLVM,release,2,Tree,1390,761864
+Rust,Cranelift,release,2,Tree,1390,761869
+Silk,Direct,release,2,Tree,1266,727808
+Rust,LLVM-nightly,debug,2,Tree,1390,761870
+Rust,Cranelift,debug,2,Tree,1390,761867
+Blood,LLVM,release,2,Tree,41,149369
+Silk,LLVM,release,2,JSON,106,2631665
+Rust,Cranelift,release,2,JSON,24156,2812584
+Rust,LLVM-nightly,release,2,JSON,24156,2812587
+Rust,LLVM-nightly,debug,2,JSON,24156,2812585
+Rust,Cranelift,debug,2,JSON,24156,2812582
+Blood,LLVM,debug,2,JSON,77,2682197
+Silk,Direct,release,2,JSON,106,2631665
+Blood,LLVM,release,2,JSON,77,2682201
+Silk,LLVM,debug,2,JSON,106,2631665
+Silk,Direct,debug,2,JSON,106,2631665
+Rust,LLVM,release,2,JSON,24156,2812579
+Rust,LLVM,debug,2,JSON,24156,2812577
+Silk,LLVM,release,2,Large names,79,4854936
+Rust,LLVM,debug,2,Large names,124,4268772
+Rust,Cranelift,release,2,Large names,124,4268779
+Rust,Cranelift,debug,2,Large names,124,4268777
+Silk,Direct,debug,2,Large names,79,4854936
+Rust,LLVM-nightly,debug,2,Large names,124,4268780
+Rust,LLVM,release,2,Large names,124,4268774
+Blood,LLVM,release,2,Large names,56,4669169
+Rust,LLVM-nightly,release,2,Large names,124,4268782
+Silk,Direct,release,2,Large names,79,4854936
+Silk,LLVM,debug,2,Large names,79,4854936
+Blood,LLVM,debug,2,Large names,56,4669165
+Silk,LLVM,release,2,Styled,111,440632
+Rust,LLVM-nightly,debug,2,Styled,214,434777
+Rust,Cranelift,debug,2,Styled,214,434774
+Silk,Direct,release,2,Styled,111,440632
+Rust,LLVM,release,2,Styled,214,434771
+Rust,LLVM,debug,2,Styled,214,434769
+Silk,LLVM,debug,2,Styled,111,440632
+Rust,Cranelift,release,2,Styled,214,434776
+Blood,LLVM,debug,2,Styled,91,570327
+Blood,LLVM,release,2,Styled,91,570331
+Rust,LLVM-nightly,release,2,Styled,214,434779
+Silk,Direct,debug,2,Styled,111,440632
+Rust,Cranelift,release,3,Names,120,1167653
+Rust,LLVM-nightly,release,3,Names,120,1167656
+Rust,LLVM,debug,3,Names,120,1167646
+Silk,LLVM,release,3,Names,73,1315992
+Silk,Direct,release,3,Names,73,1315992
+Blood,LLVM,debug,3,Names,52,1371405
+Rust,LLVM,release,3,Names,120,1167648
+Blood,LLVM,release,3,Names,52,1371409
+Silk,Direct,debug,3,Names,73,1315992
+Silk,LLVM,debug,3,Names,73,1315992
+Rust,LLVM-nightly,debug,3,Names,120,1167654
+Rust,Cranelift,debug,3,Names,120,1167651
+Silk,LLVM,release,3,Large names,79,4854936
+Silk,LLVM,debug,3,Large names,79,4854936
+Blood,LLVM,debug,3,Large names,56,4669165
+Rust,LLVM,release,3,Large names,124,4268774
+Silk,Direct,release,3,Large names,79,4854936
+Rust,LLVM,debug,3,Large names,124,4268772
+Blood,LLVM,release,3,Large names,56,4669169
+Rust,LLVM-nightly,release,3,Large names,124,4268782
+Silk,Direct,debug,3,Large names,79,4854936
+Rust,Cranelift,release,3,Large names,124,4268779
+Rust,Cranelift,debug,3,Large names,124,4268777
+Rust,LLVM-nightly,debug,3,Large names,124,4268780
+Silk,Direct,debug,3,Tree,1266,727808
+Rust,LLVM,release,3,Tree,1390,761864
+Silk,LLVM,release,3,Tree,1266,727808
+Rust,LLVM-nightly,debug,3,Tree,1390,761870
+Silk,Direct,release,3,Tree,1266,727808
+Silk,LLVM,debug,3,Tree,1266,727808
+Rust,LLVM-nightly,release,3,Tree,1390,761872
+Blood,LLVM,debug,3,Tree,41,149365
+Rust,LLVM,debug,3,Tree,1390,761862
+Rust,Cranelift,debug,3,Tree,1390,761867
+Blood,LLVM,release,3,Tree,41,149369
+Rust,Cranelift,release,3,Tree,1390,761869
+Silk,LLVM,debug,3,Deep,461,224769
+Rust,LLVM-nightly,release,3,Deep,529,216985
+Rust,LLVM-nightly,debug,3,Deep,529,216983
+Silk,Direct,debug,3,Deep,461,224769
+Rust,LLVM,debug,3,Deep,529,216975
+Blood,LLVM,debug,3,Deep,97,202126
+Blood,LLVM,release,3,Deep,97,202130
+Silk,LLVM,release,3,Deep,461,224769
+Rust,Cranelift,release,3,Deep,529,216982
+Rust,LLVM,release,3,Deep,529,216977
+Silk,Direct,release,3,Deep,461,224769
+Rust,Cranelift,debug,3,Deep,529,216980
+Silk,LLVM,release,3,Styled,111,440632
+Silk,LLVM,debug,3,Styled,111,440632
+Blood,LLVM,debug,3,Styled,91,570327
+Blood,LLVM,release,3,Styled,91,570331
+Silk,Direct,debug,3,Styled,111,440632
+Silk,Direct,release,3,Styled,111,440632
+Rust,Cranelift,debug,3,Styled,214,434774
+Rust,LLVM,debug,3,Styled,214,434769
+Rust,LLVM-nightly,release,3,Styled,214,434779
+Rust,LLVM,release,3,Styled,214,434771
+Rust,LLVM-nightly,debug,3,Styled,214,434777
+Rust,Cranelift,release,3,Styled,214,434776
+Silk,Direct,release,3,Startup,46,138648
+Blood,LLVM,debug,3,Startup,28,139725
+Rust,Cranelift,release,3,Startup,102,138644
+Rust,Cranelift,debug,3,Startup,102,138642
+Silk,LLVM,release,3,Startup,46,138648
+Rust,LLVM-nightly,debug,3,Startup,102,138645
+Silk,LLVM,debug,3,Startup,46,138648
+Rust,LLVM-nightly,release,3,Startup,102,138647
+Rust,LLVM,debug,3,Startup,102,138637
+Silk,Direct,debug,3,Startup,46,138648
+Blood,LLVM,release,3,Startup,28,139729
+Rust,LLVM,release,3,Startup,102,138639
+Rust,LLVM,debug,3,Grid,128,1167917
+Blood,LLVM,debug,3,Grid,52,1371405
+Rust,LLVM,release,3,Grid,128,1167919
+Rust,LLVM-nightly,release,3,Grid,128,1167927
+Silk,Direct,debug,3,Grid,74,1316120
+Blood,LLVM,release,3,Grid,52,1371409
+Rust,Cranelift,release,3,Grid,128,1167924
+Silk,LLVM,release,3,Grid,74,1316120
+Silk,LLVM,debug,3,Grid,74,1316120
+Silk,Direct,release,3,Grid,74,1316120
+Rust,Cranelift,debug,3,Grid,128,1167922
+Rust,LLVM-nightly,debug,3,Grid,128,1167925
+Rust,LLVM,debug,3,Unsorted,132,4662033
+Silk,Direct,debug,3,Unsorted,79,4854936
+Rust,Cranelift,release,3,Unsorted,132,4662040
+Blood,LLVM,release,3,Unsorted,56,4669177
+Silk,LLVM,release,3,Unsorted,79,4854936
+Blood,LLVM,debug,3,Unsorted,56,4669173
+Rust,LLVM-nightly,release,3,Unsorted,132,4662043
+Silk,LLVM,debug,3,Unsorted,79,4854936
+Silk,Direct,release,3,Unsorted,79,4854936
+Rust,Cranelift,debug,3,Unsorted,132,4662038
+Rust,LLVM-nightly,debug,3,Unsorted,132,4662041
+Rust,LLVM,release,3,Unsorted,132,4662035
+Silk,LLVM,release,3,Long,117,2388858
+Rust,Cranelift,debug,3,Long,185,2339116
+Silk,LLVM,debug,3,Long,117,2388858
+Silk,Direct,debug,3,Long,117,2388858
+Blood,LLVM,debug,3,Long,102,2445431
+Silk,Direct,release,3,Long,117,2388858
+Rust,LLVM,release,3,Long,185,2339113
+Rust,LLVM-nightly,debug,3,Long,185,2339119
+Rust,Cranelift,release,3,Long,185,2339118
+Blood,LLVM,release,3,Long,102,2445435
+Rust,LLVM-nightly,release,3,Long,185,2339121
+Rust,LLVM,debug,3,Long,185,2339111
+Blood,LLVM,release,3,Version,52,1371409
+Blood,LLVM,debug,3,Version,52,1371405
+Rust,LLVM,release,3,Version,124,1167684
+Rust,Cranelift,debug,3,Version,124,1167687
+Rust,LLVM-nightly,debug,3,Version,124,1167690
+Rust,Cranelift,release,3,Version,124,1167689
+Rust,LLVM-nightly,release,3,Version,124,1167692
+Silk,Direct,debug,3,Version,73,1315992
+Rust,LLVM,debug,3,Version,124,1167682
+Silk,LLVM,release,3,Version,73,1315992
+Silk,LLVM,debug,3,Version,73,1315992
+Silk,Direct,release,3,Version,73,1315992
+Rust,LLVM-nightly,release,3,Recursive,1337,764350
+Rust,Cranelift,release,3,Recursive,1337,764347
+Blood,LLVM,debug,3,Recursive,42,149629
+Rust,LLVM-nightly,debug,3,Recursive,1337,764348
+Rust,LLVM,debug,3,Recursive,1337,764340
+Silk,LLVM,debug,3,Recursive,1212,726968
+Silk,Direct,release,3,Recursive,1212,726968
+Rust,LLVM,release,3,Recursive,1337,764342
+Blood,LLVM,release,3,Recursive,42,149633
+Rust,Cranelift,debug,3,Recursive,1337,764345
+Silk,Direct,debug,3,Recursive,1212,726968
+Silk,LLVM,release,3,Recursive,1212,726968
+Rust,Cranelift,release,3,JSON,24156,2812584
+Blood,LLVM,debug,3,JSON,77,2682197
+Rust,LLVM-nightly,release,3,JSON,24156,2812587
+Silk,LLVM,release,3,JSON,106,2631665
+Rust,LLVM,debug,3,JSON,24156,2812577
+Silk,Direct,release,3,JSON,106,2631665
+Rust,Cranelift,debug,3,JSON,24156,2812582
+Silk,Direct,debug,3,JSON,106,2631665
+Silk,LLVM,debug,3,JSON,106,2631665
+Blood,LLVM,release,3,JSON,77,2682201
+Rust,LLVM,release,3,JSON,24156,2812579
+Rust,LLVM-nightly,debug,3,JSON,24156,2812585
+Silk,LLVM,release,3,Size sort,86,2364568
+Rust,Cranelift,debug,3,Size sort,138,2216251
+Rust,LLVM,debug,3,Size sort,138,2216246
+Rust,LLVM,release,3,Size sort,138,2216248
+Silk,Direct,release,3,Size sort,86,2364568
+Blood,LLVM,release,3,Size sort,66,2420097
+Blood,LLVM,debug,3,Size sort,66,2420093
+Silk,Direct,debug,3,Size sort,86,2364568
+Rust,LLVM-nightly,debug,3,Size sort,138,2216254
+Rust,Cranelift,release,3,Size sort,138,2216253
+Rust,LLVM-nightly,release,3,Size sort,138,2216256
+Silk,LLVM,debug,3,Size sort,86,2364568

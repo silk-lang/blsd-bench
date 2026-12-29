@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>blsd · Compiler and runtime study</title>
+<style>
+:root{--bg:#f5f6f3;--ink:#142838;--muted:#516576;--line:#dce2e1;--navy:#102836;--blood:#c23d59;--silk:#007d75;--rust:#a8540a;--paper:#fff;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}html{scroll-padding-top:78px}body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.55 system-ui,-apple-system,sans-serif}a{color:#086a71;text-underline-offset:3px}h1,h2,h3,h4,p{margin:0}h1,h2,h3{line-height:1.14;letter-spacing:-.035em}h2{font-size:clamp(25px,3vw,36px)}h3{font-size:20px;margin-bottom:7px}h4{font-size:15px}main,.wrap{width:min(1260px,94%);margin:auto}header{background:var(--navy);color:white;padding:42px 0 44px;position:relative;overflow:hidden}header .wrap{position:relative}header svg{position:absolute;right:0;top:0;opacity:.36;height:100%;width:46%;pointer-events:none}
+.kicker,.eyebrow{font:700 12px/1.4 var(--mono);letter-spacing:.13em;text-transform:uppercase;color:#08746e}.eyebrow{color:#89d8c8}h1{font-size:clamp(40px,6vw,76px);margin:14px 0 15px;font-weight:720;max-width:920px}header p{color:#d4e4ea;max-width:790px;font-size:17px}header span{color:#90e0ca}
+nav{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}nav .wrap,.flex,.legend,.tabs,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}nav .wrap{min-height:57px;gap:24px}nav a{font-weight:650;font-size:14px;color:var(--ink);text-decoration:none;padding:16px 0}nav a:hover{color:var(--silk)}.legend{margin-left:auto;gap:18px;font-size:14px}i.dot{display:inline-block;width:10px;height:10px;background:var(--c);border-radius:3px;margin-right:7px;vertical-align:1px}.Blood{--c:var(--blood)}.Silk{--c:var(--silk)}.Rust{--c:var(--rust)}
+section{padding:40px 0 8px}.sectionhead{display:flex;justify-content:space-between;align-items:end;gap:18px;flex-wrap:wrap;margin-bottom:18px}.kicker{margin-bottom:8px}.sub,.note,small,figcaption{color:var(--muted);font-size:13px}.sub{max-width:900px;margin-top:9px;font-size:15px}.card,article{background:white;border:1px solid var(--line);border-radius:14px;padding:24px;min-width:0;box-shadow:0 2px 3px #10283604}.grid,.duo,.tri{display:grid;gap:16px}.duo{grid-template-columns:repeat(2,minmax(0,1fr))}.tri{grid-template-columns:repeat(3,minmax(0,1fr))}.stat{font-size:clamp(28px,3.6vw,44px);font-weight:700;letter-spacing:-.05em;line-height:1.2;margin:10px 0 5px}.stat small{letter-spacing:normal;font-weight:500}.big{font-size:18px;line-height:1.6;margin-bottom:19px;max-width:1090px}.callout{border-left:3px solid #008579;padding:12px 17px;background:#e5f2ee;margin-top:16px;border-radius:0 9px 9px 0}.findings{margin:17px 0 0;padding-left:20px}.findings li{margin-top:7px}.tools{align-items:flex-end;gap:16px;margin-bottom:16px}.tools label{font-size:12px;font-weight:700;color:var(--muted);display:grid;gap:5px}.tabs{gap:2px;border-radius:9px;padding:3px;background:#e3e9e8}select,button{font:600 14px system-ui;color:var(--ink);border-radius:7px;padding:9px 13px;cursor:pointer;background:white;border:1px solid #cbd5d6}button:hover,select:hover{border-color:var(--silk)}button:focus-visible,select:focus-visible{outline:3px solid #7aa8e3}.tabs button{background:transparent;border:0;padding:7px 14px}.tabs button[aria-pressed=true]{color:white;background:var(--navy)}.scroll{overflow-x:auto;margin-top:14px}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums lining-nums}td,th{border-bottom:1px solid #e7eceb;padding:10px 12px}th{font-size:12px;color:var(--muted);font-weight:650;background:#f3f6f6}td:first-child,th:first-child{text-align:left}tr:last-child td{border-bottom:0}td:first-child{font-weight:600}tr:hover td{background:#f8fafb}.num{font:500 13px var(--mono)}td small{font-size:12px;display:block}td.best{background:#eff8f4;font-weight:750}code,pre{font-family:var(--mono);font-size:.92em}code{background:#edf2f3;padding:1px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6f8;padding:18px;max-height:440px;overflow:auto;font-size:12px}
+.chart{margin:23px 0 12px;--label:150px;--value:108px}.barrow,.axis{display:grid;grid-template-columns:var(--label) 1fr var(--value);align-items:center;gap:10px}.barrow{min-height:34px}.barrow .name{font-size:13px;font-weight:600;line-height:1.2}.track{height:100%;position:relative;display:flex;align-items:center;border-left:1px solid #cad6d7;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),#e4e9ea calc(25% - 1px),#e4e9ea 25%)}.bar{background:var(--c);height:16px;border-radius:0 3px 3px 0}.barrow .num{text-align:right;font-size:12px}.axis{margin-top:3px}.ticks{position:relative;height:25px;border-top:1px solid #c5d0d1;font:11px var(--mono);color:var(--muted)}.ticks span{position:absolute;top:5px;transform:translateX(-50%)}.axis-title{font-size:12px;color:var(--muted);text-align:center;margin-left:var(--label);margin-right:var(--value)}.range{position:absolute;background:var(--navy);height:1px}.range:before,.range:after{content:"";position:absolute;top:-3px;width:1px;height:7px;background:inherit}.range:after{right:0}.chart-label{display:flex;align-items:center;justify-content:space-between;gap:10px}.panelgap{margin-top:16px}.groups{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:20px}.group{padding:13px 16px;border:1px solid var(--line);border-radius:10px}.group .chart{margin:10px 0 0;--label:58px;--value:85px}.group .barrow{min-height:24px}.group .bar{height:11px}.group .name{font-size:12px}.group .axis-title{font-size:11px}.badge{border-radius:4px;font:600 11px var(--mono);padding:4px 7px;color:#236357;background:#e8f3ee}details{margin-top:14px}summary{font-size:14px;font-weight:650;cursor:pointer;color:#126968}article p,article li{font-size:14px;color:#3f5362}article h3{margin:9px 0 12px}article h4{margin-bottom:5px}article p+p{margin-top:12px}.downloads{display:flex;flex-wrap:wrap;gap:10px;margin-top:15px}footer{color:var(--muted);font-size:13px;margin:34px 0 54px;border-top:1px solid var(--line);padding-top:14px}.split{display:flex;gap:15px;align-items:center;justify-content:space-between;flex-wrap:wrap}.chip{font:600 12px var(--mono);letter-spacing:.02em}#review article{border-top:3px solid #8ebbb5}.low{color:#08746e}.nowrap{white-space:nowrap}
+@media(max-width:960px){.duo,.tri,.groups{grid-template-columns:1fr}nav .wrap{gap:16px;flex-wrap:nowrap;overflow:auto}nav .legend{display:none}nav a{white-space:nowrap}.card,article{padding:18px}.stat{font-size:36px}.sectionhead{align-items:start}.legend{margin-left:0}}
+@media(max-width:570px){.chart{--label:90px;--value:77px}.barrow,.axis{gap:6px}.barrow .name,.barrow .num{font-size:11px}.ticks{font-size:9px}.group{padding:9px}.group .chart{--label:44px;--value:68px}.group .barrow .name{font-size:11px}section{padding-top:30px}.card{padding:15px}.big{font-size:16px}.tools{gap:10px}.tools label,select{max-width:100%}.tabs button{font-size:12px}header svg{display:none}.axis-title{margin:0}td,th{padding:9px 10px}}
+@media print{nav,.downloads,button{display:none}body{background:white;font-size:11pt}header{padding:20px}section{break-before:page}.card,article,.group{box-shadow:none;break-inside:avoid}*{print-color-adjust:exact}main{width:100%}.scroll{overflow:visible}td,th{padding:6px;font-size:10px}.duo,.tri,.groups{grid-template-columns:1fr}#summary{break-before:auto}}
+</style></head>
+<body>
+<header><svg viewBox="0 0 600 320" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><defs><pattern id="ticks" width="25" height="25" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#78a6b5"/></pattern></defs><path fill="url(#ticks)" d="M0 0H600V320H0z"/><g fill="none" stroke="#77dbc9" stroke-width="2"><path d="M190 320L406 104H610M227 320L420 127H610M269 320L438 151H610M317 320L461 176H610M362 320L483 199H610"/></g></svg>
+<div class="wrap"><div class="eyebrow">Systems benchmark &nbsp; / &nbsp; Linux x86-64</div><h1>blsd<span>.</span> Three languages</h1><p>Building and running the same directory lister in Blood, Silk and Rust. A measured comparison of compiler backends, edit costs and filesystem workloads.</p></div></header>
+<nav><div class="wrap"><a href="#summary">Overview</a><a href="#builds">Builds</a><a href="#edits">Edits</a><a href="#runtime">Runtime</a><a href="#review">Reviews</a><a href="#method">Methods</a><a href="#data">Raw data</a><div class="legend" id="legend"></div></div></nav>
+<main>
+<noscript>Enable JavaScript to use the embedded measurements. This document makes no network requests.</noscript>
+<section id="summary"><div class="sectionhead"><div><div class="kicker">01 / Executive summary</div><h2>What the measurements show</h2></div><div class="badge" id="checked"></div></div>
+<div id="overview"></div></section>
+<section id="builds"><div class="sectionhead"><div><div class="kicker">02 / Compiler performance</div><h2>From source to executable</h2><p class="sub">End-to-end command latency, including linking and build driver overhead. Cold starts with an empty project cache. Warm repeats an unchanged build.</p></div><div id="bmode"></div></div>
+<div id="bcharts"></div><div id="btable" class="card panelgap"></div>
+<div class="card panelgap"><h3>How much does the backend or profile change?</h3><p class="note">Each ratio divides the first configuration by the second. Values below 1× mean a smaller measurement for the first. Rust backend pairs use the same nightly.</p><div id="ratios"></div></div></section>
+<section id="edits"><div class="sectionhead"><div><div class="kicker">03 / Warm builds</div><h2>One edit at a time</h2><p class="sub">Each edit starts from a restored and refreshed baseline. Select a metric to examine the full matrix. Smaller values are better.</p></div><div id="emode"></div></div>
+<div class="tools"><label>What to measure<select id="emetric"></select></label><label>Backend comparison<select id="eview"><option>Common LLVM</option><option>Silk Direct and Rust Cranelift</option><option>All configurations</option></select></label></div>
+<div class="card" id="echarts"></div><div class="card panelgap" id="etable"></div></section>
+<section id="runtime"><div class="sectionhead"><div><div class="kicker">04 / Runtime performance</div><h2>Listing the same files</h2><p class="sub">Fresh processes with warm filesystem caches. Each timed command writes its full output to /dev/null. Separate instrumented passes count allocator calls.</p></div><div id="rmode"></div></div>
+<div class="tools"><label>Workload<select id="workload"></select></label><label>Chart metric<select id="rmetric"></select></label></div>
+<div id="rcharts"></div><div class="card panelgap" id="rtable"></div>
+<div class="card panelgap"><h3>All workloads</h3><p class="note">Changing the chart metric or profile also updates this table. Select any workload to inspect its distribution above.</p><div id="allrt"></div></div></section>
+<section id="review"><div class="sectionhead"><div><div class="kicker">05 / Fairness</div><h2>Three independent review passes</h2><p class="sub">One author conducted three separate audits with distinct evidence and acceptance checks. No external reviewers participated.</p></div></div>
+<div class="tri">
+<article><div class="kicker">01 &nbsp; Implementation</div><h3>Check the work performed</h3><p>I compared the source paths for filtering, sorting, metadata, traversal and output. The ports preserve the name arena, compact rows, optional metadata columns, 32-bit sort indices and 64 KiB I/O. Parent frames retain only pending directories in recursive mode. Tree mode uses a high-water retention budget and can rescan a directory.</p><p>Byte comparisons caught extra newlines in the help and configuration text and a missing path prefix in diagnostics. A custom-theme test caught a literal escape sequence in Silk. I fixed each and added regression cases. The final checks compare stdout, stderr and exit code for every configuration.</p></article>
+<article><div class="kicker">02 &nbsp; Toolchains</div><h3>Align the build settings</h3><p>The upstream size-oriented recipe uses full LTO. I switched to O0 and O2 with no LTO, no PGO and no requested debug symbols. Blood defaults to x86-64-v3, so I set BLOOD_CPU to generic. I requested Silk bounds checks in both modes and enabled Rust incremental compilation in release too.</p><p>I upgraded Silk from its pinned release to the latest published build and Clang from 22 to 23. The cross-language LLVM results use stable Rust. A second LLVM build on the same nightly as Cranelift isolates that backend comparison. I retained both on-disk and separately stripped byte counts.</p></article>
+<article><div class="kicker">03 &nbsp; Measurement</div><h3>Test cache and timer behavior</h3><p>A copied Blood cache initially produced a 2.36 s release no-op. A fresh invocation after restoring the snapshot reduced the next no-op to 17.6 ms in the corrected pilot. Every final warm measurement uses a restored snapshot, an untimed baseline invocation and then exactly one edit or no change.</p><p>The timer uses a small native parent to keep Python’s resident memory out of the child measurement. I separated timing, allocation counting and output capture and randomized the run order. Separate traces on the mixed fixture showed matching directory-read, symlink-read and xattr counts, but additional metadata calls in Blood. All measured observations are included.</p></article>
+</div></section>
+<section id="method"><div class="sectionhead"><div><div class="kicker">06 / Protocol</div><h2>How to read this study</h2></div></div>
+<div class="duo">
+<article><h3>What was compiled</h3>
+<p>The reference is <a href="https://github.com/stolinski/blsd/tree/74ac3e258143ca48e1bbe8d625f668f3d75c143d">stolinski/blsd at 74ac3e2</a>, version 0.1.0. Its source and manifest are unchanged. The ports are independent native Linux x86-64 programs. Neither calls the reference program. All three have zero external language-package dependencies.</p>
+<p>The common LLVM comparison pairs Blood’s build driver, Silk’s file driver and Cargo. Their commands cover discovery, cache checks, code generation where necessary and linking. Blood may reuse installed standard-library artifacts, Rust uses a prebuilt standard library and Silk links glibc directly. The compilers and installed libraries were present throughout. Release manifests were checked again after the run and still matched the selected versions. These numbers include differences in the amount of source compiled, runtime support, module boundaries and driver work.</p>
+<p>Silk Direct is its built-in non-LLVM backend. Rust Cranelift is a preview alternative code generator with its own intermediate representation and optimization pipeline. Blood exposes no comparable direct native build option. A Cranelift release profile does not imply LLVM O2 optimizations. Language safety checks, linked libraries, linker choices, allocator behavior and symbol content still differ.</p></article>
+<article><h3>Build sampling</h3>
+<p>Three independently ordered repetitions per configuration. Each cold run gets a new project tree and empty private caches. The OS page cache stays warm. Each edit starts with the same baseline snapshot for that repetition. Cache restoration, reconciliation, probes and offline stripping are excluded. A normal warm command can still perform relinking. No build daemon was requested and Silk’s LLVM daemon was disabled.</p>
+<p>Each build is checked using classification, zip icon, help and grid probes. The body and module edits have distinct expected outputs. Signature, field, visibility and array-bound changes are intended to preserve output. The API test measures visibility in this application. There is no separate downstream consumer. The array edit measures compile-time type sizing, not generic specialization cost.</p>
+<details><summary>Exact edit definitions</summary><div id="editguide"></div></details></article>
+<article><h3>Runtime sampling</h3>
+<p>The generator uses a deterministic creation order and fixed modification times for flat inputs. Large files are sparse. Each workload uses the same physical directory and command for all builds. A clean home, C locale, UTC and non-TTY output prevent ambient configuration differences. Forced styling tests icons and colors without introducing terminal drawing costs.</p>
+<p>One randomized warm-up pass precedes nine measured passes. Each child starts fresh. Timings include fork, exec, loading, filesystem operations, rendering, output and exit. The helper uses CLOCK_MONOTONIC_RAW through wait4. Throughput is logical entries emitted per second. Grid cells count individually, tree roots count once and recursive headings are excluded. Tiny commands are sensitive to scheduler and startup noise.</p>
+<details><summary>Commands and logical entry counts</summary><div id="commands"></div></details></article>
+<article><h3>Memory and uncertainty</h3>
+<p>Linux wait4 reports the maximum RSS of a process including accounted child high-water marks, in KiB. This is a peak for an individual process, not a simultaneous sum across compiler workers. Shared mappings count. A separate three-pass glibc interposer counts successful malloc, calloc, realloc, aligned_alloc and posix_memalign calls. Requested bytes include the full size of realloc requests. Hidden allocator paths, stacks, direct mappings and arena suballocations can escape observation.</p>
+<p>Tables show medians. Min–max spans and sample standard deviations describe spread. They are not confidence intervals. Ratios divide medians for the same workload and profile. Summary runtime ratios take the geometric mean of individual workload ratios with equal weight. A small gap within the observed spread is weak evidence. A shared virtual machine, limited sample counts and warm caches limit generalization.</p></article>
+</div>
+<article class="panelgap"><h3>Scope of equivalence</h3><p>Matching the tested commands does not establish full CLI compatibility. The ports target glibc on Linux x86-64. They use the libc time formatter and glob matcher, and implement a subset of the upstream YAML, custom theme and Git rule semantics. Edge cases include invalid UTF-8, locale and Unicode folding, uncommon date directives, nested Git repositories and ignore inheritance, globstar patterns, custom icon prefixes, malformed configuration, special devices, filesystem races and some error paths. Interactive PTYs, cold disk access, I/O backpressure and Git subprocess latency are outside the timed suite.</p>
+<p>Blood and Rust use their standard unstable index sorts. Silk uses an in-place, middle-pivot index quicksort with bounded recursion. Symlink targets use a sorted sparse array in Silk and maps in the other implementations. Both ports use getdents64, dirfd-relative fstatat and readlinkat, gated extended-attribute reads and cached account names. Silk uses explicitly managed buffers with process-lifetime storage for options and top-level state. Rust uses Vec, String and RAII. These differences can affect performance and make attribution to language alone unreliable.</p></article>
+<article class="panelgap"><h3>Environment and compiler versions</h3><div id="environment"></div><details><summary>System inventory, exact commands and source hashes</summary><pre id="inventory"></pre></details></article>
+</section>
+<section id="data"><div class="sectionhead"><div><div class="kicker">07 / Evidence</div><h2>Measurements included in this file</h2></div></div>
+<article><p id="counts"></p><div class="downloads" id="downloads"></div><details><summary>System call audit</summary><p class="note">Separate strace runs include loader and C library calls. File metadata counts can include unrelated initialization calls. These traces were never timed.</p><div id="audit"></div></details></article></section>
+<footer>blsd &nbsp; / &nbsp; Native build and runtime comparison &nbsp; · &nbsp; Self-contained report &nbsp; · &nbsp; No external assets or tracking</footer></main>
+<script>
+"use strict";
+const data=/*DATA*/;
+const {B,R,configs,workloads,env}=data;
+const $=id=>document.getElementById(id), key=c=>c.join('-'), lang=c=>c[0];
+const all=mode=>configs.filter(c=>c[2]===mode);
+const common=mode=>all(mode).filter(c=>c[1]==='LLVM');
+const item=(db,c,k,m='ns')=>db[key(c)][k][m], mid=(...a)=>item(...a)[0];
+const disp=c=>c[0]+' '+(c[1]==='LLVM-nightly'?'LLVM¹':c[1]==='Cranelift'?'Cranelift¹':c[1]);
+const dot=c=>'<i class="dot '+c[0]+'"></i>';
+const named=(c,short=false)=>dot(c)+(short?c[0]:disp(c));
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const number=(x,d=2)=>x.toLocaleString('en-US',{maximumFractionDigits:d});
+const ratio=x=>(x<.01?x.toFixed(4):x<.1?x.toFixed(3):x<10?x.toFixed(2):number(x,1))+'×';
+const tm=x=>x>=1e9?number(x/1e9,3)+' s':number(x/1e6,2)+' ms';
+const bytes=x=>x<1048576?number(x/1024,1)+' KiB':number(x/1048576,2)+' MiB';
+const metrics={ns:'Wall time',rss_KiB:'Peak RSS',bytes:'Executable',stripped:'Stripped size',entries_s:'Throughput',calls:'Allocation calls',requested_bytes:'Bytes requested'};
+function fmt(v,m){return m==='ns'?tm(v):m==='rss_KiB'?number(v/1024,2)+' MiB':m==='entries_s'?number(v,0)+'/s':m==='calls'?number(v,0):bytes(v)}
+const geometric=xs=>Math.exp(xs.reduce((a,b)=>a+Math.log(b),0)/xs.length);
+const table=(head,rows)=>'<div class="scroll"><table><thead><tr>'+head.map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const foot='<p class="note panelgap">¹ Rust nightly. Unmarked Rust LLVM uses stable. Ratios use Blood LLVM in the selected profile as 1.00× unless stated otherwise.</p>';
+const lineNote='<p class="note">Bars show medians. Thin lines mark the observed minimum and maximum. Axes start at zero and scale separately.</p>';
+const spread=(a,m='ns')=>fmt(a[1],m)+' – '+fmt(a[2],m);
+function tabs(id,cb){
+ let x=$(id);x.className='tabs';
+ x.innerHTML=['release','debug'].map(m=>'<button aria-pressed="'+(m==='release')+'">'+cap(m)+'</button>').join('');
+ for(let btn of x.children)btn.onclick=()=>{for(let e of x.children)e.setAttribute('aria-pressed',e===btn);cb(btn.textContent.toLowerCase())}
+}
+function options(id,pairs){$(id).innerHTML=pairs.map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')}
+function chart(rows,m,short=false){
+ const top=Math.max(...rows.map(x=>x[1][2]));
+ const [unit,scale]=m==='ns'?top>=1e9?['s',1e9]:['ms',1e6]:m==='rss_KiB'?['MiB',1024]:m==='entries_s'?['k entries/s',1e3]:m==='calls'?['calls',1]:top>=1048576?['MiB',1048576]:['KiB',1024];
+ const raw=Math.max(top/scale,0.001),base=10**Math.floor(Math.log10(raw)),end=Math.ceil(raw/base*4)*base/4;
+ const pct=x=>100*x/scale/end;
+ let html='<div class="chart">';
+ for(const [c,a] of rows){
+ const title=disp(c)+' · '+fmt(a[0],m)+' · '+spread(a,m);
+ html+='<div class="barrow '+lang(c)+'" title="'+title+'"><span class="name">'+(short?lang(c):disp(c))+'</span><div class="track"><div class="bar" style="width:'+pct(a[0])+'%"></div>'+(a[2]>a[1]?'<div class="range" style="left:'+pct(a[1])+'%;width:'+pct(a[2]-a[1])+'%"></div>':'')+'</div><span class="num">'+fmt(a[0],m)+'</span></div>';
+ }
+ return html+'<div class="axis"><div></div><div class="ticks">'+[0,1,2,3,4].map(i=>'<span style="left:'+i*25+'%">'+number(end*i/4,end<1?3:end<10?2:1)+'</span>').join('')+'</div></div><div class="axis-title">'+metrics[m]+' ('+unit+')</div></div>'
+}
+const card=(title,html,note='')=>'<div class="card"><h3>'+title+'</h3>'+note+html+'</div>';
+const panel=(db,cs,k,m,title)=>card(title,chart(cs.map(c=>[c,item(db,c,k,m)]),m),lineNote);
+function byValue(cs,f){return [...cs].sort((a,b)=>f(a)-f(b))}
+const edits=['no-op','comment','body','signature','struct','public API','module','compile-time'];
+const titles=['No change','Comment only','Function body','Function signature','Struct field','Public API','Module data','Compile-time array'];
+const descriptions=['Rebuild unchanged sources','Add a comment above the indicator helper','Change the executable suffix from * to +','Pass column spacing as a new argument','Add a Boolean to Entry','Make the digit helper public','Change the ZIP glyph in the icon table','Resize the readlink buffer from 4,096 to 4,097 bytes'];
+const wk=workloads.map(x=>x.workload);
+const rtIndex=(c,ref)=>geometric(wk.map(k=>mid(R,c,k)/mid(R,ref,k)));
+function overview(){
+ const cs=common('release'),allc=all('release'),base=cs[0],cold=c=>mid(B,c,'cold'),idx=c=>rtIndex(c,base);
+ const buildWinner=byValue(cs,cold)[0],directWinner=byValue(allc,cold)[0],runWinner=byValue(cs,idx)[0];
+ const allWinner=byValue(allc,idx)[0];
+ const wins=cs.map(c=>wk.filter(k=>byValue(cs,d=>mid(R,d,k))[0]===c).length);
+ const cardStat=(title,c,value,explain)=>'<article><div class="kicker">'+title+'</div><h3>'+named(c)+'</h3><div class="stat">'+value+'</div><p>'+explain+'</p></article>';
+ const bulk=c=>geometric(wk.filter(k=>k!=="Startup").map(k=>mid(R,c,k)/mid(R,base,k)));
+ const noStartup=cs.map(c=>c[0]+" "+ratio(bulk(c))).join(" · ");
+ const leads=k=>byValue(cs,c=>mid(R,c,k))[0];
+ const signpost=k=>leads(k)[0]+" ("+tm(mid(R,leads(k),k))+")";
+ const shifts=cs.map(c=>[c,edits.slice(1).sort((a,b)=>mid(B,c,b)-mid(B,c,a))[0]]);
+ const small=byValue(cs,c=>mid(B,c,'cold','stripped'))[0];
+ const indexText=cs.map(c=>'<b>'+c[0]+'</b> '+ratio(idx(c))).join(' &nbsp;·&nbsp; ');
+ $('overview').innerHTML='<p class="big"><strong>'+disp(directWinner)+'</strong> had the shortest cold release build. Runtime was closer. Across '+wk.length+' workloads, <strong>'+disp(allWinner)+'</strong> had the lowest geometric mean of relative execution time. In the primary comparison with stable Rust, '+disp(runWinner)+' led overall, but the ranking depended on the workload mix.</p>'+
+ '<div class="tri">'+cardStat('Cold build · all backends',directWinner,tm(cold(directWinner)),'Fastest release build, including non-LLVM options. The median is '+ratio(cold(directWinner)/cold(base))+' the Blood build time.')+
+ cardStat('Cold build · LLVM',buildWinner,tm(cold(buildWinner)),'Observed range of '+spread(item(B,buildWinner,'cold'))+' across three release builds.')+
+ cardStat('Runtime · all backends',allWinner,ratio(idx(allWinner))+' <small>time / Blood</small>','Each workload contributes equal weight to the runtime ratio. The primary comparison below uses stable Rust.')+'</div>'+
+ '<div class="callout">Primary release LLVM time relative to Blood &nbsp; '+indexText+'. Lower is faster. These ratios include startup and filesystem overhead.</div>'+
+ '<ul class="findings"><li><b>Workload sensitivity.</b> Removing only the 20-entry startup case gives '+noStartup+'. For individual tasks, the lowest median for JSON was '+signpost('JSON')+' and for size sorting it was '+signpost('Size sort')+'.</li><li><b>Runtime by workload.</b> '+cs.map((c,i)=>c[0]+' led '+wins[i]).join(', ')+'. The runtime section shows the range for each command.</li>'+
+ '<li><b>Largest warm edit by median time.</b> '+shifts.map(([c,k])=>c[0]+' — '+titles[edits.indexOf(k)].toLowerCase()+' ('+tm(mid(B,c,k))+')').join(' · ')+'.</li>'+
+ '<li><b>Stripped release size.</b> '+cs.map(c=>c[0]+' '+bytes(mid(B,c,'cold','stripped'))).join(' · ')+'. '+small[0]+' produced the smallest LLVM executable.</li></ul>'+
+ '<div class="card panelgap"><h3>Release comparison across all backends</h3><p class="note">Time ratios compare medians with Blood. The final column excludes the smallest listing to show how sensitive the aggregate is to startup time.</p>'+
+ table(['Toolchain','Cold build','No-op','Cold RSS','Stripped','Runtime / Blood','Without startup'],allc.map(c=>[named(c),tm(cold(c)),tm(mid(B,c,'no-op')),fmt(mid(B,c,'cold','rss_KiB'),'rss_KiB'),bytes(mid(B,c,'cold','stripped')),ratio(idx(c)),ratio(bulk(c))]))+
+ '<p class="note panelgap">¹ Nightly Rust is included to compare LLVM and Cranelift at the same revision. Its LLVM time ratio is '+ratio(idx(allc.find(c=>c[1]==='LLVM-nightly')))+' across all workloads. Differences between nightly and stable include changes to the compiler and standard library.</p></div>'+
+ '<p class="note panelgap">Primary comparisons use release LLVM and stable Rust. Estimates come from three build trials and nine timed runs per workload. A lower median alone does not establish a statistically significant difference. See <a href="#method">scope and limitations</a>.</p>';
+}
+function buildView(mode){
+ const cs=all(mode);
+ $('bcharts').innerHTML='<div class="duo grid">'+panel(B,cs,'cold','ns','Cold build')+panel(B,cs,'no-op','ns','No-op rebuild')+panel(B,cs,'cold','rss_KiB','Peak compiler memory · cold')+panel(B,cs,'cold','bytes','Executable size · as built')+'</div>';
+ $('btable').innerHTML='<h3>'+cap(mode)+' builds</h3><p class="note">Wall time with sample standard deviation (±). Memory and sizes are medians of cold builds. Each row has three observations per metric.</p>'+
+ table(['Toolchain','Cold','Cold / Blood','No-op','No-op / Blood','Peak RSS','As built','Stripped'],cs.map(c=>{
+ const a=item(B,c,'cold'),w=item(B,c,'no-op');
+ return [named(c),tm(a[0])+'<small>± '+tm(a[3])+'</small>',ratio(a[0]/mid(B,cs[0],'cold')),tm(w[0])+'<small>± '+tm(w[3])+'</small>',ratio(w[0]/mid(B,cs[0],'no-op')),fmt(mid(B,c,'cold','rss_KiB'),'rss_KiB'),bytes(mid(B,c,'cold','bytes')),bytes(mid(B,c,'cold','stripped'))]
+ }))+foot;
+ const comparisons=cs.filter(c=>c[1]==='Direct'||c[1]==='Cranelift').map(c=>[c,[c[0],c[0]==='Silk'?'LLVM':'LLVM-nightly',mode],c[0]+' '+c[1]+' / LLVM'+(c[0]==='Rust'?'¹':'')+' · '+mode]);
+ for(let c of all('release'))comparisons.push([c,[c[0],c[1],'debug'],disp(c)+' · release / debug']);
+ $('ratios').innerHTML=table(['Comparison','Cold','No-op','Warm edits²','Cold RSS','Size','Runtime²'],comparisons.map(([c,d,name])=>[
+ dot(c)+name,ratio(mid(B,c,'cold')/mid(B,d,'cold')),ratio(mid(B,c,'no-op')/mid(B,d,'no-op')),ratio(geometric(edits.slice(1).map(k=>mid(B,c,k)/mid(B,d,k)))),ratio(mid(B,c,'cold','rss_KiB')/mid(B,d,'cold','rss_KiB')),ratio(mid(B,c,'cold','bytes')/mid(B,d,'cold','bytes')),ratio(rtIndex(c,d))]))+
+ '<p class="note panelgap">² Geometric mean across the seven source edits or the thirteen runtime workloads. The selected profile applies to the first two backend comparisons.</p>';
+}
+let emode='release',rmode='release';
+function editView(){
+ const m=$('emetric').value,view=$('eview').selectedIndex;
+ const cs=all(emode).filter(c=>view===2||(view===0?c[1]==='LLVM':c[0]==='Blood'||['Direct','Cranelift'].includes(c[1])));
+ $('echarts').innerHTML='<h3>'+cap(emode)+' · '+metrics[m]+'</h3>'+lineNote+'<div class="groups">'+edits.map((k,i)=>'<div class="group"><h4>'+titles[i]+'</h4>'+chart(cs.map(c=>[c,item(B,c,k,m)]),m,view!==2)+'</div>').join('')+'</div>'+foot;
+ $('etable').innerHTML='<h3>Warm build medians</h3><p class="note">Values below the medians are ratios to the corresponding Blood measurement.</p>'+matrix(B,cs,edits,m,titles)+
+ '<details><summary>Show ranges and sample standard deviations</summary>'+uncertainty(B,cs,edits,m,titles)+'</details>';
+}
+function matrix(db,cs,keys,m,names){
+ return table(['Case',...cs.map(c=>named(c))],keys.map((k,i)=>[names[i],...cs.map(c=>{
+ const v=mid(db,c,k,m);return fmt(v,m)+'<small>'+ratio(v/mid(db,cs[0],k,m))+'</small>'
+ })]))
+}
+function uncertainty(db,cs,keys,m,names){
+ return table(['Case','Toolchain','Median','Minimum','Maximum','Sample SD','CV'],keys.flatMap((k,i)=>cs.map(c=>{
+ const a=item(db,c,k,m);return [names[i],named(c),...a.map(v=>fmt(v,m)),number(100*a[3]/(a[0]||1),1)+'%']
+ })))
+}
+function runtimeView(){
+ const cs=all(rmode),m=$('rmetric').value,k=$('workload').value,w=workloads.find(x=>x.workload===k);
+ const rows=cs.map(c=>[c,item(R,c,k,m)]),ref=mid(R,cs[0],k,m);
+ const more=m==='entries_s';
+
+ const title=cap(rmode)+' · '+k;
+ const detail='<p class="note"><code>blsd '+w.command+'</code> &nbsp; '+number(w.entries)+' entries</p>';
+ $('rcharts').innerHTML='<div class="duo">'+card(title,chart(rows,m)+lineNote,detail)+
+ card(metrics[m]+' · spread',table(['Toolchain','Median','/ Blood','Min – max'],cs.map(c=>{const a=item(R,c,k,m);return [named(c),fmt(a[0],m),ratio(a[0]/ref),spread(a,m)]}))+
+ '<p class="note panelgap">'+(more?'Higher is faster.':m==='ns'?'Lower is faster.':'Lower means less memory or fewer calls, depending on the metric.')+' '+(['calls','requested_bytes'].includes(m)?'Three separate allocation passes.':'Nine timed observations.')+'</p>')+'</div>';
+ $('rtable').innerHTML='<h3>'+k+' · all measures</h3><p class="note">Calls and bytes requested refer to glibc allocation requests observed in separate runs. Requested bytes are cumulative.</p>'+table(['Toolchain','Time','Time / Blood','Entries/s','Peak RSS','Calls','Requested','Time SD'],cs.map(c=>{
+ const v=m=>mid(R,c,k,m);return [named(c),tm(v('ns')),ratio(v('ns')/mid(R,cs[0],k)),number(v('entries_s'),0),fmt(v('rss_KiB'),'rss_KiB'),number(v('calls'),0),bytes(v('requested_bytes')),tm(item(R,c,k)[3])]
+ }))+foot;
+ $('allrt').innerHTML=matrix(R,cs,wk,m,wk.map((x,i)=>'<button class="select-work" data-i="'+i+'">'+x+'</button>'))+
+ '<p class="note panelgap">Each cell shows the median and the ratio to Blood for '+metrics[m].toLowerCase()+'.</p><details><summary>Show all ranges and sample standard deviations</summary>'+uncertainty(R,cs,wk,m,wk)+'</details>';
+ for(const btn of $('allrt').querySelectorAll('button'))btn.onclick=()=>{$('workload').selectedIndex=Number(btn.dataset.i);runtimeView();$('runtime').scrollIntoView()};
+}
+function init(){
+ const links=Object.keys(data.files);
+ $('legend').innerHTML=common('release').map(c=>'<b>'+named(c,true)+'</b>').join('');
+ $('checked').textContent=number(data.checks)+' matching checks · '+configs.length+' configurations';
+ $('editguide').innerHTML=table(['Change','Operation'],titles.map((x,i)=>[x,descriptions[i]]));
+ $('commands').innerHTML=table(['Case','Command','Entries'],workloads.map(x=>[x.workload,'<code>blsd '+x.command+'</code>',number(x.entries)]));
+ const line=k=>env[k].split('\n')[0];
+ const val=k=>env.lscpu.split('\n').find(x=>x.trim().startsWith(k+':')).split(':').slice(1).join(':').trim();
+ const silk=JSON.parse(env['silk --version --json']);
+ const info=[['Started (guest clock)',env['date -u']],['Host',env['cat /etc/os-release'].split('"')[1]+' · '+env['uname -a'].split(' ')[2]+' · '+env['stat -f -c %T .']],['CPU',val('Model name')+' · '+val('CPU(s)')+' guest CPUs'],['Limits',env.affinity.length+' build CPUs · 1 runtime CPU · '+number(+env['cat /sys/fs/cgroup/memory.max']/2**30)+' GiB memory'],['Blood',line('blood --version')],['Silk',silk.version],['Rust stable',line('rustc +stable -Vv')],['Rust nightly',line('rustc +nightly -Vv')],['Clang',line('clang --version').split(' (')[0]],['glibc',line('ldd --version')]];
+ $('environment').innerHTML=table(['Property','Recorded value'],info);
+ $('inventory').textContent=JSON.stringify(env,null,2);
+ const nr=k=>data.files[k+'.csv'].trim().split('\n').length-1;
+ $('counts').textContent=number(nr('build'))+' build measurements, '+number(nr('runtime'))+' timed executions, '+number(nr('allocations'))+' allocation profiles and '+number(data.checks)+' output checks. The CSVs include individual repetitions. All downloads are generated locally.';
+ for(let name of links){const btn=document.createElement('button');btn.textContent='↓ '+name;btn.onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data.files[name]],{type:name.endsWith('json')?'application/json':'text/csv'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};$('downloads').append(btn)}
+ const audit=data.files['syscalls.csv'].trim().split('\n').map(x=>x.split(','));$('audit').innerHTML=table(audit[0],audit.slice(1));
+ options('emetric',['ns','rss_KiB','bytes','stripped'].map(k=>[k,metrics[k]]));
+ options('rmetric',['ns','entries_s','rss_KiB','calls','requested_bytes'].map(k=>[k,metrics[k]]));
+ options('workload',workloads.map(x=>[x.workload,x.workload+' · '+number(x.entries)]));$('workload').value='Names';
+ tabs('bmode',buildView);tabs('emode',m=>{emode=m;editView()});tabs('rmode',m=>{rmode=m;runtimeView()});
+ $('emetric').onchange=$('eview').onchange=editView;$('rmetric').onchange=$('workload').onchange=runtimeView;
+ overview();buildView('release');editView();runtimeView()
+}
+init()
+</script></body></html>

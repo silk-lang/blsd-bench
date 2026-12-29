@@ -1,0 +1,26 @@
+{
+  "checked_utc": "2026-12-28",
+  "Silk": {
+    "manifest": "https://releases.silklang.org/releases.json",
+    "latest": "13290-23af84aff411",
+    "pinned": "13284-932a16955f80"
+  },
+  "Blood": {
+    "manifest": "https://api.github.com/repos/anomalyco/blood/releases/latest",
+    "tag": "v0.0.26",
+    "published": "2026-12-28T19:13:20Z"
+  },
+  "Rust": {
+    "stable_manifest": "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+    "date": "2026-12-24",
+    "version": "1.101.0 (4fe83d837 2026-12-22)",
+    "nightly_manifest": "https://static.rust-lang.org/dist/channel-rust-nightly.toml",
+    "nightly_date": "2026-12-28",
+    "nightly": "1.103.0-nightly (69d1f356e 2026-12-27)"
+  },
+  "Clang": {
+    "manifest": "https://api.github.com/repos/llvm/llvm-project/releases/latest",
+    "tag": "llvmorg-23.1.8"
+  },
+  "rechecked_utc": "2026-12-29T00:19Z"
+}

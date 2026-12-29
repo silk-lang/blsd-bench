@@ -1,0 +1,7 @@
+.work/
+__pycache__/
+.silk-cache/
+*.elfstate
+.tools/
+rust/target/
+.ruff_cache/
