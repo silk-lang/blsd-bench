@@ -15,6 +15,7 @@ import util as u { put, add }
 pub struct Tools {
   pub silk: str<'static>, pub clang: str<'static>, pub ftlc: str<'static>, pub ninja: str<'static>,
   pub cargo: str<'static>, pub rustc: str<'static>, pub zig: str<'static>, pub go: str<'static>, pub blood: str<'static>,
+  pub sdk: str<'static>,         // macOS: where Clang finds the headers of the system.
   pub silkSource: str<'static>,  // The compiler's own sources, when `silk` lies in a checkout of them.
 }
 
@@ -57,9 +58,24 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
     var root = silk[..at]
     if (u.exists(a, u.join(a, root, "compiler/src/main.silk"))) source = u.keep(root)
   }
+  var clang = u.find(a, "CLANG", "clang", "")
+  var sdk: str<'static> = ""
+  static if (Target.os == TargetOs.Darwin) {
+    // This one only looks for the real one, at every start.
+    if (clang == "/usr/bin/clang") {
+      var where = Command.new(a, "/usr/bin/xcrun")
+      where.arg("--find")
+      where.arg("clang")
+      clang = text.trimAscii(u.output(&mut where, "xcrun", true))
+      var system = Command.new(a, "/usr/bin/xcrun")
+      system.arg("--show-sdk-path")
+      sdk = text.trimAscii(u.output(&mut system, "xcrun", true))
+    }
+  }
   return {
     .silk = silk,
-    .clang = u.find(a, "CLANG", "clang", ""),
+    .clang = clang,
+    .sdk = sdk,
     .ftlc = u.find(a, "FTLC", "ftlc", ".ftlc/bin/ftlc"),
     .ninja = u.find(a, "NINJA", "ninja", ""),
     .cargo = cargo,
@@ -251,6 +267,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
     set(&mut c, "SILK_NO_LLVM_DAEMON", "1")
   }
   if (k.lang == "c") {
+    if (k.tool == "clang" && t.sdk.len > 0) set(&mut c, "SDKROOT", t.sdk)
     if (k.tool == "ftlc") {
       set(&mut c, "HOME", u.join(a, dir, "home"))
       u.mkdir(a, u.join(a, dir, "home"))
