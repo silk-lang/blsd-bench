@@ -2,6 +2,14 @@
 
 Open [report.html](report.html) directly in a browser with JavaScript enabled. The report works offline and embeds all CSV and JSON files in [results](results). Switch profiles, backends, metrics and workloads using the controls.
 
+## Downloads
+
+- [Source, benchmark scripts, raw results and offline HTML report](downloads/blsd-study.zip)
+- [All 12 tested Linux x86-64 executables and their checksums](downloads/blsd-linux-x86_64.zip)
+- [SHA-256 checksums for both archives](downloads/SHA256SUMS)
+
+The archives preserve the original benchmark snapshot at commit `789166f`. To view the interactive report, extract the study archive and open `blsd-study/report.html` in your browser.
+
 ## Contents
 
 - [blood](blood) contains the original source, manifest and both upstream license files from [stolinski/blsd at 74ac3e258143ca48e1bbe8d625f668f3d75c143d](https://github.com/stolinski/blsd/tree/74ac3e258143ca48e1bbe8d625f668f3d75c143d).
