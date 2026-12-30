@@ -1,5 +1,5 @@
-// sort [-rnu] [-k FIELD] [-t SEP] [FILE]... (spec/small.md): a stable
-// bottom-up merge sort of line records over one buffer holding every input.
+// sort [-rnu] [-k FIELD] [-t SEP] [FILE]... (spec/small.md): a stable merge
+// sort of line records over one buffer holding every input.
 import std.collections { ByteBuf, Vec }
 import std.mem.system { SystemAllocator }
 import lib.diag
@@ -13,7 +13,6 @@ struct Rec {
   start: usize,
   end: usize,
   kStart: usize,
-  kEnd: usize,
   neg: bool,
   iStart: usize,
   iEnd: usize,
@@ -67,7 +66,7 @@ fn cmpNumber(d: &[u8], a: &Rec, b: &Rec) -> i32 {
 
 fn cmpKey(d: &[u8], md: &Mode, a: &Rec, b: &Rec) -> i32 {
   if (md.numeric) return cmpNumber(d, a, b)
-  return cmpRange(d, a.kStart, a.kEnd, b.kStart, b.kEnd)
+  return cmpRange(d, a.kStart, a.end, b.kStart, b.end)
 }
 
 /// The complete ordering: key, then whole content, reversed by -r.
@@ -77,29 +76,30 @@ fn cmpRec(d: &[u8], md: &Mode, a: &Rec, b: &Rec) -> i32 {
   return md.reverse ? -c : c
 }
 
-/// Merges src[lo..mid] and src[mid..hi] into dst[lo..hi], left first on ties.
-fn mergeRuns(d: &[u8], md: &Mode, src: &[Rec], dst: &mut [Rec], lo: usize, mid: usize, hi: usize) {
-  var i = lo
+/// Merges v[lo..mid] and v[mid..hi] in place, left first on ties. The shorter left run waits in tmp.
+fn mergeRuns(d: &[u8], md: &Mode, v: &mut [Rec], tmp: &mut [Rec], lo: usize, mid: usize, hi: usize) {
+  var n = mid - lo
+  var i: usize = 0
+  while (i < n) {
+    tmp[i] = v[lo + i]
+    i = i + 1
+  }
+  i = 0
   var j = mid
   var k = lo
-  while (i < mid && j < hi) {
-    if (cmpRec(d, md, &src[j], &src[i]) < 0) {
-      dst[k] = src[j]
+  while (i < n && j < hi) {
+    if (cmpRec(d, md, &v[j], &tmp[i]) < 0) {
+      v[k] = v[j]
       j = j + 1
     } else {
-      dst[k] = src[i]
+      v[k] = tmp[i]
       i = i + 1
     }
     k = k + 1
   }
-  while (i < mid) {
-    dst[k] = src[i]
+  while (i < n) {
+    v[k] = tmp[i]
     i = i + 1
-    k = k + 1
-  }
-  while (j < hi) {
-    dst[k] = src[j]
-    j = j + 1
     k = k + 1
   }
 }
@@ -119,38 +119,16 @@ fn insertion(d: &[u8], md: &Mode, v: &mut [Rec], lo: usize, hi: usize) {
   }
 }
 
-fn mergeSort(d: &[u8], md: &Mode, v: &mut [Rec], tmp: &mut [Rec]) {
-  var n = v.len
-  var lo: usize = 0
-  while (lo < n) {
-    var hi = lo + RUN < n ? lo + RUN : n
+/// Sorts v[lo..hi]. tmp has room for the left half.
+fn mergeSort(d: &[u8], md: &Mode, v: &mut [Rec], tmp: &mut [Rec], lo: usize, hi: usize) {
+  if (hi - lo <= RUN) {
     insertion(d, md, v, lo, hi)
-    lo = hi
+    return
   }
-  var w = RUN
-  var inV = true
-  while (w < n) {
-    lo = 0
-    while (lo < n) {
-      var mid = lo + w < n ? lo + w : n
-      var hi = lo + 2 * w < n ? lo + 2 * w : n
-      if (inV) {
-        mergeRuns(d, md, v, tmp, lo, mid, hi)
-      } else {
-        mergeRuns(d, md, tmp, v, lo, mid, hi)
-      }
-      lo = hi
-    }
-    inV = !inV
-    w = w * 2
-  }
-  if (!inV) {
-    var i: usize = 0
-    while (i < n) {
-      v[i] = tmp[i]
-      i = i + 1
-    }
-  }
+  var mid = lo + (hi - lo) / 2
+  mergeSort(d, md, v, tmp, lo, mid)
+  mergeSort(d, md, v, tmp, mid, hi)
+  mergeRuns(d, md, v, tmp, lo, mid, hi)
 }
 
 /// Start of the key of content d[s..e] (e when the field is missing).
@@ -201,7 +179,7 @@ fn makeRec(d: &[u8], s: usize, e: usize, field: usize, sep: i32) -> Rec {
   while (i < j && d[i] == '0') i++
   while (f1 > f0 && d[f1 - 1] == '0') f1--
   if (i == j && f0 == f1) neg = false
-  return { .start = s, .end = e, .kStart = ks, .kEnd = e, .neg = neg, .iStart = i, .iEnd = j, .fStart = f0, .fEnd = f1 }
+  return { .start = s, .end = e, .kStart = ks, .neg = neg, .iStart = i, .iEnd = j, .fStart = f0, .fEnd = f1 }
 }
 
 pub fn main(args: &[str<'static>]) -> i32 {
@@ -242,8 +220,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var sys = SystemAllocator.new()
   var a = sys.syncAllocRef().asAllocRef()
   var data = ByteBuf.new(a)
-  // Line boundaries per operand: (start, end) pairs of contents.
-  var bounds = Vec<usize>.new(a)
+  var recs = Vec<Rec>.new(a)
   var failed = false
   var k = o.index
   var nops = args.len - o.index
@@ -255,11 +232,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
     } else {
       var d = data.asBytes()
       var pos = base
+      var added: usize = 0
+      while (pos < d.len) {
+        pos = lines.endOf(d, pos)
+        added = added + 1
+      }
+      _ = recs.reserve(added)
+      pos = base
       while (pos < d.len) {
         var e = lines.endOf(d, pos)
         var ce = d[e - 1] == '\n' ? e - 1 : e
-        _ = bounds.push(pos)
-        _ = bounds.push(ce)
+        _ = recs.push(makeRec(d, pos, ce, field, sep))
         pos = e
       }
     }
@@ -267,23 +250,15 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   if (failed) return 2
   var d = data.asBytes()
-  var b = bounds.asSlice()
-  var count = b.len / 2
-  var recs = Vec<Rec>.new(a)
-  _ = recs.reserve(count)
-  var i: usize = 0
-  while (i < count) {
-    _ = recs.push(makeRec(d, b[2 * i], b[2 * i + 1], field, sep))
-    i = i + 1
-  }
+  var count = recs.len()
   var tmp = Vec<Rec>.new(a)
-  _ = tmp.reserve(count)
-  i = 0
-  while (i < count) {
+  _ = tmp.reserve(count / 2)
+  var i: usize = 0
+  while (i < count / 2) {
     _ = tmp.push(recs.asSlice()[i])
     i = i + 1
   }
-  mergeSort(d, &md, recs.asMutSlice(), tmp.asMutSlice())
+  mergeSort(d, &md, recs.asMutSlice(), tmp.asMutSlice(), 0, count)
   var rs = recs.asSlice()
   i = 0
   while (i < count) {
