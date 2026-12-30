@@ -1,0 +1,11 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -48,7 +48,7 @@
+ 
+ [[noreturn]] void usage() {
+     std::fputs(
+-        "usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] "
++        "usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] "
+         "[--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n",
+         stderr);
+     std::exit(2);

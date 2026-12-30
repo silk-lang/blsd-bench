@@ -14,7 +14,7 @@ import programs { PROGRAMS, COMPILERS }
 import util as u { put, add }
 
 pub struct Tools {
-  pub silk: str<'static>, pub clang: str<'static>, pub ftlc: str<'static>, pub ninja: str<'static>,
+  pub silk: str<'static>, pub clang: str<'static>, pub clangxx: str<'static>, pub gxx: str<'static>, pub ftlc: str<'static>, pub ninja: str<'static>,
   pub cargo: str<'static>, pub rustc: str<'static>, pub zig: str<'static>, pub go: str<'static>, pub blood: str<'static>,
   pub sdk: str<'static>,         // macOS: where Clang finds the headers of the system.
   pub silkSource: str<'static>,  // The compiler's own sources, when `silk` lies in a checkout of them.
@@ -32,6 +32,21 @@ pub struct Cell {
   pub seed: str<'static>,       // The compiled standard library that a clean Go build may start with.
   pub own: Vec<str<'static>>,   // The arguments while `install` has others in their place.
   pub store: str<'static>,      // Blood Direct runs programs from its store, so that stays when the folder is restored.
+}
+
+/// GCC's C++ compiler.
+fn findGxx(a: AllocRef) -> str<'static> {
+  static if (Target.os == TargetOs.Darwin) {
+    // The plain name is Clang there. Homebrew has a number in the name.
+    const names: [5]str<'static> = { "g++-17", "g++-16", "g++-15", "g++-14", "g++-13" }
+    for (var i: usize = 0; i < 5; i++) {
+      var found = u.find(a, "GXX", names[i], "")
+      if (found.len > 0) return found
+    }
+    return ""
+  } else {
+    return u.find(a, "GXX", "g++", "")
+  }
 }
 
 pub fn findTools(a: AllocRef, running: str) -> Tools {
@@ -61,6 +76,7 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
     if (u.exists(a, u.join(a, root, "compiler/src/main.silk"))) source = u.keep(root)
   }
   var clang = u.find(a, "CLANG", "clang", "")
+  var clangxx = u.find(a, "CLANGXX", "clang++", "")
   var sdk: str<'static> = ""
   static if (Target.os == TargetOs.Darwin) {
     // This one only looks for the real one, at every start.
@@ -69,6 +85,7 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
       where.arg("--find")
       where.arg("clang")
       clang = text.trimAscii(u.output(&mut where, "xcrun", true))
+      if (clangxx == "/usr/bin/clang++") clangxx = u.cat2(a, clang, "++")
       var system = Command.new(a, "/usr/bin/xcrun")
       system.arg("--show-sdk-path")
       sdk = text.trimAscii(u.output(&mut system, "xcrun", true))
@@ -77,6 +94,8 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
   return {
     .silk = silk,
     .clang = clang,
+    .clangxx = clangxx,
+    .gxx = findGxx(a),
     .sdk = sdk,
     .ftlc = u.find(a, "FTLC", "ftlc", ".ftlc/bin/ftlc"),
     .ninja = u.find(a, "NINJA", "ninja", ""),
@@ -104,22 +123,26 @@ pub fn missing(a: AllocRef, t: &Tools, program: usize, compiler: usize, release:
     static if (Target.arch != TargetArch.X86_64) { return "x86-64 only" }
   }
   if (c.name == "go" && !release) return "one profile"
-  if (p.name == "gbbench" && c.name == "c-ftlc") return "FTLC rejects __builtin_bswap32('CORE') as a case label in save_state.c"
   static if (Target.os != TargetOs.Linux || Target.arch != TargetArch.X86_64) {
     if (p.name == "blsd") return "written for x86-64 Linux"
   }
-  if (c.tool == "clang" && t.clang.len == 0) return "clang is not installed"
+  if (c.name == "c-clang" && t.clang.len == 0) return "clang is not installed"
+  if (c.name == "cpp-clang" && t.clangxx.len == 0) return "clang++ is not installed"
+  if (c.name == "cpp-gcc" && t.gxx.len == 0) return "g++ is not installed"
   if (c.tool == "ftlc" && t.ftlc.len == 0) return "ftlc is not installed"
   if (c.tool == "rustc" && (t.rustc.len == 0 || t.cargo.len == 0)) return "rust is not installed"
   if (c.tool == "zig" && t.zig.len == 0) return "zig is not installed"
   if (c.tool == "go" && t.go.len == 0) return "go is not installed"
   if (c.tool == "blood" && t.blood.len == 0) return "blood is not installed"
-  if (c.lang == "c" && !whole(c.name) && t.ninja.len == 0) return "ninja is not installed"
+  if (isC(c.lang) && !whole(c.name) && t.ninja.len == 0) return "ninja is not installed"
   return ""
 }
 
-/// These compilers get all C files in one command.
-fn whole(compiler: str) -> bool { return compiler == "c-ftlc" || compiler == "c-silkcc-direct-one" }
+/// C or C++: both have a build.txt.
+fn isC(lang: str) -> bool { return lang == "c" || lang == "cpp" }
+
+/// These compilers get all files in one command.
+fn whole(compiler: str) -> bool { return compiler == "c-ftlc" || compiler == "cpp-ftlc" || compiler == "c-silkcc-direct-one" }
 
 fn set(c: &mut Cell, name: str<'static>, value: str<'static>) {
   add(&mut c.env, name)
@@ -145,7 +168,7 @@ pub fn command(a: AllocRef, c: &Cell, program: str) -> Command {
   return cmd
 }
 
-/// The compiler flags, libraries and files of a C program, from its build.txt.
+/// The compiler flags, libraries and files of a C or C++ program, from its build.txt.
 struct CPort { flags: str<'static>, libs: str<'static>, units: Vec<str<'static>> }
 fn cPort(a: AllocRef, src: str) -> CPort {
   var port: CPort = { .flags = "", .libs = "", .units = Vec<str<'static>>.new(a) }
@@ -168,16 +191,18 @@ fn shellWord(out: &mut ByteBuf, w: str) {
   put(out, "'")
 }
 
-/// The C command of a cell. Called again when an edit has added a file.
+/// The command of a cell with C or C++. Called again when an edit has added a file.
 pub fn graph(a: AllocRef, t: &Tools, c: &mut Cell) {
   var name = COMPILERS[c.compiler].name
-  if (COMPILERS[c.compiler].lang != "c") return
+  if (!isC(COMPILERS[c.compiler].lang)) return
   var port = cPort(a, c.src)
   var flags = u.words(a, port.flags)
   var libs = u.words(a, port.libs)
   var driver = Vec<str<'static>>.new(a)
   if (name == "c-clang") add(&mut driver, t.clang)
-  else if (name == "c-ftlc") {
+  else if (name == "cpp-clang") add(&mut driver, t.clangxx)
+  else if (name == "cpp-gcc") add(&mut driver, t.gxx)
+  else if (COMPILERS[c.compiler].tool == "ftlc") {
     add(&mut driver, t.ftlc)
     // It builds for Haswell unless told otherwise. All others here build for any x86-64.
     static if (Target.arch == TargetArch.X86_64) { add(&mut driver, "-march=x86-64") }
@@ -268,7 +293,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
     set(&mut c, "SILK_HOME", u.join(a, dir, "home"))
     set(&mut c, "SILK_NO_LLVM_DAEMON", "1")
   }
-  if (k.lang == "c") {
+  if (isC(k.lang)) {
     if (k.tool == "clang" && t.sdk.len > 0) set(&mut c, "SDKROOT", t.sdk)
     if (k.tool == "ftlc") {
       set(&mut c, "HOME", u.join(a, dir, "home"))

@@ -1,0 +1,22 @@
+--- a/src/mapper.cpp
++++ b/src/mapper.cpp
+@@ -72,6 +72,9 @@
+     return code < sizes.size() ? sizes[code] : 0;
+ }
+ 
++/// Cartridge RAM comes up with every other page cleared, so that games which rely on all ones are found.
++u8 powerOnRam(std::size_t at) { return at & 0x100 ? 0x00 : 0xFF; }
++
+ }  // namespace
+ 
+ void GameBoy::configureCartridge() {
+@@ -97,7 +100,8 @@
+     cartridge = cartridgeTypes[code];
+ 
+     // Todo: Some games assume unintialized MBC RAM is 0xFF. It this true for all cartridge types?
+-    cartridgeRam.assign(cartridgeRamSize(cartridge, rom[0x149]), 0xFF);
++    cartridgeRam.resize(cartridgeRamSize(cartridge, rom[0x149]));
++    for (std::size_t i = 0; i < cartridgeRam.size(); i++) cartridgeRam[i] = powerOnRam(i);
+ 
+     /* MBC1 has at least 3 types of wiring (We currently support two (Standard and 4bit-MBC1M) of these).
+        See http://forums.nesdev.com/viewtopic.php?f=20&t=14099 */

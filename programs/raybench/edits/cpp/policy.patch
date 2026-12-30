@@ -1,0 +1,11 @@
+--- a/src/bvh.cpp
++++ b/src/bvh.cpp
+@@ -7,7 +7,7 @@
+ namespace rayb {
+ namespace {
+ 
+-constexpr std::size_t MaxLeaf = 4;
++constexpr std::size_t MaxLeaf = 2;
+ 
+ // Of two equal numbers the second one wins, which decides the sign of a zero (spec m2.2).
+ constexpr double lower(double a, double b) { return a < b ? a : b; }

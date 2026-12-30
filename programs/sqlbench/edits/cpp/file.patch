@@ -1,0 +1,53 @@
+--- a/build.txt
++++ b/build.txt
+@@ -10,4 +10,5 @@
+ src/parser.cpp
+ src/plan.cpp
+ src/text.cpp
++src/units.cpp
+ src/writes.cpp
+--- /dev/null
++++ b/include/units.hpp
+@@ -0,0 +1,11 @@
++// Sizes for people.
++#pragma once
++
++#include <cstdint>
++
++namespace sqlb {
++
++/// The size of so many pages in KiB.
++std::uint64_t pagesKib(std::uint64_t pages);
++
++}  // namespace sqlb
+--- a/src/check.cpp
++++ b/src/check.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "csv.hpp"
+ #include "text.hpp"
++#include "units.hpp"
+ 
+ namespace sqlb {
+ namespace {
+@@ -82,7 +83,7 @@
+   const std::uint64_t orders = checker.check(TableId::Orders);
+   const std::uint64_t others = pager.pageCount() - 1 - checker.pagesSeen();
+   if (others != 0) throw formatError(others, " pages belong to no tree");
+-  std::fputs(concat("ok customers=", customers, " orders=", orders, " pages=", pager.pageCount(), "\n").c_str(), stdout);
++  std::fputs(concat("ok customers=", customers, " orders=", orders, " pages=", pager.pageCount(), " kib=", pagesKib(pager.pageCount()), "\n").c_str(), stdout);
+ }
+ 
+ }  // namespace sqlb
+--- /dev/null
++++ b/src/units.cpp
+@@ -0,0 +1,9 @@
++#include "units.hpp"
++
++#include "page.hpp"
++
++namespace sqlb {
++
++std::uint64_t pagesKib(std::uint64_t pages) { return pages * (PageSize / 1024); }
++
++}  // namespace sqlb

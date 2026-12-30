@@ -23,7 +23,7 @@ pub struct Compiler {
   pub tool: str<'static>,
 }
 
-pub const COMPILERS: [12]Compiler = {
+pub const COMPILERS: [15]Compiler = {
   { .name = "silk-direct", .lang = "silk", .tool = "silk" },
   { .name = "silk-llvm", .lang = "silk", .tool = "silk" },
   { .name = "c-silkcc-direct", .lang = "c", .tool = "silk" },      // One command per file, run by ninja.
@@ -31,6 +31,9 @@ pub const COMPILERS: [12]Compiler = {
   { .name = "c-silkcc-llvm", .lang = "c", .tool = "silk" },
   { .name = "c-clang", .lang = "c", .tool = "clang" },
   { .name = "c-ftlc", .lang = "c", .tool = "ftlc" },
+  { .name = "cpp-gcc", .lang = "cpp", .tool = "gcc" },
+  { .name = "cpp-clang", .lang = "cpp", .tool = "clang" },
+  { .name = "cpp-ftlc", .lang = "cpp", .tool = "ftlc" },
   { .name = "rust", .lang = "rust", .tool = "rustc" },
   { .name = "zig", .lang = "zig", .tool = "zig" },
   { .name = "go", .lang = "go", .tool = "go" },

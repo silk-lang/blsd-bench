@@ -1,0 +1,33 @@
+--- a/include/scene.hpp
++++ b/include/scene.hpp
+@@ -17,6 +17,7 @@
+     Vec3 color{};             // Not of glass and textures.
+     double refraction = 1.0;  // Of glass.
+     std::size_t texture = 0;  // Of a textured one.
++    double diffuseGain = 1.0;  // How much of its color a diffuse or textured one gives back.
+ };
+ 
+ /// A sphere or a triangle. Its place in the scene is its number.
+--- a/src/scene.cpp
++++ b/src/scene.cpp
+@@ -102,6 +102,7 @@
+         if (materials_.contains(args[0])) throw lines_.failure("duplicate material");
+         Material m;
+         m.kind = materialKind(args[1]);
++        if (m.kind == Material::Kind::Diffuse || m.kind == Material::Kind::Textured) m.diffuseGain = 0.75;
+         if (m.kind == Material::Kind::Glass) {
+             lines_.expectArgs(3);
+             m.refraction = lines_.numbers<1>(2)[0];
+--- a/src/shade.cpp
++++ b/src/shade.cpp
+@@ -65,8 +65,8 @@
+     const Material& m = scene_.materials[scene_.primitives[static_cast<std::size_t>(hit.id)].material];
+     if (m.kind == Material::Kind::Flat) return m.color;
+     const Surface surface = surfaceAt(ray, hit);
+-    if (m.kind == Material::Kind::Diffuse) return light(surface, m.color);
+-    if (m.kind == Material::Kind::Textured) return light(surface, textureColor(ray, hit, surface));
++    if (m.kind == Material::Kind::Diffuse) return light(surface, m.color * m.diffuseGain);
++    if (m.kind == Material::Kind::Textured) return light(surface, textureColor(ray, hit, surface) * m.diffuseGain);
+     if (bounces == 0) return {};
+     if (m.kind == Material::Kind::Glass) return refract(ray, surface, m.refraction, bounces);
+     return m.color * follow({surface.point + surface.normal * Offset, reflect(ray.direction, surface.normal)}, bounces);

@@ -1,0 +1,13 @@
+flags -std=c++20 -Iinclude
+units
+cli/main.cpp
+src/btree.cpp
+src/check.cpp
+src/csv.cpp
+src/engine.cpp
+src/lexer.cpp
+src/pager.cpp
+src/parser.cpp
+src/plan.cpp
+src/text.cpp
+src/writes.cpp

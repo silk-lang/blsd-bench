@@ -1,0 +1,817 @@
+--- a/cmd/ar.cpp
++++ b/cmd/ar.cpp
+@@ -77,7 +77,7 @@
+ 
+ void replace(Archive& archive, const std::string& file, bool isVerbose) {
+     const std::string name = file.substr(file.rfind('/') + 1);
+-    if (name.size() > 15) throw FileError(file, "name too long");
++    if (name.size() > 15) throw FileError(file, 1, "name too long");
+     std::string body = readInput(file);
+     if (const auto old = archive.find(name); old != archive.members.end()) old->body = std::move(body);
+     else archive.members.push_back({name, std::move(body)});
+@@ -86,7 +86,7 @@
+ 
+ void remove(Archive& archive, const std::string& name, bool isVerbose) {
+     const auto member = archive.find(name);
+-    if (member == archive.members.end()) throw FileError(name, "not found");
++    if (member == archive.members.end()) throw FileError(name, 1, "not found");
+     archive.members.erase(member);
+     if (isVerbose) out.print("d - ", name, '\n');
+ }
+@@ -111,7 +111,7 @@
+     try {
+         return Archive::parse(data);
+     } catch (const InvalidData&) {
+-        throw FileError(path, "invalid input");
++        throw FileError(path, inputLine(path), "invalid input");
+     }
+ }
+ 
+@@ -144,7 +144,7 @@
+         for (const Member& member : archive.members)
+             if (member.name == name) chosen.push_back(&member);
+         if (chosen.size() > before) continue;
+-        FileError(name, "not found").report();
++        FileError(name, 1, "not found").report();
+         isWell = false;
+     }
+     for (const Member* member : chosen) isWell &= reported([&] { show(*member, action, isVerbose); });
+--- a/cmd/chmod.cpp
++++ b/cmd/chmod.cpp
+@@ -27,7 +27,7 @@
+     void visit(const std::string& path, const Status& status) {
+         const bool isDirectory = S_ISDIR(status.st_mode);
+         check([&] {
+-            if (::chmod(path.c_str(), change_.apply(status.st_mode & 07777, isDirectory)) != 0) throw FileError(path, errno);
++            if (::chmod(path.c_str(), change_.apply(status.st_mode & 07777, isDirectory)) != 0) throw FileError(path, 1, errno);
+         });
+         if (!isRecursive_ || !isDirectory) return;
+         for (const std::string& name : listDirectory(path)) {
+--- a/cmd/cpio.cpp
++++ b/cmd/cpio.cpp
+@@ -60,7 +60,7 @@
+                 body = readInput(name);
+             } else if (S_ISLNK(status.st_mode)) {
+                 const auto target = readLink(name);
+-                if (!target) throw FileError(name, errno);
++                if (!target) throw FileError(name, 1, errno);
+                 body = *target;
+             }
+             Fields fields{};
+@@ -154,15 +154,15 @@
+             const auto kind = kindOf(*member);
+             if (!kind) continue;
+             isWell &= reported([&] {
+-                if (isUnsafeName(name)) throw FileError(name, "unsafe path");
++                if (isUnsafeName(name)) throw FileError(name, 1, "unsafe path");
+                 int code = makesParents ? extractor.makeParents(name) : 0;
+                 if (code == 0) code = extractor.extract(*kind, name, member->mode, member->time, member->body);
+-                if (code != 0) throw FileError(name, code);
++                if (code != 0) throw FileError(name, 1, code);
+                 if (isVerbose) note(name);
+             });
+         }
+     } catch (const InvalidData&) {
+-        throw FileError("-", "invalid input");
++        throw FileError("-", inputLine("-"), "invalid input");
+     }
+     return isWell ? 0 : 2;
+ }
+--- a/cmd/dd.cpp
++++ b/cmd/dd.cpp
+@@ -79,15 +79,15 @@
+ public:
+     explicit Copier(const Job& job) : job_(job), inputName_(job.input.value_or("-")), outputName_(job.output.value_or("-")) {
+         if (job.input) from_ = Descriptor(::open(job.input->c_str(), O_RDONLY));
+-        if (!from_) throw FileError(inputName_, errno);
++        if (!from_) throw FileError(inputName_, 1, errno);
+         if (job.output) {
+             to_ = Descriptor(::open(job.output->c_str(), O_WRONLY | O_CREAT, 0666));
+-            if (!to_) throw FileError(outputName_, errno);
++            if (!to_) throw FileError(outputName_, 1, errno);
+         }
+-        if (job.seek > INT64_MAX / job.blockSize) throw FileError(outputName_, EIO);
++        if (job.seek > INT64_MAX / job.blockSize) throw FileError(outputName_, 1, EIO);
+         const auto offset = static_cast<off_t>(job.seek * job.blockSize);
+-        if (offset > 0 && ::lseek(target(), offset, SEEK_CUR) < 0) throw FileError(outputName_, errno);
+-        if (job.output && !job.conversion.keepsRest && ::ftruncate(target(), offset) != 0) throw FileError(outputName_, errno);
++        if (offset > 0 && ::lseek(target(), offset, SEEK_CUR) < 0) throw FileError(outputName_, 1, errno);
++        if (job.output && !job.conversion.keepsRest && ::ftruncate(target(), offset) != 0) throw FileError(outputName_, 1, errno);
+         block_.resize(job.blockSize);
+     }
+ 
+@@ -98,7 +98,7 @@
+             if (data.empty()) break;
+             (data.size() == block_.size() ? whole_ : partial_)++;
+             job_.conversion.apply(data);
+-            if (!writeAll(target(), {data.data(), data.size()})) throw FileError(outputName_, errno);
++            if (!writeAll(target(), {data.data(), data.size()})) throw FileError(outputName_, 1, errno);
+             bytes_ += data.size();
+         }
+         const std::string records = std::to_string(whole_) + '+' + std::to_string(partial_);
+@@ -114,7 +114,7 @@
+         for (;;) {
+             const ssize_t n = ::read(from_.get(), block_.data(), most);
+             if (n >= 0) return {block_.data(), static_cast<std::size_t>(n)};
+-            if (errno != EINTR) throw FileError(inputName_, errno);
++            if (errno != EINTR) throw FileError(inputName_, 1, errno);
+         }
+     }
+ 
+--- a/cmd/gzip.cpp
++++ b/cmd/gzip.cpp
+@@ -94,27 +94,27 @@
+ /// Makes a file with the mode and the time of another one.
+ void writeLike(const std::string& path, std::string_view data, const Status& status) {
+     const Descriptor to(::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600));
+-    if (!to || !writeAll(to.get(), data) || ::fchmod(to.get(), status.st_mode & 07777) != 0) throw FileError(path, errno);
++    if (!to || !writeAll(to.get(), data) || ::fchmod(to.get(), status.st_mode & 07777) != 0) throw FileError(path, 1, errno);
+     const std::array<timespec, 2> times{modificationTime(status), modificationTime(status)};
+-    if (::utimensat(AT_FDCWD, path.c_str(), times.data(), 0) != 0) throw FileError(path, errno);
++    if (::utimensat(AT_FDCWD, path.c_str(), times.data(), 0) != 0) throw FileError(path, 1, errno);
+ }
+ 
+ void convert(const std::string& name, const Settings& settings) {
+     const bool toOutput = settings.toOutput || name == "-";
+-    if (settings.decompresses && !toOutput && !name.ends_with(Suffix)) throw FileError(name, "unknown suffix");
++    if (settings.decompresses && !toOutput && !name.ends_with(Suffix)) throw FileError(name, 1, "unknown suffix");
+     std::string data = readInput(name);
+     try {
+         data = settings.decompresses ? decompress(data) : compress(data);
+     } catch (const InvalidData&) {
+-        throw FileError(name, "invalid input");
++        throw FileError(name, inputLine(name), "invalid input");
+     }
+     if (toOutput) return out.write(data);
+ 
+     const Status status = statusOf(name, true);
+     const std::string target = settings.decompresses ? name.substr(0, name.size() - Suffix.size()) : name + std::string(Suffix);
+-    if (!settings.isForced && findStatus(target)) throw FileError(target, "File exists");
++    if (!settings.isForced && findStatus(target)) throw FileError(target, 1, "File exists");
+     writeLike(target, data, status);
+-    if (!settings.keeps && ::unlink(name.c_str()) != 0) throw FileError(name, errno);
++    if (!settings.keeps && ::unlink(name.c_str()) != 0) throw FileError(name, 1, errno);
+ }
+ 
+ int run(Args args, std::string_view letters, Settings settings) {
+--- a/cmd/hashsum.cpp
++++ b/cmd/hashsum.cpp
+@@ -94,7 +94,7 @@
+         different += isRead && !isSame;
+     }
+     if (bad == lines) {
+-        FileError(list, "no properly formatted checksum lines found").report();
++        FileError(list, inputLine(list), "no properly formatted checksum lines found").report();
+         return 1;
+     }
+     warn(bad, "line is", "lines are", " improperly formatted");
+--- a/cmd/hex.cpp
++++ b/cmd/hex.cpp
+@@ -18,7 +18,7 @@
+     if (decodes) {
+         std::erase_if(data, isSpace);
+         const auto bytes = decodeHex(data);
+-        if (!bytes) throw FileError(name, "invalid input");
++        if (!bytes) throw FileError(name, inputLine(name), "invalid input");
+         out.write(*bytes);
+         return 0;
+     }
+--- a/cmd/iconv.cpp
++++ b/cmd/iconv.cpp
+@@ -183,7 +183,7 @@
+         for (char32_t c : characters) encoder.put(c);
+         out.write(encoder.text());
+     } catch (const Unconvertible& e) {
+-        throw FileError(name, e.reason);
++        throw FileError(name, inputLine(name), e.reason);
+     }
+     return 0;
+ }
+--- a/cmd/link.cpp
++++ b/cmd/link.cpp
+@@ -14,7 +14,7 @@
+     expectOperands(operands, 2, 2);
+     if (::linkat(AT_FDCWD, operands[0].c_str(), AT_FDCWD, operands[1].c_str(), 0) == 0) return 0;
+     const int code = errno;
+-    throw FileError(operands[code == EEXIST ? 1 : 0], code);
++    throw FileError(operands[code == EEXIST ? 1 : 0], 1, code);
+ }
+ 
+ }  // namespace toolb
+--- a/cmd/ln.cpp
++++ b/cmd/ln.cpp
+@@ -28,12 +28,12 @@
+         const std::string &target = operands[i], &name = names[i];
+         const bool isWell = reported([&] {
+             if (const auto old = isForced ? findStatus(name) : std::nullopt) {
+-                if (S_ISDIR(old->st_mode)) throw FileError(name, EISDIR);
+-                if (::unlink(name.c_str()) != 0) throw FileError(name, errno);
++                if (S_ISDIR(old->st_mode)) throw FileError(name, 1, EISDIR);
++                if (::unlink(name.c_str()) != 0) throw FileError(name, 1, errno);
+             }
+             if ((isSymbolic ? ::symlink(target.c_str(), name.c_str()) : ::linkat(AT_FDCWD, target.c_str(), AT_FDCWD, name.c_str(), 0)) == 0) return;
+             const int code = errno;
+-            throw FileError(isSymbolic || code == EEXIST ? name : target, code);
++            throw FileError(isSymbolic || code == EEXIST ? name : target, 1, code);
+         });
+         if (!isWell) result = 2;
+     }
+--- a/cmd/mkdir.cpp
++++ b/cmd/mkdir.cpp
+@@ -17,7 +17,7 @@
+     for (std::size_t i = 1; i < path.size(); i++) {
+         if (path[i] != '/' || path[i - 1] == '/') continue;
+         if (path.find_first_not_of('/', i) == path.npos) return;
+-        if (::mkdir(path.substr(0, i).c_str(), 0777) != 0 && errno != EEXIST) throw FileError(path, errno);
++        if (::mkdir(path.substr(0, i).c_str(), 0777) != 0 && errno != EEXIST) throw FileError(path, 1, errno);
+     }
+ }
+ 
+@@ -41,9 +41,9 @@
+             if (::mkdir(path.c_str(), 0777) != 0) {
+                 const int code = errno;
+                 if (makesParents && code == EEXIST && isDirectory(path)) return;
+-                throw FileError(path, code);
++                throw FileError(path, 1, code);
+             }
+-            if (mode && ::chmod(path.c_str(), mode->apply(0777, true)) != 0) throw FileError(path, errno);
++            if (mode && ::chmod(path.c_str(), mode->apply(0777, true)) != 0) throw FileError(path, 1, errno);
+         });
+         if (!isWell) status = 2;
+     }
+--- a/cmd/mkfifo.cpp
++++ b/cmd/mkfifo.cpp
+@@ -20,7 +20,7 @@
+     int status = 0;
+     for (const std::string& path : options.operands()) {
+         if (::mkfifo(path.c_str(), 0666) == 0 && (!mode || ::chmod(path.c_str(), mode->apply(0666, false)) == 0)) continue;
+-        FileError(path, errno).report();
++        FileError(path, 1, errno).report();
+         status = 2;
+     }
+     return status;
+--- a/cmd/mv.cpp
++++ b/cmd/mv.cpp
+@@ -19,7 +19,7 @@
+     if (!copyPath(from, to, true, true)) return false;
+     const auto status = findStatus(from);
+     if (status && S_ISDIR(status->st_mode)) return removeTree(from, false);
+-    if (::unlink(from.c_str()) != 0) throw FileError(from, errno);
++    if (::unlink(from.c_str()) != 0) throw FileError(from, 1, errno);
+     return true;
+ }
+ 
+@@ -33,7 +33,7 @@
+         const std::string& from = operands[i];
+         isWell &= reported([&] {
+             if (::rename(from.c_str(), destinations[i].c_str()) == 0) return;
+-            if (errno != EXDEV) throw FileError(from, errno);
++            if (errno != EXDEV) throw FileError(from, 1, errno);
+             isWell &= moveByCopy(from, destinations[i]);
+         });
+     }
+--- a/cmd/patch.cpp
++++ b/cmd/patch.cpp
+@@ -217,7 +217,7 @@
+     }
+     const std::string result = patcher.result();
+     if (patch.newName != Nothing || !result.empty()) writeFile(path, result);
+-    else if (::unlink(path.c_str()) != 0) throw FileError(path, errno);
++    else if (::unlink(path.c_str()) != 0) throw FileError(path, 1, errno);
+     return isWell;
+ }
+ 
+@@ -241,7 +241,7 @@
+     try {
+         patches = PatchParser(data).run();
+     } catch (const InvalidPatch&) {
+-        throw FileError(input, "invalid input");
++        throw FileError(input, inputLine(input), "invalid input");
+     }
+     int status = 0;
+     for (const FilePatch& patch : patches) {
+--- a/cmd/pathchk.cpp
++++ b/cmd/pathchk.cpp
+@@ -34,7 +34,7 @@
+     for (const std::string& path : options.operands()) {
+         const std::string_view problem = problemWith(path, isPortable);
+         if (path.empty()) diag("empty file name");
+-        else if (!problem.empty()) FileError(path, problem).report();
++        else if (!problem.empty()) FileError(path, 1, problem).report();
+         else continue;
+         status = 1;
+     }
+--- a/cmd/pwd.cpp
++++ b/cmd/pwd.cpp
+@@ -11,7 +11,7 @@
+ int runPwd(Args args) {
+     expectOperands(operandsOnly(args), 0, 0);
+     const auto directory = currentDirectory();
+-    if (!directory) throw FileError(".", errno);
++    if (!directory) throw FileError(".", 1, errno);
+     out.print(*directory, '\n');
+     return 0;
+ }
+--- a/cmd/realpath.cpp
++++ b/cmd/realpath.cpp
+@@ -15,9 +15,9 @@
+     int status = 0;
+     for (const std::string& path : operands) {
+         const bool isWell = reported([&] {
+-            if (path.empty()) throw FileError(path, ENOENT);
++            if (path.empty()) throw FileError(path, 1, ENOENT);
+             const std::string result = resolvePath(path, true);
+-            if (path.ends_with('/') && !isDirectory(result)) throw FileError(path, ENOTDIR);
++            if (path.ends_with('/') && !isDirectory(result)) throw FileError(path, 1, ENOTDIR);
+             out.print(result, '\n');
+         });
+         if (!isWell) status = 2;
+--- a/cmd/rm.cpp
++++ b/cmd/rm.cpp
+@@ -23,17 +23,17 @@
+     for (const std::string& path : options.operands()) {
+         isWell &= reported([&] {
+             const std::string name = lastPart(path);
+-            if (name == "/" || name == "." || name == "..") throw FileError(path, "refusing to remove");
++            if (name == "/" || name == "." || name == "..") throw FileError(path, 1, "refusing to remove");
+             const auto status = findStatus(path);
+             if (!status) {
+                 if (isForced && errno == ENOENT) return;
+-                throw FileError(path, errno);
++                throw FileError(path, 1, errno);
+             }
+             if (S_ISDIR(status->st_mode)) {
+-                if (!isRecursive) throw FileError(path, EISDIR);
++                if (!isRecursive) throw FileError(path, 1, EISDIR);
+                 isWell &= removeTree(path, isForced);
+             } else if (::unlink(path.c_str()) != 0) {
+-                throw FileError(path, errno);
++                throw FileError(path, 1, errno);
+             }
+         });
+     }
+--- a/cmd/rmdir.cpp
++++ b/cmd/rmdir.cpp
+@@ -16,7 +16,7 @@
+ void removeWithParents(std::string path) {
+     if (const std::size_t end = path.find_last_not_of('/'); end != path.npos) path.resize(end + 1);
+     for (;;) {
+-        if (::rmdir(path.c_str()) != 0) throw FileError(path, errno);
++        if (::rmdir(path.c_str()) != 0) throw FileError(path, 1, errno);
+         const std::size_t slash = path.rfind('/');
+         if (slash == path.npos) return;
+         path.resize(path.find_last_not_of('/', slash) + 1);
+@@ -35,7 +35,7 @@
+     for (const std::string& path : options.operands()) {
+         const bool isWell = reported([&] {
+             if (removesParents) removeWithParents(path);
+-            else if (::rmdir(path.c_str()) != 0) throw FileError(path, errno);
++            else if (::rmdir(path.c_str()) != 0) throw FileError(path, 1, errno);
+         });
+         if (!isWell) status = 2;
+     }
+--- a/cmd/tar.cpp
++++ b/cmd/tar.cpp
+@@ -26,7 +26,7 @@
+     bool isVerbose = false;
+ 
+     void enterDirectory() const {
+-        if (directory && ::chdir(directory->c_str()) != 0) throw FileError(*directory, errno);
++        if (directory && ::chdir(directory->c_str()) != 0) throw FileError(*directory, 1, errno);
+     }
+ };
+ 
+@@ -49,17 +49,17 @@
+             } else if (S_ISLNK(status.st_mode)) {
+                 member.type = '2';
+                 const auto target = readLink(path);
+-                if (!target) throw FileError(path, errno);
++                if (!target) throw FileError(path, 1, errno);
+                 member.link = *target;
+             } else if (S_ISREG(status.st_mode)) {
+                 body = readInput(path);
+             } else {
+-                throw FileError(path, EIO);
++                throw FileError(path, 1, EIO);
+             }
+             member.size = body.size();
+             isWell_ &= reported([&] {
+                 const auto header = tarHeader(member);
+-                if (!header) throw FileError(path, "name too long");
++                if (!header) throw FileError(path, 1, "name too long");
+                 data_.append(header->begin(), header->end());
+                 data_ += body;
+                 fillUp(data_, header->size());
+@@ -88,14 +88,14 @@
+     Descriptor file;
+     if (settings.archive != "-") {
+         file = Descriptor(::open(settings.archive.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666));
+-        if (!file) throw FileError(settings.archive, errno);
++        if (!file) throw FileError(settings.archive, 1, errno);
+     }
+     settings.enterDirectory();
+     Packer packer(settings.isVerbose);
+     for (const std::string& path : paths) packer.add(path);
+     const std::string data = packer.finish();
+     if (!file) out.write(data);
+-    else if (!writeAll(file.get(), data)) throw FileError(settings.archive, errno);
++    else if (!writeAll(file.get(), data)) throw FileError(settings.archive, 1, errno);
+     return packer.isWell() ? 0 : 2;
+ }
+ 
+@@ -123,7 +123,7 @@
+     /// Reports names that were not there. Returns whether there were none.
+     bool check() const {
+         for (const Choice& choice : choices_)
+-            if (!choice.isFound) FileError(choice.name, "not found").report();
++            if (!choice.isFound) FileError(choice.name, 1, "not found").report();
+         return std::ranges::all_of(choices_, &Choice::isFound);
+     }
+ 
+@@ -171,15 +171,15 @@
+                 continue;
+             }
+             isWell &= reported([&] {
+-                if (isUnsafeName(member->name)) throw FileError(member->name, "unsafe path");
++                if (isUnsafeName(member->name)) throw FileError(member->name, 1, "unsafe path");
+                 int code = extractor.makeParents(member->name);
+                 if (code == 0) code = extractor.extract(*kind, member->name, member->mode, static_cast<std::int64_t>(member->time), *kind == Extractor::Kind::Link ? std::string_view(member->link) : member->body);
+-                if (code != 0) throw FileError(member->name, code);
++                if (code != 0) throw FileError(member->name, 1, code);
+                 if (settings.isVerbose) note(member->name);
+             });
+         }
+     } catch (const BadArchive&) {
+-        throw FileError(settings.archive, "invalid input");
++        throw FileError(settings.archive, inputLine(settings.archive), "invalid input");
+     }
+     return selection.check() && isWell ? 0 : 2;
+ }
+--- a/cmd/tee.cpp
++++ b/cmd/tee.cpp
+@@ -29,7 +29,7 @@
+         if (fd >= 0) {
+             targets.push_back({name, Descriptor(fd)});
+         } else {
+-            FileError(name, errno).report();
++            FileError(name, 1, errno).report();
+             status = 2;
+         }
+     }
+@@ -41,7 +41,7 @@
+             out.write(s);
+             for (Target& target : targets) {
+                 if (!target.file || writeAll(target.file.get(), s)) continue;
+-                FileError(target.name, errno).report();
++                FileError(target.name, 1, errno).report();
+                 target.file.close();
+                 status = 2;
+             }
+--- a/cmd/touch.cpp
++++ b/cmd/touch.cpp
+@@ -39,7 +39,7 @@
+             if (onlyExisting) continue;
+             if (Descriptor(::open(path.c_str(), O_WRONLY | O_CREAT | O_NONBLOCK, 0666)) && setTimes()) continue;
+         }
+-        FileError(path, errno).report();
++        FileError(path, 1, errno).report();
+         status = 2;
+     }
+     return status;
+--- a/cmd/truncate.cpp
++++ b/cmd/truncate.cpp
+@@ -31,11 +31,11 @@
+         const bool isWell = reported([&] {
+             const Descriptor file(::open(path.c_str(), O_WRONLY | O_CREAT | O_NONBLOCK, 0666));
+             Status status;
+-            if (!file || ::fstat(file.get(), &status) != 0) throw FileError(path, errno);
++            if (!file || ::fstat(file.get(), &status) != 0) throw FileError(path, 1, errno);
+             const auto old = static_cast<std::uint64_t>(status.st_size);
+             const std::uint64_t wanted = sign == '+' ? old + size : sign == '-' ? old - std::min(old, size) : size;
+-            if (wanted > INT64_MAX) throw FileError(path, EIO);
+-            if (::ftruncate(file.get(), static_cast<off_t>(wanted)) != 0) throw FileError(path, errno);
++            if (wanted > INT64_MAX) throw FileError(path, 1, EIO);
++            if (::ftruncate(file.get(), static_cast<off_t>(wanted)) != 0) throw FileError(path, 1, errno);
+         });
+         if (!isWell) result = 2;
+     }
+--- a/cmd/tsort.cpp
++++ b/cmd/tsort.cpp
+@@ -50,7 +50,7 @@
+             } else {
+                 while (isPrinted[oldest]) oldest++;
+                 i = oldest;
+-                FileError(input, "input contains a loop").report();
++                FileError(input, inputLine(input), "input contains a loop").report();
+                 loops++;
+             }
+             isPrinted[i] = true;
+@@ -85,7 +85,7 @@
+         before = before ? std::nullopt : std::optional(node);
+         at = end;
+     }
+-    if (before) throw FileError(name, "invalid input");
++    if (before) throw FileError(name, inputLine(name), "invalid input");
+     return graph.print(name) > 0 ? 1 : 0;
+ }
+ 
+--- a/cmd/unlink.cpp
++++ b/cmd/unlink.cpp
+@@ -11,7 +11,7 @@
+ int runUnlink(Args args) {
+     const Args operands = operandsOnly(args);
+     expectOperands(operands, 1, 1);
+-    if (::unlink(operands[0].c_str()) != 0) throw FileError(operands[0], errno);
++    if (::unlink(operands[0].c_str()) != 0) throw FileError(operands[0], 1, errno);
+     return 0;
+ }
+ 
+--- a/cmd/unvis.cpp
++++ b/cmd/unvis.cpp
+@@ -40,7 +40,7 @@
+ int runUnvis(Args args) {
+     const std::string name = inputOperand(operandsOnly(args));
+     const auto bytes = decode(readInput(name));
+-    if (!bytes) throw FileError(name, "invalid input");
++    if (!bytes) throw FileError(name, inputLine(name), "invalid input");
+     out.write(*bytes);
+     return 0;
+ }
+--- a/cmd/uudecode.cpp
++++ b/cmd/uudecode.cpp
+@@ -88,10 +88,10 @@
+         }
+         const std::string path = target.value_or(file.header.name);
+         const Descriptor to(::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666));
+-        if (!to || ::fchmod(to.get(), file.header.mode) != 0 || !writeAll(to.get(), file.data)) throw FileError(path, errno);
++        if (!to || ::fchmod(to.get(), file.header.mode) != 0 || !writeAll(to.get(), file.data)) throw FileError(path, 1, errno);
+         return 0;
+     } catch (const InvalidInput&) {
+-        throw FileError(name, "invalid input");
++        throw FileError(name, inputLine(name), "invalid input");
+     }
+ }
+ 
+--- a/cmd/xxd.cpp
++++ b/cmd/xxd.cpp
+@@ -48,7 +48,7 @@
+     if (reverses) {
+         if (isPlain) std::erase_if(data, isSpace);
+         const auto bytes = isPlain ? decodeHex(data) : parseDump(data);
+-        if (!bytes) throw FileError(name, "invalid input");
++        if (!bytes) throw FileError(name, inputLine(name), "invalid input");
+         out.write(*bytes);
+         return 0;
+     }
+--- a/include/diag.hpp
++++ b/include/diag.hpp
+@@ -1,6 +1,7 @@
+ // Messages on standard error, and the exceptions that end a command.
+ #pragma once
+ 
++#include <cstdint>
+ #include <string>
+ #include <string_view>
+ 
+@@ -14,14 +15,16 @@
+ /// Something is wrong with a file. The command reports it and goes on, or ends with 2.
+ class FileError {
+ public:
+-    FileError(std::string path, std::string_view reason) : path_(std::move(path)), reason_(reason) {}
++    /// The line is 1 and how many were read before.
++    FileError(std::string path, std::uint64_t line, std::string_view reason) : path_(std::move(path)), line_(line), reason_(reason) {}
+     /// With the text for a value of errno.
+-    FileError(std::string path, int code);
++    FileError(std::string path, std::uint64_t line, int code);
+ 
+     void report() const;
+ 
+ private:
+     std::string path_;
++    std::uint64_t line_;
+     std::string_view reason_;  // Always a constant.
+ };
+ 
+--- a/include/stream.hpp
++++ b/include/stream.hpp
+@@ -85,8 +85,12 @@
+ 
+ private:
+     std::string name_;
++    std::uint64_t& line_;
+     Descriptor fd_;
+ };
++
++/// 1 and how many lines were read from an input since it was opened last.
++std::uint64_t inputLine(const std::string& name);
+ 
+ /// The whole content of an input.
+ std::string readInput(const std::string& name);
+--- a/lib/diag.cpp
++++ b/lib/diag.cpp
+@@ -29,8 +29,8 @@
+ 
+ }  // namespace
+ 
+-FileError::FileError(std::string path, int code) : FileError(std::move(path), reasonFor(code)) {}
+-void FileError::report() const { printLine({commandName, ": ", path_, ": ", reason_}); }
++FileError::FileError(std::string path, std::uint64_t line, int code) : FileError(std::move(path), line, reasonFor(code)) {}
++void FileError::report() const { printLine({commandName, ": ", path_, ":", std::to_string(line_), ": ", reason_}); }
+ 
+ void setCommandName(std::string_view name) { commandName = name; }
+ void note(std::string_view text) { writeLine(std::string(text)); }
+--- a/lib/files.cpp
++++ b/lib/files.cpp
+@@ -22,7 +22,7 @@
+ 
+ Status statusOf(const std::string& path, bool follow) {
+     const auto s = findStatus(path, follow);
+-    if (!s) throw FileError(path, errno);
++    if (!s) throw FileError(path, 1, errno);
+     return *s;
+ }
+ 
+@@ -140,7 +140,7 @@
+         if (!status) {
+             if (isStrict_) fail();
+         } else if (!S_ISLNK(status->st_mode)) {
+-            if (isStrict_ && partsLeft_ > 0 && !S_ISDIR(status->st_mode)) throw FileError(whole_, ENOTDIR);
++            if (isStrict_ && partsLeft_ > 0 && !S_ISDIR(status->st_mode)) throw FileError(whole_, 1, ENOTDIR);
+         } else if (const auto known = links_.find(path); known != links_.end()) {
+             if (known->second) {
+                 done_ = *known->second;
+@@ -160,7 +160,7 @@
+         done_ = std::move(path);
+     }
+ 
+-    [[noreturn]] void fail() const { throw FileError(whole_, errno); }
++    [[noreturn]] void fail() const { throw FileError(whole_, 1, errno); }
+ 
+     const std::string& whole_;
+     bool isStrict_;
+@@ -181,7 +181,7 @@
+         void operator()(DIR* d) const { ::closedir(d); }
+     };
+     const std::unique_ptr<DIR, Close> directory(::opendir(path.c_str()));
+-    if (!directory) throw FileError(path, errno);
++    if (!directory) throw FileError(path, 1, errno);
+     std::vector<std::string> names;
+     while (errno = 0, true) {
+         const dirent* entry = ::readdir(directory.get());
+@@ -189,7 +189,7 @@
+         const std::string_view name = entry->d_name;
+         if (name != "." && name != "..") names.emplace_back(name);
+     }
+-    if (errno != 0) throw FileError(path, errno);
++    if (errno != 0) throw FileError(path, 1, errno);
+     std::ranges::sort(names);
+     return names;
+ }
+@@ -198,9 +198,9 @@
+     int fd;
+     do fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+     while (fd < 0 && errno == EINTR);
+-    if (fd < 0) throw FileError(path, errno);
++    if (fd < 0) throw FileError(path, 1, errno);
+     const Descriptor file(fd);
+-    if (!writeAll(fd, data)) throw FileError(path, errno);
++    if (!writeAll(fd, data)) throw FileError(path, 1, errno);
+ }
+ 
+ // ---------------------------------------------------------------- changes
+@@ -254,7 +254,7 @@
+     if (operands.size() < 2) usage("missing operand");
+     const std::string& last = operands.back();
+     if (!isDirectory(last)) {
+-        if (operands.size() > 2) throw FileError(last, ENOTDIR);
++        if (operands.size() > 2) throw FileError(last, 1, ENOTDIR);
+         return {last};
+     }
+     std::vector<std::string> destinations;
+@@ -266,7 +266,7 @@
+ 
+ void copyAttributes(const std::string& to, const Status& from) {
+     const timespec times[2] = {modificationTime(from), modificationTime(from)};
+-    if (::chmod(to.c_str(), from.st_mode & 07777) != 0 || ::utimensat(AT_FDCWD, to.c_str(), times, 0) != 0) throw FileError(to, errno);
++    if (::chmod(to.c_str(), from.st_mode & 07777) != 0 || ::utimensat(AT_FDCWD, to.c_str(), times, 0) != 0) throw FileError(to, 1, errno);
+ }
+ 
+ /// Whether `inner` is `outer` or in it.
+@@ -286,7 +286,7 @@
+     }
+     if (::mkdir(to.c_str(), status.st_mode & 0777) != 0) {
+         const int code = errno;
+-        if (code != EEXIST || !isDirectory(to)) throw FileError(to, code);
++        if (code != EEXIST || !isDirectory(to)) throw FileError(to, 1, code);
+     }
+     bool isWell = true;
+     isWell &= reported([&] {
+@@ -299,16 +299,16 @@
+ void copyOther(const std::string& from, const std::string& to, const Status& status, bool isRecursive, bool keepsAttributes) {
+     if (S_ISREG(status.st_mode)) {
+         const auto old = findStatus(to, true);
+-        if (old && old->st_dev == status.st_dev && old->st_ino == status.st_ino) throw FileError(from, "same file");
++        if (old && old->st_dev == status.st_dev && old->st_ino == status.st_ino) throw FileError(from, 1, "same file");
+         writeFile(to, readInput(from));
+     } else if (isRecursive && S_ISLNK(status.st_mode)) {
+         const auto target = readLink(from);
+-        if (!target || ::symlink(target->c_str(), to.c_str()) != 0) throw FileError(to, errno);
++        if (!target || ::symlink(target->c_str(), to.c_str()) != 0) throw FileError(to, 1, errno);
+         return;
+     } else if (isRecursive && S_ISFIFO(status.st_mode)) {
+-        if (::mkfifo(to.c_str(), 0666) != 0) throw FileError(to, errno);
++        if (::mkfifo(to.c_str(), 0666) != 0) throw FileError(to, 1, errno);
+     } else {
+-        throw FileError(from, EIO);
++        throw FileError(from, 1, EIO);
+     }
+     if (keepsAttributes) copyAttributes(to, status);
+ }
+@@ -321,7 +321,7 @@
+         const Status status = statusOf(from, !isRecursive);
+         if (!S_ISDIR(status.st_mode)) copyOther(from, to, status, isRecursive, keepsAttributes);
+         else if (isRecursive) isWell = copyDirectory(from, to, status, keepsAttributes);
+-        else throw FileError(from, EISDIR);
++        else throw FileError(from, 1, EISDIR);
+     });
+     return isWell;
+ }
+@@ -334,14 +334,14 @@
+             const bool isGone = reported([&] {
+                 const auto status = findStatus(child);
+                 if (status && S_ISDIR(status->st_mode)) isWell &= removeTree(child, isForced);
+-                else if (status ? ::unlink(child.c_str()) != 0 : !(isForced && errno == ENOENT)) throw FileError(child, errno);
++                else if (status ? ::unlink(child.c_str()) != 0 : !(isForced && errno == ENOENT)) throw FileError(child, 1, errno);
+             });
+             isWell &= isGone;
+         }
+     });
+     if (!isListed) return false;
+     if (::rmdir(path.c_str()) == 0) return isWell;
+-    if (isWell) FileError(path, errno).report();
++    if (isWell) FileError(path, 1, errno).report();
+     return false;
+ }
+ 
+--- a/lib/stream.cpp
++++ b/lib/stream.cpp
+@@ -6,6 +6,7 @@
+ #include <algorithm>
+ #include <cerrno>
+ #include <charconv>
++#include <unordered_map>
+ 
+ #include "diag.hpp"
+ 
+@@ -48,20 +49,36 @@
+     fd_ = -1;
+ }
+ 
+-Input::Input(const std::string& name) : name_(name), fd_(0) {
++namespace {
++
++/// By the names of the inputs.
++std::unordered_map<std::string, std::uint64_t> inputLines;
++
++}  // namespace
++
++std::uint64_t inputLine(const std::string& name) {
++    const auto place = inputLines.find(name);
++    return place == inputLines.end() ? 1 : place->second;
++}
++
++Input::Input(const std::string& name) : name_(name), line_(inputLines[name]), fd_(0) {
++    line_ = 1;
+     if (name == "-") return;
+     int fd;
+     do fd = ::open(name.c_str(), O_RDONLY);
+     while (fd < 0 && errno == EINTR);
+-    if (fd < 0) throw FileError(name, errno);
++    if (fd < 0) throw FileError(name, 1, errno);
+     fd_ = Descriptor(fd);
+ }
+ 
+ std::string_view Input::read(std::span<char> buffer) {
+     for (;;) {
+         const ssize_t n = ::read(fd_.get(), buffer.data(), buffer.size());
+-        if (n >= 0) return {buffer.data(), static_cast<std::size_t>(n)};
+-        if (errno != EINTR) throw FileError(name_, errno);
++        if (n >= 0) {
++            line_ += static_cast<std::uint64_t>(std::count(buffer.data(), buffer.data() + n, '\n'));
++            return {buffer.data(), static_cast<std::size_t>(n)};
++        }
++        if (errno != EINTR) throw FileError(name_, line_, errno);
+     }
+ }
+ 
+--- a/lib/wrapped.cpp
++++ b/lib/wrapped.cpp
+@@ -22,7 +22,7 @@
+     if (decodes) {
+         std::erase_if(data, [](char c) { return c == '\n' || c == '\r'; });
+         const auto bytes = decode(data);
+-        if (!bytes) throw FileError(name, "invalid input");
++        if (!bytes) throw FileError(name, inputLine(name), "invalid input");
+         out.write(*bytes);
+         return 0;
+     }

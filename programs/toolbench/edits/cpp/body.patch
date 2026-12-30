@@ -1,0 +1,11 @@
+--- a/cmd/head.cpp
++++ b/cmd/head.cpp
+@@ -7,7 +7,7 @@
+ namespace toolb {
+ int runHead(Args args) {
+     Options options(args, "n:");
+-    std::int64_t count = 10;
++    std::int64_t count = 12;
+     while (options.next()) count = countArgument(options.value());
+     LineReader in(inputOperand(options.operands()));
+     for (; count > 0; count--) {

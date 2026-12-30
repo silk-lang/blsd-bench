@@ -1,0 +1,11 @@
+--- a/cli/main.cpp
++++ b/cli/main.cpp
+@@ -16,7 +16,7 @@
+ using Clock = std::chrono::steady_clock;
+ 
+ constexpr std::string_view Usage =
+-    "usage: sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SQL | "
++    "usage:_sqlb [--stats] load DB CUSTOMERS_CSV ORDERS_CSV | append DB TABLE CSV | query DB SQL | "
+     "get DB TABLE KEY | range DB TABLE LO HI | check DB | trace DB TRACE [LATFILE]";
+ 
+ /// Arguments that make no sense.

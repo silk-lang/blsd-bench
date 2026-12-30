@@ -1,0 +1,57 @@
+--- a/build.txt
++++ b/build.txt
+@@ -2,6 +2,7 @@
+ libs -lpthread
+ units
+ src/bvh.cpp
++src/checksum.cpp
+ src/files.cpp
+ src/lines.cpp
+ src/main.cpp
+--- /dev/null
++++ b/include/checksum.hpp
+@@ -0,0 +1,12 @@
++// To compare two images without their files.
++#pragma once
++
++#include <cstdint>
++#include <span>
++
++namespace rayb {
++
++/// FNV-1a of the bytes.
++std::uint64_t checksum(std::span<const char> bytes);
++
++}  // namespace rayb
+--- /dev/null
++++ b/src/checksum.cpp
+@@ -0,0 +1,11 @@
++#include "checksum.hpp"
++
++namespace rayb {
++
++std::uint64_t checksum(std::span<const char> bytes) {
++    std::uint64_t h = 0xcbf29ce484222325;
++    for (char c : bytes) h = (h ^ static_cast<unsigned char>(c)) * 0x100000001b3;
++    return h;
++}
++
++}  // namespace rayb
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -8,6 +8,7 @@
+ #include <vector>
+ 
+ #include "bvh.hpp"
++#include "checksum.hpp"
+ #include "files.hpp"
+ #include "options.hpp"
+ #include "rays.hpp"
+@@ -72,6 +73,7 @@
+         std::fprintf(stderr, "workers %zu tiles", r.tiles.size());
+         for (std::uint64_t n : r.tiles) std::fprintf(stderr, " %" PRIu64, n);
+         std::fputc('\n', stderr);
++        std::fprintf(stderr, "checksum %" PRIu64 "\n", checksum(r.rgb));
+     }
+     if (showTimings) timings.print();
+ }

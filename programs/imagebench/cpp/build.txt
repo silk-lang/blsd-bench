@@ -1,0 +1,7 @@
+flags -std=c++20 -Iinclude
+units
+cli/main.cpp
+cli/options.cpp
+src/kernels.cpp
+src/pam.cpp
+src/vector.cpp

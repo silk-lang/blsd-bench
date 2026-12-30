@@ -1,0 +1,107 @@
+--- a/cli/main.cpp
++++ b/cli/main.cpp
+@@ -91,7 +91,7 @@
+   const auto lo = parseInt(fields[2]), hi = isRange ? parseInt(fields[3]) : lo;
+   if (!table || !lo || !hi) throw badOperation(number);
+   if (isLookup) session.lookup(*table, *lo, out);
+-  else session.range(*table, *lo, *hi, out);
++  else session.range(*table, *lo, *hi, Access::NoLimit, out);
+ }
+ 
+ void writeLatencies(const std::string& path, const std::vector<std::int64_t>& latencies) {
+@@ -173,7 +173,7 @@
+   } else if (command == "range" && args.size() == 4) {
+     const TableId table = orUsage(tableNamed(args[1]));
+     const std::int64_t lo = orUsage(parseInt(args[2])), hi = orUsage(parseInt(args[3]));
+-    with(Read, [&](Pager& p) { print([&](Output& out) { Session(p).range(table, lo, hi, out); }); });
++    with(Read, [&](Pager& p) { print([&](Output& out) { Session(p).range(table, lo, hi, 3, out); }); });
+   } else if (command == "check" && args.size() == 1) {
+     with(Read, checkFile);
+   } else if (command == "trace" && (args.size() == 2 || args.size() == 3)) {
+--- a/include/btree.hpp
++++ b/include/btree.hpp
+@@ -35,10 +35,11 @@
+   TableId table_;
+ };
+ 
+-/// The rows with ids from `lo` to `hi`. A leaf is read only when one of its rows is asked for.
++/// The rows with ids from `lo` to `hi`, but not more than `maxRows`. A leaf is read only when one of its rows is asked for.
+ class RangeCursor {
+  public:
+-  RangeCursor(Pager& pager, TableId table, std::int64_t lo, std::int64_t hi) : pager_(pager), table_(table), lo_(lo), hi_(hi) {}
++  RangeCursor(Pager& pager, TableId table, std::int64_t lo, std::int64_t hi, std::uint64_t maxRows)
++      : pager_(pager), table_(table), lo_(lo), hi_(hi), left_(maxRows) {}
+   bool next(Row& row);
+ 
+  private:
+@@ -53,6 +54,7 @@
+   Pager& pager_;
+   TableId table_;
+   std::int64_t lo_, hi_;
++  std::uint64_t left_;
+   State state_ = State::New;
+   Leaf leaf_{nullptr, table_};
+   std::uint32_t count_ = 0, at_ = 0;
+--- a/include/engine.hpp
++++ b/include/engine.hpp
+@@ -81,7 +81,7 @@
+ 
+   void run(std::vector<Statement>& script, Output& out);
+   void lookup(TableId table, std::int64_t key, Output& out);
+-  void range(TableId table, std::int64_t lo, std::int64_t hi, Output& out);
++  void range(TableId table, std::int64_t lo, std::int64_t hi, std::uint64_t maxRows, Output& out);
+ 
+  private:
+   void execute(TransactionCommand command, std::size_t at);
+--- a/include/plan.hpp
++++ b/include/plan.hpp
+@@ -25,9 +25,11 @@
+ /// How to get at the rows of a table: all, one or those in a range of ids. The filters look at each afterwards.
+ struct Access {
+   enum class Kind { Scan, Lookup, Range };
++  static constexpr std::uint64_t NoLimit = UINT64_MAX;
+   Kind kind = Kind::Scan;
+   std::int64_t lo = 0, hi = 0;
+   std::vector<Filter> filters;
++  std::uint64_t maxRows = NoLimit;  // Of a range.
+ 
+   bool passes(const Row& row) const;
+ };
+--- a/src/btree.cpp
++++ b/src/btree.cpp
+@@ -155,6 +155,11 @@
+     state_ = State::Done;
+     return false;
+   }
++  if (left_ == 0) {
++    state_ = State::Done;
++    return false;
++  }
++  left_--;
+   leaf_.read(at_++, row);
+   pager_.stats.rowsVisited++;
+   return true;
+--- a/src/engine.cpp
++++ b/src/engine.cpp
+@@ -270,8 +270,8 @@
+   print(table, {.kind = Access::Kind::Lookup, .lo = key, .hi = key, .filters = {}}, out);
+ }
+ 
+-void Session::range(TableId table, std::int64_t lo, std::int64_t hi, Output& out) {
+-  print(table, {.kind = Access::Kind::Range, .lo = lo, .hi = hi, .filters = {}}, out);
++void Session::range(TableId table, std::int64_t lo, std::int64_t hi, std::uint64_t maxRows, Output& out) {
++  print(table, {.kind = Access::Kind::Range, .lo = lo, .hi = hi, .filters = {}, .maxRows = maxRows}, out);
+ }
+ 
+ }  // namespace sqlb
+--- a/src/writes.cpp
++++ b/src/writes.cpp
+@@ -49,7 +49,7 @@
+   if (access.kind == Access::Kind::Lookup) return;
+   const bool isScan = access.kind == Access::Kind::Scan;
+   if (isScan) cursor_.emplace<ScanCursor>(pager, table);
+-  else cursor_.emplace<RangeCursor>(pager, table, access.lo, access.hi);
++  else cursor_.emplace<RangeCursor>(pager, table, access.lo, access.hi, access.maxRows);
+   if (!writes_) return;
+   const auto& keys = writes_->newKeys();
+   newKey_ = keys.data();

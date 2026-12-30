@@ -1,6 +1,6 @@
 # Silk benchmarks
 
-Build times, times after an edit, run times, memory use and program sizes of Silk and `silk cc`, next to Clang, FTLC, Rust, Zig, Go and Blood.
+Build times, times after an edit, run times, memory use and program sizes of Silk and `silk cc`, next to Clang, GCC, FTLC, Rust, Zig, Go and Blood.
 
 ## Run them
 
@@ -25,8 +25,8 @@ silk task bench --full                     # more samples, and every edit for ev
 | Kind | Words |
 | --- | --- |
 | Programs | `sqlbench` `raybench` `sitebench` `gbbench` `imagebench` `toolbench` `blsd` `self` |
-| Compilers | `silk-direct` `silk-llvm` `c-silkcc-direct` `c-silkcc-direct-one` `c-silkcc-llvm` `c-clang` `c-ftlc` `rust` `zig` `go` `blood` `blood-direct` |
-| Groups | `silk` (with `silk cc`), `c` |
+| Compilers | `silk-direct` `silk-llvm` `c-silkcc-direct` `c-silkcc-direct-one` `c-silkcc-llvm` `c-clang` `c-ftlc` `cpp-gcc` `cpp-clang` `cpp-ftlc` `rust` `zig` `go` `blood` `blood-direct` |
+| Groups | `silk` (with `silk cc`), `c`, `cpp`, `clang`, `ftlc` |
 | Profiles | `dev` `opt` |
 | Parts | `build` `run` `edit` |
 
@@ -36,7 +36,7 @@ Compare two runs, for example before and after a change to the compiler:
 silk task report results/NEW.jsonl results/OLD.jsonl
 ~~~
 
-Compilers are taken from the `PATH`. To use another one, set `SILK`, `CLANG`, `FTLC`, `RUSTC` and `CARGO`, `ZIG`, `GO`, `BLOOD` or `NINJA` to its path. With `SILK_SOURCE` set to a checkout of the compiler, Silk also builds itself.
+Compilers are taken from the `PATH`. To use another one, set `SILK`, `CLANG`, `CLANGXX`, `GXX`, `FTLC`, `RUSTC` and `CARGO`, `ZIG`, `GO`, `BLOOD` or `NINJA` to its path. With `SILK_SOURCE` set to a checkout of the compiler, Silk also builds itself.
 
 ## What is measured
 
@@ -51,7 +51,7 @@ Compilers are taken from the `PATH`. To use another one, set `SILK`, `CLANG`, `F
 | `blsd` | an `ls` with icons, colours and trees (x86-64 Linux only) |
 | `self` | the Silk compiler building itself (through LLVM only with `--full`) |
 
-Each program is written in every language, under `programs/<name>/<language>`, and all of them have to give the same result.
+Each program is written in every language, under `programs/<name>/<language>`, and all of them have to give the same result. `blsd` has no C or C++ version, and `self` is only Silk.
 
 - **Clean build**: nothing is cached from the project. Compilers take turns, so a slow moment of the machine hits all of them. The first round is not counted, except for builds that take over five seconds. The first build with a compiler in a run never counts.
 - **After install**: the first build of a project with what the compiler's installer has prepared. Silk's runs `silk warm`, which compiles common modules of the standard library, and clean builds do not use the result. For the other compilers there is no difference, as Rust brings its library compiled and Go starts clean builds with it, so the report shows their clean builds.
@@ -74,5 +74,5 @@ Times come from one machine and one moment. Run the comparison you care about ag
 ## Licences and sources
 
 - `programs/blsd` is adapted from [stolinski/blsd at 74ac3e25](https://github.com/stolinski/blsd/tree/74ac3e258143ca48e1bbe8d625f668f3d75c143d) under Apache-2.0. Its icon tables derive from lsd-rs/lsd at 84aee40. See [LICENSE](programs/blsd/blood/LICENSE) and [LICENSE-lsd](programs/blsd/blood/LICENSE-lsd). The ports are under Apache-2.0 too.
-- `programs/gbbench` follows [SameBoy](https://github.com/LIJI32/SameBoy) 1.0.5, whose Expat licence is in [c/sameboy/LICENSE](programs/gbbench/c/sameboy/LICENSE). Its boot programs come from there. The test images [dmg-acid2](https://github.com/mattcurrie/dmg-acid2) and [cgb-acid2](https://github.com/mattcurrie/cgb-acid2) are under MIT; their licences are beside them.
+- `programs/gbbench` follows [SameBoy](https://github.com/LIJI32/SameBoy) 1.0.5, whose Expat licence is in [c/sameboy/LICENSE](programs/gbbench/c/sameboy/LICENSE) and, for the C++ version, in [cpp/LICENSE](programs/gbbench/cpp/LICENSE). Its boot programs come from there. The test images [dmg-acid2](https://github.com/mattcurrie/dmg-acid2) and [cgb-acid2](https://github.com/mattcurrie/cgb-acid2) are under MIT; their licences are beside them.
 - The photo of `programs/imagebench` is a smaller crop of "Moraine Lake 17092005" by Gorgo, which the author has placed in the public domain (Wikimedia Commons).

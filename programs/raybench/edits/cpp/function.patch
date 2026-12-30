@@ -1,0 +1,25 @@
+--- a/src/render.cpp
++++ b/src/render.cpp
+@@ -63,6 +63,9 @@
+     return static_cast<double>(mix(h ^ ((sample << 8) | dimension)) >> 11) * 0x1p-53;
+ }
+ 
++/// Rolls bright values off instead of clipping them. 0 and 1 stay.
++double tone(double x) { return x * 1.25 / (x + 0.25); }
++
+ char quantize(double x) {
+     const double y = x < 0.0 ? 0.0 : x > 1.0 ? 1.0 : x;
+     return static_cast<char>(static_cast<unsigned char>(std::floor(255.0 * y + 0.5)));
+@@ -101,9 +104,9 @@
+         }
+         const Vec3 mean = sum / static_cast<double>(options_.samples);
+         char* p = rgb_ + index * 3;
+-        p[0] = quantize(mean.x);
+-        p[1] = quantize(mean.y);
+-        p[2] = quantize(mean.z);
++        p[0] = quantize(tone(mean.x));
++        p[1] = quantize(tone(mean.y));
++        p[2] = quantize(tone(mean.z));
+     }
+ 
+     const Scene& scene_;

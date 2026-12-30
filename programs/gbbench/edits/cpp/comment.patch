@@ -1,0 +1,7 @@
+--- a/src/apu.cpp
++++ b/src/apu.cpp
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ // The audio unit over time. What writes to its registers do is in apu_registers.cpp.
+ #include "gameboy.hpp"
+ 
