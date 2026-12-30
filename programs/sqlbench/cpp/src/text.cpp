@@ -1,7 +1,8 @@
 #include "text.hpp"
 
+#include <sys/stat.h>
+
 #include <charconv>
-#include <limits>
 #include <memory>
 
 namespace sqlb {
@@ -36,23 +37,20 @@ std::optional<std::int64_t> parseInt(std::string_view s) {
 std::string readFile(const std::string& path) {
   const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(std::fopen(path.c_str(), "rb"), std::fclose);
   if (!file) throw ioError("cannot open ", path);
+  // Room for the whole file and the read that finds its end. Something without a size comes in pieces.
+  struct stat st{};
+  const std::size_t expected = ::fstat(::fileno(file.get()), &st) == 0 && st.st_size > 0 ? static_cast<std::size_t>(st.st_size) : 65536;
   std::string data;
-  constexpr std::size_t Piece = 65536;
+  std::size_t size = 0;
   for (;;) {
-    const std::size_t size = data.size();
-    data.resize(size + Piece);
-    const std::size_t got = std::fread(data.data() + size, 1, Piece, file.get());
-    data.resize(size + got);
+    if (data.size() == size) data.resize(size == 0 ? expected + 1 : size * 2);
+    const std::size_t got = std::fread(data.data() + size, 1, data.size() - size, file.get());
     if (got == 0) break;
+    size += got;
   }
+  data.resize(size);
   if (std::ferror(file.get())) throw ioError("cannot read ", path);
   return data;
-}
-
-std::optional<std::int64_t> addChecked(std::int64_t a, std::int64_t b) {
-  using Limits = std::numeric_limits<std::int64_t>;
-  if ((b > 0 && a > Limits::max() - b) || (b < 0 && a < Limits::min() - b)) return std::nullopt;
-  return a + b;
 }
 
 }  // namespace sqlb

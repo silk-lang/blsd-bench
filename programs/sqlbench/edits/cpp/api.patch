@@ -1,6 +1,6 @@
 --- a/cli/main.cpp
 +++ b/cli/main.cpp
-@@ -91,7 +91,7 @@
+@@ -91,7 +91,7 @@ void runOperation(Session& session, std:
    const auto lo = parseInt(fields[2]), hi = isRange ? parseInt(fields[3]) : lo;
    if (!table || !lo || !hi) throw badOperation(number);
    if (isLookup) session.lookup(*table, *lo, out);
@@ -9,7 +9,7 @@
  }
  
  void writeLatencies(const std::string& path, const std::vector<std::int64_t>& latencies) {
-@@ -173,7 +173,7 @@
+@@ -173,7 +173,7 @@ void run(Args args) {
    } else if (command == "range" && args.size() == 4) {
      const TableId table = orUsage(tableNamed(args[1]));
      const std::int64_t lo = orUsage(parseInt(args[2])), hi = orUsage(parseInt(args[3]));
@@ -20,31 +20,43 @@
    } else if (command == "trace" && (args.size() == 2 || args.size() == 3)) {
 --- a/include/btree.hpp
 +++ b/include/btree.hpp
-@@ -35,10 +35,11 @@
+@@ -35,17 +35,20 @@ class BTree {
    TableId table_;
  };
  
--/// The rows with ids from `lo` to `hi`. A leaf is read only when one of its rows is asked for.
-+/// The rows with ids from `lo` to `hi`, but not more than `maxRows`. A leaf is read only when one of its rows is asked for.
- class RangeCursor {
+-/// Rows in the order of their ids, from leaf to leaf: those from `lo` to `hi`, or all of them with checks of the chain.
++/// Rows in the order of their ids, from leaf to leaf: those from `lo` to `hi` but not more than `maxRows`, or all
++/// of them with checks of the chain.
+ /// A leaf is read only when one of its rows is asked for.
+ class Cursor {
   public:
--  RangeCursor(Pager& pager, TableId table, std::int64_t lo, std::int64_t hi) : pager_(pager), table_(table), lo_(lo), hi_(hi) {}
-+  RangeCursor(Pager& pager, TableId table, std::int64_t lo, std::int64_t hi, std::uint64_t maxRows)
-+      : pager_(pager), table_(table), lo_(lo), hi_(hi), left_(maxRows) {}
+-  static Cursor range(Pager& pager, TableId table, std::int64_t lo, std::int64_t hi) { return {pager, table, false, lo, hi}; }
+-  static Cursor scan(Pager& pager, TableId table) { return {pager, table, true, 0, 0}; }
++  static Cursor range(Pager& pager, TableId table, std::int64_t lo, std::int64_t hi, std::uint64_t maxRows) {
++    return {pager, table, false, lo, hi, maxRows};
++  }
++  static Cursor scan(Pager& pager, TableId table) { return {pager, table, true, 0, 0, UINT64_MAX}; }
    bool next(Row& row);
  
   private:
-@@ -53,6 +54,7 @@
-   Pager& pager_;
-   TableId table_;
+-  Cursor(Pager& pager, TableId table, bool isScan, std::int64_t lo, std::int64_t hi)
+-      : pager_(&pager), table_(table), isScan_(isScan), lo_(lo), hi_(hi) {}
++  Cursor(Pager& pager, TableId table, bool isScan, std::int64_t lo, std::int64_t hi, std::uint64_t maxRows)
++      : pager_(&pager), table_(table), isScan_(isScan), lo_(lo), hi_(hi), left_(maxRows) {}
+ 
+   bool start();
+   bool enterNext();
+@@ -60,6 +63,7 @@ class Cursor {
+   bool isScan_;
+   bool isStarted_ = false, isDone_ = false;
    std::int64_t lo_, hi_;
 +  std::uint64_t left_;
-   State state_ = State::New;
    Leaf leaf_{nullptr, table_};
    std::uint32_t count_ = 0, at_ = 0;
+   std::uint64_t hops_ = 0;      // Of a range.
 --- a/include/engine.hpp
 +++ b/include/engine.hpp
-@@ -81,7 +81,7 @@
+@@ -78,7 +78,7 @@ class Session {
  
    void run(std::vector<Statement>& script, Output& out);
    void lookup(TableId table, std::int64_t key, Output& out);
@@ -55,7 +67,7 @@
    void execute(TransactionCommand command, std::size_t at);
 --- a/include/plan.hpp
 +++ b/include/plan.hpp
-@@ -25,9 +25,11 @@
+@@ -25,9 +25,11 @@ struct Filter {
  /// How to get at the rows of a table: all, one or those in a range of ids. The filters look at each afterwards.
  struct Access {
    enum class Kind { Scan, Lookup, Range };
@@ -69,21 +81,22 @@
  };
 --- a/src/btree.cpp
 +++ b/src/btree.cpp
-@@ -155,6 +155,11 @@
-     state_ = State::Done;
+@@ -171,9 +171,11 @@ bool Cursor::next(Row& row) {
+     if (seen_ > 0 && id <= previous_) throw formatError("ids not increasing");
+     previous_ = id;
+     seen_++;
+-  } else if (id > hi_) {
++  } else if (id > hi_ || left_ == 0) {
+     isDone_ = true;
      return false;
++  } else {
++    left_--;
    }
-+  if (left_ == 0) {
-+    state_ = State::Done;
-+    return false;
-+  }
-+  left_--;
    leaf_.read(at_++, row);
-   pager_.stats.rowsVisited++;
-   return true;
+   pager_->stats.rowsVisited++;
 --- a/src/engine.cpp
 +++ b/src/engine.cpp
-@@ -270,8 +270,8 @@
+@@ -270,8 +270,8 @@ void Session::lookup(TableId table, std:
    print(table, {.kind = Access::Kind::Lookup, .lo = key, .hi = key, .filters = {}}, out);
  }
  
@@ -96,12 +109,12 @@
  }  // namespace sqlb
 --- a/src/writes.cpp
 +++ b/src/writes.cpp
-@@ -49,7 +49,7 @@
+@@ -48,7 +48,7 @@ Reader::Reader(Pager& pager, Transaction
+     : pager_(pager), table_(table), access_(access), writes_(transaction && !(*transaction)[table].empty() ? &(*transaction)[table] : nullptr) {
    if (access.kind == Access::Kind::Lookup) return;
    const bool isScan = access.kind == Access::Kind::Scan;
-   if (isScan) cursor_.emplace<ScanCursor>(pager, table);
--  else cursor_.emplace<RangeCursor>(pager, table, access.lo, access.hi);
-+  else cursor_.emplace<RangeCursor>(pager, table, access.lo, access.hi, access.maxRows);
+-  cursor_ = isScan ? Cursor::scan(pager, table) : Cursor::range(pager, table, access.lo, access.hi);
++  cursor_ = isScan ? Cursor::scan(pager, table) : Cursor::range(pager, table, access.lo, access.hi, access.maxRows);
    if (!writes_) return;
    const auto& keys = writes_->newKeys();
    newKey_ = keys.data();

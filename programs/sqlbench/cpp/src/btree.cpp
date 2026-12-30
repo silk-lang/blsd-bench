@@ -11,7 +11,7 @@ Frame& BTree::descend(std::int64_t key, Path* path) const {
   std::uint64_t page = tree.root;
   for (std::uint32_t level = 1; level < tree.depth; level++) {
     Frame& f = pager_.fetch(page, table_, PageKind::Inner);
-    const Inner inner(f.data.get());
+    const Inner inner(f.data);
     const std::uint32_t child = inner.childFor(key);
     if (path) (*path)[level - 1] = {&f, child};
     page = inner.child(child);
@@ -21,7 +21,7 @@ Frame& BTree::descend(std::int64_t key, Path* path) const {
 
 bool BTree::find(std::int64_t key, Row* row) const {
   if (pager_.tree(table_).root == 0) return false;
-  const Leaf leaf(leafFor(key).data.get(), table_);
+  const Leaf leaf(leafFor(key).data, table_);
   const std::uint32_t i = leaf.lowerBound(key);
   if (!leaf.holds(i, key)) return false;
   if (row) leaf.read(i, *row);
@@ -30,7 +30,7 @@ bool BTree::find(std::int64_t key, Row* row) const {
 
 void BTree::update(const Row& row) {
   Frame& f = leafFor(row[0]);
-  Leaf leaf(f.data.get(), table_);
+  Leaf leaf(f.data, table_);
   const std::uint32_t i = leaf.lowerBound(row[0]);
   if (!leaf.holds(i, row[0])) throw formatError("updated key ", row[0], " not found");
   leaf.write(i, row);
@@ -41,7 +41,7 @@ bool BTree::insert(const Row& row) {
   TableTree& tree = pager_.tree(table_);
   if (tree.root == 0) {
     Frame& f = pager_.allocate();
-    Leaf leaf(f.data.get(), table_);
+    Leaf leaf(f.data, table_);
     leaf.init(PageKind::Leaf, table_, 1);
     leaf.write(0, row);
     tree = {.root = f.page, .rows = 1, .first = f.page, .depth = 1};
@@ -50,7 +50,7 @@ bool BTree::insert(const Row& row) {
 
   Path path;
   Frame& f = descend(row[0], &path);
-  Leaf leaf(f.data.get(), table_);
+  Leaf leaf(f.data, table_);
   const std::uint32_t n = leaf.count(), i = leaf.lowerBound(row[0]), rowb = leaf.rowBytes();
   if (leaf.holds(i, row[0])) return false;
   f.dirty = true;
@@ -69,11 +69,11 @@ bool BTree::insert(const Row& row) {
   std::memcpy(all.data() + rowb * (i + 1), leaf.at(i), std::size_t{rowb} * (n - i));
   const std::uint32_t half = (n + 1) / 2, rest = n + 1 - half;
   std::memcpy(leaf.at(0), all.data(), std::size_t{rowb} * half);
-  std::memset(leaf.at(half), 0, static_cast<std::size_t>(f.data.get() + PageSize - leaf.at(half)));
+  std::memset(leaf.at(half), 0, static_cast<std::size_t>(f.data + PageSize - leaf.at(half)));
   leaf.setCount(half);
 
   Frame& g = pager_.allocate();
-  Leaf right(g.data.get(), table_);
+  Leaf right(g.data, table_);
   right.init(PageKind::Leaf, table_, rest);
   std::memcpy(right.at(0), all.data() + rowb * half, std::size_t{rowb} * rest);
   right.setNext(leaf.next());
@@ -86,15 +86,11 @@ bool BTree::insert(const Row& row) {
 
 /// Tells the pages above that `left` got split and that keys from `key` on are in `right`.
 void BTree::insertIntoParents(const Path& path, std::int64_t key, std::uint64_t left, std::uint64_t right) {
-  struct Pair {
-    std::int64_t key;
-    std::uint64_t child;
-  };
   TableTree& tree = pager_.tree(table_);
   for (std::uint32_t level = tree.depth - 1; level-- > 0;) {
     Frame& f = *path[level].frame;
     const std::uint32_t at = path[level].child;
-    Inner inner(f.data.get());
+    Inner inner(f.data);
     const std::uint32_t n = inner.count();
     f.dirty = true;
     if (n < InnerCapacity) {
@@ -104,29 +100,30 @@ void BTree::insertIntoParents(const Path& path, std::int64_t key, std::uint64_t 
       return;
     }
 
-    std::array<Pair, InnerCapacity + 1> pairs;
-    for (std::uint32_t i = 0; i < n; i++) pairs[i < at ? i : i + 1] = {inner.key(i), inner.child(i + 1)};
-    pairs[at] = {key, right};
+    // All pairs with the new one. The one in the middle goes up, except for its child.
+    std::array<std::uint8_t, 16 * (InnerCapacity + 1)> all;
+    const auto pair = [&](std::uint32_t i) { return all.data() + 16 * i; };
+    std::memcpy(pair(0), inner.pair(0), std::size_t{16} * at);
+    store(pair(at), key);
+    store(pair(at) + 8, right);
+    std::memcpy(pair(at + 1), inner.pair(at), std::size_t{16} * (n - at));
     const std::uint32_t middle = (InnerCapacity + 1) / 2;
-    const std::uint64_t first = inner.child(0);
-    inner.clear();
-    inner.setCount(middle);
-    inner.setFirstChild(first);
-    for (std::uint32_t i = 0; i < middle; i++) inner.setPair(i, pairs[i].key, pairs[i].child);
+    std::memcpy(inner.pair(0), pair(0), std::size_t{16} * middle);
+    inner.shorten(middle);
 
     Frame& g = pager_.allocate();
-    Inner other(g.data.get());
+    Inner other(g.data);
     other.init(PageKind::Inner, table_, InnerCapacity - middle);
-    other.setFirstChild(pairs[middle].child);
-    for (std::uint32_t i = middle + 1; i <= InnerCapacity; i++) other.setPair(i - middle - 1, pairs[i].key, pairs[i].child);
+    other.setFirstChild(load<std::uint64_t>(pair(middle) + 8));
+    std::memcpy(other.pair(0), pair(middle + 1), std::size_t{16} * (InnerCapacity - middle));
     pager_.stats.innerSplits++;
-    key = pairs[middle].key;
+    key = load<std::int64_t>(pair(middle));
     left = f.page;
     right = g.page;
   }
 
   Frame& f = pager_.allocate();
-  Inner root(f.data.get());
+  Inner root(f.data);
   root.init(PageKind::Inner, table_, 1);
   root.setFirstChild(left);
   root.setPair(0, key, right);
@@ -135,50 +132,51 @@ void BTree::insertIntoParents(const Path& path, std::int64_t key, std::uint64_t 
   pager_.stats.rootSplits++;
 }
 
-bool RangeCursor::next(Row& row) {
-  if (state_ == State::Done) return false;
-  if (state_ == State::New) {
-    state_ = State::Done;
-    if (lo_ > hi_ || pager_.tree(table_).root == 0) return false;
-    enter(BTree(pager_, table_).leafFor(lo_));
+/// Goes to the first leaf. False if there is none.
+bool Cursor::start() {
+  isStarted_ = true;
+  const TableTree& tree = pager_->tree(table_);
+  if (tree.root == 0 || (!isScan_ && lo_ > hi_)) return false;
+  if (isScan_) {
+    visited_.resize(pager_->pageCount());
+    visited_[tree.first] = true;
+    enter(pager_->fetch(tree.first, table_, PageKind::Leaf));
+  } else {
+    enter(BTree(*pager_, table_).leafFor(lo_));
     at_ = leaf_.lowerBound(lo_);
   }
-  while (at_ == count_) {
-    const std::uint64_t page = leaf_.next();
-    state_ = State::Done;
-    if (page == 0) return false;
-    if (++hops_ >= pager_.pageCount()) throw formatError("leaf chain cycle");
-    enter(pager_.fetch(page, table_, PageKind::Leaf));
-    at_ = 0;
-  }
-  if (leaf_.id(at_) > hi_) {
-    state_ = State::Done;
-    return false;
-  }
-  leaf_.read(at_++, row);
-  pager_.stats.rowsVisited++;
   return true;
 }
 
-bool ScanCursor::next(Row& row) {
-  while (at_ == count_) {
-    if (next_ == 0) {
-      if (seen_ != pager_.tree(table_).rows) throw formatError("row count mismatch");
-      return false;
-    }
-    if (visited_[next_]) throw formatError("leaf chain cycle");
-    visited_[next_] = true;
-    leaf_ = Leaf(pager_.fetch(next_, table_, PageKind::Leaf).data.get(), table_);
-    count_ = leaf_.count();
-    at_ = 0;
-    next_ = leaf_.next();
+/// Goes to the leaf after this one. False at the end of the chain.
+bool Cursor::enterNext() {
+  const std::uint64_t page = leaf_.next();
+  if (page == 0) {
+    if (isScan_ && seen_ != pager_->tree(table_).rows) throw formatError("row count mismatch");
+    return false;
   }
+  if (isScan_ ? visited_[page] : ++hops_ >= pager_->pageCount()) throw formatError("leaf chain cycle");
+  if (isScan_) visited_[page] = true;
+  enter(pager_->fetch(page, table_, PageKind::Leaf));
+  return true;
+}
+
+bool Cursor::next(Row& row) {
+  if (isDone_) return false;
+  isDone_ = !isStarted_ && !start();
+  while (!isDone_ && at_ == count_) isDone_ = !enterNext();
+  if (isDone_) return false;
   const std::int64_t id = leaf_.id(at_);
-  if (seen_ > 0 && id <= previous_) throw formatError("ids not increasing");
-  previous_ = id;
+  if (isScan_) {
+    if (seen_ > 0 && id <= previous_) throw formatError("ids not increasing");
+    previous_ = id;
+    seen_++;
+  } else if (id > hi_) {
+    isDone_ = true;
+    return false;
+  }
   leaf_.read(at_++, row);
-  seen_++;
-  pager_.stats.rowsVisited++;
+  pager_->stats.rowsVisited++;
   return true;
 }
 
