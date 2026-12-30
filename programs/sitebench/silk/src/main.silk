@@ -2,13 +2,13 @@
 //   siteb build SRC --out OUT --cache CACHE [--mode full|incremental] [--stats FILE]
 import std.collections { ByteBuf }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import std.env
 import std.io
 import diag { SiteError, siteError, errorLine, IO }
 import site { Options, Mode, buildSite }
 import stats { Stats, formatStats }
 import discover { writeWhole }
+import heap
 
 const NO_VALUE: usize = 0xffffffffffffffff
 
@@ -24,8 +24,7 @@ fn fail(a: AllocRef, e: &SiteError) -> i32 {
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   // argc and argv are those that main got.
   var args = match unsafe { env.argsFromMain(a, argc, argv) } {
     .Ok(v) => v,

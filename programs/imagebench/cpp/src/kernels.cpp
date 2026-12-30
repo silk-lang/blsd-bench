@@ -113,7 +113,7 @@ void transpose(View src, MutView dst) {
         for (std::uint32_t x = 0; x < src.width; x++) {
             const auto from = s.subspan(std::size_t{4} * x, 4);
             const auto to = dst.row(x).subspan(std::size_t{4} * y, 4);
-            for (std::size_t c = 0; c < 4; c++) to[c] = from[c];
+            std::copy_n(from.begin(), 4, to.begin());
         }
     }
 }

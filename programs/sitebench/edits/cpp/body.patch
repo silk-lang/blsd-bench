@@ -1,6 +1,6 @@
 --- a/src/html.cpp
 +++ b/src/html.cpp
-@@ -25,6 +25,7 @@
+@@ -27,6 +27,7 @@
      case '<': return "&lt;";
      case '>': return "&gt;";
      case '"': return "&quot;";

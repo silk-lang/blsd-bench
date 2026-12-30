@@ -3,8 +3,10 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
@@ -43,8 +45,25 @@ struct InlineText {
     std::size_t offsetOf(std::size_t position) const;
 };
 
+/// A piece of a text on the way to a node.
+struct InlineToken {
+    enum class Kind { Text, Code, PageLink, Link, Star };
+    Kind kind;
+    std::string_view text;         // Of links, where they go.
+    std::size_t position = 0;      // Of links.
+    std::size_t from = 0, to = 0;  // Of links, the tokens of the label.
+    // One or two stars.
+    std::size_t size = 0;
+    bool canOpen = false, canClose = false;
+    std::size_t closer = 0;  // The next stars that can close these, if there are any.
+};
+/// The tokens of one text. The next one uses their memory again.
+struct InlineTokens {
+    std::vector<InlineToken> all, labels;
+};
+
 /// Parses the text into nodes (m2 section 5).
-void parseInlines(InlineText& text, Arena& arena);
+void parseInlines(InlineText& text, InlineTokens& tokens);
 /// The text without markup.
 void appendPlainText(std::string& out, const std::vector<Inline>& nodes);
 /// The text whose words count for the search.
@@ -90,8 +109,44 @@ struct LinkRef {
 };
 
 struct TermCount {
-    std::string_view term;
+    std::size_t word;  // Its number in the vocabulary.
     std::size_t count;
+};
+
+/// The words of all pages, each once and with a number.
+class Vocabulary {
+public:
+    std::size_t size() const { return words_.size(); }
+    std::string_view operator[](std::size_t number) const { return words_[number].text; }
+
+    /// The number of a word, which may be new.
+    std::size_t add(std::string_view word) {
+        const auto found = numbers_.find(word);
+        if (found != numbers_.end()) return found->second;
+        const std::size_t number = words_.size();
+        numbers_.emplace(words_.emplace_back(Word{arena_.copy(word)}).text, number);
+        return number;
+    }
+    /// Counts a word of a page.
+    void count(std::vector<TermCount>& terms, std::string_view word) {
+        const std::size_t number = add(word);
+        std::size_t& place = words_[number].place;
+        if (place < terms.size() && terms[place].word == number) {
+            terms[place].count++;
+            return;
+        }
+        place = terms.size();
+        terms.push_back({number, 1});
+    }
+
+private:
+    struct Word {
+        std::string_view text;
+        std::size_t place = 0;  // In the terms of the page that had it last.
+    };
+    Arena arena_;
+    std::vector<Word> words_;
+    std::unordered_map<std::string_view, std::size_t> numbers_;
 };
 
 /// A page's HTML without the titles that its page links show (m3 section 3).
@@ -140,10 +195,10 @@ struct Page {
 };
 
 /// Reads the front matter and the rest of `page.source`, and finds the facts. Throws `Failure`.
-void parsePage(Page& page, const Templates& templates);
+void parsePage(Page& page, const Templates& templates, Vocabulary& vocabulary);
 /// Parses the lines after the front matter (m2 section 4).
-void parseBlocks(Page& page, std::vector<std::string_view> lines);
+void parseBlocks(Page& page, std::span<const std::string_view> lines);
 /// Slugs, anchors, table of contents, links and terms.
-void findFacts(Page& page);
+void findFacts(Page& page, Vocabulary& vocabulary);
 
 }  // namespace siteb

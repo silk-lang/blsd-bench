@@ -81,9 +81,9 @@ std::string urlOf(std::string_view path) {
 
 Page::Page(std::string pagePath) : path(std::move(pagePath)), url(urlOf(path)) {}
 
-void parsePage(Page& page, const Templates& templates) {
+void parsePage(Page& page, const Templates& templates, Vocabulary& vocabulary) {
     const std::string_view source = page.source;
-    std::vector<std::string_view> lines = splitLines(source);
+    const std::vector<std::string_view> lines = splitLines(source);
     const auto fail = [&](std::string_view category, std::size_t offset) { return Failure{category, page.path, offset}; };
     if (lines.empty() || lines[0] != "---") throw fail(category::FrontMatter, 0);
     std::array<bool, Keys.size()> seen{};
@@ -106,9 +106,8 @@ void parsePage(Page& page, const Templates& templates) {
         isSeen = true;
     }
     page.layout = templates.find(page.templateName);
-    lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(next) + 1);
-    parseBlocks(page, std::move(lines));
-    findFacts(page);
+    parseBlocks(page, std::span(lines).subspan(next + 1));
+    findFacts(page, vocabulary);
 }
 
 }  // namespace siteb

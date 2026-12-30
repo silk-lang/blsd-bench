@@ -23,7 +23,7 @@
      int level;
 --- a/src/build.cpp
 +++ b/src/build.cpp
-@@ -199,7 +199,7 @@
+@@ -201,7 +201,7 @@
      void renderBody(Page& p) {
          Body& body = p.body.emplace();
          scratch_.clear();
@@ -34,7 +34,7 @@
  
 --- a/src/facts.cpp
 +++ b/src/facts.cpp
-@@ -44,7 +44,7 @@
+@@ -41,7 +41,7 @@
      std::string_view uniqueSlug(std::string_view text) {
          const std::string base = slugOf(text);
          std::string slug = base;
@@ -45,7 +45,7 @@
  
 --- a/src/html.cpp
 +++ b/src/html.cpp
-@@ -25,6 +25,7 @@
+@@ -27,6 +27,7 @@
      case '<': return "&lt;";
      case '>': return "&gt;";
      case '"': return "&quot;";

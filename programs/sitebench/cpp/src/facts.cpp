@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <unordered_map>
 
 #include "html.hpp"
 #include "page.hpp"
@@ -12,13 +11,11 @@ constexpr bool isWordByte(char c) { return isLower(c) || isUpper(c) || isDigit(c
 
 class FactFinder {
 public:
-    explicit FactFinder(Page& page) : page_(page) {}
+    FactFinder(Page& page, Vocabulary& vocabulary) : page_(page), vocabulary_(vocabulary) {}
 
     void run() {
         walk(page_.blocks);
         std::ranges::sort(page_.links, {}, &LinkRef::offset);
-        page_.terms.reserve(terms_.size());
-        for (const auto& [term, count] : terms_) page_.terms.push_back({term, count});
         page_.tocHtml = page_.arena.copy(renderToc(toc_));
     }
 
@@ -68,25 +65,19 @@ private:
         for (auto from = text_.begin(); from != text_.end();) {
             from = std::find_if(from, text_.end(), isWordByte);
             const auto to = std::find_if_not(from, text_.end(), isWordByte);
-            if (to - from >= 2) addTerm({from, to});
+            if (to - from >= 2) vocabulary_.count(page_.terms, {from, to});
             from = to;
         }
     }
 
-    void addTerm(std::string_view word) {
-        const auto found = terms_.find(word);
-        if (found != terms_.end()) found->second++;
-        else terms_.emplace(page_.arena.copy(word), 1);
-    }
-
     Page& page_;
+    Vocabulary& vocabulary_;
     std::string text_;
     std::vector<TocEntry> toc_;
-    std::unordered_map<std::string_view, std::size_t> terms_;
 };
 
 }  // namespace
 
-void findFacts(Page& page) { FactFinder(page).run(); }
+void findFacts(Page& page, Vocabulary& vocabulary) { FactFinder(page, vocabulary).run(); }
 
 }  // namespace siteb

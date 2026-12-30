@@ -1,5 +1,7 @@
 #include "html.hpp"
 
+#include <array>
+
 #include "text.hpp"
 
 namespace siteb {
@@ -39,13 +41,16 @@ void escapeXml(std::string& out, std::string_view s) {
 
 void appendJson(std::string& out, std::string_view s) {
     out += '"';
-    appendReplaced(out, s, [](char c) -> std::string {
+    std::array<char, 6> code{'\\', 'u', '0', '0'};
+    appendReplaced(out, s, [&](char c) -> std::string_view {
         constexpr std::string_view Hex = "0123456789abcdef";
         const auto byte = static_cast<unsigned char>(c);
         if (c == '"') return "\\\"";
         if (c == '\\') return "\\\\";
-        if (byte < 0x20) return {'\\', 'u', '0', '0', Hex[byte >> 4], Hex[byte & 15]};
-        return {};
+        if (byte >= 0x20) return {};
+        code[4] = Hex[byte >> 4];
+        code[5] = Hex[byte & 15];
+        return {code.data(), code.size()};
     });
     out += '"';
 }

@@ -32,7 +32,7 @@ struct Cache {
     std::unordered_map<std::string_view, std::uint64_t> outputHashes;  // By path.
 
     /// None if there is no cache, or if it is damaged, of another version or for another OUT.
-    static std::unique_ptr<Cache> load(const std::string& folder, std::string_view out);
+    static std::unique_ptr<Cache> load(const std::string& folder, std::string_view out, Vocabulary& vocabulary);
 
     const Page* findPage(std::string_view path) const {
         const auto found = pageByPath.find(path);
@@ -44,6 +44,7 @@ struct CacheContent {
     std::string_view out;
     std::uint64_t configHash;
     const Templates& templates;
+    const Vocabulary& vocabulary;
     std::span<Page* const> pages;
     std::span<const Output> outputs;
 };

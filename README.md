@@ -71,6 +71,7 @@ This compares programs, not languages by themselves. Every version of a program 
 - To compare **languages**, take the numbers as those of one careful program in each, and read the sources before you draw a conclusion.
 - Starting a program counts too. Those of GCC and Clang load the shared C and C++ libraries, which takes a C++ tool about 1.4 ms here, against 0.13 ms for those of Silk and FTLC, which are linked statically. That is most of the difference in short runs such as `find` and `du`.
 - A compiler may replace a whole loop. On x86-64 Linux Silk's computes the plain table loop of `cksum` with carry-less multiplications, in C files too, and that decides the `base64` row of `toolbench`.
+- Memory comes from each language's usual allocator. Those of Silk and FTLC ask Linux for huge pages, and glibc does not unless it is told to. This helps programs that work on large blocks, such as `transpose` in `imagebench`.
 - C and C++ are built file by file with `-O2`, without optimization across files, as most of their projects are. Silk and Rust see all of a program or package at once.
 
 A version that is slower because it was written with less care is a mistake here, and so is a check that only some versions make. Please report both.

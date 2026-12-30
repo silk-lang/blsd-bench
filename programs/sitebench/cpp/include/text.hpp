@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -55,6 +56,9 @@ std::optional<Entry> parseEntry(std::string_view line);
 
 /// Lowercase letters, digits, `_` and `-`: a part of a page's path, or a template's name.
 bool isName(std::string_view s);
+
+/// Adds a number in decimal.
+void appendNumber(std::string& out, std::uint64_t n);
 
 /// FNV-1a (m3 section 2).
 std::uint64_t hashOf(std::string_view bytes);
