@@ -9,10 +9,10 @@
 +  return (at & 0x100) ? 0x00 : 0xFF
 +}
 +
- /// GB_configure_cart. Returns false for cartridge types this port leaves out.
- pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
-   // memset of the mbc section
-@@ -251,7 +256,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
+ const UNSUPPORTED_MMM01: str = "unsupported cartridge type (MMM01)"
+ 
+ /// GB_configure_cart. The error is a message for the user, for cartridge types this port leaves out.
+@@ -255,7 +260,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> Result<bool, str<'static>> {
        }
        gb.u.mbcRam = p
        for (var i: u32 = 0; i < gb.mbcRamSize; i++) {

@@ -1,4 +1,5 @@
 // Band limited synthesis loosely based on: http://www.slack.net/~ant/bl-synth/
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -19,11 +20,10 @@ using Steps = std::array<std::array<i32, Width>, Phases>;
 /// A step from 0 to 1 as differences between samples, at each part of a sample that it can start at.
 Steps makeSteps() {
     constexpr int size = Width * Phases;
-    std::vector<double> master(size);
+    std::vector<double> before(size + 1);  // The sum of all values before each place
 
     constexpr double lowpass = 15.0 / 16.0;  // 1.0 means using Nyquist as the exact cutoff
     constexpr double toAngle = std::numbers::pi / Phases * lowpass;
-    double sum = 0;
     for (int i = 0; i < size; i++) {
         // Exact Blackman window
         constexpr double a0 = 7938 / 18608.0;
@@ -33,20 +33,16 @@ Steps makeSteps() {
         const double window = a0 - a1 * std::cos(windowAngle) + a2 * std::cos(2 * windowAngle);
 
         const double angle = (i - size / 2) * toAngle;
-        master[i] = (angle == 0 ? 1 : std::sin(angle) / angle) * window;
-        sum += master[i];
+        before[i + 1] = before[i] + (angle == 0 ? 1 : std::sin(angle) / angle) * window;
     }
-    for (double& each : master) each /= sum;
+    const double sum = before.back();
 
     Steps steps{};
     for (int phase = 0; phase < Phases; phase++) {
         i32 error = One;
         for (int i = 0; i < Width; i++) {
-            double part = 0;
-            for (int j = 0; j < Phases; j++) {
-                const int index = i * Phases - phase + j;
-                if (index >= 0) part += master[index];
-            }
+            const int start = i * Phases - phase;
+            const double part = (before[start + Phases] - before[std::max(start, 0)]) / sum;
             steps[phase][i] = i32(part * One);
             error -= steps[phase][i];
         }

@@ -387,12 +387,6 @@ void GameBoy::runNoise(unsigned cycles) {
 }
 
 /// Whether what the channels do in that time can't wait any longer.
-bool GameBoy::apuIsDue(unsigned cycles) const {
-    return cycles + output.cyclesSinceRender >= output.maxCyclesPerSample || output.sampleCycles >= CpuFrequency ||
-           apu.sweep.calculateCountdown || apu.sweep.restartHold || apu.sweep.reloadTimer ||
-           apu.wave.buggedReadCountdown || (apu.wave.enable && apu.wave.pulsed);
-}
-
 bool GameBoy::renderIfDue() {
     if (output.sampleCycles < CpuFrequency) return false;
     output.sampleCycles -= CpuFrequency;
@@ -402,7 +396,6 @@ bool GameBoy::renderIfDue() {
 
 void GameBoy::runApu(bool force) {
     unsigned cycles = apu.cycles;
-    if (!force && !apuIsDue(cycles)) return;
 
     // Force renders to never be more than maxCyclesPerSample apart by spliting runs.
     while (cycles + output.cyclesSinceRender > output.maxCyclesPerSample) {

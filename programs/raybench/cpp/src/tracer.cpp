@@ -1,6 +1,6 @@
 #include "tracer.hpp"
 
-#include <utility>
+#include <algorithm>
 
 namespace rayb {
 namespace {
@@ -44,34 +44,30 @@ inline bool hitShape(const Shape& s, const Ray& ray, double limit, double& t) {
     return s.isSphere() ? hitSphere(s, ray, limit, t) : hitTriangle(s, ray, limit, t);
 }
 
-/// A ray with what the box tests need of it.
-struct BoxTester {
-    Vec3 origin, direction, inverse;
+/// One over each part, or zero where that is not a number.
+Vec3 inverted(Vec3 v) {
+    const auto invert = [](double d) { return d != 0.0 ? 1.0 / d : 0.0; };
+    return {invert(v.x), invert(v.y), invert(v.z)};
+}
 
-    explicit BoxTester(const Ray& ray) : origin(ray.origin), direction(ray.direction) {
-        const auto invert = [](double d) { return d != 0.0 ? 1.0 / d : 0.0; };
-        inverse = {invert(direction.x), invert(direction.y), invert(direction.z)};
+/// Sets `t` to where the ray enters the box. `inverse` is that of its direction.
+inline bool hitBox(const Bounds& b, const Ray& ray, const Vec3& inverse, double limit, double& t) {
+    double nearest = MinDistance, farthest = limit * Robust;
+    for (double Vec3::*axis : {&Vec3::x, &Vec3::y, &Vec3::z}) {
+        const double origin = ray.origin.*axis, lo = b.lo.*axis, hi = b.hi.*axis;
+        if (ray.direction.*axis == 0.0) {
+            if (origin < lo || origin > hi) return false;
+            continue;
+        }
+        const double t1 = (lo - origin) * inverse.*axis, t2 = (hi - origin) * inverse.*axis;
+        const double in = t1 > t2 ? t2 : t1, out = t1 > t2 ? t1 : t2;
+        nearest = std::max(nearest, in);
+        farthest = std::min(farthest, out * Robust);
+        if (nearest > farthest) return false;
     }
-
-    /// Sets `t` to where the ray enters the box.
-    bool hits(const Bounds& b, double limit, double& t) const {
-        double nearest = MinDistance, farthest = limit * Robust;
-        const auto clip = [&](double o, double d, double inv, double lo, double hi) {
-            if (d == 0.0) return !(o < lo || o > hi);
-            double t1 = (lo - o) * inv, t2 = (hi - o) * inv;
-            if (t1 > t2) std::swap(t1, t2);
-            t2 = t2 * Robust;
-            if (t1 > nearest) nearest = t1;
-            if (t2 < farthest) farthest = t2;
-            return !(nearest > farthest);
-        };
-        if (!clip(origin.x, direction.x, inverse.x, b.lo.x, b.hi.x)) return false;
-        if (!clip(origin.y, direction.y, inverse.y, b.lo.y, b.hi.y)) return false;
-        if (!clip(origin.z, direction.z, inverse.z, b.lo.z, b.hi.z)) return false;
-        t = nearest;
-        return true;
-    }
-};
+    t = nearest;
+    return true;
+}
 
 }  // namespace
 
@@ -92,18 +88,19 @@ Tracer::Tracer(const std::vector<Primitive>& primitives, const Bvh* bvh) {
 Hit Tracer::closest(TraceState& state, const Ray& ray, double limit) const {
     Hit best{-1, limit};
     if (nodes_.empty()) return best;
-    const BoxTester box(ray);
+    const Vec3 inverse = inverted(ray.direction);
     TraceState::Pending* const stack = state.stack.data();
     TraceState::Pending* top = stack;
     Counters counters;
     double entry = 0.0;
     counters.boxes++;
-    if (box.hits(nodes_[0].bounds, best.distance, entry)) *top++ = {0, entry};
+    if (hitBox(nodes_[0].bounds, ray, inverse, best.distance, entry)) *top++ = {0, entry};
     while (top != stack) {
-        const TraceState::Pending next = *--top;
-        if (next.distance > best.distance * Robust) continue;
+        top--;
+        if (top->distance > best.distance * Robust) continue;
         counters.nodes++;
-        const BvhNode& node = nodes_[next.node];
+        const std::uint32_t index = top->node;
+        const BvhNode& node = nodes_[index];
         if (node.count > 0) {
             const Shape* shapes = &leafShapes_[node.link];
             for (std::uint32_t i = 0; i < node.count; i++) {
@@ -113,11 +110,11 @@ Hit Tracer::closest(TraceState& state, const Ray& ray, double limit) const {
             }
             continue;
         }
-        const std::uint32_t left = next.node + 1, right = node.link;
+        const std::uint32_t left = index + 1, right = node.link;
         double leftEntry, rightEntry;
         counters.boxes += 2;
-        const bool hitsLeft = box.hits(nodes_[left].bounds, best.distance, leftEntry);
-        const bool hitsRight = box.hits(nodes_[right].bounds, best.distance, rightEntry);
+        const bool hitsLeft = hitBox(nodes_[left].bounds, ray, inverse, best.distance, leftEntry);
+        const bool hitsRight = hitBox(nodes_[right].bounds, ray, inverse, best.distance, rightEntry);
         // The closer one goes on top.
         if (hitsLeft && hitsRight && !(rightEntry < leftEntry)) {
             *top++ = {right, rightEntry};

@@ -364,20 +364,19 @@ pub fn render(a: AllocRef, sc: &Scene, spp: u64, depth: u64, seed: u64, workers:
     var arg: WorkerArg = { .ctx = &ctx }
     match thread.spawnWith<WorkerArg, WorkerOut>(sa, arg, worker) {
       .Ok(h) => { try hs.push(h) },
-      .Err(_) => {
-        failed = true
-        break
-      },
+      .Err(_) => { break }, // The threads that did start do its share, too.
     }
   }
   // Join every spawned worker (in spawn order) before anything is freed.
   var nh = hs.len()
-  for (var w: usize = 0; w < nh; w++) {
+  var nw = @cast<usize>(workers)
+  for (var w: usize = 0; w < nw; w++) {
     try outs.push({
-      .ok = false, .primary = 0, .shadow = 0, .secondary = 0, .nodes = 0, .boxes = 0, .prims = 0, .tiles = 0
+      .ok = w >= nh, .primary = 0, .shadow = 0, .secondary = 0, .nodes = 0, .boxes = 0, .prims = 0, .tiles = 0
     })
   }
   var os = outs.asMutSlice()
+  if (nh == 0) os[0] = worker({ .ctx = &ctx })
   var w2 = nh
   while (w2 > 0) {
     w2--
@@ -392,8 +391,8 @@ pub fn render(a: AllocRef, sc: &Scene, spp: u64, depth: u64, seed: u64, workers:
     }
   }
   if (failed) return .Err(AllocError.OutOfMemory)
-  st.workers = @cast<u64>(nh)
-  for (var w: usize = 0; w < nh; w++) {
+  st.workers = workers
+  for (var w: usize = 0; w < nw; w++) {
     var r = os[w]
     if (!r.ok) return .Err(AllocError.OutOfMemory)
     st.primary += r.primary

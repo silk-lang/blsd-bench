@@ -1,5 +1,6 @@
 // apu.c: channels, frame sequencer, register behaviour and sample rendering
 // (band-limited synthesis, DAC discharge, GB_HIGHPASS_ACCURATE).
+import std.math
 import std.num { f64FromBits }
 import state { GB, Sample, BandLimited, EnvelopeClock, samplePacked, isCgb, getClockRate }
 import state { GB_MODEL_CGB_0, GB_MODEL_CGB_B, GB_MODEL_CGB_C, GB_MODEL_CGB_D, GB_MODEL_CGB_E, GB_MODEL_MGB }
@@ -1631,8 +1632,8 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
 }
 
 /// GB_set_sample_rate, with SameBoy's pow/ceil/round results taken from
-/// spec/apu_constants.txt. Returns false for a rate that has no constants.
-pub fn setSampleRate(gb: &mut GB, sampleRate: u32) -> bool {
+/// spec/apu_constants.txt for the usual rates.
+pub fn setSampleRate(gb: &mut GB, sampleRate: u32) {
   gb.u.apuOutput.sampleRate = sampleRate
   if (sampleRate) {
     for (var k: usize = 0; k < RATE_COUNT; k++) {
@@ -1642,13 +1643,21 @@ pub fn setSampleRate(gb: &mut GB, sampleRate: u32) -> bool {
         for (var i: u32 = 0; i < GB_QUICK_MULTIPLY_COUNT; i++) {
           gb.u.apuOutput.quickFractionMultiplyCache[i] = RATE_TABLE[k].quickFractionMultiplyCache[i]
         }
-        return true
+        return
       }
     }
-    return false
+    // Not in the table.
+    var clock: f64 = getClockRate(gb)
+    var rate: f64 = sampleRate
+    gb.u.apuOutput.highpassRate = math.pow(0.999958, clock / rate)
+    gb.u.apuOutput.maxCyclesPerSample = @cast<u32>(math.ceil(clock / 2.0 / rate))
+    var fraction: u32 = @cast<u32>(math.round(rate * 2.0 / clock * (1 << 28)))
+    for (var i: u32 = 0; i < GB_QUICK_MULTIPLY_COUNT; i++) {
+      gb.u.apuOutput.quickFractionMultiplyCache[i] = fraction * (i + 1)
+    }
+    return
   }
   gb.u.apuOutput.maxCyclesPerSample = 0x400
-  return true
 }
 
 pub fn apuSetSampleCallback(gb: &mut GB, callback: *fn(gb: &mut GB, sample: &Sample)) {

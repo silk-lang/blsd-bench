@@ -1,7 +1,7 @@
 --- a/include/gameboy.hpp
 +++ b/include/gameboy.hpp
-@@ -68,7 +68,7 @@
-     void advanceTimaState();
+@@ -70,7 +70,7 @@
+     inline void advanceTimaState();
      void increaseTima();
      void emulateTimerGlitch(u8 oldTac, u8 newTac);
 -    void setDivCounter(u16 value);

@@ -189,7 +189,7 @@ void GameBoy::advanceCycles(u8 cycles) {
     }
 
     runJoypad(cycles);
-    runApu(false);
+    if (apuIsDue(apu.cycles)) runApu(false);
     runDisplay(cycles, false);
     if (!stopped) runDma();  // TODO: Verify what happens in STOP mode
     runInfrared(cycles);

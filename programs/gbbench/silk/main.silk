@@ -354,13 +354,20 @@ fn main(argc: i32, argv: **u8) -> i32 {
     },
   }
   loadBootRom(gb, boot.asBytes())
-  _ = loadRom(gb, a, rom.asBytes())
+  match loadRom(gb, a, rom.asBytes()) {
+    .Ok(_) => {},
+    .Err(why) => {
+      io.eprint("gbrun: ")
+      io.eprintln(why)
+      return 2
+    },
+  }
   setRgbEncodeCallback(gb, rgbEncode)
   setVblankCallback(gb, vblank)
   setColorCorrectionMode(gb, 1) // GB_COLOR_CORRECTION_CORRECT_CURVES
   gb.u.noBouncingEmulation = true // GB_set_emulate_joypad_bouncing(false)
   if (audioRate) {
-    _ = setSampleRate(gb, audioRate)
+    setSampleRate(gb, audioRate)
     gb.u.apuOutput.highpassMode = GB_HIGHPASS_ACCURATE
     apuSetSampleCallback(gb, sampleCb)
   }

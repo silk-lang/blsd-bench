@@ -217,11 +217,12 @@ fn roundedRomSize(sizeIn: usize) -> usize {
   return size
 }
 
-pub fn loadRom(gb: &mut GB, a: AllocRef, buffer: &[u8]) -> bool {
+/// The error is a message for the user.
+pub fn loadRom(gb: &mut GB, a: AllocRef, buffer: &[u8]) -> Result<bool, str<'static>> {
   gb.u.romSize = roundedRomSize(buffer.len)
   var rom: *u8 = match allocRawArray<u8>(a, gb.u.romSize) {
     .Ok(p) => p,
-    .Err(_) => { return false },
+    .Err(_) => { return .Err("out of memory") },
   }
   gb.u.rom = rom
   for (var i: u32 = 0; i < gb.u.romSize; i++) {
