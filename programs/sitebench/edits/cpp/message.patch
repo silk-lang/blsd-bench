@@ -1,0 +1,11 @@
+--- a/cli/main.cpp
++++ b/cli/main.cpp
+@@ -44,7 +44,7 @@
+     try {
+         const auto options = parseArgs(args);
+         if (!options) {
+-            std::fputs("error usage - 0\n", stderr);
++            std::fputs("error_usage - 0\n", stderr);
+             return 2;
+         }
+         siteb::build(*options);

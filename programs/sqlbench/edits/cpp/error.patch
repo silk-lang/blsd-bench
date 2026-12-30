@@ -1,0 +1,11 @@
+--- a/src/btree.cpp
++++ b/src/btree.cpp
+@@ -14,7 +14,7 @@
+     const Inner inner(f.data.get());
+     const std::uint32_t child = inner.childFor(key);
+     if (path) (*path)[level - 1] = {&f, child};
+-    page = inner.child(child);
++    page = inner.child(&child);
+   }
+   return pager_.fetch(page, table_, PageKind::Leaf);
+ }

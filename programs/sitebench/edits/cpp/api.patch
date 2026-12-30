@@ -1,0 +1,56 @@
+--- a/include/html.hpp
++++ b/include/html.hpp
+@@ -19,7 +19,8 @@
+ std::string slugOf(std::string_view text);
+ 
+ /// Renders blocks with LF in between. The titles that page links show are left out and become slots.
+-void renderBlocks(std::string& out, std::vector<Body::Slot>& slots, const Blocks& blocks);
++/// With `selfLink`, every heading starts with a link to its own anchor.
++void renderBlocks(std::string& out, std::vector<Body::Slot>& slots, const Blocks& blocks, bool selfLink);
+ 
+ struct TocEntry {
+     int level;
+--- a/src/build.cpp
++++ b/src/build.cpp
+@@ -199,7 +199,7 @@
+     void renderBody(Page& p) {
+         Body& body = p.body.emplace();
+         scratch_.clear();
+-        renderBlocks(scratch_, body.slots, p.blocks);
++        renderBlocks(scratch_, body.slots, p.blocks, true);
+         body.html = p.arena.copy(scratch_);
+     }
+ 
+--- a/src/render.cpp
++++ b/src/render.cpp
+@@ -5,7 +5,7 @@
+ 
+ class Renderer {
+ public:
+-    Renderer(std::string& out, std::vector<Body::Slot>& slots) : out_(out), slots_(slots) {}
++    Renderer(std::string& out, std::vector<Body::Slot>& slots, bool selfLink) : out_(out), slots_(slots), selfLink_(selfLink) {}
+ 
+     void operator()(const Heading& h) {
+         const char level = static_cast<char>('0' + h.level);
+@@ -14,6 +14,7 @@
+         out_ += " id=\"";
+         out_ += h.slug;
+         out_ += "\">";
++        if (selfLink_) ((out_ += "<a class=\"anchor\" href=\"#") += h.slug) += "\">#</a>";
+         inlines(h.content.nodes);
+         out_ += "</h";
+         out_ += level;
+@@ -107,11 +108,12 @@
+ 
+     std::string& out_;
+     std::vector<Body::Slot>& slots_;
++    bool selfLink_;
+ };
+ 
+ }  // namespace
+ 
+-void renderBlocks(std::string& out, std::vector<Body::Slot>& slots, const Blocks& blocks) { Renderer(out, slots).blocks(blocks); }
++void renderBlocks(std::string& out, std::vector<Body::Slot>& slots, const Blocks& blocks, bool selfLink) { Renderer(out, slots, selfLink).blocks(blocks); }
+ 
+ std::string renderToc(const std::vector<TocEntry>& entries) {
+     if (entries.empty()) return {};

@@ -1,0 +1,17 @@
+--- a/src/btree.cpp
++++ b/src/btree.cpp
+@@ -62,12 +62,12 @@
+     return true;
+   }
+ 
+-  // A full leaf becomes two. The left one keeps the first half of all rows with the new one.
++  // A full leaf becomes two. The left one keeps the first three quarters of all rows with the new one.
+   std::array<std::uint8_t, PageSize> all;
+   std::memcpy(all.data(), leaf.at(0), std::size_t{rowb} * i);
+   leaf.encode(all.data() + rowb * i, row);
+   std::memcpy(all.data() + rowb * (i + 1), leaf.at(i), std::size_t{rowb} * (n - i));
+-  const std::uint32_t half = (n + 1) / 2, rest = n + 1 - half;
++  const std::uint32_t half = 3 * n / 4, rest = n + 1 - half;
+   std::memcpy(leaf.at(0), all.data(), std::size_t{rowb} * half);
+   std::memset(leaf.at(half), 0, static_cast<std::size_t>(f.data.get() + PageSize - leaf.at(half)));
+   leaf.setCount(half);

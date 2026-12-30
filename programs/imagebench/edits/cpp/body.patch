@@ -1,0 +1,11 @@
+--- a/include/view.hpp
++++ b/include/view.hpp
+@@ -13,7 +13,7 @@
+ // Luma coefficients shared by the portable and vector kernels (spec/m1.md).
+ inline constexpr std::uint32_t GrayR = 77;
+ inline constexpr std::uint32_t GrayG = 150;
+-inline constexpr std::uint32_t GrayB = 29;
++inline constexpr std::uint32_t GrayB = 28;
+ 
+ /// A view of pixels that somebody else owns. `Byte` is `std::uint8_t` or its const version.
+ template <typename Byte>

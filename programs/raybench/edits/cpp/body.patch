@@ -1,0 +1,11 @@
+--- a/src/shade.cpp
++++ b/src/shade.cpp
+@@ -6,7 +6,7 @@
+ /// How far new rays start from a surface.
+ constexpr double Offset = 1e-6;
+ /// A factor for the ambient light (spec m4.1 edit "ambient").
+-constexpr double AmbientGain = 1.0;
++constexpr double AmbientGain = 0.5;
+ 
+ Vec3 reflect(Vec3 d, Vec3 n) { return normalize(d - n * (2.0 * dot(d, n))); }
+ 

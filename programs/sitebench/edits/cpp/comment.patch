@@ -1,0 +1,7 @@
+--- a/src/build.cpp
++++ b/src/build.cpp
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ #include "build.hpp"
+ 
+ #include <algorithm>

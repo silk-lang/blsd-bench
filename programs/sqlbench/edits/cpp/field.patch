@@ -1,0 +1,39 @@
+--- a/include/page.hpp
++++ b/include/page.hpp
+@@ -77,10 +77,13 @@
+   std::uint8_t* d_;
+ };
+ 
++/// Where each column is in a stored row. The id is always first. Orders have the status before the day.
++inline constexpr std::array<std::array<std::uint32_t, 5>, 2> Places{{{0, 1}, {0, 1, 4, 3, 2}}};
++
+ /// Rows in the order of their ids, which are the first column.
+ class Leaf : public Page {
+  public:
+-  Leaf(std::uint8_t* data, TableId table) : Page(data), columns_(info(table).columns) {}
++  Leaf(std::uint8_t* data, TableId table) : Page(data), columns_(info(table).columns), places_(&Places[index(table)]) {}
+ 
+   std::uint32_t rowBytes() const { return 8 * columns_; }
+   std::uint8_t* at(std::uint32_t i) const { return d_ + PageHeader + rowBytes() * i; }
+@@ -90,11 +93,11 @@
+   void setNext(std::uint64_t page) { store(d_ + 16, page); }
+ 
+   void read(std::uint32_t i, Row& row) const {
+-    for (std::uint32_t c = 0; c < columns_; c++) row[c] = load<std::int64_t>(at(i) + 8 * c);
++    for (std::uint32_t c = 0; c < columns_; c++) row[c] = load<std::int64_t>(at(i) + 8 * (*places_)[c]);
+   }
+   void write(std::uint32_t i, const Row& row) { encode(at(i), row); }
+   void encode(std::uint8_t* to, const Row& row) const {
+-    for (std::uint32_t c = 0; c < columns_; c++) store(to + 8 * c, row[c]);
++    for (std::uint32_t c = 0; c < columns_; c++) store(to + 8 * (*places_)[c], row[c]);
+   }
+ 
+   /// The first row whose id is not below `id`.
+@@ -111,6 +114,7 @@
+ 
+  private:
+   std::uint32_t columns_;
++  const std::array<std::uint32_t, 5>* places_;
+ };
+ 
+ /// Child 0, then pairs of a key and the child for everything from that key on.

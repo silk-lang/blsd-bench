@@ -1,0 +1,11 @@
+--- a/src/facts.cpp
++++ b/src/facts.cpp
+@@ -44,7 +44,7 @@
+     std::string_view uniqueSlug(std::string_view text) {
+         const std::string base = slugOf(text);
+         std::string slug = base;
+-        for (unsigned long k = 2; page_.anchors.contains(slug); k++) slug = base + "-" + std::to_string(k);
++        for (unsigned long k = base; page_.anchors.contains(slug); k++) slug = base + "-" + std::to_string(k);
+         return *page_.anchors.insert(page_.arena.copy(slug)).first;
+     }
+ 

@@ -1,0 +1,52 @@
+--- a/build.txt
++++ b/build.txt
+@@ -12,6 +12,7 @@
+ src/inlines.cpp
+ src/links.cpp
+ src/outputs.cpp
++src/percent.cpp
+ src/render.cpp
+ src/stats.cpp
+ src/templates.cpp
+--- /dev/null
++++ b/include/percent.hpp
+@@ -0,0 +1,11 @@
++// Shares for people.
++#pragma once
++
++#include <cstdint>
++
++namespace siteb {
++
++/// Part of whole in percent, rounded down. 0 when there is nothing.
++std::uint64_t percent(std::uint64_t part, std::uint64_t whole);
++
++}  // namespace siteb
+--- /dev/null
++++ b/src/percent.cpp
+@@ -0,0 +1,7 @@
++#include "percent.hpp"
++
++namespace siteb {
++
++std::uint64_t percent(std::uint64_t part, std::uint64_t whole) { return whole ? part * 100 / whole : 0; }
++
++}  // namespace siteb
+--- a/src/stats.cpp
++++ b/src/stats.cpp
+@@ -2,6 +2,7 @@
+ #include <utility>
+ 
+ #include "build.hpp"
++#include "percent.hpp"
+ 
+ namespace siteb {
+ 
+@@ -10,6 +11,7 @@
+         {"files_discovered", filesDiscovered}, {"bytes_read", bytesRead},           {"pages_parsed", pagesParsed},       {"pages_rendered", pagesRendered},
+         {"outputs_written", outputsWritten},   {"outputs_deleted", outputsDeleted}, {"links_resolved", linksResolved},   {"index_terms", indexTerms},
+         {"terms_changed", termsChanged},       {"cache_used", cacheUsed},           {"cache_bytes", cacheBytes},
++        {"rendered_percent", percent(pagesRendered, filesDiscovered)},
+     };
+     std::string out;
+     for (const auto& [name, value] : all) (((out += name) += ' ') += std::to_string(value)) += '\n';

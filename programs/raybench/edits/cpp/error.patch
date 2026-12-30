@@ -1,0 +1,11 @@
+--- a/src/render.cpp
++++ b/src/render.cpp
+@@ -59,7 +59,7 @@
+ 
+ /// A number from 0 up to 1 that depends on the arguments only.
+ double random(std::uint64_t seed, std::uint64_t pixel, std::uint64_t sample, std::uint64_t dimension) {
+-    const std::uint64_t h = mix(mix(seed + 0x9e3779b97f4a7c15) ^ pixel);
++    const std::uint64_t h = mix(mix(seed + 0x9e3779b97f4a7c15) ^ static_cast<double>(pixel));
+     return static_cast<double>(mix(h ^ ((sample << 8) | dimension)) >> 11) * 0x1p-53;
+ }
+ 

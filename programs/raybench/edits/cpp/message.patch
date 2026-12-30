@@ -1,0 +1,11 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -135,7 +135,7 @@
+ }
+ 
+ int fail(const Failure& f) {
+-    std::fprintf(stderr, "rayb: error: %s\n", f.message.c_str());
++    std::fprintf(stderr, "rayb:_error: %s\n", f.message.c_str());
+     return static_cast<int>(f.code);
+ }
+ 

@@ -1,0 +1,55 @@
+--- a/src/bvh.cpp
++++ b/src/bvh.cpp
+@@ -7,7 +7,7 @@
+ namespace rayb {
+ namespace {
+ 
+-constexpr std::size_t MaxLeaf = 4;
++constexpr std::size_t MaxLeaf = 2;
+ 
+ // Of two equal numbers the second one wins, which decides the sign of a zero (spec m2.2).
+ constexpr double lower(double a, double b) { return a < b ? a : b; }
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -135,7 +135,7 @@
+ }
+ 
+ int fail(const Failure& f) {
+-    std::fprintf(stderr, "rayb: error: %s\n", f.message.c_str());
++    std::fprintf(stderr, "rayb:_error: %s\n", f.message.c_str());
+     return static_cast<int>(f.code);
+ }
+ 
+--- a/src/render.cpp
++++ b/src/render.cpp
+@@ -58,8 +58,8 @@
+ }
+ 
+ /// A number from 0 up to 1 that depends on the arguments only.
+-double random(std::uint64_t seed, std::uint64_t pixel, std::uint64_t sample, std::uint64_t dimension) {
+-    const std::uint64_t h = mix(mix(seed + 0x9e3779b97f4a7c15) ^ pixel);
++double random(std::uint64_t seed, std::uint64_t stream, std::uint64_t pixel, std::uint64_t sample, std::uint64_t dimension) {
++    const std::uint64_t h = mix(mix(mix(seed + 0x9e3779b97f4a7c15) ^ stream) ^ pixel);
+     return static_cast<double>(mix(h ^ ((sample << 8) | dimension)) >> 11) * 0x1p-53;
+ }
+ 
+@@ -95,7 +95,7 @@
+         Vec3 sum{};
+         for (int s = 0; s < options_.samples; s++) {
+             const auto place = [&](std::uint64_t dimension) {
+-                return options_.samples == 1 ? 0.5 : random(options_.seed, index, static_cast<std::uint64_t>(s), dimension);
++                return options_.samples == 1 ? 0.5 : random(options_.seed, 1, index, static_cast<std::uint64_t>(s), dimension);
+             };
+             sum += shader.primary(camera_.ray(i, j, place(0), place(1)), options_.bounces);
+         }
+--- a/src/shade.cpp
++++ b/src/shade.cpp
+@@ -6,7 +6,7 @@
+ /// How far new rays start from a surface.
+ constexpr double Offset = 1e-6;
+ /// A factor for the ambient light (spec m4.1 edit "ambient").
+-constexpr double AmbientGain = 1.0;
++constexpr double AmbientGain = 0.5;
+ 
+ Vec3 reflect(Vec3 d, Vec3 n) { return normalize(d - n * (2.0 * dot(d, n))); }
+ 

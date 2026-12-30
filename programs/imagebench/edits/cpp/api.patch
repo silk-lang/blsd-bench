@@ -1,0 +1,164 @@
+--- a/cli/main.cpp
++++ b/cli/main.cpp
+@@ -79,7 +79,7 @@
+ };
+ 
+ void copyRows(View from, MutView to) {
+-    for (std::uint32_t y = 0; y < from.height; y++) std::ranges::copy(from.row(y), to.row(y).begin());
++    for (std::uint32_t y = 0; y < from.height; y++) std::ranges::copy(from.scanline(y), to.scanline(y).begin());
+ }
+ 
+ std::string sizeText(View v) { return std::to_string(v.width) + "x" + std::to_string(v.height); }
+@@ -88,7 +88,7 @@
+     if (background.width != overlay.width || background.height != overlay.height)
+         throw inputFailure(o.inputs[1], "size " + sizeText(overlay) + " does not match background " + sizeText(background));
+     for (std::uint32_t y = 0; y < background.height; y++) {
+-        const auto row = background.row(y);
++        const auto row = background.scanline(y);
+         for (std::uint32_t x = 0; x < background.width; x++)
+             if (row[4 * std::size_t{x} + 3] != 255)
+                 throw inputFailure(o.inputs[0], "background not opaque at " + std::to_string(x) + "," + std::to_string(y));
+--- a/include/view.hpp
++++ b/include/view.hpp
+@@ -25,7 +25,7 @@
+ 
+     std::size_t rowBytes() const { return std::size_t{width} * 4; }
+     bool isContiguous() const { return stride == rowBytes(); }
+-    std::span<Byte> row(std::uint32_t y) const { return {data + y * stride, rowBytes()}; }
++    std::span<Byte> scanline(std::uint32_t y) const { return {data + y * stride, rowBytes()}; }
+ 
+     operator BasicView<const Byte>() const { return {data, width, height, stride}; }
+ };
+--- a/src/kernels.cpp
++++ b/src/kernels.cpp
+@@ -7,8 +7,8 @@
+ 
+ void gray(View src, MutView dst) {
+     for (std::uint32_t y = 0; y < src.height; y++) {
+-        const auto s = src.row(y);
+-        const auto d = dst.row(y);
++        const auto s = src.scanline(y);
++        const auto d = dst.scanline(y);
+         for (std::size_t p = 0; p < s.size(); p += 4) {
+             const std::uint8_t v = luma(s[p], s[p + 1], s[p + 2]);
+             d[p] = v;
+@@ -21,9 +21,9 @@
+ 
+ void composite(View background, View overlay, MutView dst) {
+     for (std::uint32_t y = 0; y < background.height; y++) {
+-        const auto b = background.row(y);
+-        const auto f = overlay.row(y);
+-        const auto d = dst.row(y);
++        const auto b = background.scanline(y);
++        const auto f = overlay.scanline(y);
++        const auto d = dst.scanline(y);
+         for (std::size_t p = 0; p < b.size(); p += 4) {
+             const std::uint32_t a = f[p + 3], rest = 255 - a;
+             const auto mix = [&](std::size_t i) { return static_cast<std::uint8_t>((f[i] * a + b[i] * rest + 127) / 255); };
+@@ -39,7 +39,7 @@
+     const std::uint32_t w = src.width, h = src.height;
+     const std::size_t rowb = src.rowBytes();
+     for (std::uint32_t y = 0; y < h; y++) {
+-        const auto s = src.row(y);
++        const auto s = src.scanline(y);
+         const auto t = sums.subspan(y * rowb, rowb);
+         for (std::uint32_t x = 0; x < w; x++) {
+             const auto at = [&](int step) { return std::size_t{4} * clampIndex(std::int64_t{x} + step, w); };
+@@ -51,7 +51,7 @@
+     for (std::uint32_t y = 0; y < h; y++) {
+         const auto row = [&](int step) { return std::span<const std::uint16_t>(sums).subspan(clampIndex(std::int64_t{y} + step, h) * rowb, rowb); };
+         const auto r0 = row(-2), r1 = row(-1), r2 = row(0), r3 = row(1), r4 = row(2);
+-        const auto d = dst.row(y);
++        const auto d = dst.scanline(y);
+         for (std::size_t i = 0; i < rowb; i++) {
+             const std::uint32_t s = r0[i] + 4u * r1[i] + 6u * r2[i] + 4u * r3[i] + r4[i];
+             d[i] = static_cast<std::uint8_t>((s + 128) >> 8);
+@@ -62,15 +62,15 @@
+ void histogram(View src, Histogram& counts) {
+     counts.fill(0);
+     for (std::uint32_t y = 0; y < src.height; y++) {
+-        const auto s = src.row(y);
++        const auto s = src.scanline(y);
+         for (std::size_t p = 0; p < s.size(); p += 4) counts[luma(s[p], s[p + 1], s[p + 2])]++;
+     }
+ }
+ 
+ void copy(View src, MutView dst) {
+     for (std::uint32_t y = 0; y < src.height; y++) {
+-        const auto s = src.row(y);
+-        const auto d = dst.row(y);
++        const auto s = src.scanline(y);
++        const auto d = dst.scanline(y);
+         for (std::size_t i = 0; i < s.size(); i++) d[i] = s[i];
+     }
+ }
+@@ -92,9 +92,9 @@
+ void resize(View src, std::span<const AxisTap> xs, std::span<const AxisTap> ys, MutView dst) {
+     for (std::uint32_t y = 0; y < dst.height; y++) {
+         const AxisTap& v = ys[y];
+-        const auto s0 = src.row(v.i0);
+-        const auto s1 = src.row(v.i1);
+-        const auto d = dst.row(y);
++        const auto s0 = src.scanline(v.i0);
++        const auto s1 = src.scanline(v.i1);
++        const auto d = dst.scanline(y);
+         for (std::size_t x = 0; x < dst.width; x++) {
+             const AxisTap& t = xs[x];
+             const std::size_t a = std::size_t{4} * t.i0, b = std::size_t{4} * t.i1;
+@@ -109,10 +109,10 @@
+ 
+ void transpose(View src, MutView dst) {
+     for (std::uint32_t y = 0; y < src.height; y++) {
+-        const auto s = src.row(y);
++        const auto s = src.scanline(y);
+         for (std::uint32_t x = 0; x < src.width; x++) {
+             const auto from = s.subspan(std::size_t{4} * x, 4);
+-            const auto to = dst.row(x).subspan(std::size_t{4} * y, 4);
++            const auto to = dst.scanline(x).subspan(std::size_t{4} * y, 4);
+             for (std::size_t c = 0; c < 4; c++) to[c] = from[c];
+         }
+     }
+--- a/src/vector.cpp
++++ b/src/vector.cpp
+@@ -55,8 +55,8 @@
+     const __m128i cr = _mm_set1_epi32(GrayR), cg = _mm_set1_epi32(GrayG), cb = _mm_set1_epi32(GrayB);
+     const __m128i half = _mm_set1_epi32(128);
+     for (std::uint32_t y = 0; y < src.height; y++) {
+-        const auto s = src.row(y);
+-        const auto d = dst.row(y);
++        const auto s = src.scanline(y);
++        const auto d = dst.scanline(y);
+         std::size_t p = 0;
+         for (; p + 16 <= s.size(); p += 16) {
+             const __m128i v = load(&s[p]);
+@@ -82,9 +82,9 @@
+ void composite(View background, View overlay, MutView dst) {
+     const __m128i alpha = _mm_set1_epi32(static_cast<int>(0xff000000u));
+     for (std::uint32_t y = 0; y < background.height; y++) {
+-        const auto b = background.row(y);
+-        const auto f = overlay.row(y);
+-        const auto d = dst.row(y);
++        const auto b = background.scanline(y);
++        const auto f = overlay.scanline(y);
++        const auto d = dst.scanline(y);
+         std::size_t p = 0;
+         for (; p + 16 <= b.size(); p += 16) {
+             const Wide over = widen(load(&f[p])), under = widen(load(&b[p]));
+@@ -105,7 +105,7 @@
+     const std::uint32_t w = src.width, h = src.height;
+     const std::size_t rowb = src.rowBytes();
+     for (std::uint32_t y = 0; y < h; y++) {
+-        const auto s = src.row(y);
++        const auto s = src.scanline(y);
+         const auto t = sums.subspan(y * rowb, rowb);
+         std::uint32_t x = 0;
+         for (; x < w && x < 2; x++) edgeSums(s, w, x, t);
+@@ -121,7 +121,7 @@
+     for (std::uint32_t y = 0; y < h; y++) {
+         const auto row = [&](int step) { return sums.data() + clampIndex(std::int64_t{y} + step, h) * rowb; };
+         const std::uint16_t *r0 = row(-2), *r1 = row(-1), *r2 = row(0), *r3 = row(1), *r4 = row(2);
+-        const auto d = dst.row(y);
++        const auto d = dst.scanline(y);
+         const auto eight = [&](std::size_t i) {
+             const __m128i sum = binomial(load(r0 + i), load(r1 + i), load(r2 + i), load(r3 + i), load(r4 + i));
+             return _mm_srli_epi16(_mm_add_epi16(sum, half), 8);

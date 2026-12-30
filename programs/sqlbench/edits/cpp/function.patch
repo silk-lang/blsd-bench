@@ -1,0 +1,23 @@
+--- a/src/csv.cpp
++++ b/src/csv.cpp
+@@ -24,6 +24,9 @@
+   return value;
+ }
+ 
++/// Whether an empty line comes next. Exports often end with one.
++bool atBlankLine(std::string_view text) { return text.starts_with('\n'); }
++
+ }  // namespace
+ 
+ void insertCsv(Pager& pager, TableId table, const std::string& path) {
+@@ -41,6 +44,10 @@
+   const std::uint32_t columns = info(table).columns;
+   while (!rest.empty()) {
+     line++;
++    if (atBlankLine(rest)) {
++      rest.remove_prefix(1);
++      continue;
++    }
+     Row row{};
+     for (std::uint32_t c = 0; c < columns; c++) {
+       const auto value = takeField(rest, c + 1 < columns ? ',' : '\n');
