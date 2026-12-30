@@ -1,0 +1,38 @@
+--- a/include/gameboy.hpp
++++ b/include/gameboy.hpp
+@@ -40,6 +40,7 @@
+     u8 line() const { return ioRegisters[io::LY]; }
+     u16 divider() const { return divCounter; }
+     bool interruptsEnabled() const { return ime; }
++    u32 interrupts() const { return interruptsTaken; }
+ 
+ private:
+     friend struct Instructions;
+@@ -252,6 +253,7 @@
+     bool haltBug = false;
+     bool stopped = false;
+     unsigned pendingCycles = 0;
++    u32 interruptsTaken = 0;  // Since power-on
+     unsigned cyclesSinceRun = 0;  // In 8MHz units
+ 
+     // Memory
+--- a/src/cpu.cpp
++++ b/src/cpu.cpp
+@@ -307,6 +307,7 @@
+         pendingCycles = 2;
+         ioRegisters[io::IF] &= ~(1 << interrupt);
+         reg.pc = interrupt * 8 + 0x40;
++        interruptsTaken++;
+     } else {
+         reg.pc = 0;
+     }
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -169,6 +169,7 @@
+         const Registers& reg = machine.registers();
+         std::printf("cpu af=%04x bc=%04x de=%04x hl=%04x sp=%04x pc=%04x\n", reg.af, reg.bc, reg.de, reg.hl, reg.sp,
+                     reg.pc);
++        std::printf("interrupts %u\n", machine.interrupts());
+     }
+ 
+     void dumpScreen(const std::string& path) const {

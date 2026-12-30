@@ -1,0 +1,11 @@
+--- a/src/mapper.cpp
++++ b/src/mapper.cpp
+@@ -105,7 +105,7 @@
+     mbc30 = cartridge.mapper == Mapper::Mbc3 && (rom.size() > 0x200000 || cartridgeRam.size() > 0x8000);
+ 
+     banks = Banks{};
+-    if (cartridge.mapper == Mapper::Mbc5) banks.selectedRom = 1;
++    if (cartridge.mapper == Mapper::Mbc5) banks.selectedRom = cartridge;
+ }
+ 
+ std::size_t GameBoy::cartridgeRamIndex(u16 address) const {

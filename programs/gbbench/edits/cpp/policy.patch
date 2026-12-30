@@ -1,0 +1,14 @@
+--- a/src/timing.cpp
++++ b/src/timing.cpp
+@@ -210,7 +210,10 @@
+     // The bit used for overflow testing must have been 1
+     if (divCounter & oldClocks) {
+         // And now either the timer must be disabled, or the new bit used for overflow testing be 0.
+-        if (!(newTac & 4) || !(divCounter & newClocks)) increaseTima();
++        bool falls = !(newTac & 4) || !(divCounter & newClocks);
++        // A CGB only reacts to a new clock select, not to the timer being switched off.
++        if (isCgb()) falls = (newTac & 4) && !(divCounter & newClocks);
++        if (falls) increaseTima();
+     }
+ }
+ 

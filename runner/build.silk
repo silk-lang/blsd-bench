@@ -123,7 +123,6 @@ pub fn missing(a: AllocRef, t: &Tools, program: usize, compiler: usize, release:
     static if (Target.arch != TargetArch.X86_64) { return "x86-64 only" }
   }
   if (c.name == "go" && !release) return "one profile"
-  if (p.name == "gbbench" && c.name == "c-ftlc") return "FTLC rejects __builtin_bswap32('CORE') as a case label in save_state.c"
   static if (Target.os != TargetOs.Linux || Target.arch != TargetArch.X86_64) {
     if (p.name == "blsd") return "written for x86-64 Linux"
   }

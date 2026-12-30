@@ -1,0 +1,95 @@
+--- a/include/gameboy.hpp
++++ b/include/gameboy.hpp
+@@ -68,7 +68,7 @@
+     void advanceTimaState();
+     void increaseTima();
+     void emulateTimerGlitch(u8 oldTac, u8 newTac);
+-    void setDivCounter(u16 value);
++    void setDivCounter(u16 value, bool clockApu);
+     void serialMasterEdge();
+ 
+     // joypad.cpp
+--- a/src/gameboy.cpp
++++ b/src/gameboy.cpp
+@@ -11,7 +11,7 @@
+     ioRegisters[io::JOYP] = 0xCF;
+     ioRegisters[io::SC] = 0x7E;
+     ioRegisters[io::DMA] = ioRegisters[io::OBP0] = ioRegisters[io::OBP1] = cgb ? 0x00 : 0xFF;
+-    setDivCounter(8);
++    setDivCounter(8, false);
+ 
+     if (cgb) {
+         for (unsigned i = 0; i < PaletteSize; i += 2) {
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -48,7 +48,7 @@
+ 
+ [[noreturn]] void usage() {
+     std::fputs(
+-        "usage: gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] "
++        "usage:_gbrun --model dmg|cgb --boot BOOT.bin --frames N [--every K] [--input FILE] [--audio RATE] "
+         "[--dump OUT.ppm] [--trace FILE [--trace-limit N]] [--timings] ROM\n",
+         stderr);
+     std::exit(2);
+--- a/src/memory.cpp
++++ b/src/memory.cpp
+@@ -224,7 +224,7 @@
+         case io::TAC: return value | 0xF8;
+         case io::STAT: return value | 0x80;
+         case io::DIV: return divCounter >> 8;
+-        case io::TIMA: return timaState == Tima::Reloading ? 0 : value;
++        case io::TIMA: return timaState == Tima::Reloading ? ioRegisters[io::TMA] : value;
+         case io::JOYP:
+             if (joypSwitchingDelay) [[unlikely]] return (value & ~0x30) | (joypSwitchValue & 0x30);
+             return value;
+@@ -308,7 +308,7 @@
+         // Timers
+         case io::DIV:
+             duringDivWrite = true;
+-            setDivCounter(0);
++            setDivCounter(0, false);
+             duringDivWrite = false;
+             // Reset the div state machine
+             divState = 0;
+--- a/src/timing.cpp
++++ b/src/timing.cpp
+@@ -85,7 +85,8 @@
+     ioRegisters[io::SB] = (ioRegisters[io::SB] << 1) | 1;
+ }
+ 
+-void GameBoy::setDivCounter(u16 value) {
++/// With clockApu, the frame sequencer of the APU sees the edges too.
++void GameBoy::setDivCounter(u16 value, bool clockApu) {
+     // TIMA increases when a specific high-bit becomes a low-bit.
+     const u16 triggers = divCounter & ~value;
+     if ((ioRegisters[io::TAC] & 4) && (triggers & tacTriggerBits[ioRegisters[io::TAC] & 3])) increaseTima();
+@@ -93,7 +94,7 @@
+     if (triggers & serialMask) [[unlikely]] serialMasterEdge();
+ 
+     // TODO: Can switching to double speed mode trigger an event?
+-    const u16 apuBit = doubleSpeed ? 0x2000 : 0x1000;
++    const u16 apuBit = !clockApu ? 0 : doubleSpeed ? 0x2000 : 0x1000;
+     if (triggers & apuBit) [[unlikely]] {
+         apuDivEvent();
+     } else if (~divCounter & value & apuBit) [[unlikely]] {
+@@ -128,7 +129,7 @@
+         // Of a round, what comes after the wait runs first here.
+         if (divState == 2 && apu.pendingEnvelopeTick) [[unlikely]] delayedEnvelopeTick();
+         advanceTimaState();
+-        setDivCounter(divCounter + 4);
++        setDivCounter(divCounter + 4, true);
+         advanceApu();
+         divState = 2;
+         divCycles -= 4;
+@@ -210,7 +211,10 @@
+     // The bit used for overflow testing must have been 1
+     if (divCounter & oldClocks) {
+         // And now either the timer must be disabled, or the new bit used for overflow testing be 0.
+-        if (!(newTac & 4) || !(divCounter & newClocks)) increaseTima();
++        bool falls = !(newTac & 4) || !(divCounter & newClocks);
++        // A CGB only reacts to a new clock select, not to the timer being switched off.
++        if (isCgb()) falls = (newTac & 4) && !(divCounter & newClocks);
++        if (falls) increaseTima();
+     }
+ }
+ 
