@@ -167,13 +167,14 @@ fn toolInputs(a: AllocRef, dir: str) {
   }
 }
 
-struct ToolCase { name: str<'static>, script: str<'static>, sha: str<'static> }
+// `alone` has the arguments of a script that is a single command.
+struct ToolCase { name: str<'static>, script: str<'static>, sha: str<'static>, alone: str<'static> }
 const TOOLS: [5]ToolCase = {
-  { .name = "logs", .script = "\"$T\" grep -F ERROR app.log | \"$T\" cut -d ' ' -f 3 | \"$T\" sort | \"$T\" uniq -c | \"$T\" sort -rn", .sha = "75dbd619514aa57bc433ba6748a43cbf398b2436f70894875fb70e58a9fee782" },
-  { .name = "base64", .script = "\"$T\" base64 data.bin | \"$T\" base64 -d | \"$T\" cksum", .sha = "7627cca5c4d7298dc8526b1ed3e709bdda8a6a8afdc28e6a712a1b01d2eb3f26" },
-  { .name = "sort", .script = "\"$T\" sort app.log", .sha = "6a5045498d3a67b5fc07bafd43b34b4161c2deda523a5e8197604ecae193f64a" },
-  { .name = "find", .script = "\"$T\" find tree -type f | \"$T\" sort", .sha = "2f81c20fd9eaf3e961b252122848bae8102ee41a793c831b2ef20ce93302891b" },
-  { .name = "du", .script = "\"$T\" du -s tree", .sha = "" },  // Depends on the file system: all have to agree.
+  { .name = "logs", .script = "\"$T\" grep -F ERROR app.log | \"$T\" cut -d ' ' -f 3 | \"$T\" sort | \"$T\" uniq -c | \"$T\" sort -rn", .sha = "75dbd619514aa57bc433ba6748a43cbf398b2436f70894875fb70e58a9fee782", .alone = "" },
+  { .name = "base64", .script = "\"$T\" base64 data.bin | \"$T\" base64 -d | \"$T\" cksum", .sha = "7627cca5c4d7298dc8526b1ed3e709bdda8a6a8afdc28e6a712a1b01d2eb3f26", .alone = "" },
+  { .name = "sort", .script = "\"$T\" sort app.log", .sha = "6a5045498d3a67b5fc07bafd43b34b4161c2deda523a5e8197604ecae193f64a", .alone = "sort app.log" },
+  { .name = "find", .script = "\"$T\" find tree -type f | \"$T\" sort", .sha = "2f81c20fd9eaf3e961b252122848bae8102ee41a793c831b2ef20ce93302891b", .alone = "" },
+  { .name = "du", .script = "\"$T\" du -s tree", .sha = "", .alone = "du -s tree" },  // Depends on the file system: all have to agree.
 }
 
 // ---- ls
@@ -427,6 +428,19 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
   if (cost.code != 0) return u.cat3(a, name, " failed: ", m.message(a, lab))
   var wrong = want.len > 0 ? check(a, checked, want, name) : agree(a, agreed, name, u.shaFile(a, checked))
   if (wrong.len > 0) return wrong
+  if (shell && TOOLS[which].alone.len > 0) {
+    // Bash is larger than many of the tools. The memory is that of a run without it.
+    var own = Command.new(a, lab.launch)
+    own.envClear()
+    own.env("PATH", "/usr/bin:/bin")
+    own.env("LC_ALL", "C")
+    own.env("TZ", "UTC")
+    own.cwd(made)
+    var words = u.words(a, TOOLS[which].alone)
+    var second = m.run(a, lab, &mut own, false, "120", exe, words.asSlice())
+    if (second.code != 0) return u.cat3(a, name, " failed without a shell: ", m.message(a, lab))
+    cost.kib = second.kib
+  }
   if (program != "imagebench") {
     add(out, { .name = name, .ms = cost.ms, .wall = 0.0, .kib = cost.kib })
     return ""
