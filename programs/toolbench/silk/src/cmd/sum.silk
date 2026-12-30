@@ -1,8 +1,8 @@
 // sum [-r | -s] [FILE]... (spec/full.md section 4): BSD or System V sums.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.digest
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -19,8 +19,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == 's') sysv = true
   }
   if (bsd && sysv) return diag.usageMsg("conflicting options")
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var data = ByteBuf.new(al)
   var line = ByteBuf.new(al)
   var nops = args.len - o.index

@@ -58,9 +58,10 @@ int runLs(Args args) {
         if (!std::exchange(isFirst, false)) out.put('\n');
         if (operands.size() > 1) out.print(directory.path, ":\n");
         isWell &= reported([&] {
+            ChildPaths children(directory.path);
             for (const std::string& name : listDirectory(directory.path)) {
                 if (name.starts_with('.') && !showsHidden) continue;
-                const std::string path = childPath(directory.path, name);
+                const std::string& path = children.of(name);
                 isWell &= reported([&] { printEntry(path, name, statusOf(path), isLong); });
             }
         });

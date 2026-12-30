@@ -1,9 +1,9 @@
 // ls [-a] [-l] [-d] [PATH]... (spec/standard.md)
 import std.collections { ByteBuf, Vec }
 import std.collections.slice
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -42,8 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == 'l') longFmt = true
     if (c == 'd') dirsAsFiles = true
   }
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var files = Vec<ByteBuf>.new(al)
   var dirs = Vec<ByteBuf>.new(al)
   var nops = args.len - o.index
@@ -106,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       if (name.len > 0 && name[0] == '.' && !all) continue
       fsx.child(d, name, &mut path)
       var st = fsx.emptyStat()
-      if (!fsx.lstatOrReport(path.asBytes(), &mut st)) {
+      if (!fsx.lstatBufOrReport(&mut path, &mut st)) {
         status = 2
         continue
       }

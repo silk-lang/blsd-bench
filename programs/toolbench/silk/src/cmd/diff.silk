@@ -2,8 +2,8 @@
 // traceback of the spec, normal or unified output.
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -128,8 +128,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
   var opA = args[o.index]
   var opB = args[o.index + 1]
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var bufA = ByteBuf.new(al)
   var bufB = ByteBuf.new(al)
   if (!stream.readOrReport(opA, &mut bufA)) return 2

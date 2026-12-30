@@ -36,6 +36,24 @@ std::string modeString(mode_t mode);
 // ---------------------------------------------------------------- paths
 
 std::string childPath(std::string_view parent, std::string_view name);
+/// Makes the paths of what is in a directory, one after the other in the same buffer.
+class ChildPaths {
+public:
+    explicit ChildPaths(std::string_view parent) : path_(parent) {
+        if (!parent.ends_with('/')) path_ += '/';
+        start_ = path_.size();
+    }
+    /// Valid until the next call.
+    const std::string& of(std::string_view name) {
+        path_.resize(start_);
+        return path_ += name;
+    }
+
+private:
+    std::string path_;
+    std::size_t start_;  // Where the name begins.
+};
+
 /// The last part of a path. `/` if there are only slashes.
 std::string lastPart(std::string_view path);
 /// Where a symbolic link points to. Nothing (and errno) if it is none.

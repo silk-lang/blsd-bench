@@ -1,8 +1,8 @@
 // numfmt [-f UNIT] [-t UNIT] [NUMBER]... (spec/full.md section 6). Values
 // are exact: a big integer numerator over 10^decimals.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
@@ -295,8 +295,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (from < 0) return diag.usage("invalid argument: ", fArg)
   var to = unitOf(tArg)
   if (to < 0) return diag.usage("invalid argument: ", tArg)
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var line = ByteBuf.new(a)
   if (args.len > o.index) {
     var k = o.index

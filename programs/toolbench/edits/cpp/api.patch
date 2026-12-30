@@ -625,10 +625,10 @@
 @@ -22,7 +22,7 @@
  
  Status statusOf(const std::string& path, bool follow) {
-     const auto s = findStatus(path, follow);
--    if (!s) throw FileError(path, errno);
-+    if (!s) throw FileError(path, 1, errno);
-     return *s;
+     Status s;
+-    if ((follow ? ::stat(path.c_str(), &s) : ::lstat(path.c_str(), &s)) != 0) throw FileError(path, errno);
++    if ((follow ? ::stat(path.c_str(), &s) : ::lstat(path.c_str(), &s)) != 0) throw FileError(path, 1, errno);
+     return s;
  }
  
 @@ -140,7 +140,7 @@
@@ -736,7 +736,7 @@
      });
      return isWell;
  }
-@@ -334,14 +334,14 @@
+@@ -335,14 +335,14 @@
              const bool isGone = reported([&] {
                  const auto status = findStatus(child);
                  if (status && S_ISDIR(status->st_mode)) isWell &= removeTree(child, isForced);

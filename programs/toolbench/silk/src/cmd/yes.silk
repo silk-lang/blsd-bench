@@ -1,11 +1,10 @@
 // yes [STRING]... (spec/standard.md): forever; ends by SIGPIPE.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
+import lib.heap
 import lib.stream
 
 pub fn main(args: &[str<'static>]) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var line = ByteBuf.new(al)
   if (args.len < 2) {
     _ = line.pushStr("y\n")

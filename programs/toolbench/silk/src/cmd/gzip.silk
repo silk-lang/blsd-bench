@@ -1,11 +1,11 @@
 // gzip [-c] [-d] [-k] [-f] [FILE]... (spec/full.md section 8). gzip, gunzip and zcat share this source.
 import std.collections { ByteBuf }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.deflate
 import lib.diag
 import lib.digest
 import lib.fsx
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -92,8 +92,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var decompress = PROG != 0 || dFlag
   var toStdout = PROG == 2 || cFlag
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var data = ByteBuf.new(a)
   var result = ByteBuf.new(a)
   var target = ByteBuf.new(a)

@@ -1,8 +1,8 @@
 // primes START STOP (spec/full.md section 6): segmented sieve, Miller-Rabin
 // for ranges beyond the sieve's reach.
 import std.collections { Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -98,8 +98,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var lo = @cast<u64>(lo0 < 2 ? 2 : lo0)
   var hi = @cast<u64>(hi0)
   if (hi < lo) return 0
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var root = isqrt(hi)
   if (root > 20000000 || (hi - lo) / (root + 1) > 1000000) {
     var x = lo

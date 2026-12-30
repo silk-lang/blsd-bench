@@ -1,9 +1,9 @@
 // chmod [-R] MODE PATH... (spec/full.md section 2).
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -53,8 +53,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (args.len - o.index < 2) return diag.usageMsg("missing operand")
   var mode: &[u8] = args[o.index]
   if (!fsx.modeValid(mode)) return diag.usage("invalid argument: ", mode)
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var failed = false
   var k = o.index + 1
   while (k < args.len) {

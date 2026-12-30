@@ -1,8 +1,8 @@
 // printenv [NAME]... (spec/full.md section 3).
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import std.os.env as os_env
 import lib.diag
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -29,8 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == -1) break
     if (c == '?') return 2
   }
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var entries = Vec<ByteBuf>.new(al)
   var envp = unsafe { os_env.environPtr() }
   if (envp != nullptr) {

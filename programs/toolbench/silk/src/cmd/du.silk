@@ -1,9 +1,9 @@
 // du [-a] [-s] [PATH]... (spec/standard.md): apparent sizes, post-order.
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -40,7 +40,7 @@ fn walk(al: AllocRef, w: &mut Walk, path: &[u8], st: &fsx.Stat, top: bool) -> i6
     while (i < ns.len) {
       fsx.child(path, ns[i].asBytes(), &mut sub)
       var cs = fsx.emptyStat()
-      if (!fsx.lstatOrReport(sub.asBytes(), &mut cs)) {
+      if (!fsx.lstatBufOrReport(&mut sub, &mut cs)) {
         w.status = 2
       } else {
         total = total + walk(al, w, sub.asBytes(), &cs, false)
@@ -63,8 +63,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == 's') w.summary = true
   }
   if (w.all && w.summary) return diag.usageMsg("conflicting options")
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var nops = args.len - o.index
   var k = o.index
   while (k < args.len || (nops == 0 && k == o.index)) {

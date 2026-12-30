@@ -1,31 +1,35 @@
-// sort [-rnu] [-k FIELD] [-t SEP] [FILE]... (spec/small.md): a stable merge
-// sort of line records over one buffer holding every input.
+// sort [-rnu] [-k FIELD] [-t SEP] [FILE]... (spec/small.md): the standard
+// library sorts the lines by their key, then by their whole content. So equal
+// items have the same content, and their order does not matter.
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
+import std.collections.slice
+import std.mem.ops { Ordering }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
 import lib.stream
 
-/// One input line. Offsets index the shared data buffer.
-struct Rec {
-  start: usize,
-  end: usize,
-  kStart: usize,
+/// One input line without its LF, and what it is sorted by.
+struct Item<'a, Key> {
+  text: &'a [u8],
+  key: Key,
+}
+
+/// A decimal number of any size. Zero has no digits and no sign.
+struct Decimal<'a> {
   neg: bool,
-  iStart: usize,
-  iEnd: usize,
-  fStart: usize,
-  fEnd: usize,
+  whole: &'a [u8],
+  fraction: &'a [u8],
 }
 
 struct Mode {
-  numeric: bool,
+  field: usize,
+  sep: i32,
   reverse: bool,
+  unique: bool,
 }
-
-const RUN: usize = 16
 
 fn isBlank(c: u8) -> bool {
   return c == ' ' || c == '\t'
@@ -35,157 +39,117 @@ fn isDigit(c: u8) -> bool {
   return c >= '0' && c <= '9'
 }
 
-/// Unsigned byte order of d[a0..a1] and d[b0..b1]: -1, 0 or 1.
-fn cmpRange(d: &[u8], a0: usize, a1: usize, b0: usize, b1: usize) -> i32 {
-  var la = a1 - a0
-  var lb = b1 - b0
-  var n = la < lb ? la : lb
-  if (n > 0) {
-    var c = unsafe { @memcmp(@cast<*const void>(d.ptr + a0), @cast<*const void>(d.ptr + b0), n) }
-    if (c < 0) return -1
-    if (c > 0) return 1
-  }
-  if (la == lb) return 0
-  return la < lb ? -1 : 1
-}
-
-/// Exact comparison of the decimal values parsed into the records.
-fn cmpNumber(d: &[u8], a: &Rec, b: &Rec) -> i32 {
-  if (a.neg != b.neg) return a.neg ? -1 : 1
-  var la = a.iEnd - a.iStart
-  var lb = b.iEnd - b.iStart
-  var m: i32 = 0
-  if (la != lb) {
-    m = la < lb ? -1 : 1
-  } else {
-    m = cmpRange(d, a.iStart, a.iEnd, b.iStart, b.iEnd)
-    if (m == 0) m = cmpRange(d, a.fStart, a.fEnd, b.fStart, b.fEnd)
-  }
-  return a.neg ? -m : m
-}
-
-fn cmpKey(d: &[u8], md: &Mode, a: &Rec, b: &Rec) -> i32 {
-  if (md.numeric) return cmpNumber(d, a, b)
-  return cmpRange(d, a.kStart, a.end, b.kStart, b.end)
-}
-
-/// The complete ordering: key, then whole content, reversed by -r.
-fn cmpRec(d: &[u8], md: &Mode, a: &Rec, b: &Rec) -> i32 {
-  var c = cmpKey(d, md, a, b)
-  if (c == 0) c = cmpRange(d, a.start, a.end, b.start, b.end)
-  return md.reverse ? -c : c
-}
-
-/// Merges v[lo..mid] and v[mid..hi] in place, left first on ties. The shorter left run waits in tmp.
-fn mergeRuns(d: &[u8], md: &Mode, v: &mut [Rec], tmp: &mut [Rec], lo: usize, mid: usize, hi: usize) {
-  var n = mid - lo
+/// The text from the start of the field on (empty when the field is missing).
+fn textKey<'a>(d: &'a [u8], md: &Mode) -> &'a [u8] {
+  if (md.field == 0) return d
   var i: usize = 0
-  while (i < n) {
-    tmp[i] = v[lo + i]
-    i = i + 1
-  }
-  i = 0
-  var j = mid
-  var k = lo
-  while (i < n && j < hi) {
-    if (cmpRec(d, md, &v[j], &tmp[i]) < 0) {
-      v[k] = v[j]
-      j = j + 1
-    } else {
-      v[k] = tmp[i]
-      i = i + 1
-    }
-    k = k + 1
-  }
-  while (i < n) {
-    v[k] = tmp[i]
-    i = i + 1
-    k = k + 1
-  }
-}
-
-/// Stable insertion sort of v[lo..hi].
-fn insertion(d: &[u8], md: &Mode, v: &mut [Rec], lo: usize, hi: usize) {
-  var i = lo + 1
-  while (i < hi) {
-    var x = v[i]
-    var j = i
-    while (j > lo && cmpRec(d, md, &x, &v[j - 1]) < 0) {
-      v[j] = v[j - 1]
-      j = j - 1
-    }
-    v[j] = x
-    i = i + 1
-  }
-}
-
-/// Sorts v[lo..hi]. tmp has room for the left half.
-fn mergeSort(d: &[u8], md: &Mode, v: &mut [Rec], tmp: &mut [Rec], lo: usize, hi: usize) {
-  if (hi - lo <= RUN) {
-    insertion(d, md, v, lo, hi)
-    return
-  }
-  var mid = lo + (hi - lo) / 2
-  mergeSort(d, md, v, tmp, lo, mid)
-  mergeSort(d, md, v, tmp, mid, hi)
-  mergeRuns(d, md, v, tmp, lo, mid, hi)
-}
-
-/// Start of the key of content d[s..e] (e when the field is missing).
-fn keyStart(d: &[u8], s: usize, e: usize, field: usize, sep: i32) -> usize {
-  if (field == 0) return s
-  var i = s
-  if (sep >= 0) {
-    var c = @cast<u8>(sep)
+  if (md.sep >= 0) {
+    var c = @cast<u8>(md.sep)
     var seen: usize = 0
-    while (seen + 1 < field) {
-      while (i < e && d[i] != c) i++
-      if (i >= e) return e
+    while (seen + 1 < md.field) {
+      while (i < d.len && d[i] != c) i++
+      if (i >= d.len) return d[d.len..]
       i = i + 1
       seen = seen + 1
     }
-    return i
+    return d[i..]
   }
   var k: usize = 0
   while (true) {
-    while (i < e && isBlank(d[i])) i++
-    if (i >= e) return e
+    while (i < d.len && isBlank(d[i])) i++
+    if (i >= d.len) return d[d.len..]
     k = k + 1
-    if (k == field) return i
-    while (i < e && !isBlank(d[i])) i++
+    if (k == md.field) return d[i..]
+    while (i < d.len && !isBlank(d[i])) i++
   }
-  return e
+  return d[d.len..]
 }
 
-/// A record for content d[s..e] with its key and numeric value parsed.
-fn makeRec(d: &[u8], s: usize, e: usize, field: usize, sep: i32) -> Rec {
-  var ks = keyStart(d, s, e, field, sep)
-  var i = ks
-  while (i < e && isBlank(d[i])) i++
+fn numberKey<'a>(line: &'a [u8], md: &Mode) -> Decimal<'a> {
+  var d = textKey(line, md)
+  var i: usize = 0
+  while (i < d.len && isBlank(d[i])) i++
   var neg = false
-  if (i < e && d[i] == '-') {
+  if (i < d.len && d[i] == '-') {
     neg = true
     i = i + 1
   }
   var j = i
-  while (j < e && isDigit(d[j])) j++
+  while (j < d.len && isDigit(d[j])) j++
   var f0 = j
   var f1 = j
-  if (j < e && d[j] == '.') {
+  if (j < d.len && d[j] == '.') {
     f0 = j + 1
     f1 = f0
-    while (f1 < e && isDigit(d[f1])) f1++
+    while (f1 < d.len && isDigit(d[f1])) f1++
   }
   while (i < j && d[i] == '0') i++
   while (f1 > f0 && d[f1 - 1] == '0') f1--
   if (i == j && f0 == f1) neg = false
-  return { .start = s, .end = e, .kStart = ks, .neg = neg, .iStart = i, .iEnd = j, .fStart = f0, .fEnd = f1 }
+  return { .neg = neg, .whole = d[i..j], .fraction = d[f0..f1] }
+}
+
+fn compareText(a: &&[u8], b: &&[u8]) -> Ordering {
+  return slice.compare<str>(a, b)
+}
+
+/// Exact comparison of the values.
+fn compareNumbers(a: &Decimal, b: &Decimal) -> Ordering {
+  if (a.neg != b.neg) return a.neg ? .Less : .Greater
+  if (a.neg) return magnitude(b, a)
+  return magnitude(a, b)
+}
+
+fn magnitude(a: &Decimal, b: &Decimal) -> Ordering {
+  if (a.whole.len != b.whole.len) return a.whole.len < b.whole.len ? .Less : .Greater
+  var order = compareText(&a.whole, &b.whole)
+  return order == .Equal ? compareText(&a.fraction, &b.fraction) : order
+}
+
+/// The complete ordering: key, then whole content.
+fn byText(a: &Item<&[u8]>, b: &Item<&[u8]>) -> Ordering {
+  var order = compareText(&a.key, &b.key)
+  return order == .Equal ? compareText(&a.text, &b.text) : order
+}
+
+fn byNumber(a: &Item<Decimal>, b: &Item<Decimal>) -> Ordering {
+  var order = compareNumbers(&a.key, &b.key)
+  return order == .Equal ? compareText(&a.text, &b.text) : order
+}
+
+/// Sorts the lines of the inputs and prints them.
+fn sortLines<'a, Key: 'a>(inputs: &'a [ByteBuf], md: &Mode, keyOf: *fn(&'a [u8], &Mode) -> Key,
+  compareKeys: *fn(&Key, &Key) -> Ordering, compareItems: *fn(&Item<'a, Key>, &Item<'a, Key>) -> Ordering) {
+  var items = Vec<Item<'a, Key>>.new(heap.allocRef())
+  var k: usize = 0
+  while (k < inputs.len) {
+    var d = inputs[k].asBytes()
+    var pos: usize = 0
+    while (pos < d.len) {
+      var e = lines.endOf(d, pos)
+      var text = lines.chomp(d[pos..e])
+      _ = items.push({ .text = text, .key = keyOf(text, md) })
+      pos = e
+    }
+    k = k + 1
+  }
+  var v = items.asMutSlice()
+  slice.sortBy<Item<'a, Key>>(v, compareItems)
+  if (md.reverse) slice.reverse<Item<'a, Key>>(v)
+  var i: usize = 0
+  while (i < v.len) {
+    if (!md.unique || i == 0 || compareKeys(&v[i - 1].key, &v[i].key) != .Equal) {
+      stream.write(v[i].text)
+      stream.byte('\n')
+    }
+    i = i + 1
+  }
 }
 
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
-  var md: Mode = { .numeric = false, .reverse = false }
-  var unique = false
+  var md: Mode = { .field = 0, .sep = -1, .reverse = false, .unique = false }
+  var numeric = false
   var haveK = false
   var kArg: &'static [u8] = ""
   var haveT = false
@@ -195,8 +159,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'r') md.reverse = true
-    if (c == 'n') md.numeric = true
-    if (c == 'u') unique = true
+    if (c == 'n') numeric = true
+    if (c == 'u') md.unique = true
     if (c == 'k') {
       haveK = true
       kArg = o.arg
@@ -206,67 +170,31 @@ pub fn main(args: &[str<'static>]) -> i32 {
       tArg = o.arg
     }
   }
-  var field: usize = 0
   if (haveK) {
     var f = numconv.parsePositive(kArg)
     if (f < 0) return diag.usage("invalid number: ", kArg)
-    field = @cast<usize>(f)
+    md.field = @cast<usize>(f)
   }
-  var sep: i32 = -1
   if (haveT) {
     if (tArg.len != 1) return diag.usage("invalid argument: ", tArg)
-    sep = @cast<i32>(tArg[0])
+    md.sep = @cast<i32>(tArg[0])
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
-  var data = ByteBuf.new(a)
-  var recs = Vec<Rec>.new(a)
+  var inputs = Vec<ByteBuf>.new(heap.allocRef())
   var failed = false
   var k = o.index
   var nops = args.len - o.index
   while (k < args.len || (nops == 0 && k == o.index)) {
     var op: &[u8] = nops == 0 ? "-" : args[k]
-    var base = data.len()
-    if (!stream.readOrReport(op, &mut data)) {
-      failed = true
-    } else {
-      var d = data.asBytes()
-      var pos = base
-      var added: usize = 0
-      while (pos < d.len) {
-        pos = lines.endOf(d, pos)
-        added = added + 1
-      }
-      _ = recs.reserve(added)
-      pos = base
-      while (pos < d.len) {
-        var e = lines.endOf(d, pos)
-        var ce = d[e - 1] == '\n' ? e - 1 : e
-        _ = recs.push(makeRec(d, pos, ce, field, sep))
-        pos = e
-      }
-    }
+    var data = ByteBuf.new(heap.allocRef())
+    if (!stream.readOrReport(op, &mut data)) failed = true
+    _ = inputs.push(data)
     k = k + 1
   }
   if (failed) return 2
-  var d = data.asBytes()
-  var count = recs.len()
-  var tmp = Vec<Rec>.new(a)
-  _ = tmp.reserve(count / 2)
-  var i: usize = 0
-  while (i < count / 2) {
-    _ = tmp.push(recs.asSlice()[i])
-    i = i + 1
-  }
-  mergeSort(d, &md, recs.asMutSlice(), tmp.asMutSlice(), 0, count)
-  var rs = recs.asSlice()
-  i = 0
-  while (i < count) {
-    if (!unique || i == 0 || cmpKey(d, &md, &rs[i - 1], &rs[i]) != 0) {
-      stream.write(d[rs[i].start..rs[i].end])
-      stream.byte('\n')
-    }
-    i = i + 1
+  if (numeric) {
+    sortLines<Decimal>(inputs.asSlice(), &md, numberKey, compareNumbers, byNumber)
+  } else {
+    sortLines<&[u8]>(inputs.asSlice(), &md, textKey, compareText, byText)
   }
   return 0
 }

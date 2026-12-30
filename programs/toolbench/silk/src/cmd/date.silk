@@ -1,9 +1,9 @@
 // date [-u] [-d @EPOCH] [+FORMAT] (spec/standard.md): always UTC.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import std.os.fs as os_fs
 import lib.civil
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -51,8 +51,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var ss = secs % 60
   var wd = civil.weekday(days)
   var yday = days - civil.toDays(ymd.y, 1, 1) + 1
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var out = ByteBuf.new(al)
   var i: usize = 0
   while (i < format.len) {

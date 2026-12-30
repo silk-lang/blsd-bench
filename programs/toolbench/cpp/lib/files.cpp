@@ -21,9 +21,9 @@ std::optional<Status> findStatus(const std::string& path, bool follow) {
 }
 
 Status statusOf(const std::string& path, bool follow) {
-    const auto s = findStatus(path, follow);
-    if (!s) throw FileError(path, errno);
-    return *s;
+    Status s;
+    if ((follow ? ::stat(path.c_str(), &s) : ::lstat(path.c_str(), &s)) != 0) throw FileError(path, errno);
+    return s;
 }
 
 bool isDirectory(const std::string& path) {
@@ -329,8 +329,9 @@ bool copyPath(const std::string& from, const std::string& to, bool isRecursive, 
 bool removeTree(const std::string& path, bool isForced) {
     bool isWell = true;
     const bool isListed = reported([&] {
+        ChildPaths children(path);
         for (const std::string& name : listDirectory(path)) {
-            const std::string child = childPath(path, name);
+            const std::string& child = children.of(name);
             const bool isGone = reported([&] {
                 const auto status = findStatus(child);
                 if (status && S_ISDIR(status->st_mode)) isWell &= removeTree(child, isForced);

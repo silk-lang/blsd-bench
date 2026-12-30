@@ -3,9 +3,9 @@
 import std.collections { ByteBuf, Vec }
 import std.collections.slice
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import std.os.fs as os_fs
 import lib.diag
+import lib.heap
 
 static if (Target.arch == TargetArch.Aarch64) {
   const OFF_MODE: usize = 16
@@ -58,6 +58,8 @@ pub fn isFifo(mode: u32) -> bool {
   return (mode & S_IFMT) == S_IFIFO
 }
 
+extern fn __errno_location() -> *i32
+
 fn errno() -> i32 {
   return unsafe { os_fs.errno() }
 }
@@ -98,10 +100,12 @@ fn decode(raw: &[256]u8, out: &mut Stat) {
 }
 
 fn statImpl(path: &[u8], out: &mut Stat, follow: bool) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var b = ByteBuf.new(al)
-  var c = cpath(path, &mut b)
+  return statCStr(cpath(path, &mut b), out, follow)
+}
+
+fn statCStr(c: *const u8, out: &mut Stat, follow: bool) -> i32 {
   if (c == nullptr) return 12
   var raw: [256]u8 = {}
   var rc = unsafe { follow ? os_fs.stat(c, @cast<*void>(&mut raw[0])) : os_fs.lstat(c, @cast<*void>(&mut raw[0])) }
@@ -134,6 +138,20 @@ pub fn lstatOrReport(path: &[u8], out: &mut Stat) -> bool {
   var err = lstat(path, out)
   if (err != 0) {
     diag.fileError(path, diag.reason(err))
+    return false
+  }
+  return true
+}
+
+/// lstatOrReport for a path in a buffer, which needs no copy of it.
+pub fn lstatBufOrReport(path: &mut ByteBuf, out: &mut Stat) -> bool {
+  var c: *const u8 = match path.asCStr() {
+    .Ok(p) => p,
+    .Err(_) => nullptr,
+  }
+  var err = statCStr(c, out, false)
+  if (err != 0) {
+    diag.fileError(path.asBytes(), diag.reason(err))
     return false
   }
   return true
@@ -174,37 +192,47 @@ pub fn child(parent: &[u8], name: &[u8], out: &mut ByteBuf) {
 }
 
 /// Entry names of directory path sorted by unsigned bytes, without "." and
-/// "..": 0, or the errno of opendir.
+/// "..": 0, or the errno of opendir or readdir and no names.
 pub fn listDir(a: AllocRef, path: &[u8], out: &mut Vec<ByteBuf>) -> i32 {
   var b = ByteBuf.new(a)
   var c = cpath(path, &mut b)
   if (c == nullptr) return 12
   var dir = unsafe { os_fs.opendir(c) }
   if (dir == nullptr) return errno()
+  var err: i32 = 0
   while (true) {
+    // readdir returns nothing at the end and after a failure. Only the
+    // latter sets errno.
+    unsafe { *__errno_location() = 0 }
     var ent = unsafe { os_fs.readdir(dir) }
-    if (ent == nullptr) break
+    if (ent == nullptr) {
+      err = errno()
+      break
+    }
     var np = unsafe { os_fs.direntNamePtr(ent) }
     var nl = unsafe { os_fs.direntNameLen(ent) }
     if (nl == 1 && unsafe { *np } == '.') continue
     if (nl == 2 && unsafe { *np } == '.' && unsafe { *(np + 1) } == '.') continue
     var name = ByteBuf.new(a)
-    var i: usize = 0
-    while (i < nl) {
-      _ = name.push(unsafe { *(np + i) })
-      i = i + 1
+    var bytes: &[u8] = unsafe {
+      const raw: &[u8] = { .ptr = np, .len = nl }
+      raw
     }
+    _ = name.pushBytes(bytes)
     _ = out.push(name)
   }
   _ = unsafe { os_fs.closedir(dir) }
+  if (err != 0) {
+    out.clear()
+    return err
+  }
   slice.sortBy<ByteBuf>(out.asMutSlice(), slice.compareBytes)
   return 0
 }
 
 /// Appends the target of symbolic link path: 0, or the errno.
 pub fn readLink(path: &[u8], out: &mut ByteBuf) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var b = ByteBuf.new(al)
   var c = cpath(path, &mut b)
   if (c == nullptr) return 12
@@ -225,8 +253,7 @@ pub fn readLink(path: &[u8], out: &mut ByteBuf) -> i32 {
 
 /// Appends the canonical absolute path (realpath(3)): 0, or the errno.
 pub fn realPath(path: &[u8], out: &mut ByteBuf) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var b = ByteBuf.new(al)
   var c = cpath(path, &mut b)
   if (c == nullptr) return 12
@@ -243,8 +270,7 @@ pub fn realPath(path: &[u8], out: &mut ByteBuf) -> i32 {
 
 /// unlink(2); ignores failures.
 pub fn remove(path: &[u8]) {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var b = ByteBuf.new(al)
   var c = cpath(path, &mut b)
   if (c == nullptr) return
@@ -290,32 +316,28 @@ pub fn currentUmask() -> u32 {
 }
 
 pub fn mkdir(path: &[u8], mode: u32) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { os_fs.mkdir(c, mode) } != 0) return errno()
   return 0
 }
 
 pub fn rmdir(path: &[u8]) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { os_fs.rmdir(c) } != 0) return errno()
   return 0
 }
 
 pub fn unlink(path: &[u8]) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { os_fs.unlink(c) } != 0) return errno()
   return 0
 }
 
 pub fn chmod(path: &[u8], mode: u32) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { os_fs.chmod(c, mode) } != 0) return errno()
   return 0
@@ -327,24 +349,21 @@ pub fn fdChmod(fd: i32, mode: u32) -> i32 {
 }
 
 pub fn mkfifoAt(path: &[u8], mode: u32) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { mkfifo(c, mode) } != 0) return errno()
   return 0
 }
 
 pub fn truncateTo(path: &[u8], length: i64) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { truncate(c, length) } != 0) return errno()
   return 0
 }
 
 fn twoPaths(op: i32, from: &[u8], to: &[u8]) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var b1 = ByteBuf.new(al)
   var b2 = ByteBuf.new(al)
   var c1 = cpath(from, &mut b1)
@@ -373,8 +392,7 @@ pub fn symlink(target: &[u8], path: &[u8]) -> i32 {
 /// Sets access and modification time to sec + nsec (nsec < 0: now);
 /// follow false changes a symbolic link itself.
 pub fn setTimes(path: &[u8], sec: i64, nsec: i64, follow: bool) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   var ts: [4]i64 = {}
   ts[0] = sec
@@ -387,8 +405,7 @@ pub fn setTimes(path: &[u8], sec: i64, nsec: i64, follow: bool) -> i32 {
 
 /// Appends the current directory (getcwd): 0, or the errno.
 pub fn getCwd(out: &mut ByteBuf) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var cap: usize = 4096
   while (true) {
     var tmp = ByteBuf.new(al)
@@ -411,8 +428,7 @@ pub fn getCwd(out: &mut ByteBuf) -> i32 {
 /// Opens path for writing (O_WRONLY|O_CREAT|O_TRUNC, mode before umask):
 /// the fd, or -1 with the errno in err.
 pub fn create(path: &[u8], mode: u32, err: &mut i32) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   while (true) {
     var fd = unsafe { os_fs.open(c, os_fs.O_WRONLY | os_fs.O_CREAT | os_fs.O_TRUNC, mode) }
@@ -449,8 +465,7 @@ extern fn chdir(path: *const u8) -> i32
 
 /// chdir(2): 0, or the errno.
 pub fn changeDir(path: &[u8]) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   if (unsafe { chdir(c) } != 0) return errno()
   return 0
@@ -506,8 +521,7 @@ pub const O_NONBLOCK: i32 = 2048
 
 /// open(2) with flags and mode: the fd, or -1 with the errno in err.
 pub fn openPath(path: &[u8], flags: i32, mode: u32, err: &mut i32) -> i32 {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   var c = cpath(path, &mut b)
   while (true) {
     var fd = unsafe { os_fs.open(c, flags, mode) }
@@ -629,8 +643,7 @@ pub fn lastComponent(path: &[u8]) -> &[u8] {
 /// os.path.realpath (non-strict): symbolic links in the existing part
 /// resolved, missing components kept.
 pub fn realPathLoose(path: &[u8], out: &mut ByteBuf) {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var rest = ByteBuf.new(al)
   if (path.len == 0 || path[0] != '/') {
     _ = getCwd(&mut rest)

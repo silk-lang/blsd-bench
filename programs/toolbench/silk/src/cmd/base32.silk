@@ -1,8 +1,8 @@
 // base32 [-d] [-w COLS] [FILE] (spec/standard.md): base64 rules with RFC 4648 base32.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.codec
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -31,8 +31,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
   var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
   var out = ByteBuf.new(a)

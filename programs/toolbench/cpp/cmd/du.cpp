@@ -28,8 +28,9 @@ private:
         const bool isDirectory = S_ISDIR(status.st_mode);
         if (isDirectory) {
             isWell_ &= reported([&] {
+                ChildPaths children(path);
                 for (const std::string& name : listDirectory(path)) {
-                    const std::string child = childPath(path, name);
+                    const std::string& child = children.of(name);
                     isWell_ &= reported([&] { total += measure(child, statusOf(child), false); });
                 }
             });

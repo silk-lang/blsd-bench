@@ -1,7 +1,7 @@
 // tail [-n COUNT] [FILE] (spec/m1.md): a ring of the last COUNT lines.
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
@@ -29,8 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     stream.closeInput(fd)
     return 0
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   // Slots grow up to COUNT, so memory follows the input, not COUNT.
   var ring = Vec<ByteBuf>.new(a)
   var limit = @cast<usize>(count)

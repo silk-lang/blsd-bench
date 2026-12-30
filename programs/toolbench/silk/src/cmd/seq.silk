@@ -1,8 +1,8 @@
 // seq [-w] [-s SEP] [FIRST [INCR]] LAST (spec/standard.md): "-" followed by
 // a digit is an operand; options only before the first operand.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.stream
 
@@ -69,8 +69,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var width = digitsOf(first)
   var wl = digitsOf(last)
   if (wl > width) width = wl
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var item = ByteBuf.new(al)
   var v = first
   var any = false

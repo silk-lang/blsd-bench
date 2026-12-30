@@ -1,7 +1,7 @@
 // tac [FILE] (spec/standard.md): lines in reverse order, terminators as read.
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -12,8 +12,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
   var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
   var d = buf.asBytes()

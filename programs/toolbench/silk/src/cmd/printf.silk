@@ -1,8 +1,8 @@
 // printf FORMAT [ARG]... (spec/standard.md): no option parsing; the format
 // is reused while it consumes arguments.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.stream
 
@@ -198,8 +198,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (args.len < 2) return diag.usageMsg("missing operand")
   var f = args[1]
   var rest = args[2..args.len]
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var body = ByteBuf.new(al)
   var st: State = { .next = 0, .status = 0, .fatal = false }
   while (true) {

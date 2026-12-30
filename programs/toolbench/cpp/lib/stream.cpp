@@ -66,21 +66,8 @@ std::string_view Input::read(std::span<char> buffer) {
 }
 
 void Input::readAll(std::string& to) {
-    constexpr std::size_t Room = 65536;
-    std::size_t size = to.size();
-    for (;;) {
-        if (to.size() - size < Room) to.resize(std::max(size + Room, to.size() * 2));
-        std::size_t n;
-        try {
-            n = read(std::span(to).subspan(size)).size();
-        } catch (...) {
-            to.resize(size);
-            throw;
-        }
-        if (n == 0) break;
-        size += n;
-    }
-    to.resize(size);
+    Chunk buffer;
+    for (std::string_view s; !(s = read(buffer)).empty();) to += s;
 }
 
 std::string readInput(const std::string& name) {

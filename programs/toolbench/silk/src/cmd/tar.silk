@@ -1,17 +1,16 @@
 // tar -c|-t|-x [-v] [-f ARCHIVE] [-C DIR] [PATH]... (spec/full.md section 8).
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.archive
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
 
 fn errLine(text: &[u8]) {
-  var sys = SystemAllocator.new()
-  var b = ByteBuf.new(sys.syncAllocRef().asAllocRef())
+  var b = ByteBuf.new(heap.allocRef())
   _ = b.pushBytes(text)
   _ = b.push('\n')
   _ = fsx.writeAll(2, b.asBytes())
@@ -158,8 +157,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var nmodes = (mc ? 1 : 0) + (mt ? 1 : 0) + (mx ? 1 : 0)
   if (nmodes > 1) return diag.usageMsg("conflicting options")
   if (nmodes == 0) return diag.usageMsg("missing option")
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var nops = args.len - o.index
   if (mc) {
     if (nops < 1) return diag.usageMsg("missing operand")

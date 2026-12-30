@@ -1,8 +1,8 @@
 // uuencode [FILE] NAME (spec/full.md section 5).
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -20,8 +20,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var data = ByteBuf.new(a)
   var name: &[u8] = args[args.len - 1]
   var mode: u32 = 0o644

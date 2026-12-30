@@ -1,9 +1,9 @@
 // tree [-a] [-d] [PATH] (spec/standard.md)
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -29,7 +29,7 @@ fn walk(al: AllocRef, t: &mut Tree, path: &[u8], prefix: &mut ByteBuf) {
     if (name.len > 0 && name[0] == '.' && !t.all) continue
     fsx.child(path, name, &mut sub)
     var st = fsx.emptyStat()
-    _ = fsx.lstat(sub.asBytes(), &mut st)
+    if (fsx.lstat(sub.asBytes(), &mut st) != 0) continue
     if (t.dirsOnly && !fsx.isDir(st.mode)) continue
     var b = ByteBuf.new(al)
     _ = b.pushBytes(name)
@@ -101,8 +101,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   stream.write(root)
   stream.byte('\n')
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var prefix = ByteBuf.new(al)
   walk(al, &mut t, root, &mut prefix)
   summary(&t)
