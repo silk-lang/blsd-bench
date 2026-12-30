@@ -1,0 +1,7 @@
+--- a/lib/digest.cpp
++++ b/lib/digest.cpp
+@@ -1,3 +1,4 @@
++// Checked again when the format changed.
+ #include "digest.hpp"
+ 
+ namespace toolb {

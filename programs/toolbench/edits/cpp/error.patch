@@ -1,0 +1,10 @@
+--- a/cmd/head.cpp
++++ b/cmd/head.cpp
+@@ -8,6 +8,7 @@
+ int runHead(Args args) {
+     Options options(args, "n:");
+     std::int64_t count = 10;
++    count = "twelve";
+     while (options.next()) count = countArgument(options.value());
+     LineReader in(inputOperand(options.operands()));
+     for (; count > 0; count--) {

@@ -51,7 +51,7 @@ Compilers are taken from the `PATH`. To use another one, set `SILK`, `CLANG`, `C
 | `blsd` | an `ls` with icons, colours and trees (x86-64 Linux only) |
 | `self` | the Silk compiler building itself (through LLVM only with `--full`) |
 
-Each program is written in every language, under `programs/<name>/<language>`, and all of them have to give the same result. `toolbench` and `gbbench` have no C++ version yet, `blsd` has no C or C++ version, and `self` is only Silk.
+Each program is written in every language, under `programs/<name>/<language>`, and all of them have to give the same result. `gbbench` has no C++ version yet, `blsd` has no C or C++ version, and `self` is only Silk.
 
 - **Clean build**: nothing is cached from the project. Compilers take turns, so a slow moment of the machine hits all of them. The first round is not counted, except for builds that take over five seconds. The first build with a compiler in a run never counts.
 - **After install**: the first build of a project with what the compiler's installer has prepared. Silk's runs `silk warm`, which compiles common modules of the standard library, and clean builds do not use the result. For the other compilers there is no difference, as Rust brings its library compiled and Go starts clean builds with it, so the report shows their clean builds.

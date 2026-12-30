@@ -1,0 +1,11 @@
+--- a/lib/diag.cpp
++++ b/lib/diag.cpp
+@@ -22,7 +22,7 @@
+ }
+ 
+ void printLine(std::initializer_list<std::string_view> parts) {
+-    std::string line = "toolb: ";
++    std::string line = "toolb: error: ";
+     for (std::string_view p : parts) line += p;
+     writeLine(std::move(line));
+ }
