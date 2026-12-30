@@ -7,6 +7,7 @@ import std.collections { ByteBuf, Vec }
 import std.fs
 import std.io
 import std.mem.allocator { AllocRef }
+import std.mem.ops { replace }
 import std.proc { Command }
 import std.text
 import programs { PROGRAMS, COMPILERS }
@@ -29,6 +30,7 @@ pub struct Cell {
   pub args: Vec<str<'static>>,
   pub env: Vec<str<'static>>,   // Names and values in turns.
   pub seed: str<'static>,       // The compiled standard library that a clean Go build may start with.
+  pub own: Vec<str<'static>>,   // The arguments while `install` has others in their place.
   pub store: str<'static>,      // Blood Direct runs programs from its store, so that stays when the folder is restored.
 }
 
@@ -256,7 +258,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
   var c: Cell = {
     .program = program, .compiler = compiler, .release = release, .name = name, .dir = dir,
     .src = u.join(a, dir, "src"), .exe = u.join(a, dir, "program"), .tool = "",
-    .args = Vec<str<'static>>.new(a), .env = Vec<str<'static>>.new(a), .seed = "", .store = "",
+    .args = Vec<str<'static>>.new(a), .env = Vec<str<'static>>.new(a), .seed = "", .own = Vec<str<'static>>.new(a), .store = "",
   }
   u.remove(a, dir)
   u.mkdir(a, dir)
@@ -366,6 +368,38 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
   }
   return c
 }
+
+/// What the installer of Silk prepares: the common modules of the standard library, for all projects.
+pub fn warm(a: AllocRef, t: &Tools, work: str) -> str<'static> {
+  var home = u.cat2(a, work, "/seeds/silk")
+  u.remove(a, home)
+  var none: Cell = {
+    .program = 0, .compiler = 0, .release = true, .name = "", .dir = "", .src = ".", .exe = "", .tool = "",
+    .args = Vec<str<'static>>.new(a), .env = Vec<str<'static>>.new(a), .seed = "", .own = Vec<str<'static>>.new(a), .store = "",
+  }
+  var cmd = command(a, &none, t.silk)
+  cmd.env("SILK_HOME", home)
+  cmd.env("SILK_NO_LLVM_DAEMON", "1")
+  cmd.arg("warm")
+  _ = u.output(&mut cmd, "silk warm", false)
+  return home
+}
+
+/// Make the next build of a Silk cell the first one after an installation. It uses the cache that all
+/// projects share, which is where the installer puts things.
+pub fn install(a: AllocRef, c: &mut Cell, prepared: str) {
+  clean(a, c)
+  u.copyTree(a, prepared, u.join(a, c.dir, "home"))
+  var args = Vec<str<'static>>.new(a)
+  for (var i: usize = 0; i < c.args.len(); i++) {
+    if (*c.args.at(i) == "--cache-dir") i++
+    else add(&mut args, *c.args.at(i))
+  }
+  c.own = replace(&mut c.args, args)
+}
+
+/// Back to a cache of its own.
+pub fn uninstall(a: AllocRef, c: &mut Cell) { c.args = replace(&mut c.own, Vec<str<'static>>.new(a)) }
 
 /// Take away everything that earlier builds have left.
 pub fn clean(a: AllocRef, c: &Cell) {

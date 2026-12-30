@@ -108,7 +108,7 @@ summary{cursor:pointer;font-weight:550;color:var(--teal)}
 <label>Show<select id="measure"><option value="ms">Time</option><option value="kib">Peak memory</option><option value="bytes">Program size</option><option value="stripped">Stripped size</option></select></label>
 <label id="kindFilter">Edit<select id="kind"></select></label>
 <label>Profile<select id="mode"><option value="">All profiles</option><option value="opt">Release</option><option value="dev">Debug</option></select></label>
-<div class="segment" id="step" role="group" aria-label="Build type"><button data-step="clean">Clean</button><button data-step="unchanged">Unchanged</button><button data-step="edit">After edit</button></div>
+<div class="segment" id="step" role="group" aria-label="Build type"><button data-step="clean">Clean</button><button data-step="install">After install</button><button data-step="unchanged">Unchanged</button><button data-step="edit">After edit</button></div>
 </div>
 <div class="guide"><span id="summary" aria-live="polite"></span><span class="legend"><i class="swatch"></i><span>Best in row</span></span></div>
 <section id="results" aria-label="Comparison"></section>
@@ -134,11 +134,15 @@ function read(list){
   const put=(cell,step,row,o)=>{const[p,c,m]=cell.split('/');all.set([p,step,row,m,c].join('|'),{p,c,m,step,row,...o})}
   for(const r of list){
     if(r.kind=='build'){put(r.cell,'clean','',{ms:r.ms,kib:r.kib});put(r.cell,'unchanged','',{ms:r.unchanged})}
+    if(r.kind=='install')put(r.cell,'install','',{ms:r.ms,kib:r.kib})
     if(r.kind=='edit')put(r.cell,'edit',r.edit,{ms:r.ms,kib:r.kib})
     // The program of Blood Direct is a script that has another process do the work, so its own memory says nothing.
     if(r.kind=='run')put(r.cell,'run',r.case,{ms:r.ms,kib:r.cell.includes('/blood-direct/')?undefined:r.kib,wall:r.wall})
     if(r.kind=='size'){const[p,c,m]=r.cell.split('/'),e=all.get([p,'clean','',m,c].join('|'));if(e){e.bytes=r.bytes;e.stripped=r.stripped}}
   }
+  // The others start the same way in both: what they install is there in a clean build too.
+  const silk=[...all.values()].filter(e=>e.step=='install'),there=new Set(silk.map(e=>e.p+'|'+e.m))
+  for(const e of[...all.values()])if(e.step=='clean'&&there.has(e.p+'|'+e.m)&&!all.has([e.p,'install','',e.m,e.c].join('|')))put([e.p,e.c,e.m].join('/'),'install','',{ms:e.ms,kib:e.kib})
   return all
 }
 const now=read(records),before=read(older),machine=records.find(r=>r.kind=='machine')||{}
@@ -152,7 +156,7 @@ function show(v,m){
 const state={tab:'compile',program:'',measure:'ms',kind:'',mode:'',step:'clean'}
 function fromHash(){for(const x of location.hash.slice(1).split('&')){const[k,v]=x.split('=');if(k in state&&v!=null)state[k]=decodeURIComponent(v)}
   if(!['compile','runtime','behind'].includes(state.tab))state.tab='compile'
-  if(!['clean','unchanged','edit'].includes(state.step))state.step='clean'
+  if(!['clean','install','unchanged','edit'].includes(state.step))state.step='clean'
   if(!['ms','kib','bytes','stripped'].includes(state.measure))state.measure='ms'}
 const has=(step,p)=>[...now.values()].some(e=>e.step==step&&(!p||e.p==p))
 
@@ -168,12 +172,12 @@ function rows(steps,measure){
     out.get(k).cells[e.c]=e
   }
   // Go has one kind of build. It stands with the release builds.
-  const order=Object.keys(programs),kinds=Object.keys(edits),steps2=['clean','unchanged','edit','run'],seen=[...out.values()].map(r=>r.row)
+  const order=Object.keys(programs),kinds=Object.keys(edits),steps2=['clean','install','unchanged','edit','run'],seen=[...out.values()].map(r=>r.row)
   return[...out.values()].sort((a,b)=>order.indexOf(a.p)-order.indexOf(b.p)||steps2.indexOf(a.step)-steps2.indexOf(b.step)||(a.step=='edit'?kinds.indexOf(a.row)-kinds.indexOf(b.row):seen.indexOf(a.row)-seen.indexOf(b.row))||(a.m<b.m?1:-1))
 }
 const best=(cells,m,test)=>Math.min(...Object.values(cells).filter(e=>test(e.c)).map(e=>value(e,m)))
 const profile=m=>m=='opt'?'Release':'Debug'
-const label=r=>r.step=='edit'?edits[r.row]||r.row:r.step=='run'?r.row:r.step=='clean'?'Clean build':'Nothing changed'
+const label=r=>r.step=='edit'?edits[r.row]||r.row:r.step=='run'?r.row:r.step=='clean'?'Clean build':r.step=='install'?'First build after install':'Nothing changed'
 
 function table(list,m){
   const cols=Object.keys(compilers).filter(c=>list.some(r=>r.cells[c]))
@@ -244,6 +248,7 @@ function draw(){
     const both=list.filter(r=>isFinite(best(r.cells,state.measure,ours))&&isFinite(best(r.cells,state.measure,c=>!ours(c))))
     const won=both.filter(r=>best(r.cells,state.measure,ours)<=best(r.cells,state.measure,c=>!ours(c)))
     $('summary').textContent=both.length?`Silk or silk cc is best in ${won.length} of ${both.length} rows with other compilers.`:''
+    if(state.tab=='compile'&&state.step=='install'&&list.length)$('summary').textContent+=' Only the installer of Silk prepares something for later builds. The others show their clean builds.'
   }
   try{history.replaceState(null,'','#'+Object.entries(state).filter(([,v])=>v).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&'))}catch{} // Not allowed inside some viewers.
 }
@@ -260,6 +265,7 @@ $('info').onclick=()=>{
   const add=t=>b.push(el('p',t))
   add('All numbers are medians of one run on one machine. Smaller is better. Select a number to see its samples.')
   add('Clean builds start without any cache of the project. Compilers take turns, so a slow moment of the machine hits all of them. Go may keep its compiled standard library, as the others have theirs.')
+  add('After install: the first build of a project with what the installer of the compiler has put there. The one of Silk compiles common modules of the standard library (silk warm), which its clean builds do not use. For all others this is the same as a clean build, so their numbers are those.')
   add('After edit: the program was built, one change was made, and the next build is timed. The program has to change, and a type error has to be reported.')
   add('Release is -O2 or the release profile, Debug is -O0 -g or the debug profile. Go has one kind of build, shown with Release.')
   add('The result of every timed run is checked. Imagebench times the image operation without reading and writing the files.')
