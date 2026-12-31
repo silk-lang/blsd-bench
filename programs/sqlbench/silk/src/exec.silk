@@ -342,29 +342,81 @@ struct JRow {
   v: [7]i64,
 }
 
-/// Hash aggregation key: the distinct group slots' values, unused fields 0.
-/// (std.hash.hashKey supports structs of integers but not arrays.)
-struct GKey {
-  k0: i64,
-  k1: i64,
-  k2: i64,
-  k3: i64,
-  k4: i64,
-  k5: i64,
-  k6: i64,
+/// Groups in the order of their first rows, with a hash table of them. Group
+/// `g` has its keys and accumulators at `g` times their number per group.
+struct Groups {
+  nkeys: usize,
+  naccs: usize,
+  keys: Vec<i64>,
+  accs: Vec<i64>,
+  rows: Vec<i64>,
+  /// Open addressing, at most half full: groups counted from 1, 0 if free.
+  slots: Vec<usize>,
 }
 
-struct Group {
-  row: JRow,
-  cnt: i64,
-  base: usize,
+/// The finalizer of splitmix64.
+fn mix64(v: u64) -> u64 {
+  var x = v
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebu64
+  return x ^ (x >> 31)
+}
+
+impl Groups {
+  fn new(a: AllocRef, nkeys: usize, naccs: usize) -> Result<Groups, AllocError> {
+    return .Ok({
+      .nkeys = nkeys, .naccs = naccs, .keys = Vec<i64>.new(a), .accs = Vec<i64>.new(a), .rows = Vec<i64>.new(a),
+      .slots = try Vec<usize>.zeroed(a, 16),
+    })
+  }
+
+  fn add(self: &mut Self, key: &[i64]) -> Result<usize, AllocError> {
+    _ = try self.keys.pushSlice(key)
+    _ = try self.accs.pushRepeated(0, self.naccs)
+    _ = try self.rows.push(0)
+    return .Ok(self.rows.len() - 1)
+  }
+
+  /// The slot of the group with this key, or the free one where it goes.
+  fn place(self: &Self, key: &[i64]) -> usize {
+    var hash = 0u64
+    for (var i: usize = 0; i < key.len; i++) hash = mix64(hash ^ @cast<u64>(key[i]))
+    var slots = self.slots.asSlice()
+    var keys = self.keys.asSlice()
+    var mask = slots.len - 1
+    var at = @cast<usize>(hash) & mask
+    while (slots[at] != 0) {
+      var from = (slots[at] - 1) * self.nkeys
+      var i: usize = 0
+      while (i < key.len && keys[from + i] == key[i]) i++
+      if (i == key.len) break
+      at = (at + 1) & mask
+    }
+    return at
+  }
+
+  fn findOrAdd(self: &mut Self, a: AllocRef, key: &[i64]) -> Result<usize, AllocError> {
+    var at = self.place(key)
+    var found = self.slots.asSlice()[at]
+    if (found != 0) return .Ok(found - 1)
+    var g = try self.add(key)
+    self.slots.asMutSlice()[at] = g + 1
+    if (self.rows.len() * 2 > self.slots.len()) {
+      self.slots = try Vec<usize>.zeroed(a, self.slots.len() * 2)
+      for (var i: usize = 0; i < self.rows.len(); i++) {
+        var to = self.place(self.keys.asSlice()[i * self.nkeys..(i + 1) * self.nkeys])
+        self.slots.asMutSlice()[to] = i + 1
+      }
+    }
+    return .Ok(g)
+  }
 }
 
 // slice.sortBy takes a plain function pointer with no context argument, so
-// the comparators read the sort keys (and the aggregate values) from here.
+// the comparators read the sort keys (and the groups) from here.
 static _sortKeys: *const SKey = nullptr
 static _sortN: usize = 0
-static _sortAcc: *const i64 = nullptr
+static _sortGroups: *const Groups = nullptr
 
 fn cmpVal(x: i64, y: i64, desc: bool) -> Ordering {
   if (x == y) return .Equal
@@ -381,16 +433,17 @@ fn cmpRows(x: &JRow, y: &JRow) -> Ordering {
   return .Equal
 }
 
-fn cmpGroups(x: &Group, y: &Group) -> Ordering {
+fn cmpGroups(x: &usize, y: &usize) -> Ordering {
+  var gs = unsafe { &*_sortGroups }
   for (var i: usize = 0; i < unsafe { _sortN }; i++) {  // One thread, and only setSortKeys writes it, before the sort.
     var k = unsafe { *(_sortKeys + i) }
     var c: Ordering = .Equal
     if (k.kind == .Col) {
-      c = cmpVal(x.row.v[k.idx], y.row.v[k.idx], k.desc)
+      var v = gs.keys.asSlice()
+      c = cmpVal(v[*x * gs.nkeys + k.idx], v[*y * gs.nkeys + k.idx], k.desc)
     } else {
-      var xv = unsafe { *(_sortAcc + (x.base + k.idx)) }
-      var yv = unsafe { *(_sortAcc + (y.base + k.idx)) }
-      c = cmpVal(xv, yv, k.desc)
+      var v = gs.accs.asSlice()
+      c = cmpVal(v[*x * gs.naccs + k.idx], v[*y * gs.naccs + k.idx], k.desc)
     }
     if (c != .Equal) return c
   }
@@ -413,16 +466,17 @@ fn emitRow(items: &[PItem], o: &mut Out, r: &JRow) {
   o.endLine()
 }
 
-fn emitGroup(items: &[PItem], o: &mut Out, g: &Group, accs: &[i64]) {
+/// `keyAt` has the place of each slot in the keys of a group.
+fn emitGroup(items: &[PItem], o: &mut Out, gs: &Groups, g: usize, keyAt: &[usize]) {
   for (var i: usize = 0; i < items.len; i++) {
     if (i > 0) { _ = o.buf.push(',') }
     var k = items[i].kind
     if (k == .Col) {
-      _ = o.buf.pushI64(g.row.v[items[i].slot])
-    } else if (k == .Sum && g.cnt == 0) {
+      _ = o.buf.pushI64(gs.keys.asSlice()[g * gs.nkeys + keyAt[items[i].slot]])
+    } else if (k == .Sum && gs.rows.asSlice()[g] == 0) {
       _ = o.buf.pushStr("NULL")
     } else {
-      _ = o.buf.pushI64(accs[g.base + i])
+      _ = o.buf.pushI64(gs.accs.asSlice()[g * gs.naccs + i])
     }
   }
   o.endLine()
@@ -432,12 +486,6 @@ fn toJRow(t: u32, r: &Row, j: &mut JRow) {
   var b = slotBase(t)
   var n = tableCols(t)
   for (var c: usize = 0; c < n; c++) j.v[b + c] = r.v[c]
-}
-
-fn keyOf(gd: &[usize], r: &JRow) -> GKey {
-  var k: [7]i64 = { 0, 0, 0, 0, 0, 0, 0 }
-  for (var i: usize = 0; i < gd.len; i++) k[i] = r.v[gd[i]]
-  return { .k0 = k[0], .k1 = k[1], .k2 = k[2], .k3 = k[3], .k4 = k[4], .k5 = k[5], .k6 = k[6] }
 }
 
 /// Pulls the next joined/filtered row of the driving side into j.
@@ -466,86 +514,78 @@ fn driveNext(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &
   return .Ok(false)
 }
 
-fn newGroup(a: AllocRef, groups: &mut Vec<Group>, accs: &mut Vec<i64>, row: &JRow, n: usize) -> Result<usize, Fail> {
-  var gi = groups.len()
-  if (failed(groups.push({ .row = *row, .cnt = 0, .base = accs.len() }))) return .Err(oom(a))
-  for (var i: usize = 0; i < n; i++) {
-    if (failed(accs.push(0))) return .Err(oom(a))
-  }
-  return .Ok(gi)
-}
-
 fn runAggregate(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &HashMap<i64, i64>,
                 o: &mut Out) -> Result<bool, Fail> {
   var a = e.a
   var items = p.items.asSlice()
   var n = items.len
-  var groups = Vec<Group>.new(a)
-  var accs = Vec<i64>.new(a)
-  var index = HashMap<GKey, usize>.new(a)
   // Distinct group slots, in GROUP BY order, form the hash key.
-  var gdist = Vec<usize>.new(a)
+  var gd: [7]usize = {}
+  var keyAt: [7]usize = {}
+  var nkeys: usize = 0
   var gsl = p.groupSlots.asSlice()
   for (var i: usize = 0; i < gsl.len; i++) {
     var dup = false
-    for (var j: usize = 0; j < i; j++) {
-      if (gsl[j] == gsl[i]) dup = true
+    for (var j: usize = 0; j < nkeys; j++) {
+      if (gd[j] == gsl[i]) dup = true
     }
     if (!dup) {
-      if (failed(gdist.push(gsl[i]))) return .Err(oom(a))
+      gd[nkeys] = gsl[i]
+      keyAt[gsl[i]] = nkeys
+      nkeys++
     }
   }
-  var gd = gdist.asSlice()
-  var j: JRow = { .v = {} }
-  if (gd.len == 0) {
-    _ = try newGroup(a, &mut groups, &mut accs, &j, n)
+  var groups = match Groups.new(a, nkeys, n) {
+    .Ok(v) => v,
+    .Err(_) => { return .Err(oom(a)) },
   }
+  var key: [7]i64 = {}
+  if (nkeys == 0) {
+    match groups.add(key[0..0]) { .Ok(_) => {}, .Err(_) => { return .Err(oom(a)) }, }
+  }
+  var j: JRow = { .v = {} }
   while (try driveNext(e, tr, p, it, build, &mut j)) {
     var gi: usize = 0
-    if (gd.len > 0) {
-      var key = keyOf(gd, &j)
-      var found = false
-      match index.get(&key) {
-        .Some(x) => {
-          gi = *x
-          found = true
-        },
-        .None => {},
-      }
-      if (!found) {
-        gi = try newGroup(a, &mut groups, &mut accs, &j, n)
-        match index.insert(key, gi) {
-          .Ok(_) => {},
-          .Err(_) => { return .Err(oom(a)) },
-        }
+    if (nkeys > 0) {
+      for (var i: usize = 0; i < nkeys; i++) key[i] = j.v[gd[i]]
+      match groups.findOrAdd(a, key[0..nkeys]) {
+        .Ok(g) => { gi = g },
+        .Err(_) => { return .Err(oom(a)) },
       }
     }
-    var g = &mut groups.asMutSlice()[gi]
-    g.cnt++
-    var ac = accs.asMutSlice()
+    groups.rows.asMutSlice()[gi]++
+    var ac = groups.accs.asMutSlice()[gi * n..(gi + 1) * n]
     for (var i: usize = 0; i < n; i++) {
       var k = items[i].kind
       if (k == .Sum) {
         var s: i64 = 0
-        if (@addOverflow(ac[g.base + i], j.v[items[i].slot], &mut s)) {
+        if (@addOverflow(ac[i], j.v[items[i].slot], &mut s)) {
           return .Err(failAt(a, 1, "overflow at", @cast<u64>(items[i].off), "integer overflow in SUM"))
         }
-        ac[g.base + i] = s
+        ac[i] = s
       } else if (k == .Count) {
-        ac[g.base + i] = ac[g.base + i] + 1
+        ac[i]++
       }
     }
   }
-  var gs = groups.asMutSlice()
-  if (p.sortNeeded) {
-    setSortKeys(&p.keys)
-    unsafe { _sortAcc = accs.asSlice().ptr }
-    slice.sortBy<Group>(gs, cmpGroups)
+  var order = Vec<usize>.new(a)
+  for (var g: usize = 0; g < groups.rows.len(); g++) {
+    if (failed(order.push(g))) return .Err(oom(a))
   }
-  var count = gs.len
+  if (p.sortNeeded) {
+    var keys = Vec<SKey>.new(a)
+    if (failed(keys.pushSlice(p.keys.asSlice()))) return .Err(oom(a))
+    var ks = keys.asMutSlice()
+    for (var i: usize = 0; i < ks.len; i++) {
+      if (ks[i].kind == .Col) ks[i].idx = keyAt[ks[i].idx]
+    }
+    setSortKeys(&keys)
+    unsafe { _sortGroups = &groups }
+    slice.sortBy<usize>(order.asMutSlice(), cmpGroups)
+  }
+  var count = order.len()
   if (p.hasLimit && @cast<u64>(p.limit) < @cast<u64>(count)) count = @cast<usize>(p.limit)
-  var ac = accs.asSlice()
-  for (var i: usize = 0; i < count; i++) emitGroup(items, o, &gs[i], ac)
+  for (var i: usize = 0; i < count; i++) emitGroup(items, o, &groups, *order.at(i), keyAt[..])
   return .Ok(true)
 }
 
