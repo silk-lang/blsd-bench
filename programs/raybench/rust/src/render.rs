@@ -9,6 +9,7 @@ use crate::sampling;
 use crate::scene::{MatKind, Prim, Scene, Texture};
 use crate::vecmath::{cross, dot, normalize, sub, Vec3, TMAX, TMIN};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 pub const OFFSET: f64 = 1e-6;
 pub const TILE: u32 = 16;
@@ -214,6 +215,7 @@ impl<'a> Renderer<'a> {
 
 /// What one worker produced: the tiles it took (in the order taken), their
 /// pixels concatenated (each tile row-major), and its counters.
+#[derive(Default)]
 struct WorkerOut {
     tiles: Vec<usize>,
     pixels: Vec<u8>,
@@ -242,7 +244,7 @@ pub fn render(sc: &Scene, bvh: Bvh, opts: &Options) -> (Vec<u8>, RenderStats, Ve
 
     let work = || -> WorkerOut {
         let mut cx = Ctx { stack: Vec::with_capacity(128), st: RenderStats::default() };
-        let mut out = WorkerOut { tiles: Vec::new(), pixels: Vec::new(), st: RenderStats::default() };
+        let mut out = WorkerOut::default();
         loop {
             let t = next.fetch_add(1, Ordering::Relaxed);
             if t >= ntiles {
@@ -260,14 +262,19 @@ pub fn render(sc: &Scene, bvh: Bvh, opts: &Options) -> (Vec<u8>, RenderStats, Ve
         out
     };
 
-    let outs: Vec<WorkerOut> = if nworkers == 1 {
+    let mut outs: Vec<WorkerOut> = if nworkers == 1 {
         vec![work()]
     } else {
-        std::thread::scope(|s| {
-            let hs: Vec<_> = (0..nworkers).map(|_| s.spawn(&work)).collect();
+        thread::scope(|s| {
+            // The threads that do start take the tiles of the others, too.
+            let hs: Vec<_> = (0..nworkers).map_while(|_| thread::Builder::new().spawn_scoped(s, &work).ok()).collect();
+            if hs.is_empty() {
+                return vec![work()];
+            }
             hs.into_iter().map(|h| h.join().expect("worker panicked")).collect()
         })
     };
+    outs.resize_with(nworkers, WorkerOut::default);
 
     let mut img = vec![0u8; w as usize * h as usize * 3];
     let mut st = RenderStats::default();

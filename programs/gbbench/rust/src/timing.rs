@@ -249,7 +249,9 @@ impl Gb {
         }
 
         self.joypad_run(cycles as u32);
-        self.apu_run(false);
+        if self.apu_is_due() {
+            self.apu_run(false);
+        }
         self.display_run(cycles as u32, false);
         if !self.s.stopped {
             self.dma_run();

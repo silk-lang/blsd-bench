@@ -1,5 +1,6 @@
 // imgb, the Silk port of Imagebench (spec/m1.md, spec/m2.md, spec/m3.md).
 // Dispatch happens once per run, outside the pixel loops.
+import std.os.fs as os_fs
 import std.env
 import std.io
 import std.collections { Vec, ByteBuf }
@@ -142,10 +143,24 @@ fn histogramText(a: AllocRef, counts: &[256]u32) -> Result<ByteBuf, Fail> {
   return .Ok(t)
 }
 
+/// Writes all of text to stdout; false when that fails.
+fn writeOut(text: str) -> bool {
+  var off: usize = 0
+  while (off < text.len) {
+    var n = unsafe { os_fs.write(1, @cast<*const void>(text.ptr + off), text.len - off) }
+    if (n < 0) {
+      if (unsafe { os_fs.errno() } != os_fs.EINTR) return false
+    } else {
+      off += @cast<usize>(n)
+    }
+  }
+  return true
+}
+
 fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
   var o = try cli.parse(a, av)
   if (o.help) {
-    io.print(cli.HELP)
+    if (!writeOut(cli.HELP)) return .Err(fail .io(a, "stdout", "cannot write"))
     return .Ok(true)
   }
   var kernel: str = "scalar"

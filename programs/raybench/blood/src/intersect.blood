@@ -175,15 +175,15 @@ pub fn Ray.new(o: rayb.vecmath.Vec3, d: rayb.vecmath.Vec3) -> Ray {
 
 /// Slab test with ROBUST slack; returns tnear on a hit.
 @inline(always)
-pub fn hit_box(r: Ray, lo: rayb.vecmath.Vec3, hi: rayb.vecmath.Vec3, tmin: f64, tlim: f64) -> Option<f64> {
+pub fn hit_box(r: Ray, nd: rayb.bvh.Node, tmin: f64, tlim: f64) -> Option<f64> {
     let tnear = tmin
     let tfar = tlim * ROBUST
 
     if r.dx == 0.0 {
-        if r.ox < lo.x || r.ox > hi.x { return .None }
+        if r.ox < nd.lo.x || r.ox > nd.hi.x { return .None }
     } else {
-        let t1 = (lo.x - r.ox) * r.ix
-        let t2 = (hi.x - r.ox) * r.ix
+        let t1 = (nd.lo.x - r.ox) * r.ix
+        let t2 = (nd.hi.x - r.ox) * r.ix
         if t1 > t2 {
             let tmp = t1
             t1 = t2
@@ -196,10 +196,10 @@ pub fn hit_box(r: Ray, lo: rayb.vecmath.Vec3, hi: rayb.vecmath.Vec3, tmin: f64, 
     }
 
     if r.dy == 0.0 {
-        if r.oy < lo.y || r.oy > hi.y { return .None }
+        if r.oy < nd.lo.y || r.oy > nd.hi.y { return .None }
     } else {
-        let t1 = (lo.y - r.oy) * r.iy
-        let t2 = (hi.y - r.oy) * r.iy
+        let t1 = (nd.lo.y - r.oy) * r.iy
+        let t2 = (nd.hi.y - r.oy) * r.iy
         if t1 > t2 {
             let tmp = t1
             t1 = t2
@@ -212,10 +212,10 @@ pub fn hit_box(r: Ray, lo: rayb.vecmath.Vec3, hi: rayb.vecmath.Vec3, tmin: f64, 
     }
 
     if r.dz == 0.0 {
-        if r.oz < lo.z || r.oz > hi.z { return .None }
+        if r.oz < nd.lo.z || r.oz > nd.hi.z { return .None }
     } else {
-        let t1 = (lo.z - r.oz) * r.iz
-        let t2 = (hi.z - r.oz) * r.iz
+        let t1 = (nd.lo.z - r.oz) * r.iz
+        let t2 = (nd.hi.z - r.oz) * r.iz
         if t1 > t2 {
             let tmp = t1
             t1 = t2

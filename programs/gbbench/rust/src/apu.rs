@@ -857,28 +857,28 @@ impl Gb {
         self.s.io[IO_WAV_START + (self.s.address_bus & 0xF) as usize]
     }
 
+    /// Whether what the channels do in the time so far can't wait any longer.
+    #[inline]
+    pub fn apu_is_due(&self) -> bool {
+        let apu = &self.s.apu;
+        (apu.apu_cycles as u32).wrapping_add(self.apu_output.cycles_since_render) >= self.apu_output.max_cycles_per_sample
+            || self.apu_output.sample_cycles >= self.clock_rate
+            || apu.square_sweep_calculate_countdown != 0
+            || apu.channel_1_restart_hold != 0
+            || apu.square_sweep_calculate_countdown_reload_timer != 0
+            || apu.wave_channel.bugged_read_countdown != 0
+            || (apu.wave_channel.enable && apu.wave_channel.pulsed)
+    }
+
     /// GB_apu_run
-    pub fn apu_run(&mut self, mut force: bool) {
+    pub fn apu_run(&mut self, force: bool) {
         let clock_rate = self.clock_rate;
-        let orig_force = force;
 
         'restart: loop {
-            let mut cycles: u16 = self.s.apu.apu_cycles;
-
-            if force
-                || (cycles as u32).wrapping_add(self.apu_output.cycles_since_render) >= self.apu_output.max_cycles_per_sample
-                || self.apu_output.sample_cycles >= clock_rate
-                || (self.s.apu.square_sweep_calculate_countdown != 0
-                    || self.s.apu.channel_1_restart_hold != 0
-                    || self.s.apu.square_sweep_calculate_countdown_reload_timer != 0)
-                || (self.s.apu.wave_channel.bugged_read_countdown != 0
-                    || (self.s.apu.wave_channel.enable && self.s.apu.wave_channel.pulsed))
-            {
-                force = true;
-            }
-            if !force {
+            if !force && !self.apu_is_due() {
                 return;
             }
+            let mut cycles: u16 = self.s.apu.apu_cycles;
 
             /* Force renders to never be more than max_cycles_per_sample apart by spliting runs. */
             while (cycles as u32).wrapping_add(self.apu_output.cycles_since_render) > self.apu_output.max_cycles_per_sample {
@@ -892,8 +892,7 @@ impl Gb {
                 if self.s.apu.apu_cycles != 0 {
                     cycles = cycles.wrapping_sub(self.s.apu.apu_cycles);
                     self.apu_run(true);
-                    if !orig_force {
-                        force = false;
+                    if !force {
                         self.s.apu.apu_cycles = cycles;
                         continue 'restart;
                     }

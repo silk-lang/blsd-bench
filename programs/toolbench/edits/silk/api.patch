@@ -92,8 +92,8 @@
      stream.write(out.asBytes())
 --- a/src/cmd/base64.silk
 +++ b/src/cmd/base64.silk
-@@ -44,7 +44,7 @@
-       i = i + 1
+@@ -46,7 +46,7 @@
+       i = e + 1
      }
      if (!codec.base64Decode(chars.asBytes(), &mut out)) {
 -      diag.dataError(op)

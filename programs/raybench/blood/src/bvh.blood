@@ -385,8 +385,7 @@ pub fn Bvh.closest(
     }
     let ray = rayb.intersect.Ray.new(o, d)
     ctr.boxes = ctr.boxes + 1u64
-    let root = nodes[0]
-    let tn0 = match rayb.intersect.hit_box(ray, root.lo, root.hi, tmin, best_t) {
+    let tn0 = match rayb.intersect.hit_box(ray, nodes[0], tmin, best_t) {
         .Some(t) => t,
         .None => return rayb.intersect.ClosestHit { id: best_id, t: best_t },
     }
@@ -427,10 +426,8 @@ pub fn Bvh.closest(
         let li = ent.idx + 1u32
         let ri = nd.idx
         cb = cb + 2u64
-        let ln = nodes[li.to_u64()]
-        let rn = nodes[ri.to_u64()]
-        let tl = rayb.intersect.hit_box(ray, ln.lo, ln.hi, tmin, best_t)
-        let tr = rayb.intersect.hit_box(ray, rn.lo, rn.hi, tmin, best_t)
+        let tl = rayb.intersect.hit_box(ray, nodes[li.to_u64()], tmin, best_t)
+        let tr = rayb.intersect.hit_box(ray, nodes[ri.to_u64()], tmin, best_t)
         match tl {
             .Some(tlv) => {
                 match tr {

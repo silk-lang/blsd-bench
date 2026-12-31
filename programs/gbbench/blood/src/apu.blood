@@ -884,28 +884,28 @@ fn read_wave_sample_bus(gb: gbrun.gb.Gb) -> u8 {
     gb.s.io[gbrun.gb.IO_WAV_START + (gb.s.address_bus & 0xFu16).to_u64()]
 }
 
+/// Whether what the channels do in the time so far can't wait any longer.
+@inline
 @overflow(wrap)
-pub fn apu_run(mut gb: gbrun.gb.Gb, force_in: bool) {
+pub fn apu_is_due(gb: gbrun.gb.Gb) -> bool {
+    (gb.s.apu.apu_cycles.to_u32() + gb.apu_output.cycles_since_render) >= gb.apu_output.max_cycles_per_sample
+        || gb.apu_output.sample_cycles >= gb.clock_rate
+        || gb.s.apu.square_sweep_calculate_countdown != 0u8
+        || gb.s.apu.channel_1_restart_hold != 0u8
+        || gb.s.apu.square_sweep_calculate_countdown_reload_timer != 0u8
+        || gb.s.apu.wave_channel.bugged_read_countdown != 0u8
+        || (gb.s.apu.wave_channel.enable && gb.s.apu.wave_channel.pulsed)
+}
+
+@overflow(wrap)
+pub fn apu_run(mut gb: gbrun.gb.Gb, force: bool) {
     let clock_rate: u32 = gb.clock_rate
-    let orig_force: bool = force_in
-    let force: bool = force_in
 
     loop {
-        let cycles: u16 = gb.s.apu.apu_cycles
-        if force
-            || (cycles.to_u32() + gb.apu_output.cycles_since_render) >= gb.apu_output.max_cycles_per_sample
-            || gb.apu_output.sample_cycles >= clock_rate
-            || (gb.s.apu.square_sweep_calculate_countdown != 0u8
-                || gb.s.apu.channel_1_restart_hold != 0u8
-                || gb.s.apu.square_sweep_calculate_countdown_reload_timer != 0u8)
-            || (gb.s.apu.wave_channel.bugged_read_countdown != 0u8
-                || (gb.s.apu.wave_channel.enable && gb.s.apu.wave_channel.pulsed))
-        {
-            force = true
-        }
-        if !force {
+        if !force && !apu_is_due(gb) {
             return
         }
+        let cycles: u16 = gb.s.apu.apu_cycles
 
         let restart: bool = false
         while (cycles.to_u32() + gb.apu_output.cycles_since_render) > gb.apu_output.max_cycles_per_sample {
@@ -916,8 +916,7 @@ pub fn apu_run(mut gb: gbrun.gb.Gb, force_in: bool) {
             if gb.s.apu.apu_cycles != 0u16 {
                 cycles = cycles - gb.s.apu.apu_cycles
                 apu_run(mut gb, true)
-                if !orig_force {
-                    force = false
+                if !force {
                     gb.s.apu.apu_cycles = cycles
                     restart = true
                     break

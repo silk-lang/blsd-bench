@@ -22,7 +22,7 @@
          }
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
+@@ -14,7 +14,7 @@ use std::thread;
  pub const OFFSET: f64 = 1e-6;
  pub const TILE: u32 = 16;
  /// Scale of the ambient term in `shade`.
@@ -31,7 +31,7 @@
  
  pub struct Options {
      pub workers: u32,
-@@ -198,7 +198,7 @@ impl<'a> Renderer<'a> {
+@@ -199,7 +199,7 @@ impl<'a> Renderer<'a> {
              let (sx, sy) = if spp == 1 {
                  (0.5, 0.5)
              } else {

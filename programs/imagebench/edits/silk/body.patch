@@ -1,6 +1,6 @@
 --- a/src/kernels.silk
 +++ b/src/kernels.silk
-@@ -4,7 +4,7 @@ import view { ImgView, ImgViewMut, AxisTap, row, rowMut }
+@@ -4,7 +4,7 @@
  // Luma coefficients shared by the portable and vector kernels (spec/m1.md).
  pub const GRAY_R: u32 = 77
  pub const GRAY_G: u32 = 150

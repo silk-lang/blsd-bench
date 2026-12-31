@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "error.hpp"
@@ -98,6 +99,12 @@ File openForWriting(const std::string& path) {
     return file;
 }
 
+/// Writes what is left and closes the file.
+void finish(File file, const std::string& path) {
+    const bool failed = std::ferror(file.get()) != 0;
+    if (std::fclose(file.release()) != 0 || failed) throw Error("cannot write " + path);
+}
+
 std::vector<u8> readFile(const std::string& path) {
     const File file = openForReading(path);
     std::vector<u8> bytes;
@@ -171,13 +178,18 @@ public:
                     reg.pc);
     }
 
+    void finishTrace(const std::string& path) {
+        if (traceFile) finish(std::move(traceFile), path);
+    }
+
     void dumpScreen(const std::string& path) const {
-        const File file = openForWriting(path);
+        File file = openForWriting(path);
         std::fprintf(file.get(), "P6\n%d %d\n255\n", Width, Lines);
         for (const u32 pixel : pixels) {
             const std::array<u8, 3> rgb{u8(pixel >> 16), u8(pixel >> 8), u8(pixel)};
             std::fwrite(rgb.data(), 1, rgb.size(), file.get());
         }
+        finish(std::move(file), path);
     }
 
     void frame(Vblank kind) override {
@@ -258,6 +270,7 @@ int main(int argc, char** argv) try {
     const auto end = Clock::now();
 
     run.report();
+    run.finishTrace(options.trace);
     if (!options.dump.empty()) run.dumpScreen(options.dump);
     if (options.timings) {
         std::fprintf(stderr, "timing setup_ms=%.3f run_ms=%.3f\n", milliseconds(ready - start),

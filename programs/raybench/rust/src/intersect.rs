@@ -158,35 +158,30 @@ impl Ray {
     }
 }
 
+/// The part [near, far] of the ray that is between two planes of an axis.
+#[inline(always)]
+fn clip(r: &Ray, a: usize, lo: f64, hi: f64, near: f64, far: f64) -> Option<(f64, f64)> {
+    if r.da[a] == 0.0 {
+        return if r.oa[a] < lo || r.oa[a] > hi { None } else { Some((near, far)) };
+    }
+    let t1 = (lo - r.oa[a]) * r.inv[a];
+    let t2 = (hi - r.oa[a]) * r.inv[a];
+    let near = fmax(fmin(t2, t1), near);
+    let far = fmin(fmax(t1, t2) * ROBUST, far);
+    if near > far {
+        None
+    } else {
+        Some((near, far))
+    }
+}
+
 /// Slab test with ROBUST slack; returns tnear on a hit.
 #[inline(always)]
 pub fn hit_box(r: &Ray, lo: &[f64; 3], hi: &[f64; 3], tmin: f64, tlim: f64) -> Option<f64> {
-    let mut tnear = tmin;
-    let mut tfar = tlim * ROBUST;
-    for a in 0..3 {
-        if r.da[a] == 0.0 {
-            if r.oa[a] < lo[a] || r.oa[a] > hi[a] {
-                return None;
-            }
-            continue;
-        }
-        let mut t1 = (lo[a] - r.oa[a]) * r.inv[a];
-        let mut t2 = (hi[a] - r.oa[a]) * r.inv[a];
-        if t1 > t2 {
-            std::mem::swap(&mut t1, &mut t2);
-        }
-        t2 = t2 * ROBUST;
-        if t1 > tnear {
-            tnear = t1;
-        }
-        if t2 < tfar {
-            tfar = t2;
-        }
-        if tnear > tfar {
-            return None;
-        }
-    }
-    Some(tnear)
+    let (near, far) = clip(r, 0, lo[0], hi[0], tmin, tlim * ROBUST)?;
+    let (near, far) = clip(r, 1, lo[1], hi[1], near, far)?;
+    let (near, _) = clip(r, 2, lo[2], hi[2], near, far)?;
+    Some(near)
 }
 
 #[derive(Clone, Copy, Debug, Default)]

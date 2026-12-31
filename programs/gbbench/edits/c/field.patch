@@ -5,9 +5,9 @@
      printf("cpu af=%04x bc=%04x de=%04x hl=%04x sp=%04x pc=%04x\n",
             gb.af, gb.bc, gb.de, gb.hl, gb.sp, gb.pc);
 +    printf("interrupts %u\n", gb.interrupts_taken);
-     if (trace_file) fclose(trace_file);
-     if (dump_path) {
-         FILE *f = fopen(dump_path, "wb");
+     if (trace_file) {
+         int failed = ferror(trace_file);
+         if (fclose(trace_file) || failed) { fprintf(stderr, "gbrun: cannot write %s\n", trace_path); return 2; }
 --- a/sameboy/Core/gb.h
 +++ b/sameboy/Core/gb.h
 @@ -841,6 +841,7 @@ struct GB_gameboy_internal_s {

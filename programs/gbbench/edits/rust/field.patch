@@ -35,5 +35,5 @@
      );
 +    let _ = writeln!(gb.host.out, "interrupts {}", gb.interrupts_taken);
      let _ = gb.host.out.flush();
-     if let Some(mut f) = gb.host.trace_file.take() {
-         let _ = f.flush();
+     if let (Some(p), Some(mut f)) = (&trace_path, gb.host.trace_file.take()) {
+         if f.flush().is_err() || gb.host.trace_failed {
