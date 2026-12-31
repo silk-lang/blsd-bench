@@ -1,6 +1,6 @@
 // Pager: the database file, its in-memory header and an LRU page cache of
 // 4096 frames (spec/format.md sections 2, 7 and 8).
-import std.collections { ByteBuf, Vec, HashMap }
+import std.collections { ByteBuf, Vec }
 import std.collections.slice
 import std.mem.allocator { AllocRef }
 import std.mem.ops { Ordering }
@@ -11,7 +11,9 @@ import format { PAGE_SIZE, VERSION, MAGIC, MAX_DEPTH, tableCols, readPage, write
 import fail { Fail, fail }
 
 pub const CACHE_FRAMES: usize = 4096
-const NIL: usize = 0xFFFFFFFFFFFFFFFF
+/// Places in the page table: a power of two, so that at most half are used.
+const SLOTS: usize = 8192
+const NIL: u32 = 0xFFFFFFFF
 
 pub struct TableMeta {
   pub root: u64,
@@ -50,14 +52,29 @@ pub struct Pager {
   /// frames is reserved up front (never reallocated); frames are added
   /// (and touched) lazily as the cache fills.
   pub buf: Vec<u8>,
-  framePage: Vec<u64>,
-  dirty: Vec<bool>,
-  // Recency list linked by frame index: head is least, tail most recently used.
-  prev: Vec<usize>,
-  next: Vec<usize>,
-  head: usize,
-  tail: usize,
-  map: HashMap<u64, usize>,
+  frames: Vec<Frame>,
+  /// Ends of the recency list: head is least, tail most recently used.
+  head: u32,
+  tail: u32,
+  /// From page numbers to frames: a page's frame is at its home slot or at
+  /// one of the used slots right after it.
+  slots: Vec<u32>,
+}
+
+/// What is known of a frame. prev and next link the recency list.
+struct Frame {
+  page: u64,
+  prev: u32,
+  next: u32,
+  dirty: bool,
+}
+
+/// The slot where the search for page p starts.
+fn homeOf(p: u64) -> usize {
+  var x = p
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+  return @cast<usize>(x ^ (x >> 31)) & (SLOTS - 1)
 }
 
 impl Drop for Pager {
@@ -83,6 +100,11 @@ fn newPager(a: AllocRef, fd: i32, headerRead: bool) -> Result<Pager, Fail> {
     .Ok(_) => {},
     .Err(_) => { return .Err(oom(a)) },
   }
+  var slots = Vec<u32>.new(a)
+  match slots.pushRepeated(NIL, SLOTS) {
+    .Ok(_) => {},
+    .Err(_) => { return .Err(oom(a)) },
+  }
   var pg: Pager = {
     .fd = fd,
     .pageCount = 1,
@@ -92,13 +114,10 @@ fn newPager(a: AllocRef, fd: i32, headerRead: bool) -> Result<Pager, Fail> {
       .leafSplits = 0, .internalSplits = 0, .rootSplits = 0, .rowsVisited = 0,
     },
     .buf = buf,
-    .framePage = Vec<u64>.new(a),
-    .dirty = Vec<bool>.new(a),
-    .prev = Vec<usize>.new(a),
-    .next = Vec<usize>.new(a),
+    .frames = Vec<Frame>.new(a),
     .head = NIL,
     .tail = NIL,
-    .map = HashMap<u64, usize>.new(a),
+    .slots = slots,
   }
   return .Ok(pg)
 }
@@ -160,79 +179,112 @@ impl Pager {
   // ------------------------------------------------------------ recency list
 
   fn unlink(self: &mut Self, f: usize) {
-    var pv = self.prev.asMutSlice()
-    var nx = self.next.asMutSlice()
-    var p = pv[f]
-    var n = nx[f]
-    if (p == NIL) { self.head = n } else { nx[p] = n }
-    if (n == NIL) { self.tail = p } else { pv[n] = p }
-    pv[f] = NIL
-    nx[f] = NIL
+    var fs = self.frames.asMutSlice()
+    var p = fs[f].prev
+    var n = fs[f].next
+    if (p == NIL) { self.head = n } else { fs[@cast<usize>(p)].next = n }
+    if (n == NIL) { self.tail = p } else { fs[@cast<usize>(n)].prev = p }
   }
 
   fn pushMru(self: &mut Self, f: usize) {
-    var pv = self.prev.asMutSlice()
-    var nx = self.next.asMutSlice()
-    pv[f] = self.tail
-    nx[f] = NIL
-    if (self.tail == NIL) { self.head = f } else { nx[self.tail] = f }
-    self.tail = f
+    var fs = self.frames.asMutSlice()
+    var t = self.tail
+    fs[f].prev = t
+    fs[f].next = NIL
+    if (t == NIL) { self.head = @cast<u32>(f) } else { fs[@cast<usize>(t)].next = @cast<u32>(f) }
+    self.tail = @cast<u32>(f)
+  }
+
+  // -------------------------------------------------------------- page table
+
+  /// The frame of page p, or NIL.
+  fn findFrame(self: &Self, p: u64) -> u32 {
+    var sl = self.slots.asSlice()
+    var fs = self.frames.asSlice()
+    var s = homeOf(p)
+    while (true) {
+      var f = sl[s]
+      if (f == NIL || fs[@cast<usize>(f)].page == p) return f
+      s = (s + 1) & (SLOTS - 1)
+    }
+  }
+
+  fn addSlot(self: &mut Self, p: u64, f: usize) {
+    var sl = self.slots.asMutSlice()
+    var s = homeOf(p)
+    while (sl[s] != NIL) s = (s + 1) & (SLOTS - 1)
+    sl[s] = @cast<u32>(f)
+  }
+
+  /// Takes out frame f of page p. Later entries move back, so that no search
+  /// ends too early.
+  fn removeSlot(self: &mut Self, p: u64, f: usize) {
+    var sl = self.slots.asMutSlice()
+    var fs = self.frames.asSlice()
+    var hole = homeOf(p)
+    while (sl[hole] != @cast<u32>(f)) hole = (hole + 1) & (SLOTS - 1)
+    var s = (hole + 1) & (SLOTS - 1)
+    while (sl[s] != NIL) {
+      // An entry can move if its home is at the hole or before it.
+      var home = homeOf(fs[@cast<usize>(sl[s])].page)
+      if (((s - home) & (SLOTS - 1)) >= ((s - hole) & (SLOTS - 1))) {
+        sl[hole] = sl[s]
+        hole = s
+      }
+      s = (s + 1) & (SLOTS - 1)
+    }
+    sl[hole] = NIL
   }
 
   /// A frame for a new resident page: a fresh one while fewer than 4096
   /// exist, otherwise the least recently used one, written first if dirty.
-  /// The frame is unlinked from the recency list and the map.
+  /// The frame is in neither the recency list nor the page table.
   fn takeFrame(self: &mut Self, a: AllocRef) -> Result<usize, Fail> {
-    var n = self.framePage.len()
+    var n = self.frames.len()
     if (n < CACHE_FRAMES) {
       var ok = true
       // Not cleared: `fetch` reads a whole page into it, and `allocate` clears it.
       match unsafe { self.buf.extendUninitialized(PAGE_SIZE) } { .Ok(_) => {}, .Err(_) => { ok = false }, }
-      match self.framePage.push(0) { .Ok(_) => {}, .Err(_) => { ok = false }, }
-      match self.dirty.push(false) { .Ok(_) => {}, .Err(_) => { ok = false }, }
-      match self.prev.push(NIL) { .Ok(_) => {}, .Err(_) => { ok = false }, }
-      match self.next.push(NIL) { .Ok(_) => {}, .Err(_) => { ok = false }, }
+      match self.frames.push({ .page = 0, .prev = NIL, .next = NIL, .dirty = false }) {
+        .Ok(_) => {},
+        .Err(_) => { ok = false },
+      }
       if (!ok) return .Err(oom(a))
       return .Ok(n)
     }
-    var f = self.head
-    var victim: u64 = self.framePage.asSlice()[f]
-    if (self.dirty.asSlice()[f]) {
+    var f = @cast<usize>(self.head)
+    var victim = self.frames.asSlice()[f].page
+    if (self.frames.asSlice()[f].dirty) {
       if (!writePage(self.fd, self.buf.asSlice(), f * PAGE_SIZE, victim * 4096)) {
         return .Err(fail(a, 2, "io: cannot write page"))
       }
       self.st.pageWrites++
-      self.dirty.asMutSlice()[f] = false
+      self.frames.asMutSlice()[f].dirty = false
     }
-    _ = self.map.remove(&victim)
+    self.removeSlot(victim, f)
     self.unlink(f)
     return .Ok(f)
   }
 
-  fn install(self: &mut Self, a: AllocRef, f: usize, p: u64, isDirty: bool) -> Result<bool, Fail> {
-    self.framePage.asMutSlice()[f] = p
-    self.dirty.asMutSlice()[f] = isDirty
-    match self.map.insert(p, f) {
-      .Ok(_) => {},
-      .Err(_) => { return .Err(oom(a)) },
-    }
+  fn install(self: &mut Self, f: usize, p: u64, isDirty: bool) {
+    var fs = self.frames.asMutSlice()
+    fs[f].page = p
+    fs[f].dirty = isDirty
+    self.addSlot(p, f)
     self.pushMru(f)
-    return .Ok(true)
   }
 
   /// Returns the byte offset in `buf` of page p (format.md section 7.2),
   /// rejecting a page of the wrong kind or table.
   pub fn fetch(self: &mut Self, a: AllocRef, p: u64, table: u32, kind: u32) -> Result<usize, Fail> {
-    var key: u64 = p
-    var found: usize = NIL
-    match self.map.get(&key) {
-      .Some(fi) => { found = *fi },
-      .None => {},
-    }
-    if (found != NIL) {
+    var known = self.findFrame(p)
+    var found = @cast<usize>(known)
+    if (known != NIL) {
       self.st.cacheHits++
-      self.unlink(found)
-      self.pushMru(found)
+      if (known != self.tail) {
+        self.unlink(found)
+        self.pushMru(found)
+      }
     } else {
       var f = try self.takeFrame(a)
       if (!readPage(self.fd, self.buf.asMutSlice(), f * PAGE_SIZE, p * 4096)) {
@@ -241,7 +293,7 @@ impl Pager {
       self.st.pageReads++
       var msg = pageError(self.buf.asSlice(), f * PAGE_SIZE, self.pageCount)
       if (msg.len != 0) return .Err(fail(a, 2, msg))
-      _ = try self.install(a, f, p, false)
+      self.install(f, p, false)
       found = f
     }
     var b = found * PAGE_SIZE
@@ -262,19 +314,19 @@ impl Pager {
     }
     var p = self.pageCount
     self.pageCount++
-    _ = try self.install(a, f, p, true)
+    self.install(f, p, true)
     self.st.pageAllocs++
     return .Ok(p)
   }
 
   /// Byte offset of the most recently used frame (the page just allocated).
   pub fn mruBase(self: &Self) -> usize {
-    return self.tail * PAGE_SIZE
+    return @cast<usize>(self.tail) * PAGE_SIZE
   }
 
   /// Marks the frame at byte offset b dirty (recency is unchanged).
   pub fn markDirty(self: &mut Self, b: usize) {
-    self.dirty.asMutSlice()[b / PAGE_SIZE] = true
+    self.frames.asMutSlice()[b / PAGE_SIZE].dirty = true
   }
 
   fn headerBytes(self: &Self, h: &mut [u8]) {
@@ -298,11 +350,10 @@ impl Pager {
   /// (section 7.4).
   pub fn flush(self: &mut Self, a: AllocRef) -> Result<bool, Fail> {
     var list = Vec<Dirty>.new(a)
-    var fp = self.framePage.asSlice()
-    var dt = self.dirty.asSlice()
-    for (var f: usize = 0; f < fp.len; f++) {
-      if (dt[f]) {
-        match list.push({ .page = fp[f], .frame = f }) {
+    var fs = self.frames.asSlice()
+    for (var f: usize = 0; f < fs.len; f++) {
+      if (fs[f].dirty) {
+        match list.push({ .page = fs[f].page, .frame = f }) {
           .Ok(_) => {},
           .Err(_) => { return .Err(oom(a)) },
         }
@@ -315,7 +366,7 @@ impl Pager {
         return .Err(fail(a, 2, "io: cannot write page"))
       }
       self.st.pageWrites++
-      self.dirty.asMutSlice()[ls[i].frame] = false
+      self.frames.asMutSlice()[ls[i].frame].dirty = false
     }
     var h: [4096]u8 = {}
     var hp = h[..]
