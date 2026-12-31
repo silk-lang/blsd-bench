@@ -28,20 +28,19 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     }
     let .Some(op) = p.single_input(mut d) else { return 2 }
     let .Some(lr) = toolb.shared.lines.open(op.view_of(), mut d) else { return 2 }
-    let line = std.bytes.Bytes.new()
     let cur = std.bytes.Bytes.new()
     let has_cur = false
     let indent = std.bytes.Bytes.new()
     let status = 0
     loop {
-        match lr.next_into(mut line, mut d) {
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break
             },
-            .Ok(true) => {
-                let c = toolb.shared.lines.content(line.view_of())
+            .Ok(.Some(line)) => {
+                let c = toolb.shared.lines.content(line)
                 let all_blank = true
                 for i in 0..c.len() {
                     if !is_blank(c[i]) {

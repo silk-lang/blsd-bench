@@ -20,7 +20,7 @@ fn is_binary(op: [u8]) -> bool {
         || eq_str(op, "-lt") || eq_str(op, "-le") || eq_str(op, "-gt") || eq_str(op, "-ge")
 }
 
-fn eval_unary(op: [u8], x: [u8]) -> bool needs { toolb.posix.Posix } {
+fn eval_unary(op: [u8], x: [u8]) -> bool needs { std.os.Libc, toolb.posix.Posix } {
     if eq_str(op, "-n") { return x.len() > 0u64 }
     if eq_str(op, "-z") { return x.len() == 0u64 }
     if eq_str(op, "-h") || eq_str(op, "-L") {

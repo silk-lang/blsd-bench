@@ -3,9 +3,8 @@
 namespace toolb.posix
 
 pub shareable extern service Posix {
-    fn stat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat"
-    fn lstat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "lstat"
     fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+    fn readlink(path: std.ffi.CStr, mut buf: [u8]) -> i64 fails { std.os.Errno } = "readlink"
     fn symlink(target: std.ffi.CStr, linkpath: std.ffi.CStr) -> i32 fails { std.os.Errno } = "symlink"
     fn mkfifo(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "mkfifo"
     fn utimensat(dirfd: i32, path: std.ffi.CStr, times: std.os.FileTimes, flags: i32) -> i32 fails { std.os.Errno } = "utimensat"

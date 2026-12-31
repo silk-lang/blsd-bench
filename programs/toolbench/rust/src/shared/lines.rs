@@ -1,9 +1,22 @@
 //! Line iteration over an input of any line length. A line keeps its LF;
 //! the last may lack one.
 
+use std::ffi::{c_int, c_void};
 use std::io::Read;
 
 use crate::shared::stream::{self, Input};
+
+extern "C" {
+    fn memchr(data: *const c_void, byte: c_int, len: usize) -> *const c_void;
+}
+
+/// The index of the first byte b in data. The search of the C library is
+/// many times faster than a loop over the bytes.
+pub fn find_byte(data: &[u8], b: u8) -> Option<usize> {
+    // SAFETY: memchr reads only the data.len() bytes of data.
+    let at = unsafe { memchr(data.as_ptr().cast(), c_int::from(b), data.len()) };
+    (!at.is_null()).then(|| at.addr() - data.as_ptr().addr())
+}
 
 pub struct Lines<'a, R = Input> {
     src: R,
@@ -32,7 +45,7 @@ impl<'a, R: Read> Lines<'a, R> {
     pub fn next_line(&mut self) -> Result<Option<&[u8]>, i32> {
         let mut scan = self.start;
         loop {
-            if let Some(i) = self.buf[scan..self.end].iter().position(|&b| b == b'\n') {
+            if let Some(i) = find_byte(&self.buf[scan..self.end], b'\n') {
                 let (s, e) = (self.start, scan + i + 1);
                 self.start = e;
                 return Ok(Some(&self.buf[s..e]));
@@ -65,6 +78,11 @@ pub fn content(line: &[u8]) -> &[u8] {
 }
 
 /// The lines of in-memory data, each keeping its LF.
-pub fn split(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    data.split_inclusive(|&b| b == b'\n')
+pub fn split(mut data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let len = find_byte(data, b'\n').map_or(data.len(), |i| i + 1);
+        let (line, rest) = data.split_at(len);
+        data = rest;
+        (!line.is_empty()).then_some(line)
+    })
 }

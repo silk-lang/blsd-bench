@@ -1,77 +1,105 @@
 // Base64, base32 (RFC 4648 standard alphabets, '=' padding), and hex encoding/decoding.
 namespace toolb.shared.codec
 
-fn b64_char(i: u32) -> u8 {
-    if i < 26u32 { return (65u32 + i).to_u8() }
-    if i < 52u32 { return (97u32 + (i - 26u32)).to_u8() }
-    if i < 62u32 { return (48u32 + (i - 52u32)).to_u8() }
-    if i == 62u32 { return 43u8 }
-    47u8
+const BASE64: [u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const BASE64_VALUES: [u8; 256] = digit_values(BASE64)
+
+/// The value of each digit of a code, or 255 for bytes that are none.
+fn digit_values(digits: [u8]) -> [u8; 256] {
+    let values: [u8; 256] = [255; 256]
+    for i in 0..digits.len() {
+        values[digits[i].to_u64()] = i.to_u8()
+    }
+    values
 }
 
-fn b64_val(c: u8) -> Option<u32> {
-    if c >= 65u8 && c <= 90u8 { return .Some((c - 65u8).to_u32()) }
-    if c >= 97u8 && c <= 122u8 { return .Some((c - 97u8).to_u32() + 26u32) }
-    if c >= 48u8 && c <= 57u8 { return .Some((c - 48u8).to_u32() + 52u32) }
-    if c == 43u8 { return .Some(62u32) }
-    if c == 47u8 { return .Some(63u32) }
-    .None
+/// Removes the line breaks from a text that is to be decoded.
+pub fn remove_breaks(mut text: std.bytes.Bytes) {
+    let kept: u64 = 0
+    let start: u64 = 0
+    let n = text.len()
+    while start < n {
+        let end = std.bytes.find_byte2(text.view_of(), start, n, '\n', '\r')
+        if kept < start {
+            text.copy_within(kept, start, end - start)
+        }
+        kept += end - start
+        start = end + 1
+    }
+    text.truncate(kept)
+}
+
+@inline
+fn b64_char(v: u32) -> u8 {
+    BASE64[(v & 63).to_u64()]
 }
 
 pub fn base64_encode(data: [u8]) -> std.bytes.Bytes {
-    let n = data.len()
-    let out = std.bytes.Bytes.with_capacity(((n + 2u64) / 3u64) * 4u64)
-    let i: u64 = 0u64
-    while i < n {
-        let rem = n - i
-        let glen = if rem < 3u64 { rem } else { 3u64 }
-        let b0 = data[i].to_u32()
-        let b1 = if glen > 1u64 { data[i + 1u64].to_u32() } else { 0u32 }
-        let b2 = if glen > 2u64 { data[i + 2u64].to_u32() } else { 0u32 }
-        let v = (b0 << 16u32) | (b1 << 8u32) | b2
-        out.push_byte(b64_char((v >> 18u32) & 63u32))
-        out.push_byte(b64_char((v >> 12u32) & 63u32))
-        out.push_byte(if glen > 1u64 { b64_char((v >> 6u32) & 63u32) } else { 61u8 })
-        out.push_byte(if glen > 2u64 { b64_char(v & 63u32) } else { 61u8 })
-        i = i + 3u64
+    let size = (data.len() + 2) / 3 * 4
+    let out = std.bytes.Bytes.zeroed(size)
+    let to = out.slice_mut(0, size)
+    let groups = data.len() / 3
+    for g in 0..groups {
+        let from = data[g * 3..g * 3 + 3]
+        let v = (from[0].to_u32() << 16) | (from[1].to_u32() << 8) | from[2].to_u32()
+        to[g * 4] = b64_char(v >> 18)
+        to[g * 4 + 1] = b64_char(v >> 12)
+        to[g * 4 + 2] = b64_char(v >> 6)
+        to[g * 4 + 3] = b64_char(v)
+    }
+    let rest = data[groups * 3..data.len()]
+    if rest.len() > 0 {
+        let v = (rest[0].to_u32() << 16) | (if rest.len() > 1 { rest[1].to_u32() << 8 } else { 0 })
+        to[size - 4] = b64_char(v >> 18)
+        to[size - 3] = b64_char(v >> 12)
+        to[size - 2] = if rest.len() > 1 { b64_char(v >> 6) } else { '=' }
+        to[size - 1] = '='
     }
     out
 }
 
+/// Decodes text without line breaks. Only its end may have padding.
 pub fn base64_decode(text: [u8]) -> Option<std.bytes.Bytes> {
     let n = text.len()
-    if n % 4u64 != 0u64 {
+    if n % 4 != 0 {
         return .None
     }
-    let out = std.bytes.Bytes.with_capacity((n / 4u64) * 3u64)
-    if n == 0u64 {
-        return .Some(move out)
+    let digits = n
+    while digits > 0 && n - digits < 2 && text[digits - 1] == '=' {
+        digits -= 1
     }
-    let pad: u64 = 0u64
-    if text[n - 1u64] == 61u8 {
-        pad = 1u64
-        if n >= 2u64 && text[n - 2u64] == 61u8 {
-            pad = 2u64
-        }
-    }
-    let groups = n / 4u64
+    let size = digits * 3 / 4
+    let out = std.bytes.Bytes.zeroed(size)
+    let to = out.slice_mut(0, size)
+    let groups = digits / 4
     for g in 0..groups {
-        let base = g * 4u64
-        let used = if g + 1u64 == groups { 4u64 - pad } else { 4u64 }
-        let v: u32 = 0u32
-        for j in 0..used {
-            let .Some(d) = b64_val(text[base + j]) else { return .None }
-            v = v | (d << (18u32 - 6u32 * j.to_u32()))
+        let from = text[g * 4..g * 4 + 4]
+        let a = BASE64_VALUES[from[0].to_u64()]
+        let b = BASE64_VALUES[from[1].to_u64()]
+        let c = BASE64_VALUES[from[2].to_u64()]
+        let d = BASE64_VALUES[from[3].to_u64()]
+        if (a | b | c | d) > 63 {
+            return .None
         }
-        if used >= 2u64 {
-            out.push_byte(((v >> 16u32) & 255u32).to_u8())
+        let v = (a.to_u32() << 18) | (b.to_u32() << 12) | (c.to_u32() << 6) | d.to_u32()
+        to[g * 3] = (v >> 16).to_u8()
+        to[g * 3 + 1] = (v >> 8).to_u8()
+        to[g * 3 + 2] = v.to_u8()
+    }
+    let v: u32 = 0
+    for i in groups * 4..digits {
+        let d = BASE64_VALUES[text[i].to_u64()]
+        if d > 63 {
+            return .None
         }
-        if used >= 3u64 {
-            out.push_byte(((v >> 8u32) & 255u32).to_u8())
-        }
-        if used >= 4u64 {
-            out.push_byte((v & 255u32).to_u8())
-        }
+        v = (v << 6) | d.to_u32()
+    }
+    // Two digits are left for one byte, or three for two.
+    if digits - groups * 4 == 2 {
+        to[size - 1] = (v >> 4).to_u8()
+    } else if digits - groups * 4 == 3 {
+        to[size - 2] = (v >> 10).to_u8()
+        to[size - 1] = (v >> 2).to_u8()
     }
     .Some(move out)
 }

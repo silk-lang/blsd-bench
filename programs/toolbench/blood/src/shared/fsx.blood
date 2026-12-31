@@ -26,22 +26,17 @@ pub fn Meta.mtime_secs_trunc(m: Meta) -> i64 {
     t.sec + (if t.sec < 0i64 && t.nsec > 0i64 { 1i64 } else { 0i64 })
 }
 
-pub fn stat(p: [u8]) -> Result<Meta, i32> needs { toolb.posix.Posix } {
-    provide { std.mem.Arena } {
-        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
-        let st = std.sys.zero_stat()
-        let _ = try { toolb.posix.Posix.stat(c, mut st)? } catch { e => { return .Err(e.code) } }
-        .Ok(Meta { raw: st })
-    }
+/// The errno of a call that failed for a path. No file has a name with a NUL.
+fn path_errno(p: [u8], code: i32) -> i32 {
+    if std.bytes.find_byte_opt(p, 0) is .Some(_) { std.os.ENOENT } else { code }
 }
 
-pub fn lstat(p: [u8]) -> Result<Meta, i32> needs { toolb.posix.Posix } {
-    provide { std.mem.Arena } {
-        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
-        let st = std.sys.zero_stat()
-        let _ = try { toolb.posix.Posix.lstat(c, mut st)? } catch { e => { return .Err(e.code) } }
-        .Ok(Meta { raw: st })
-    }
+pub fn stat(p: [u8]) -> Result<Meta, i32> needs { std.os.Libc } {
+    try { .Ok(Meta { raw: std.os.stat_bytes(p)? }) } catch { e => .Err(path_errno(p, e.code)) }
+}
+
+pub fn lstat(p: [u8]) -> Result<Meta, i32> needs { std.os.Libc } {
+    try { .Ok(Meta { raw: std.os.lstat_bytes(p)? }) } catch { e => .Err(path_errno(p, e.code)) }
 }
 
 pub fn fstat(fd: i32) -> Result<Meta, i32> needs { std.os.Libc } {
@@ -50,7 +45,7 @@ pub fn fstat(fd: i32) -> Result<Meta, i32> needs { std.os.Libc } {
     .Ok(Meta { raw: st })
 }
 
-pub fn lstat_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Meta> needs { std.os.Libc, toolb.posix.Posix } {
+pub fn lstat_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Meta> needs { std.os.Libc } {
     match lstat(p) {
         .Ok(m) => .Some(m),
         .Err(err) => {
@@ -83,7 +78,7 @@ pub fn is_reg_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 32768u32 }
 pub fn is_link_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 40960u32 }
 pub fn is_fifo_meta(m: Meta) -> bool { (m.mode() & 61440u32) == 4096u32 }
 
-pub fn is_dir(p: [u8]) -> bool needs { toolb.posix.Posix } {
+pub fn is_dir(p: [u8]) -> bool needs { std.os.Libc } {
     match stat(p) {
         .Ok(m) => is_dir_meta(m),
         .Err(_) => false,
@@ -121,37 +116,9 @@ pub fn mode_string(m: Meta) -> std.bytes.Bytes {
     mode_string_bits(m.mode())
 }
 
-fn bytes_less(a: [u8], b: [u8]) -> bool {
-    let n = if a.len() < b.len() { a.len() } else { b.len() }
-    for i in 0..n {
-        if a[i] != b[i] {
-            return a[i] < b[i]
-        }
-    }
-    a.len() < b.len()
-}
-
-fn sort_names(mut names: Vec<std.bytes.Bytes>) {
-    let n = names.len()
-    if n < 2u64 { return }
-    let gap = n / 2u64
-    while gap > 0u64 {
-        for i in gap..n {
-            let j = i
-            while j >= gap && bytes_less(names[j].view_of(), names[j - gap].view_of()) {
-                let a = std.bytes.Bytes.new()
-                a.push_bytes(names[j].view_of())
-                let b = std.bytes.Bytes.new()
-                b.push_bytes(names[j - gap].view_of())
-                names[j].clear()
-                names[j].push_bytes(b.view_of())
-                names[j - gap].clear()
-                names[j - gap].push_bytes(a.view_of())
-                j = j - gap
-            }
-        }
-        gap = gap / 2u64
-    }
+/// Sorts names or paths by unsigned bytes.
+pub fn sort_paths(mut paths: Vec<std.bytes.Bytes>) {
+    paths.sort_unstable_by { a, b => std.bytes.cmp(a.view_of(), b.view_of()) }
 }
 
 /// Entry names of a directory sorted by unsigned bytes, without '.' and '..'.
@@ -168,17 +135,13 @@ pub fn list_dir(p: [u8]) -> Result<Vec<std.bytes.Bytes>, i32> needs { std.os.Lib
         match next_res {
             .Some(ent) => {
                 let nm = buf.view_range(ent.name_off, ent.name_off + ent.name_len)
-                if nm.len() == 1u64 && nm[0u64] == 46u8 { continue }
-                if nm.len() == 2u64 && nm[0u64] == 46u8 && nm[1u64] == 46u8 { continue }
-                let copy = std.bytes.Bytes.with_capacity(nm.len())
-                copy.push_bytes(nm)
-                names.push(move copy)
+                names.push(toolb.shared.stream.dup_bytes(nm))
             },
             .None => break,
         }
     }
     let _ = try { std.os.DirFd.close(move dfd)? } catch { _ => () }
-    sort_names(mut names)
+    sort_paths(mut names)
     .Ok(move names)
 }
 
@@ -192,13 +155,19 @@ pub fn list_dir_or_report(p: [u8], mut d: toolb.shared.diag.Diag) -> Option<Vec<
     }
 }
 
+/// Appends the name of an entry to the path of its directory. Cut the path back to its former
+/// length to have the directory again.
+pub fn push_name(mut path: std.bytes.Bytes, name: [u8]) {
+    if !std.bytes.ends_with(path.view_of(), "/") {
+        path.push_byte('/')
+    }
+    path.push_bytes(name)
+}
+
 pub fn child(parent: [u8], name: [u8]) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(parent.len() + name.len() + 1u64)
     out.push_bytes(parent)
-    if parent.len() == 0u64 || parent[parent.len() - 1u64] != 47u8 {
-        out.push_byte(47u8)
-    }
-    out.push_bytes(name)
+    push_name(mut out, name)
     out
 }
 
@@ -217,25 +186,18 @@ pub fn last_component(p: [u8]) -> [u8] from { p } {
     p[start..end]
 }
 
-fn bytes_to_str(p: [u8]) -> Result<str, i32> {
-    let b = std.bytes.Bytes.with_capacity(p.len())
-    b.push_bytes(p)
-    let s = try { b.to_str()? } catch { _ => { return .Err(std.os.EIO) } }
-    .Ok(s)
+pub fn read_link(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { toolb.posix.Posix } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
+        let buf = std.bytes.Bytes.zeroed(PATH_MAX)
+        let dst = buf.slice_mut(0u64, PATH_MAX)
+        let n = try { toolb.posix.Posix.readlink(c, mut dst)? } catch { e => { return .Err(e.code) } }
+        buf.truncate(n.to_u64())
+        .Ok(move buf)
+    }
 }
 
-pub fn read_link(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { std.sys.FsSys } {
-    let s = bytes_to_str(p)?
-    let buf = std.bytes.Bytes.zeroed(PATH_MAX)
-    let dst = buf.slice_mut(0u64, PATH_MAX)
-    let n = try { std.sys.FsSys.readlink(s, mut dst)? } catch { e => { return .Err(e.code) } }
-    if n < 0i64 { return .Err(std.os.EIO) }
-    let out = std.bytes.Bytes.with_capacity(n.to_u64())
-    out.push_bytes(buf.view_range(0u64, n.to_u64()))
-    .Ok(move out)
-}
-
-pub fn real_path(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { toolb.posix.Posix } {
+pub fn real_path(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { std.os.Libc, toolb.posix.Posix } {
     provide { std.mem.Arena } {
         let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
         let buf = std.bytes.Bytes.zeroed(PATH_MAX)
@@ -313,19 +275,12 @@ pub fn symlink(target: [u8], linkpath: [u8]) -> Result<(), i32> needs { toolb.po
     }
 }
 
-pub fn hard_link(src: [u8], dst: [u8]) -> Result<(), i32> needs { std.sys.FsSys } {
-    let s = bytes_to_str(src)?
-    let d = bytes_to_str(dst)?
-    let _ = try { std.sys.FsSys.link(s, d)? } catch { e => { return .Err(e.code) } }
-    .Ok(())
+pub fn hard_link(src: [u8], dst: [u8]) -> Result<(), i32> needs { std.os.Libc } {
+    try { .Ok(std.os.link_bytes(src, dst)?) } catch { e => .Err(path_errno(src, path_errno(dst, e.code))) }
 }
 
 pub fn unlink(p: [u8]) -> Result<(), i32> needs { std.os.Libc } {
-    provide { std.mem.Arena } {
-        let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
-        let _ = try { std.os.Libc.unlink_cstr(c)? } catch { e => { return .Err(e.code) } }
-        .Ok(())
-    }
+    try { .Ok(std.os.unlink_bytes(p)?) } catch { e => .Err(path_errno(p, e.code)) }
 }
 
 pub fn rename(src: [u8], dst: [u8]) -> Result<(), i32> needs { std.os.Libc } {
@@ -337,13 +292,11 @@ pub fn rename(src: [u8], dst: [u8]) -> Result<(), i32> needs { std.os.Libc } {
     }
 }
 
-pub fn make_dir(p: [u8], mode: u32) -> Result<(), i32> needs { std.sys.FsSys } {
-    let s = bytes_to_str(p)?
-    let _ = try { std.sys.FsSys.mkdir(s, mode)? } catch { e => { return .Err(e.code) } }
-    .Ok(())
+pub fn make_dir(p: [u8], mode: u32) -> Result<(), i32> needs { std.os.Libc } {
+    try { .Ok(std.os.mkdir_bytes(p, mode)?) } catch { e => .Err(path_errno(p, e.code)) }
 }
 
-pub fn make_dir_all(p: [u8], mode: u32) -> Result<(), i32> needs { std.sys.FsSys, toolb.posix.Posix } {
+pub fn make_dir_all(p: [u8], mode: u32) -> Result<(), i32> needs { std.os.Libc } {
     if p.len() == 0u64 { return .Ok(()) }
     let i: u64 = 1u64
     while i <= p.len() {
@@ -365,10 +318,8 @@ pub fn make_dir_all(p: [u8], mode: u32) -> Result<(), i32> needs { std.sys.FsSys
     .Ok(())
 }
 
-pub fn rmdir(p: [u8]) -> Result<(), i32> needs { std.sys.FsSys } {
-    let s = bytes_to_str(p)?
-    let _ = try { std.sys.FsSys.rmdir(s)? } catch { e => { return .Err(e.code) } }
-    .Ok(())
+pub fn rmdir(p: [u8]) -> Result<(), i32> needs { std.os.Libc } {
+    try { .Ok(std.os.rmdir_bytes(p)?) } catch { e => .Err(path_errno(p, e.code)) }
 }
 
 pub fn make_fifo(p: [u8], mode: u32) -> Result<(), i32> needs { toolb.posix.Posix } {
@@ -463,22 +414,9 @@ pub fn read_file(p: [u8]) -> Result<std.bytes.Bytes, i32> needs { std.os.Libc } 
     provide { std.mem.Arena } {
         let c = try { std.ffi.CStr.from_bytes(p)? } catch { _ => { return .Err(std.os.ENOENT) } }
         let fd = try { std.os.Libc.open_cstr(c, std.os.O_RDONLY, 0u32)? } catch { e => { return .Err(e.code) } }
-        let out = std.bytes.Bytes.new()
-        let scratch = std.bytes.Bytes.zeroed(65536u64)
-        loop {
-            let dst = scratch.slice_mut(0u64, 65536u64)
-            let got = try { std.os.Libc.read(fd, mut dst)? } catch {
-                e => {
-                    if e.code == std.os.EINTR { continue }
-                    close_fd(fd)
-                    return .Err(e.code)
-                }
-            }
-            if got <= 0i64 { break }
-            out.push_bytes(scratch.view_range(0u64, got.to_u64()))
-        }
+        let data = toolb.shared.stream.read_fd_all(fd)
         close_fd(fd)
-        .Ok(move out)
+        data
     }
 }
 
@@ -677,7 +615,7 @@ fn push_parts_rev(mut todo: Vec<std.bytes.Bytes>, s: [u8]) {
     }
 }
 
-pub fn real_path_lenient(p: [u8]) -> std.bytes.Bytes needs { std.sys.FsSys, toolb.posix.Posix } {
+pub fn real_path_lenient(p: [u8]) -> std.bytes.Bytes needs { std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
     let todo: Vec<std.bytes.Bytes> = []
     let resolved = std.bytes.Bytes.new()
     if p.len() == 0u64 || p[0u64] != 47u8 {

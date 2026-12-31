@@ -30,19 +30,17 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
 
     let sep_v = sep.view_of()
-    let line = std.bytes.Bytes.new()
     let n: u64 = 0u64
     let status = 0
     loop {
-        match lr.next_into(mut line, mut d) {
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break
             },
-            .Ok(true) => {
-                let lv = line.view_of()
-                let content = toolb.shared.lines.content(lv)
+            .Ok(.Some(line)) => {
+                let content = toolb.shared.lines.content(line)
                 if all || content.len() > 0u64 {
                     n = n + 1u64
                     o.out_u64_width(n, width)
@@ -50,7 +48,7 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
                 } else {
                     o.out_repeat(32u8, width + sep_v.len())
                 }
-                o.out(lv)
+                o.out(line)
             },
         }
     }

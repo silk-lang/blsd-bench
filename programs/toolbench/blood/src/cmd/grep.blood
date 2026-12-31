@@ -2,31 +2,7 @@
 namespace toolb.cmd.grep
 
 fn contains_bytes(haystack: [u8], needle: [u8]) -> bool {
-    let nlen = needle.len()
-    if nlen == 0u64 {
-        return true
-    }
-    let hlen = haystack.len()
-    if nlen > hlen {
-        return false
-    }
-    let first = needle[0u64]
-    let limit = hlen - nlen + 1u64
-    for i in 0..limit {
-        if haystack[i] == first {
-            let matched = true
-            for j in 1..nlen {
-                if haystack[i + j] != needle[j] {
-                    matched = false
-                    break
-                }
-            }
-            if matched {
-                return true
-            }
-        }
-    }
-    false
+    needle.len() == 0 || std.bytes.find(haystack, 0, haystack.len(), needle) < haystack.len()
 }
 
 pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
@@ -41,20 +17,19 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     let show_num = p.has(110u8)
 
     let .Some(lr) = toolb.shared.lines.open(operand, mut d) else { return 2 }
-    let line = std.bytes.Bytes.new()
     let lnum: u64 = 0u64
     let hits: u64 = 0u64
     let status = 0
     loop {
-        match lr.next_into(mut line, mut d) {
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break
             },
-            .Ok(true) => {
+            .Ok(.Some(line)) => {
                 lnum = lnum + 1u64
-                let body = toolb.shared.lines.content(line.view_of())
+                let body = toolb.shared.lines.content(line)
                 let hit = contains_bytes(body, pat)
                 let selected = if invert { !hit } else { hit }
                 if selected {

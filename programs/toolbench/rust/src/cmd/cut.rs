@@ -42,8 +42,25 @@ fn parse_list(list: &[u8]) -> Option<Vec<(u64, u64)>> {
     Some(merged)
 }
 
-fn selected(ranges: &[(u64, u64)], i: u64) -> bool {
-    ranges.iter().any(|&(lo, hi)| lo <= i && i <= hi)
+/// Prints the fields in ranges, and looks no further than the last of them.
+fn put_fields(mut rest: &[u8], ranges: &[(u64, u64)], sep: u8) {
+    let mut field = 1;
+    let mut first = true;
+    for &(lo, hi) in ranges {
+        while field <= hi {
+            let end = lines::find_byte(rest, sep);
+            if field >= lo {
+                if !first {
+                    stream::out_byte(sep);
+                }
+                first = false;
+                stream::out(&rest[..end.unwrap_or(rest.len())]);
+            }
+            let Some(end) = end else { return };
+            rest = &rest[end + 1..];
+            field += 1;
+        }
+    }
 }
 
 pub fn main(args: &[Vec<u8>]) -> i32 {
@@ -73,19 +90,13 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
             for &(lo, hi) in ranges.iter().take_while(|r| r.0 <= len) {
                 stream::out(&content[lo as usize - 1..hi.min(len) as usize]);
             }
-        } else if !content.contains(&sep) {
+        } else if lines::find_byte(content, sep).is_none() {
             if only_delimited {
                 continue;
             }
             stream::out(content);
         } else {
-            let fields = content.split(|&b| b == sep).zip(1..).filter(|&(_, i)| selected(&ranges, i));
-            for (k, (field, _)) in fields.enumerate() {
-                if k > 0 {
-                    stream::out_byte(sep);
-                }
-                stream::out(field);
-            }
+            put_fields(content, &ranges, sep);
         }
         stream::out_byte(b'\n');
     }

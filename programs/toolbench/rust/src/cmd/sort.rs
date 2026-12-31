@@ -1,7 +1,6 @@
 //! sort [-rnu] [-k FIELD] [-t SEP] [FILE]... (spec/small.md)
 
 use std::cmp::Ordering;
-use std::ops::Range;
 
 use crate::shared::lines;
 use crate::shared::numconv;
@@ -20,7 +19,7 @@ fn key_start(content: &[u8], field: u64, sep: Option<u8>) -> usize {
     match sep {
         Some(sep) => {
             for _ in 1..field {
-                match content[i..].iter().position(|&b| b == sep) {
+                match lines::find_byte(&content[i..], sep) {
                     Some(p) => i += p + 1,
                     None => return n,
                 }
@@ -63,7 +62,8 @@ impl<'a> Number<'a> {
         let neg = key.get(i) == Some(&b'-');
         i += usize::from(neg);
         let int_end = i + digits(&key[i..]);
-        let mut frac: &[u8] = b"";
+        // A constant would have no real address, and processors compare nothing there very slowly.
+        let mut frac = &key[int_end..int_end];
         if key.get(int_end) == Some(&b'.') {
             let s = int_end + 1;
             frac = &key[s..s + digits(&key[s..])];
@@ -90,10 +90,37 @@ impl<'a> Number<'a> {
     }
 }
 
-struct Line<'a> {
-    content: &'a [u8],
-    key: &'a [u8],
-    num: Option<Number<'a>>,
+/// A line without its LF, and what it is sorted by.
+struct Item<'a, K> {
+    text: &'a [u8],
+    key: K,
+}
+
+/// Sorts the lines of all inputs by their keys, then as a whole, and
+/// prints them.
+fn print_sorted<'a, K>(
+    inputs: &'a [Vec<u8>],
+    reverse: bool,
+    unique: bool,
+    key_of: impl Fn(&'a [u8]) -> K,
+    key_cmp: impl Fn(&K, &K) -> Ordering,
+) {
+    let lines = inputs.iter().flat_map(|data| lines::split(data)).map(lines::content);
+    let mut items: Vec<Item<K>> = lines.map(|text| Item { text, key: key_of(text) }).collect();
+    // Equal items have the same text, so their order does not matter.
+    items.sort_unstable_by(|a, b| key_cmp(&a.key, &b.key).then_with(|| a.text.cmp(b.text)));
+    if reverse {
+        items.reverse();
+    }
+    let mut prev: Option<&K> = None;
+    for Item { text, key } in &items {
+        if unique && prev.is_some_and(|p| key_cmp(p, key) == Ordering::Equal) {
+            continue;
+        }
+        prev = Some(key);
+        stream::out(text);
+        stream::out_byte(b'\n');
+    }
 }
 
 pub fn main(args: &[Vec<u8>]) -> i32 {
@@ -114,50 +141,14 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
         [] => &dash[..],
         ops => ops,
     };
-    // Every operand's lines, as ranges into one buffer.
-    let mut data = Vec::new();
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut failed = false;
-    for op in ops {
-        let Ok(bytes) = stream::read_input(op) else {
-            failed = true;
-            continue;
-        };
-        let mut at = data.len();
-        data.extend_from_slice(&bytes);
-        for line in lines::split(&bytes) {
-            ranges.push(at..at + lines::content(line).len());
-            at += line.len();
-        }
-    }
-    if failed {
-        return Ok(2);
-    }
-    let mut items: Vec<Line> = ranges
-        .into_iter()
-        .map(|r| {
-            let content = &data[r];
-            let key = if p.has(b'k') { &content[key_start(content, field, sep)..] } else { content };
-            Line { content, key, num: numeric.then(|| Number::parse(key)) }
-        })
-        .collect();
-    let key_cmp = |a: &Line, b: &Line| match (&a.num, &b.num) {
-        (Some(x), Some(y)) => x.cmp(y),
-        _ => a.key.cmp(b.key),
-    };
-    // Stable, so lines equal in key and content keep input order, also with -r.
-    items.sort_by(|a, b| {
-        let o = key_cmp(a, b).then_with(|| a.content.cmp(b.content));
-        if reverse { o.reverse() } else { o }
-    });
-    let mut prev: Option<&Line> = None;
-    for item in &items {
-        if unique && prev.is_some_and(|q| key_cmp(q, item) == Ordering::Equal) {
-            continue;
-        }
-        prev = Some(item);
-        stream::out(item.content);
-        stream::out_byte(b'\n');
+    // Every operand is read, so that each failure is reported.
+    let inputs: Vec<_> = ops.iter().map(|op| stream::read_input(op)).collect();
+    let Ok(inputs) = inputs.into_iter().collect::<Result<Vec<_>, _>>() else { return Ok(2) };
+    let key_of = |text| if p.has(b'k') { &text[key_start(text, field, sep)..] } else { text };
+    if numeric {
+        print_sorted(&inputs, reverse, unique, |text| Number::parse(key_of(text)), Number::cmp);
+    } else {
+        print_sorted(&inputs, reverse, unique, key_of, |a, b| a.cmp(b));
     }
     Ok(0)
 }

@@ -18,8 +18,21 @@ use crate::shared::diag;
 const OUT_CAP: usize = 65536;
 pub const CHUNK: usize = 65536;
 
+/// Standard output, with the bytes that are not written yet.
+struct Output {
+    buf: [u8; OUT_CAP],
+    used: usize,
+}
+
 thread_local! {
-    static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static OUT: RefCell<Output> = const { RefCell::new(Output { buf: [0; OUT_CAP], used: 0 }) };
+}
+
+impl Output {
+    fn flush(&mut self) {
+        drain(&self.buf[..self.used]);
+        self.used = 0;
+    }
 }
 
 fn fd_file(fd: i32) -> ManuallyDrop<File> {
@@ -38,24 +51,27 @@ fn drain(bytes: &[u8]) {
 
 /// Appends bytes to buffered standard output.
 pub fn out(bytes: &[u8]) {
-    OUT.with_borrow_mut(|buf| {
-        if buf.len() + bytes.len() > OUT_CAP {
-            drain(buf);
-            buf.clear();
+    OUT.with_borrow_mut(|o| {
+        if bytes.len() > OUT_CAP - o.used {
+            o.flush();
         }
         if bytes.len() >= OUT_CAP {
             drain(bytes);
         } else {
-            if buf.capacity() == 0 {
-                buf.reserve_exact(OUT_CAP);
-            }
-            buf.extend_from_slice(bytes);
+            o.buf[o.used..][..bytes.len()].copy_from_slice(bytes);
+            o.used += bytes.len();
         }
     });
 }
 
 pub fn out_byte(b: u8) {
-    out(&[b]);
+    OUT.with_borrow_mut(|o| {
+        if o.used == OUT_CAP {
+            o.flush();
+        }
+        o.buf[o.used] = b;
+        o.used += 1;
+    });
 }
 
 /// n copies of byte b.
@@ -93,10 +109,7 @@ pub fn out_u64_width(mut v: u64, width: u64) {
 
 /// Writes everything buffered so far.
 pub fn flush() {
-    OUT.with_borrow_mut(|buf| {
-        drain(buf);
-        buf.clear();
-    });
+    OUT.with_borrow_mut(Output::flush);
 }
 
 /// An open input: standard input (`-`, never closed) or a named file.
@@ -117,6 +130,14 @@ impl Read for Input {
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 r => return r,
             }
+        }
+    }
+
+    /// Like that of the file, which knows how much memory it needs.
+    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+        match self {
+            Input::Stdin(f) => f.read_to_end(buf),
+            Input::File(f) => f.read_to_end(buf),
         }
     }
 }

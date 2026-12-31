@@ -1,351 +1,211 @@
 // sort [-rnu] [-k FIELD] [-t SEP] [FILE]... (spec/small.md)
 namespace toolb.cmd.sort
 
-struct LineEntry {
-    start: u64
-    end: u64
-    key_start: u64
+/// A line without its LF, and what it is sorted by.
+struct Item<Key> {
+    text: [u8]
+    key: Key
+}
+
+/// A decimal number of any size. Zero has no digits and no sign.
+struct Decimal {
     neg: bool
-    int_s: u64
-    int_e: u64
-    frac_s: u64
-    frac_e: u64
+    whole: [u8]
+    fraction: [u8]
+}
+
+/// The lines are sorted by what they have from a field on.
+struct Field {
+    number: u64  // From 1, or 0 for whole lines.
+    has_sep: bool
+    sep: u8  // Without it, blanks separate the fields.
 }
 
 fn is_blank(b: u8) -> bool {
-    b == 32u8 || b == 9u8
+    b == ' ' || b == '\t'
 }
 
 fn is_digit(b: u8) -> bool {
-    b >= 48u8 && b <= 57u8
+    b >= '0' && b <= '9'
 }
 
-fn find_key_start(content: [u8], field: u64, has_sep: bool, sep: u8) -> u64 {
-    let n = content.len()
-    let i: u64 = 0u64
-    if has_sep {
-        let f: u64 = 1u64
-        while f < field {
-            let found = false
-            while i < n {
-                if content[i] == sep {
-                    i = i + 1u64
-                    found = true
-                    break
-                }
-                i = i + 1u64
-            }
-            if !found {
-                return n
-            }
-            f = f + 1u64
-        }
-        return i
+fn text_key(line: [u8], field: Field) -> [u8] from { line } {
+    if field.number == 0 {
+        return line
     }
-    let k: u64 = 0u64
+    let n = line.len()
+    let i: u64 = 0
+    if field.has_sep {
+        for _ in 1..field.number {
+            let at = std.bytes.find_byte(line, i, n, field.sep)
+            if at == n {
+                return line[n..n]
+            }
+            i = at + 1
+        }
+        return line[i..n]
+    }
+    let k: u64 = 0
     loop {
-        while i < n && is_blank(content[i]) {
-            i = i + 1u64
+        while i < n && is_blank(line[i]) {
+            i += 1
         }
-        if i >= n {
-            return n
+        k += 1
+        if i == n || k == field.number {
+            return line[i..n]
         }
-        k = k + 1u64
-        if k == field {
-            return i
-        }
-        while i < n && !is_blank(content[i]) {
-            i = i + 1u64
+        while i < n && !is_blank(line[i]) {
+            i += 1
         }
     }
 }
 
-fn parse_number(data: [u8], key_abs: u64, end_abs: u64) -> (bool, u64, u64, u64, u64) {
-    let i = key_abs
-    while i < end_abs && is_blank(data[i]) {
-        i = i + 1u64
+fn number_key(line: [u8], field: Field) -> Decimal from { line } {
+    let s = text_key(line, field)
+    let n = s.len()
+    let i: u64 = 0
+    while i < n && is_blank(s[i]) {
+        i += 1
     }
-    let neg = false
-    if i < end_abs && data[i] == 45u8 {
-        neg = true
-        i = i + 1u64
+    let neg = i < n && s[i] == '-'
+    if neg {
+        i += 1
     }
-    let int_s = i
-    while i < end_abs && is_digit(data[i]) {
-        i = i + 1u64
+    let whole = i
+    while i < n && is_digit(s[i]) {
+        i += 1
     }
-    let int_e = i
-    let frac_s = i
-    let frac_e = i
-    if i < end_abs && data[i] == 46u8 {
-        i = i + 1u64
-        frac_s = i
-        while i < end_abs && is_digit(data[i]) {
-            i = i + 1u64
+    let whole_end = i
+    let fraction = i
+    if i < n && s[i] == '.' {
+        i += 1
+        fraction = i
+        while i < n && is_digit(s[i]) {
+            i += 1
         }
-        frac_e = i
     }
-    while int_s < int_e && data[int_s] == 48u8 {
-        int_s = int_s + 1u64
+    let fraction_end = i
+    while whole < whole_end && s[whole] == '0' {
+        whole += 1
     }
-    while frac_e > frac_s && data[frac_e - 1u64] == 48u8 {
-        frac_e = frac_e - 1u64
+    while fraction_end > fraction && s[fraction_end - 1] == '0' {
+        fraction_end -= 1
     }
-    if int_s == int_e && frac_s == frac_e {
-        neg = false
+    Decimal {
+        neg: neg && (whole < whole_end || fraction < fraction_end),
+        whole: s[whole..whole_end],
+        fraction: s[fraction..fraction_end],
     }
-    (neg, int_s, int_e, frac_s, frac_e)
 }
 
-fn cmp_bytes(a: [u8], b: [u8]) -> i32 {
-    let al = a.len()
-    let bl = b.len()
-    let lim = if al < bl { al } else { bl }
-    for i in 0..lim {
-        let x = a[i]
-        let y = b[i]
-        if x < y {
-            return -1
-        }
-        if x > y {
-            return 1
-        }
+fn cmp_magnitude(a: Decimal, b: Decimal) -> Ordering {
+    match a.whole.len().cmp(b.whole.len()) {
+        .Equal => match std.bytes.cmp(a.whole, b.whole) {
+            .Equal => std.bytes.cmp(a.fraction, b.fraction),
+            order => order,
+        },
+        order => order,
     }
-    if al < bl {
-        return -1
-    }
-    if al > bl {
-        return 1
-    }
-    0
 }
 
-fn cmp_magnitude(data: [u8], a: LineEntry, b: LineEntry) -> i32 {
-    let a_ilen = a.int_e - a.int_s
-    let b_ilen = b.int_e - b.int_s
-    if a_ilen < b_ilen {
-        return -1
-    }
-    if a_ilen > b_ilen {
-        return 1
-    }
-    let ic = cmp_bytes(data[a.int_s..a.int_e], data[b.int_s..b.int_e])
-    if ic != 0 {
-        return ic
-    }
-    cmp_bytes(data[a.frac_s..a.frac_e], data[b.frac_s..b.frac_e])
+fn cmp_text(a: [u8], b: [u8]) -> Ordering {
+    std.bytes.cmp(a, b)
 }
 
-fn cmp_key(data: [u8], a: LineEntry, b: LineEntry, numeric: bool) -> i32 {
-    if numeric {
-        if !a.neg && b.neg {
-            return 1
-        }
-        if a.neg && !b.neg {
-            return -1
-        }
-        let m = cmp_magnitude(data, a, b)
-        if a.neg {
-            return -m
-        }
-        return m
+fn cmp_number(a: Decimal, b: Decimal) -> Ordering {
+    if a.neg != b.neg {
+        return if a.neg { .Less } else { .Greater }
     }
-    cmp_bytes(data[a.key_start..a.end], data[b.key_start..b.end])
+    if a.neg { cmp_magnitude(b, a) } else { cmp_magnitude(a, b) }
 }
 
-fn cmp_full(data: [u8], a: LineEntry, b: LineEntry, numeric: bool, reverse: bool) -> i32 {
-    let o = cmp_key(data, a, b, numeric)
-    if o == 0 {
-        o = cmp_bytes(data[a.start..a.end], data[b.start..b.end])
+fn text_items(inputs: Vec<std.bytes.Bytes>, field: Field) -> Vec<Item<[u8]>> from { inputs } {
+    let items: Vec<Item<[u8]>> = []
+    for i in 0..inputs.len() {
+        let data = inputs[i].view_of()
+        let at: u64 = 0
+        while at < data.len() {
+            let text = toolb.shared.lines.take_line(data, mut at)
+            items.push(Item { text, key: text_key(text, field) })
+        }
     }
-    if reverse { -o } else { o }
+    items
 }
 
-fn merge_sort_indices(data: [u8], entries: [LineEntry], mut idx: Vec<u64>, numeric: bool, reverse: bool) {
-    let n = idx.len()
-    if n <= 1u64 {
-        return
-    }
-    let tmp: Vec<u64> = []
-    for _ in 0..n {
-        tmp.push(0u64)
-    }
-    let width: u64 = 1u64
-    while width < n {
-        let left: u64 = 0u64
-        while left < n {
-            let mid = left + width
-            if mid > n {
-                mid = n
-            }
-            let right = left + width * 2u64
-            if right > n {
-                right = n
-            }
-            let i = left
-            let j = mid
-            let k = left
-            while i < mid && j < right {
-                let ia = idx[i]
-                let ib = idx[j]
-                if cmp_full(data, entries[ia], entries[ib], numeric, reverse) <= 0 {
-                    tmp[k] = ia
-                    i = i + 1u64
-                } else {
-                    tmp[k] = ib
-                    j = j + 1u64
-                }
-                k = k + 1u64
-            }
-            while i < mid {
-                let v = idx[i]
-                tmp[k] = v
-                i = i + 1u64
-                k = k + 1u64
-            }
-            while j < right {
-                let v = idx[j]
-                tmp[k] = v
-                j = j + 1u64
-                k = k + 1u64
-            }
-            left = left + width * 2u64
+fn number_items(inputs: Vec<std.bytes.Bytes>, field: Field) -> Vec<Item<Decimal>> from { inputs } {
+    let items: Vec<Item<Decimal>> = []
+    for i in 0..inputs.len() {
+        let data = inputs[i].view_of()
+        let at: u64 = 0
+        while at < data.len() {
+            let text = toolb.shared.lines.take_line(data, mut at)
+            items.push(Item { text, key: number_key(text, field) })
         }
-        for p in 0..n {
-            let v = tmp[p]
-            idx[p] = v
+    }
+    items
+}
+
+/// Sorts the lines by their keys, then as a whole, and prints them.
+fn print_sorted<Key>(mut items: Vec<Item<Key>>, cmp_keys: (Key, Key) -> Ordering, reverse: bool, unique: bool, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    // Items that are equal have the same text, so their order does not matter.
+    items.sort_unstable_by { a, b =>
+        match cmp_keys(a.key, b.key) {
+            .Equal => std.bytes.cmp(a.text, b.text),
+            order => order,
         }
-        width = width * 2u64
+    }
+    let n = items.len()
+    let last: u64 = 0
+    for i in 0..n {
+        let at = if reverse { n - 1 - i } else { i }
+        if !unique || i == 0 || cmp_keys(items[last].key, items[at].key) != .Equal {
+            o.out(items[at].text)
+            o.out_byte('\n')
+        }
+        last = at
     }
 }
 
 pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
     let .Some(p) = toolb.shared.opts.parse(args, "rnuk:t:", mut d) else { return 2 }
-    let has_k = p.has(107u8)
-    let field: u64 = 1u64
-    if p.value(107u8) is .Some(v) {
-        let .Some(f) = toolb.shared.numconv.parse_positive(v) else {
+    let field = Field { number: 0, has_sep: false, sep: 0 }
+    if p.value('k') is .Some(v) {
+        let .Some(n) = toolb.shared.numconv.parse_positive(v) else {
             return toolb.shared.opts.invalid_number(mut d, v)
         }
-        field = f
+        field.number = n
     }
-    let has_sep = false
-    let sep: u8 = 0u8
-    if p.value(116u8) is .Some(v) {
-        if v.len() != 1u64 {
+    if p.value('t') is .Some(v) {
+        if v.len() != 1 {
             return toolb.shared.opts.invalid_argument(mut d, v)
         }
-        has_sep = true
-        sep = v[0u64]
+        field.has_sep = true
+        field.sep = v[0]
     }
-    let numeric = p.has(110u8)
-    let reverse = p.has(114u8)
-    let unique = p.has(117u8)
+    let reverse = p.has('r')
+    let unique = p.has('u')
 
-    let data = std.bytes.Bytes.new()
-    let spans: Vec<(u64, u64)> = []
+    let inputs: Vec<std.bytes.Bytes> = []
+    let count = p.operand_count()
     let failed = false
-    let op_count = p.operand_count()
-    if op_count == 0u64 {
-        match toolb.shared.stream.read_input("-", mut d) {
-            .Some(bytes) => {
-                let bv = bytes.view_of()
-                let base = data.len()
-                data.push_bytes(bv)
-                let ls = toolb.shared.lines.split_spans(bv)
-                for sp in ls {
-                    let cs = base + sp.0
-                    let ce = base + sp.1
-                    if ce > cs && data.byte(ce - 1u64) == 10u8 {
-                        ce = ce - 1u64
-                    }
-                    spans.push((cs, ce))
-                }
-            },
+    for i in 0..std.num.max(count, 1) {
+        let operand: [u8] = if count == 0 { "-" } else { p.operand(i) }
+        match toolb.shared.stream.read_input(operand, mut d) {
+            .Some(data) => inputs.push(move data),
             .None => {
                 failed = true
             },
-        }
-    } else {
-        for i in 0..op_count {
-            match toolb.shared.stream.read_input(p.operand(i), mut d) {
-                .Some(bytes) => {
-                    let bv = bytes.view_of()
-                    let base = data.len()
-                    data.push_bytes(bv)
-                    let ls = toolb.shared.lines.split_spans(bv)
-                    for sp in ls {
-                        let cs = base + sp.0
-                        let ce = base + sp.1
-                        if ce > cs && data.byte(ce - 1u64) == 10u8 {
-                            ce = ce - 1u64
-                        }
-                        spans.push((cs, ce))
-                    }
-                },
-                .None => {
-                    failed = true
-                },
-            }
         }
     }
     if failed {
         return 2
     }
-
-    let dv = data.view_of()
-    let entries: Vec<LineEntry> = []
-    let idx: Vec<u64> = []
-    for i in 0..spans.len() {
-        let sp = spans[i]
-        let s = sp.0
-        let e = sp.1
-        let ks = if has_k {
-            s + find_key_start(dv[s..e], field, has_sep, sep)
-        } else {
-            s
-        }
-        let neg = false
-        let int_s: u64 = 0u64
-        let int_e: u64 = 0u64
-        let frac_s: u64 = 0u64
-        let frac_e: u64 = 0u64
-        if numeric {
-            let num = parse_number(dv, ks, e)
-            neg = num.0
-            int_s = num.1
-            int_e = num.2
-            frac_s = num.3
-            frac_e = num.4
-        }
-        entries.push(LineEntry {
-            start: s,
-            end: e,
-            key_start: ks,
-            neg: neg,
-            int_s: int_s,
-            int_e: int_e,
-            frac_s: frac_s,
-            frac_e: frac_e,
-        })
-        idx.push(i)
-    }
-
-    let ev = entries.view_of()
-    merge_sort_indices(dv, ev, mut idx, numeric, reverse)
-
-    let has_prev = false
-    let prev_i: u64 = 0u64
-    for pos in 0..idx.len() {
-        let cur_i = idx[pos]
-        if unique && has_prev && cmp_key(dv, ev[prev_i], ev[cur_i], numeric) == 0 {
-            continue
-        }
-        has_prev = true
-        prev_i = cur_i
-        let ent = ev[cur_i]
-        o.out(dv[ent.start..ent.end])
-        o.out_byte(10u8)
+    if p.has('n') {
+        let items = number_items(inputs, field)
+        print_sorted(mut items, cmp_number, reverse, unique, mut o)
+    } else {
+        let items = text_items(inputs, field)
+        print_sorted(mut items, cmp_text, reverse, unique, mut o)
     }
     0
 }

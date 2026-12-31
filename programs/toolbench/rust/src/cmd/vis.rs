@@ -29,7 +29,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
                 b'\t' | b'\n' | 0x20..=0x7e => out.push(b),
                 _ => match c_style.filter(|_| !octal) {
                     Some(c) => out.extend_from_slice(&[b'\\', c]),
-                    None => out.extend_from_slice(format!("\\{b:03o}").as_bytes()),
+                    None => out.extend_from_slice(&[b'\\', b'0' + (b >> 6), b'0' + (b >> 3 & 7), b'0' + (b & 7)]),
                 },
             }
         }

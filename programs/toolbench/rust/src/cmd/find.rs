@@ -113,7 +113,7 @@ impl Find<'_> {
         })
     }
 
-    fn visit(&mut self, path: &[u8], name: &[u8], m: &Metadata, depth: u64) {
+    fn visit(&mut self, path: &mut Vec<u8>, name: &[u8], m: &Metadata, depth: u64) {
         if depth >= self.mindepth && self.matches(path, name, m) {
             stream::out(path);
             stream::out_byte(b'\n');
@@ -126,11 +126,12 @@ impl Find<'_> {
             return;
         };
         for n in names {
-            let child = fsx::child(path, &n);
-            match fsx::lstat_or_report(&child) {
-                Some(cm) => self.visit(&child, &n, &cm, depth + 1),
+            let len = fsx::push_name(path, &n);
+            match fsx::lstat_or_report(path) {
+                Some(m) => self.visit(path, &n, &m, depth + 1),
                 None => self.status = 2,
             }
+            path.truncate(len);
         }
     }
 }
@@ -171,7 +172,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
     }
     for path in paths {
         match fsx::lstat_or_report(path) {
-            Some(m) => f.visit(path, last_component(path), &m, 0),
+            Some(m) => f.visit(&mut path.clone(), last_component(path), &m, 0),
             None => f.status = 2,
         }
     }

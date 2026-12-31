@@ -23,7 +23,7 @@ impl Du {
     }
 
     /// The size of path, printing it (post-order) where the options say so.
-    fn walk(&mut self, path: &[u8], m: &Metadata, top: bool) -> u64 {
+    fn walk(&mut self, path: &mut Vec<u8>, m: &Metadata, top: bool) -> u64 {
         let kind = fsx::kind(m);
         if kind != Kind::Directory {
             let size = if matches!(kind, Kind::Regular | Kind::Symlink) { m.size() } else { 0 };
@@ -37,11 +37,12 @@ impl Du {
             None => self.status = 2,
             Some(names) => {
                 for name in names {
-                    let child = fsx::child(path, &name);
-                    match fsx::lstat_or_report(&child) {
-                        Some(cm) => total += self.walk(&child, &cm, false),
+                    let len = fsx::push_name(path, &name);
+                    match fsx::lstat_or_report(path) {
+                        Some(m) => total += self.walk(path, &m, false),
                         None => self.status = 2,
                     }
+                    path.truncate(len);
                 }
             }
         }
@@ -70,7 +71,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
     for op in ops {
         match fsx::lstat_or_report(op) {
             Some(m) => {
-                du.walk(op, &m, true);
+                du.walk(&mut op.clone(), &m, true);
             }
             None => du.status = 2,
         }

@@ -5,6 +5,12 @@ import lib.heap
 import lib.opts
 import lib.stream
 
+/// A file to write to; fd is -1 after an error.
+struct Target {
+  name: str<'static>,
+  fd: i32,
+}
+
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var append = false
@@ -15,7 +21,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     append = true
   }
   var a = heap.allocRef()
-  var fds = Vec<i32>.new(a)
+  var files = Vec<Target>.new(a)
   var status: i32 = 0
   var k = o.index
   while (k < args.len) {
@@ -24,11 +30,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
       diag.fileError(args[k], diag.reason(stream.errno()))
       status = 2
     } else {
-      _ = fds.push(fd)
+      _ = files.push({ .name = args[k], .fd = fd })
     }
     k = k + 1
   }
-  var fs = fds.asSlice()
+  var fs = files.asMutSlice()
   var buf: [65536]u8 = {}
   while (true) {
     var r = stream.read(0, buf[0..65536])
@@ -42,13 +48,18 @@ pub fn main(args: &[str<'static>]) -> i32 {
     stream.write(chunk)
     var i: usize = 0
     while (i < fs.len) {
-      _ = stream.writeFd(fs[i], chunk)
+      if (fs[i].fd >= 0 && !stream.writeFd(fs[i].fd, chunk)) {
+        diag.fileError(fs[i].name, diag.reason(stream.errno()))
+        stream.closeInput(fs[i].fd)
+        fs[i].fd = -1
+        status = 2
+      }
       i = i + 1
     }
   }
   var i: usize = 0
   while (i < fs.len) {
-    stream.closeInput(fs[i])
+    if (fs[i].fd >= 0) stream.closeInput(fs[i].fd)
     i = i + 1
   }
   return status

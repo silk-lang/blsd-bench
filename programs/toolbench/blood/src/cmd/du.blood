@@ -8,7 +8,7 @@ fn put_line(size: u64, path: [u8], mut o: toolb.shared.stream.Out) needs { std.o
     o.out_byte(10u8)
 }
 
-fn walk(path: [u8], m: toolb.shared.fsx.Meta, top: bool, all: bool, summary: bool, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> (u64, bool) needs { std.os.Libc, toolb.posix.Posix } {
+fn walk(mut path: std.bytes.Bytes, m: toolb.shared.fsx.Meta, top: bool, all: bool, summary: bool, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> (u64, bool) needs { std.os.Libc } {
     let failed = false
     if !toolb.shared.fsx.is_dir_meta(m) {
         let size: u64 = if toolb.shared.fsx.is_reg_meta(m) || toolb.shared.fsx.is_link_meta(m) {
@@ -18,29 +18,31 @@ fn walk(path: [u8], m: toolb.shared.fsx.Meta, top: bool, all: bool, summary: boo
             0u64
         }
         if top || all {
-            put_line(size, path, mut o)
+            put_line(size, path.view_of(), mut o)
         }
         return (size, false)
     }
     let total: u64 = 0u64
-    match toolb.shared.fsx.list_dir_or_report(path, mut d) {
+    match toolb.shared.fsx.list_dir_or_report(path.view_of(), mut d) {
         .None => { failed = true },
         .Some(names) => {
-            for i in 0..names.len() {
-                let cp = toolb.shared.fsx.child(path, names[i].view_of())
-                match toolb.shared.fsx.lstat_or_report(cp.view_of(), mut d) {
+            let len = path.len()
+            for name in names {
+                toolb.shared.fsx.push_name(mut path, name.view_of())
+                match toolb.shared.fsx.lstat_or_report(path.view_of(), mut d) {
                     .Some(cm) => {
-                        let (csz, cfail) = walk(cp.view_of(), cm, false, all, summary, mut d, mut o)
+                        let (csz, cfail) = walk(mut path, cm, false, all, summary, mut d, mut o)
                         total = total + csz
                         if cfail { failed = true }
                     },
                     .None => { failed = true },
                 }
+                path.truncate(len)
             }
         },
     }
     if top || !summary {
-        put_line(total, path, mut o)
+        put_line(total, path.view_of(), mut o)
     }
     (total, failed)
 }
@@ -54,31 +56,15 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     }
     let status: i32 = 0
     let n = p.operand_count()
-    if n == 0u64 {
-        let dot: [u8] = "."
-        match toolb.shared.fsx.lstat_or_report(dot, mut d) {
+    for i in 0..std.num.max(n, 1) {
+        let op: [u8] = if n == 0 { "." } else { p.operand(i) }
+        match toolb.shared.fsx.lstat_or_report(op, mut d) {
             .Some(m) => {
-                let res: (u64, bool) = walk(dot, m, true, all, summary, mut d, mut o)
-                match res {
-                    (_sz, true) => { status = 2 },
-                    (_sz, false) => (),
-                }
+                let path = toolb.shared.stream.dup_bytes(op)
+                let (_, failed) = walk(mut path, m, true, all, summary, mut d, mut o)
+                if failed { status = 2 }
             },
             .None => { status = 2 },
-        }
-    } else {
-        for i in 0..n {
-            let op = p.operand(i)
-            match toolb.shared.fsx.lstat_or_report(op, mut d) {
-                .Some(m) => {
-                    let res: (u64, bool) = walk(op, m, true, all, summary, mut d, mut o)
-                    match res {
-                        (_sz, true) => { status = 2 },
-                        (_sz, false) => (),
-                    }
-                },
-                .None => { status = 2 },
-            }
         }
     }
     status

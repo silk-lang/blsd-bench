@@ -5,9 +5,8 @@ Package {
     src: "src"
     ffi: Ffi {
         symbols: [
-            "stat",
-            "lstat",
             "chmod",
+            "readlink",
             "symlink",
             "mkfifo",
             "utimensat",

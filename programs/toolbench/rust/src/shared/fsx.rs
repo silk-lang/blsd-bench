@@ -54,12 +54,21 @@ pub fn real_path(p: &[u8]) -> io::Result<Vec<u8>> {
 
 /// parent + `/` (unless parent already ends with one) + name.
 pub fn child(parent: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut p = parent.to_vec();
-    if !p.ends_with(b"/") {
-        p.push(b'/');
-    }
-    p.extend_from_slice(name);
+    let mut p = Vec::with_capacity(parent.len() + 1 + name.len());
+    p.extend_from_slice(parent);
+    push_name(&mut p, name);
     p
+}
+
+/// Turns path into that of its child name; returns its length before, to
+/// truncate it to when the child is done.
+pub fn push_name(path: &mut Vec<u8>, name: &[u8]) -> usize {
+    let len = path.len();
+    if !path.ends_with(b"/") {
+        path.push(b'/');
+    }
+    path.extend_from_slice(name);
+    len
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
