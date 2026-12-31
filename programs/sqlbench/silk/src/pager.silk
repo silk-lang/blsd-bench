@@ -186,7 +186,8 @@ impl Pager {
     var n = self.framePage.len()
     if (n < CACHE_FRAMES) {
       var ok = true
-      match self.buf.pushRepeated(0, PAGE_SIZE) { .Ok(_) => {}, .Err(_) => { ok = false }, }
+      // Not cleared: `fetch` reads a whole page into it, and `allocate` clears it.
+      match unsafe { self.buf.extendUninitialized(PAGE_SIZE) } { .Ok(_) => {}, .Err(_) => { ok = false }, }
       match self.framePage.push(0) { .Ok(_) => {}, .Err(_) => { ok = false }, }
       match self.dirty.push(false) { .Ok(_) => {}, .Err(_) => { ok = false }, }
       match self.prev.push(NIL) { .Ok(_) => {}, .Err(_) => { ok = false }, }
