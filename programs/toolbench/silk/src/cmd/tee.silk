@@ -15,17 +15,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var append = false
   while (true) {
-    var c = opts.next(&mut o, args, "a")
+    const c = opts.next(&mut o, args, "a")
     if (c == -1) break
     if (c == '?') return 2
     append = true
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var files = Vec<Target>.new(a)
   var status: i32 = 0
   var k = o.index
   while (k < args.len) {
-    var fd = stream.openOutput(args[k], append)
+    const fd = stream.openOutput(args[k], append)
     if (fd < 0) {
       diag.fileError(args[k], diag.reason(stream.errno()))
       status = 2
@@ -34,17 +34,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     k = k + 1
   }
-  var fs = files.asMutSlice()
+  const fs = files.asMutSlice()
   var buf: [65536]u8 = {}
   while (true) {
-    var r = stream.read(0, buf[0..65536])
+    const r = stream.read(0, buf[0..65536])
     if (r < 0) {
       diag.fileError("-", diag.reason(stream.errno()))
       status = 2
       break
     }
     if (r == 0) break
-    var chunk = buf[0..@cast<usize>(r)]
+    const chunk = buf[0..@cast<usize>(r)]
     stream.write(chunk)
     var i: usize = 0
     while (i < fs.len) {

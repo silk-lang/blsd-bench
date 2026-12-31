@@ -17,12 +17,12 @@ pub struct ImgViewMut<'a> {
 
 /// The width*4 pixel bytes of row y.
 pub fn row<'a>(v: &ImgView<'a>, y: usize) -> &'a [u8] {
-  var o = y * v.stride
+  const o = y * v.stride
   return v.data[o..o + v.width * 4]
 }
 
 pub fn rowMut<'a, 'b>(v: &'b mut ImgViewMut<'a>, y: usize) -> &'b mut [u8] {
-  var o = y * v.stride
+  const o = y * v.stride
   return v.data[o..o + v.width * 4]
 }
 

@@ -10,10 +10,10 @@ import lib.stream
 fn parseDelims(s: &[u8], out: &mut Vec<i32>) -> bool {
   var i: usize = 0
   while (i < s.len) {
-    var c = s[i]
+    const c = s[i]
     if (c == '\\') {
       if (i + 1 >= s.len) return false
-      var e = s[i + 1]
+      const e = s[i + 1]
       if (e == '\\') {
         _ = out.push('\\')
       } else if (e == 'n') {
@@ -36,7 +36,7 @@ fn parseDelims(s: &[u8], out: &mut Vec<i32>) -> bool {
 
 /// The delimiter before the gap-th joined part (gap >= 1).
 fn delim(ds: &[i32], gap: usize) {
-  var d = ds[(gap - 1) % ds.len]
+  const d = ds[(gap - 1) % ds.len]
   if (d >= 0) stream.byte(@cast<u8>(d))
 }
 
@@ -46,7 +46,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveD = false
   var dArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "sd:")
+    const c = opts.next(&mut o, args, "sd:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 's') serial = true
@@ -55,7 +55,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       dArg = o.arg
     }
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var delims = Vec<i32>.new(a)
   if (haveD) {
     if (dArg.len == 0) return diag.usage("invalid argument: ", "")
@@ -73,7 +73,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       k = k + 1
     }
   }
-  var os = ops.asSlice()
+  const os = ops.asSlice()
   var dashes: usize = 0
   var i: usize = 0
   while (i < os.len) {
@@ -86,7 +86,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var failed = false
   i = 0
   while (i < os.len) {
-    var fd = stream.openInput(os[i])
+    const fd = stream.openInput(os[i])
     if (fd < 0) {
       diag.fileError(os[i], diag.reason(stream.errno()))
       failed = true
@@ -94,7 +94,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     _ = fds.push(fd)
     i = i + 1
   }
-  var fs = fds.asSlice()
+  const fs = fds.asSlice()
   if (failed) {
     i = 0
     while (i < fs.len) {
@@ -115,16 +115,16 @@ pub fn main(args: &[str<'static>]) -> i32 {
     _ = bufs.push(b)
     i = i + 1
   }
-  var bs = bufs.asSlice()
-  var ds = delims.asSlice()
+  const bs = bufs.asSlice()
+  const ds = delims.asSlice()
   if (serial) {
     i = 0
     while (i < bs.len) {
-      var d = bs[i].asBytes()
+      const d = bs[i].asBytes()
       var pos: usize = 0
       var j: usize = 0
       while (pos < d.len) {
-        var e = lines.endOf(d, pos)
+        const e = lines.endOf(d, pos)
         if (j > 0) delim(ds, j)
         stream.write(lines.chomp(d[pos..e]))
         pos = e
@@ -137,7 +137,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var pos = Vec<usize>.new(a)
   _ = pos.pushRepeated(0, bs.len)
-  var ps = pos.asMutSlice()
+  const ps = pos.asMutSlice()
   while (true) {
     var left = false
     i = 0
@@ -149,9 +149,9 @@ pub fn main(args: &[str<'static>]) -> i32 {
     i = 0
     while (i < bs.len) {
       if (i > 0) delim(ds, i)
-      var d = bs[i].asBytes()
+      const d = bs[i].asBytes()
       if (ps[i] < d.len) {
-        var e = lines.endOf(d, ps[i])
+        const e = lines.endOf(d, ps[i])
         stream.write(lines.chomp(d[ps[i]..e]))
         ps[i] = e
       }

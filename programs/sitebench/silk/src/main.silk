@@ -18,19 +18,19 @@ fn usage() -> i32 {
 }
 
 fn fail(a: AllocRef, e: &SiteError) -> i32 {
-  var line = errorLine(a, e)
+  const line = errorLine(a, e)
   io.writeStderr(line.asBytes())
   return 1
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   // argc and argv are those that main got.
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } {
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {
     .Ok(v) => v,
     .Err(_) => { return usage() },
   }
-  var av = args.asSlice()
+  const av = args.asSlice()
   if (av.len < 3 || av[1] != "build" || av[2].len == 0) return usage()
   // Index into av of each option's value, or NO_VALUE when absent.
   var outI = NO_VALUE
@@ -39,7 +39,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
   var statsI = NO_VALUE
   var i: usize = 3
   while (i < av.len) {
-    var k = av[i]
+    const k = av[i]
     if (i + 1 >= av.len || av[i + 1].len == 0) return usage()
     if (k == "--out" && outI == NO_VALUE) {
       outI = i + 1
@@ -63,15 +63,15 @@ fn main(argc: i32, argv: **u8) -> i32 {
       return usage()
     }
   }
-  var o: Options = { .src = av[2], .out = av[outI], .cache = av[cacheI], .mode = mode }
-  var st = match buildSite(a, &o) {
+  const o: Options = { .src = av[2], .out = av[outI], .cache = av[cacheI], .mode = mode }
+  const st = match buildSite(a, &o) {
     .Ok(s) => s,
     .Err(e) => { return fail(a, &e) },
   }
   if (statsI != NO_VALUE) {
-    var text = formatStats(a, &st)
+    const text = formatStats(a, &st)
     if (!writeWhole(a, av[statsI], text.asBytes())) {
-      var e = siteError(a, IO, av[statsI], 0)
+      const e = siteError(a, IO, av[statsI], 0)
       return fail(a, &e)
     }
   }

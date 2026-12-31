@@ -9,7 +9,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveM = false
   var mArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "m:")
+    const c = opts.next(&mut o, args, "m:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'm') {
@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var failed = false
   var k = o.index
   while (k < args.len) {
-    var n: &[u8] = args[k]
+    const n: &[u8] = args[k]
     k++
     var r = fsx.mkfifoAt(n, 0o666)
     if (r != 0) {

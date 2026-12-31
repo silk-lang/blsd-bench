@@ -17,8 +17,8 @@ impl Pair {
   [[gnu::always_inline]]
   fn support(self: &Self, d: Vec3) -> Vert {
     unsafe {
-      var a = support(&*self.a, d)
-      var b = self.p.add(self.r.mul(support(&*self.b, self.r.mulT(neg(d)))))
+      const a = support(&*self.a, d)
+      const b = self.p.add(self.r.mul(support(&*self.b, self.r.mulT(neg(d)))))
       return Vert { a.sub(b), a, b, 1.0f }
     }
   }
@@ -43,41 +43,41 @@ impl Simplex {
   }
 
   fn segment(self: &mut Self, i: usize, j: usize) -> Vec3 {
-    var a = self.v[i].w
-    var ab = self.v[j].w.sub(a)
-    var t = -a.dot(ab)
+    const a = self.v[i].w
+    const ab = self.v[j].w.sub(a)
+    const t = -a.dot(ab)
     if (t <= 0.0f) return self.keep1(i)
-    var l = len2(ab)
+    const l = len2(ab)
     if (t >= l) return self.keep1(j)
     return self.keep2(i, j, t / l)
   }
 
   /// Ericson, "Real-Time Collision Detection", 5.1.5, for the origin.
   fn triangle(self: &mut Self, i: usize, j: usize, k: usize) -> Vec3 {
-    var a = self.v[i].w
-    var b = self.v[j].w
-    var c = self.v[k].w
-    var ab = b.sub(a)
-    var ac = c.sub(a)
-    var d1 = -ab.dot(a)
-    var d2 = -ac.dot(a)
+    const a = self.v[i].w
+    const b = self.v[j].w
+    const c = self.v[k].w
+    const ab = b.sub(a)
+    const ac = c.sub(a)
+    const d1 = -ab.dot(a)
+    const d2 = -ac.dot(a)
     if (d1 <= 0.0f && d2 <= 0.0f) return self.keep1(i)
-    var d3 = -ab.dot(b)
-    var d4 = -ac.dot(b)
+    const d3 = -ab.dot(b)
+    const d4 = -ac.dot(b)
     if (d3 >= 0.0f && d4 <= d3) return self.keep1(j)
-    var d5 = -ab.dot(c)
-    var d6 = -ac.dot(c)
+    const d5 = -ab.dot(c)
+    const d6 = -ac.dot(c)
     if (d6 >= 0.0f && d5 <= d6) return self.keep1(k)
-    var vc = d1 * d4 - d3 * d2
+    const vc = d1 * d4 - d3 * d2
     if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) return self.keep2(i, j, d1 / (d1 - d3))
-    var vb = d5 * d2 - d1 * d6
+    const vb = d5 * d2 - d1 * d6
     if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) return self.keep2(i, k, d2 / (d2 - d6))
-    var va = d3 * d6 - d5 * d4
+    const va = d3 * d6 - d5 * d4
     if (va <= 0.0f && d4 - d3 >= 0.0f && d5 - d6 >= 0.0f) return self.keep2(j, k, (d4 - d3) / ((d4 - d3) + (d5 - d6)))
-    var s = va + vb + vc
+    const s = va + vb + vc
     if (!(s > 0.0f)) return self.segment(i, j)
-    var n = ab.cross(ac)
-    var nn = len2(n)
+    const n = ab.cross(ac)
+    const nn = len2(n)
     var x = self.v[i]
     var y = self.v[j]
     var z = self.v[k]
@@ -104,16 +104,16 @@ impl Simplex {
     var point = vec(0.0f, 0.0f, 0.0f)
     var inside = true
     for (var f: usize = 0; f < 4; f++) {
-      var a = self.v[F[3 * f]].w
-      var n = self.v[F[3 * f + 1]].w.sub(a).cross(self.v[F[3 * f + 2]].w.sub(a))
-      var side = n.dot(self.v[O[f]].w.sub(a))
-      var origin = -n.dot(a)
+      const a = self.v[F[3 * f]].w
+      const n = self.v[F[3 * f + 1]].w.sub(a).cross(self.v[F[3 * f + 2]].w.sub(a))
+      const side = n.dot(self.v[O[f]].w.sub(a))
+      const origin = -n.dot(a)
       // On the far side of this face from the fourth corner, or no volume.
       if (side * origin > 0.0f && side != 0.0f) continue
       inside = false
       var s = *self
-      var p = s.triangle(F[3 * f], F[3 * f + 1], F[3 * f + 2])
-      var d = len2(p)
+      const p = s.triangle(F[3 * f], F[3 * f + 1], F[3 * f + 2])
+      const d = len2(p)
       if (d < best) {
         best = d
         win = s
@@ -133,7 +133,7 @@ const EPA_FACES: usize = 128
 
 fn epaFace(v: &[64]Vert, a: u32, b: u32, c: u32) -> EpaFace {
   var n = v[b].w.sub(v[a].w).cross(v[c].w.sub(v[a].w))
-  var l = len(n)
+  const l = len(n)
   if (!(l > 1e-14f)) return EpaFace { a, b, c, vec(0.0f, 0.0f, 0.0f), HUGE }
   n = n.scale(1.0f / l)
   return EpaFace { a, b, c, n, n.dot(v[a].w) }
@@ -144,20 +144,20 @@ fn epaFace(v: &[64]Vert, a: u32, b: u32, c: u32) -> EpaFace {
 fn sampled(pair: &Pair) -> Gap {
   var best = HUGE
   var dir = vec(0.0f, 1.0f, 0.0f)
-  var o = Mat3.diagonal(1.0f, 1.0f, 1.0f)
+  const o = Mat3.diagonal(1.0f, 1.0f, 1.0f)
   var axes: [15]Vec3 = { o.x, o.y, o.z, pair.r.x, pair.r.y, pair.r.z }
   for (var i: usize = 0; i < 9; i++) axes[6 + i] = axes[i / 3].cross(axes[3 + i % 3])
   for (var i: usize = 0; i < 30; i++) {
     var d = axes[i / 2].scale((i & 1) == 0 ? 1.0f : -1.0f)
     if (len2(d) < 1e-4f) continue
     d = unit(d, d)
-    var h = pair.support(d).w.dot(d)
+    const h = pair.support(d).w.dot(d)
     if (h < best) {
       best = h
       dir = d
     }
   }
-  var v = pair.support(dir)
+  const v = pair.support(dir)
   return Gap { -best, dir, v.a, v.a.sub(dir.scale(best)) }
 }
 
@@ -171,7 +171,7 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
   const AXES: [18]f32 = { 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0 }
   if (n == 1) {
     for (var i: usize = 0; i < 6 && n == 1; i++) {
-      var p = pair.support(vec(AXES[3 * i], AXES[3 * i + 1], AXES[3 * i + 2]))
+      const p = pair.support(vec(AXES[3 * i], AXES[3 * i + 1], AXES[3 * i + 2]))
       if (len2(p.w.sub(v[0].w)) > 1e-8f) {
         v[1] = p
         n = 2
@@ -180,14 +180,14 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
     if (n == 1) return sampled(pair)
   }
   if (n == 2) {
-    var axis = unit(v[1].w.sub(v[0].w), vec(1.0f, 0.0f, 0.0f))
-    var side = perpendicular(axis)
-    var other = axis.cross(side)
+    const axis = unit(v[1].w.sub(v[0].w), vec(1.0f, 0.0f, 0.0f))
+    const side = perpendicular(axis)
+    const other = axis.cross(side)
     for (var i: usize = 0; i < 6 && n == 2; i++) {
       const C: [6]f32 = { 1.0, 0.5, -0.5, -1.0, -0.5, 0.5 }
       const S: [6]f32 = { 0.0, 0.8660254, 0.8660254, 0.0, -0.8660254, -0.8660254 }
-      var p = pair.support(madd(side.scale(C[i]), other, S[i]))
-      var r = p.w.sub(v[0].w)
+      const p = pair.support(madd(side.scale(C[i]), other, S[i]))
+      const r = p.w.sub(v[0].w)
       if (len2(madd(r, axis, -r.dot(axis))) > 1e-8f) {
         v[2] = p
         n = 3
@@ -196,17 +196,17 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
     if (n == 2) return sampled(pair)
   }
   if (n == 3) {
-    var d = unit(v[1].w.sub(v[0].w).cross(v[2].w.sub(v[0].w)), vec(0.0f, 1.0f, 0.0f))
+    const d = unit(v[1].w.sub(v[0].w).cross(v[2].w.sub(v[0].w)), vec(0.0f, 1.0f, 0.0f))
     var p = pair.support(d)
     if (abs(p.w.sub(v[0].w).dot(d)) < 1e-5f) p = pair.support(neg(d))
     if (abs(p.w.sub(v[0].w).dot(d)) < 1e-5f) return sampled(pair)
     v[3] = p
     n = 4
   }
-  var vol = v[1].w.sub(v[0].w).cross(v[2].w.sub(v[0].w)).dot(v[3].w.sub(v[0].w))
+  const vol = v[1].w.sub(v[0].w).cross(v[2].w.sub(v[0].w)).dot(v[3].w.sub(v[0].w))
   if (abs(vol) < 1e-14f) return sampled(pair)
   if (vol > 0.0f) {
-    var t = v[1]
+    const t = v[1]
     v[1] = v[2]
     v[2] = t
   }
@@ -222,8 +222,8 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
     for (var i: usize = 1; i < count; i++) if (faces[i].d < faces[pick].d) pick = i
     if (faces[pick].d == HUGE) return sampled(pair)
     best = faces[pick]
-    var p = pair.support(best.n)
-    var reach = p.w.dot(best.n)
+    const p = pair.support(best.n)
+    const reach = p.w.dot(best.n)
     if (reach - best.d <= 1e-4f + 1e-3f * abs(best.d) || n == EPA_POINTS) break
     v[n] = p
     // Remove what the new point sees. Edges seen once form the rim.
@@ -232,12 +232,12 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
     var i: usize = 0
     var broken = false
     while (i < count) {
-      var f = faces[i]
+      const f = faces[i]
       if (f.d != HUGE && f.n.dot(p.w) - f.d <= 1e-7f) {
         i++
         continue
       }
-      var loop: [4]u32 = { f.a, f.b, f.c, f.a }
+      const loop: [4]u32 = { f.a, f.b, f.c, f.a }
       for (var e: usize = 0; e < 3; e++) {
         var twin = false
         for (var k: usize = 0; k < edges; k++) {
@@ -269,22 +269,22 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
     n++
   }
   // Barycentric coordinates of the origin's projection on the best face.
-  var a = v[best.a]
-  var b = v[best.b]
-  var c = v[best.c]
-  var o = best.n.scale(best.d)
-  var u = b.w.sub(a.w)
-  var w = c.w.sub(a.w)
-  var r = o.sub(a.w)
-  var uu = len2(u)
-  var uw = u.dot(w)
-  var ww = len2(w)
-  var ru = r.dot(u)
-  var rw = r.dot(w)
-  var det = uu * ww - uw * uw
-  var y = det > 0.0f ? (ww * ru - uw * rw) / det : 0.0f
-  var z = det > 0.0f ? (uu * rw - uw * ru) / det : 0.0f
-  var pa = madd(madd(a.a.scale(1.0f - y - z), b.a, y), c.a, z)
+  const a = v[best.a]
+  const b = v[best.b]
+  const c = v[best.c]
+  const o = best.n.scale(best.d)
+  const u = b.w.sub(a.w)
+  const w = c.w.sub(a.w)
+  const r = o.sub(a.w)
+  const uu = len2(u)
+  const uw = u.dot(w)
+  const ww = len2(w)
+  const ru = r.dot(u)
+  const rw = r.dot(w)
+  const det = uu * ww - uw * uw
+  const y = det > 0.0f ? (ww * ru - uw * rw) / det : 0.0f
+  const z = det > 0.0f ? (uu * rw - uw * ru) / det : 0.0f
+  const pa = madd(madd(a.a.scale(1.0f - y - z), b.a, y), c.a, z)
   // The support direction points out of A - B, which is the way B must leave.
   return Gap { -best.d, best.n, pa, pa.sub(o) }
 }
@@ -292,25 +292,25 @@ fn penetrate(pair: &Pair, s: &Simplex) -> Gap {
 /// Distance between the cores, ignoring their rounding. `b` sits at `pose` in
 /// the frame of `a`. `guess` is a direction from A to B, for instance the last normal.
 pub fn gap(a: &Core, b: &Core, pose: Pose, guess: Vec3) -> Gap {
-  var pair: Pair = { unsafe { @cast<*const Core>(a) }, unsafe { @cast<*const Core>(b) }, Mat3.fromQuat(pose.q), pose.p }
+  const pair: Pair = { unsafe { @cast<*const Core>(a) }, unsafe { @cast<*const Core>(b) }, Mat3.fromQuat(pose.q), pose.p }
   var s: Simplex = {}
   s.v[0] = pair.support(guess)
   s.n = 1
   var v = s.v[0].w
   var last = HUGE
   for (var i: u32 = 0; i < 32; i++) {
-    var d = len2(v)
+    const d = len2(v)
     if (d < 1e-12f) return penetrate(&pair, &s)
     if (d >= last) break
     last = d
-    var p = pair.support(neg(v))
+    const p = pair.support(neg(v))
     if (d - v.dot(p.w) <= 1e-5f * d) break
     var repeated = false
     for (var k: usize = 0; k < s.n; k++) {
       if (s.v[k].w.x == p.w.x && s.v[k].w.y == p.w.y && s.v[k].w.z == p.w.z) repeated = true
     }
     if (repeated) break
-    var keep = s
+    const keep = s
     s.v[s.n] = p
     s.n++
     v = s.closest()
@@ -328,7 +328,7 @@ pub fn gap(a: &Core, b: &Core, pose: Pose, guess: Vec3) -> Gap {
     pa = madd(pa, s.v[k].a, s.v[k].u)
     pb = madd(pb, s.v[k].b, s.v[k].u)
   }
-  var dist = len(v)
+  const dist = len(v)
   if (dist < 1e-6f) return penetrate(&pair, &s)
   return Gap { dist, v.scale(-1.0f / dist), pa, pb }
 }
@@ -340,18 +340,18 @@ pub struct Sweep { pub hit: bool, pub t: f32, pub normal: Vec3, pub point: Vec3,
 /// `normal` points from A to B. Shapes that start in contact hit at 0 unless
 /// they are moving apart.
 pub fn sweep(a: &Core, b: &Core, pose: Pose, motion: Vec3, target: f32) -> Sweep {
-  var miss: Sweep = { false, 1.0f, vec(0.0f, 1.0f, 0.0f), vec(0.0f, 0.0f, 0.0f) }
-  var round = a.round + b.round
+  const miss: Sweep = { false, 1.0f, vec(0.0f, 1.0f, 0.0f), vec(0.0f, 0.0f, 0.0f) }
+  const round = a.round + b.round
   var t: f32 = 0.0f
   var at = pose
   var guess = unit(pose.p, vec(0.0f, 1.0f, 0.0f))
-  var speed = len(motion)
-  var tolerance = max(1e-4f, 0.05f * target)
+  const speed = len(motion)
+  const tolerance = max(1e-4f, 0.05f * target)
   for (var i: u32 = 0; i < 48; i++) {
     at.p = madd(pose.p, motion, t)
-    var g = gap(a, b, at, guess)
-    var d = g.distance - round - target
-    var closing = -motion.dot(g.normal)
+    const g = gap(a, b, at, guess)
+    const d = g.distance - round - target
+    const closing = -motion.dot(g.normal)
     if (d <= tolerance) {
       if (closing <= 0.0f) return miss
       return Sweep { true, t, g.normal, madd(g.a, g.normal, a.round) }

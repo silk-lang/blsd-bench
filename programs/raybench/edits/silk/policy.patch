@@ -1,6 +1,6 @@
 --- a/bvh.silk
 +++ b/bvh.silk
-@@ -11,7 +11,7 @@ import vecmath { Vec3, v3, TMIN, TMAX, ROBUST }
+@@ -11,7 +11,7 @@
  import scene { Prim, PRIM_SPHERE }
  import intersect { GPrim, Hit, Counters, hitPrim }
  

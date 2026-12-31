@@ -11,7 +11,7 @@
 +}
 --- a/cli.silk
 +++ b/cli.silk
-@@ -10,6 +10,7 @@ import scene { Scene, parseScene }
+@@ -10,6 +10,7 @@
  import render { render, RenderStats, newRenderStats }
  import intersect { Counters, newCounters, makeGeometry, closestBrute }
  import bvh { buildBvh, summary, newTracer, closestBvh }
@@ -19,11 +19,11 @@
  import rayio { checkRays, rayOrigin, rayDirection, newHits, pushHit }
  
  pub struct Options<'a> {
-@@ -262,6 +263,9 @@ fn cmdRender(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
+@@ -262,6 +263,9 @@
        _ = m.push(' ')
        _ = m.pushU64(st.tiles[w])
      }
-+    var header = img.len() - @cast<usize>(sc.width) * @cast<usize>(sc.height) * 3
++    const header = img.len() - @cast<usize>(sc.width) * @cast<usize>(sc.height) * 3
 +    _ = m.pushStr("\nchecksum ")
 +    _ = m.pushU64(checksum(img.asBytes()[header..img.len()]))
      io.eprintln(m.asStr())

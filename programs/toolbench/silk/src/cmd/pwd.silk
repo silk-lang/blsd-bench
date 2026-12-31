@@ -9,13 +9,13 @@ import lib.stream
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
   if (args.len > o.index) return diag.usage("extra operand: ", args[o.index])
   var b = ByteBuf.new(heap.allocRef())
-  var r = fsx.getCwd(&mut b)
+  const r = fsx.getCwd(&mut b)
   if (r != 0) {
     diag.say(diag.reason(r))
     return 2

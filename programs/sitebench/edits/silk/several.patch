@@ -3,7 +3,7 @@
 @@ -6,7 +6,7 @@
    var run: usize = 0
    for (var i: usize = 0; i < text.len; i++) {
-     var c = text[i]
+     const c = text[i]
 -    if (c != '&' && c != '<' && c != '>' && c != '"' && !(apos && c == '\'')) continue
 +    if (c != '&' && c != '<' && c != '>' && c != '"' && c != '\'') continue
      if (i > run) { _ = out.pushBytes(text[run..i]) }
@@ -56,7 +56,7 @@
 +/// Inline trees, slugs (with _2, _3 ... suffixes in document order) and
  /// the table of contents.
  fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
-   var n = p.doc.nodes.len()
+   const n = p.doc.nodes.len()
 @@ -75,7 +75,7 @@
      while (p.hasAnchor(s.asBytes())) {
        s.clear()
@@ -74,8 +74,8 @@
  
 -fn renderBlock(out: &mut Body, p: &Page, i: usize) {
 +fn renderBlock(out: &mut Body, p: &Page, i: usize, selfLink: bool) {
-   var doc = &p.doc
-   var nd = doc.node(i)
+   const doc = &p.doc
+   const nd = doc.node(i)
    if (nd.kind == Kind.Heading) {
 @@ -22,6 +22,11 @@
      _ = out.html.pushStr(" id=\"")
@@ -136,7 +136,7 @@
 @@ -324,7 +324,7 @@
      if (pi != NONE) {
        apply(&mut pages.asMutSlice()[pi], &mut res)
-       var fm = &mut all.asMutSlice()[pubs[k]]
+       const fm = &mut all.asMutSlice()[pubs[k]]
 -      renderBody(&mut fm.body, &pages.asSlice()[pi])
 +      renderBody(&mut fm.body, &pages.asSlice()[pi], true)
        fm.hasBody = true

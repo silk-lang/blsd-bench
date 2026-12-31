@@ -44,10 +44,10 @@ fn glob(pat: &[u8], pi0: usize, name: &[u8], ni0: usize) -> bool {
       while (end < pat.len && pat[end] != ']') end++
       if (end < pat.len) {
         var body = pat[pi + 1..end]
-        var neg = body.len > 0 && (body[0] == '!' || body[0] == '^')
+        const neg = body.len > 0 && (body[0] == '!' || body[0] == '^')
         if (neg) body = body[1..body.len]
         var hit = false
-        var x = name[ni]
+        const x = name[ni]
         var k: usize = 0
         while (k < body.len) {
           if (k + 2 < body.len && body[k + 1] == '-') {
@@ -86,16 +86,16 @@ fn lastComponent(p: &[u8]) -> &[u8] {
 }
 
 fn matches(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat) -> bool {
-  var ns = ex.names.asSlice()
+  const ns = ex.names.asSlice()
   var i: usize = 0
   while (i < ns.len) {
     if (!glob(ns[i], 0, name, 0)) return false
     i = i + 1
   }
-  var ts = ex.types.asBytes()
+  const ts = ex.types.asBytes()
   i = 0
   while (i < ts.len) {
-    var t = ts[i]
+    const t = ts[i]
     if (t == 'f' && !fsx.isReg(st.mode)) return false
     if (t == 'd' && !fsx.isDir(st.mode)) return false
     if (t == 'l' && !fsx.isLnk(st.mode)) return false
@@ -123,12 +123,12 @@ fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth
   }
   if (fsx.isDir(st.mode) && (ex.maxdepth < 0 || @cast<i64>(depth) < ex.maxdepth)) {
     var names = Vec<ByteBuf>.new(al)
-    var err = fsx.listDir(al, path, &mut names)
+    const err = fsx.listDir(al, path, &mut names)
     if (err != 0) {
       diag.fileError(path, diag.reason(err))
       return 2
     }
-    var ns = names.asSlice()
+    const ns = names.asSlice()
     var sub = ByteBuf.new(al)
     var i: usize = 0
     while (i < ns.len) {
@@ -146,13 +146,13 @@ fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth
 }
 
 pub fn main(args: &[str<'static>]) -> i32 {
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var k: usize = 1
   while (k < args.len && !(args[k].len > 0 && args[k][0] == '-')) k++
-  var firstExpr = k
+  const firstExpr = k
   var ex: Expr = { .names = Vec<&'static [u8]>.new(al), .types = ByteBuf.new(al), .empty = false, .mindepth = 0, .maxdepth = -1 }
   while (k < args.len) {
-    var a = args[k]
+    const a = args[k]
     if (a == "-print") {
       k = k + 1
       continue
@@ -164,14 +164,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     if (a != "-name" && a != "-type" && a != "-maxdepth" && a != "-mindepth") return diag.usage("invalid argument: ", a)
     if (k + 1 >= args.len) return diag.usage("missing argument: ", a)
-    var v = args[k + 1]
+    const v = args[k + 1]
     if (a == "-name") {
       _ = ex.names.push(v)
     } else if (a == "-type") {
       if (v.len != 1 || (v[0] != 'f' && v[0] != 'd' && v[0] != 'l')) return diag.usage("invalid argument: ", v)
       _ = ex.types.push(v[0])
     } else {
-      var n = numconv.parseCount(v)
+      const n = numconv.parseCount(v)
       if (n < 0) return diag.usage("invalid number: ", v)
       if (a == "-maxdepth") {
         ex.maxdepth = n
@@ -184,7 +184,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var status: i32 = 0
   var p: usize = 1
   while (p < firstExpr || (firstExpr == 1 && p == 1)) {
-    var op: &[u8] = firstExpr == 1 ? "." : args[p]
+    const op: &[u8] = firstExpr == 1 ? "." : args[p]
     p = p + 1
     var st = fsx.emptyStat()
     if (!fsx.lstatOrReport(op, &mut st)) {

@@ -42,7 +42,7 @@ pub struct Options {
 }
 
 fn readCounted(a: AllocRef, src: &[u8], rel: &[u8], st: &mut Stats) -> Result<ByteBuf, SiteError> {
-  var data = try readSource(a, src, rel)
+  const data = try readSource(a, src, rel)
   st.filesDiscovered++
   st.bytesRead = st.bytesRead + @cast<u64>(data.len())
   return .Ok(data)
@@ -61,22 +61,22 @@ fn checkInputs(a: AllocRef, src: &[u8]) -> Result<bool, SiteError> {
 }
 
 fn loadTemplates(a: AllocRef, src: &[u8], st: &mut Stats) -> Result<Templates, SiteError> {
-  var names = try listTemplates(a, src)
+  const names = try listTemplates(a, src)
   var ts: Templates = { .list = Vec<Tpl>.new(a) }
-  var ns = names.asSlice()
+  const ns = names.asSlice()
   for (var i: usize = 0; i < ns.len; i++) {
-    var nm = ns[i].asBytes()
+    const nm = ns[i].asBytes()
     var rel = ByteBuf.new(a)
     _ = rel.pushStr("templates/")
     _ = rel.pushBytes(nm)
-    var stem = nm[0..nm.len - 5]
+    const stem = nm[0..nm.len - 5]
     if (!isName(stem)) return .Err(siteError(a, BAD_PATH, rel.asBytes(), 0))
-    var data = try readCounted(a, src, rel.asBytes(), st)
+    const data = try readCounted(a, src, rel.asBytes(), st)
     match firstInvalidUtf8(data.asBytes()) {
       .Some(off) => { return .Err(siteError(a, BAD_UTF8, rel.asBytes(), off)) },
       .None => {},
     }
-    var h = fnv1a64(data.asBytes())
+    const h = fnv1a64(data.asBytes())
     var t = try parseTemplate(a, stem, rel.asBytes(), data)
     t.hash = h
     _ = ts.list.push(t)
@@ -87,7 +87,7 @@ fn loadTemplates(a: AllocRef, src: &[u8], st: &mut Stats) -> Result<Templates, S
 
 /// `content/` + segments of [a-z0-9_-]+ + `.md`.
 fn validPagePath(rel: &[u8]) -> bool {
-  var s = rel[8..rel.len - 3]
+  const s = rel[8..rel.len - 3]
   var b: usize = 0
   while (b <= s.len) {
     var e = b
@@ -117,8 +117,8 @@ fn byBytes(x: &ByteBuf, y: &ByteBuf) -> Ordering {
 }
 
 fn writeOutput(a: AllocRef, out: &[u8], rel: &[u8], data: &[u8], st: &mut Stats) -> Result<bool, SiteError> {
-  var dest = srcPath(a, out, rel)
-  var db = dest.asBytes()
+  const dest = srcPath(a, out, rel)
+  const db = dest.asBytes()
   var slash = db.len
   while (slash > 0 && db[slash - 1] != '/') slash--
   if (slash > 0 && !ensureDir(a, db[0..slash - 1])) return .Err(siteError(a, IO, rel, 0))
@@ -135,23 +135,23 @@ fn validPageTemplate(ts: &Templates, name: &[u8]) -> bool {
 /// True when the closure of template t (itself plus every template reached
 /// through partials, in any branch) contains a changed template.
 fn closureChanged(ts: &Templates, t: usize, changed: &[bool], seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> bool {
-  var ss = seen.asMutSlice()
+  const ss = seen.asMutSlice()
   for (var i: usize = 0; i < ss.len; i++) ss[i] = false
   todo.clear()
   _ = todo.push(t)
   while (todo.len() > 0) {
-    var n = todo.asSlice()[todo.len() - 1]
+    const n = todo.asSlice()[todo.len() - 1]
     _ = todo.pop()
     if (n == NONE || seen.asSlice()[n]) continue
     seen.asMutSlice()[n] = true
     if (changed[n]) return true
-    var tp = ts.tpl(n)
-    var ns = tp.nodes.asSlice()
+    const tp = ts.tpl(n)
+    const ns = tp.nodes.asSlice()
     for (var k: usize = 0; k < ns.len; k++) {
       if (ns[k].kind != TKind.Partial) continue
       var tgt = ns[k].target
       if (tgt == NONE) {
-        var nm = tp.src.asBytes()[ns[k].text.start..ns[k].text.end]
+        const nm = tp.src.asBytes()[ns[k].text.start..ns[k].text.end]
         tgt = ts.find(nm)
       }
       _ = todo.push(tgt)
@@ -162,7 +162,7 @@ fn closureChanged(ts: &Templates, t: usize, changed: &[bool], seen: &mut Vec<boo
 
 /// Index in all of the published page at rel, or NONE.
 fn lookup(map: &HashMap<str, usize>, rel: &[u8]) -> usize {
-  var k: str = rel
+  const k: str = rel
   return match map.get(&k) {
     .Some(v) => *v,
     .None => NONE,
@@ -172,13 +172,13 @@ fn lookup(map: &HashMap<str, usize>, rel: &[u8]) -> usize {
 /// The page body with every label slot filled with the escaped current
 /// title of its target.
 fn fillBody(out: &mut ByteBuf, f: &Facts, all: &[Facts], published: &HashMap<str, usize>) {
-  var html = f.body.html.asBytes()
+  const html = f.body.html.asBytes()
   var prev: usize = 0
-  var n = f.body.slotCount()
+  const n = f.body.slotCount()
   for (var i: usize = 0; i < n; i++) {
-    var pos = f.body.slotPos(i)
+    const pos = f.body.slotPos(i)
     _ = out.pushBytes(html[prev..pos])
-    var t = lookup(published, f.body.slotRel(i))
+    const t = lookup(published, f.body.slotRel(i))
     if (t != NONE) escapeText(out, all[t].titleBytes())
     prev = pos
   }
@@ -187,9 +187,9 @@ fn fillBody(out: &mut ByteBuf, f: &Facts, all: &[Facts], published: &HashMap<str
 
 /// True when the body cross-references a page whose title changed.
 fn refsChangedTitle(f: &Facts, published: &HashMap<str, usize>, titleChanged: &[bool]) -> bool {
-  var n = f.body.slotCount()
+  const n = f.body.slotCount()
   for (var i: usize = 0; i < n; i++) {
-    var t = lookup(published, f.body.slotRel(i))
+    const t = lookup(published, f.body.slotRel(i))
     if (t != NONE && titleChanged[t]) return true
   }
   return false
@@ -204,17 +204,17 @@ struct Outputs<'a> {
 
 /// True when OUT/rel is not a regular file (only asked in incremental builds).
 fn missingOutput(a: AllocRef, out: &[u8], rel: &[u8]) -> bool {
-  var p = srcPath(a, out, rel)
+  const p = srcPath(a, out, rel)
   return lstatKind(a, p.asBytes()) != KIND_FILE
 }
 
 /// Writes output rel unless the previous build wrote the same bytes and the
 /// file is still there (spec/m3.md section 5). Returns its hash.
 fn writeChanged(a: AllocRef, o: &Options, ou: &Outputs, rel: &[u8], data: &[u8], missing: bool, st: &mut Stats) -> Result<u64, SiteError> {
-  var h = fnv1a64(data)
+  const h = fnv1a64(data)
   var write = !ou.hasOld || missing
   if (!write) {
-    var k: str = rel
+    const k: str = rel
     write = match ou.oldHash.get(&k) {
       .Some(v) => *v != h,
       .None => true,
@@ -227,14 +227,14 @@ fn writeChanged(a: AllocRef, o: &Options, ou: &Outputs, rel: &[u8], data: &[u8],
 /// Total size of the regular files directly in CACHE (spec/m3.md section
 /// 6; reported, not compared). Falls back to the cache file's size.
 fn cacheDirBytes(a: AllocRef, dir: &[u8], fallback: u64) -> u64 {
-  var names = match fs.listDir(a, dir) {
+  const names = match fs.listDir(a, dir) {
     .Ok(v) => v,
     .Err(_) => { return fallback },
   }
   var total: u64 = 0
-  var ns = names.asSlice()
+  const ns = names.asSlice()
   for (var i: usize = 0; i < ns.len; i++) {
-    var p = srcPath(a, dir, ns[i].asBytes())
+    const p = srcPath(a, dir, ns[i].asBytes())
     match fs.lstat(a, p.asStr()) {
       .Ok(m) => { if (m.isFile) total = total + m.size },
       .Err(_) => {},
@@ -245,7 +245,7 @@ fn cacheDirBytes(a: AllocRef, dir: &[u8], fallback: u64) -> u64 {
 
 /// Runs a full or incremental build. Returns the work counters on success.
 pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
-  var src: &[u8] = o.src
+  const src: &[u8] = o.src
   var st = newStats()
   _ = try checkInputs(a, src)
 
@@ -255,44 +255,44 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   var all = Vec<Facts>.new(a)
   var old = noCache(a)
   if (o.mode == Mode.Incremental) { old = loadCache(a, o.cache, o.out, &mut all, &mut terms) }
-  var hasOld = old.ok
+  const hasOld = old.ok
   st.cacheUsed = hasOld ? 1 : 0
-  var oldCount = all.len()
+  const oldCount = all.len()
   var oldMap = HashMap<str, usize>.new(a)
   for (var i: usize = 0; i < oldCount; i++) {
-    var key = keyText(all.at(i).rel.asBytes())
+    const key = keyText(all.at(i).rel.asBytes())
     _ = oldMap.insert(key, i)
   }
 
   // Phase 1.
-  var cdata = try readCounted(a, src, "site.conf", &mut st)
-  var conf = try parseConfig(a, cdata.asBytes())
-  var confHash = fnv1a64(cdata.asBytes())
-  var ts = try loadTemplates(a, src, &mut st)
+  const cdata = try readCounted(a, src, "site.conf", &mut st)
+  const conf = try parseConfig(a, cdata.asBytes())
+  const confHash = fnv1a64(cdata.asBytes())
+  const ts = try loadTemplates(a, src, &mut st)
 
   // Phase 2: pages, in path order; cur holds their indices in all.
-  var paths = try discoverPages(a, src)
-  var ps = paths.asSlice()
+  const paths = try discoverPages(a, src)
+  const ps = paths.asSlice()
   var pages = Vec<Page>.new(a)
   var cur = Vec<usize>.new(a)
   _ = cur.reserve(ps.len)
   var sc = newScratch(a)
   for (var i: usize = 0; i < ps.len; i++) {
-    var rel = ps[i].asBytes()
+    const rel = ps[i].asBytes()
     if (!validPagePath(rel)) return .Err(siteError(a, BAD_PATH, rel, 0))
-    var data = try readCounted(a, src, rel, &mut st)
-    var h = fnv1a64(data.asBytes())
-    var oi = lookup(&oldMap, rel)
+    const data = try readCounted(a, src, rel, &mut st)
+    const h = fnv1a64(data.asBytes())
+    const oi = lookup(&oldMap, rel)
     if (oi != NONE && all.at(oi).hash == h) {
-      var f = all.at(oi)
+      const f = all.at(oi)
       if (f.templateOff != NO_OFF && !validPageTemplate(&ts, f.templateName())) {
         return .Err(siteError(a, BAD_VALUE, rel, @cast<usize>(f.templateOff)))
       }
       _ = cur.push(oi)
       continue
     }
-    var pg = try parsePage(a, rel, data, &ts, &mut sc)
-    var f = factsFromPage(a, &pg, pages.len(), h, &ts, &mut terms)
+    const pg = try parsePage(a, rel, data, &ts, &mut sc)
+    const f = factsFromPage(a, &pg, pages.len(), h, &ts, &mut terms)
     _ = pages.push(pg)
     _ = cur.push(all.len())
     _ = all.push(f)
@@ -301,18 +301,18 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
 
   // Phase 3: published pages (path order equals URL order), collisions,
   // links.
-  var cs = cur.asSlice()
+  const cs = cur.asSlice()
   var pubIdx = Vec<usize>.new(a)
   var published = HashMap<str, usize>.new(a)
   for (var i: usize = 0; i < cs.len; i++) {
     if (all.at(cs[i]).draft) continue
     _ = pubIdx.push(cs[i])
-    var key = keyText(all.at(cs[i]).rel.asBytes())
+    const key = keyText(all.at(cs[i]).rel.asBytes())
     _ = published.insert(key, cs[i])
   }
-  var pubs = pubIdx.asSlice()
+  const pubs = pubIdx.asSlice()
   for (var k: usize = 0; k < pubs.len; k++) {
-    var u = all.at(pubs[k]).url.asBytes()
+    const u = all.at(pubs[k]).url.asBytes()
     if (bytesEq(u, "nav.html") || bytesEq(u, "search.json") || bytesEq(u, "sitemap.xml")) {
       return .Err(siteError(a, OUTPUT_COLLISION, all.at(pubs[k]).rel.asBytes(), 0))
     }
@@ -320,22 +320,22 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   for (var k: usize = 0; k < pubs.len; k++) {
     var res = try resolveFacts(a, all.asSlice(), pubs[k], &published)
     st.linksResolved = st.linksResolved + res.count
-    var pi = all.at(pubs[k]).page
+    const pi = all.at(pubs[k]).page
     if (pi != NONE) {
       apply(&mut pages.asMutSlice()[pi], &mut res)
-      var fm = &mut all.asMutSlice()[pubs[k]]
+      const fm = &mut all.asMutSlice()[pubs[k]]
       renderBody(&mut fm.body, &pages.asSlice()[pi])
       fm.hasBody = true
     }
   }
 
   // What must be rendered (spec/m3.md section 5).
-  var nt = ts.list.len()
+  const nt = ts.list.len()
   var tplChanged = Vec<bool>.new(a)
   for (var t: usize = 0; t < nt; t++) {
-    var tp = ts.tpl(t)
+    const tp = ts.tpl(t)
     var changed = true
-    var on = old.tplNames.asSlice()
+    const on = old.tplNames.asSlice()
     for (var q: usize = 0; q < on.len; q++) {
       if (on[q].asBytes() == tp.name.asBytes()) {
         changed = old.tplHashes.asSlice()[q] != tp.hash
@@ -350,21 +350,21 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   var seen = Vec<bool>.new(a)
   _ = seen.pushRepeated(false, nt)
   var todo = Vec<usize>.new(a)
-  var confChanged = !hasOld || old.confHash != confHash
+  const confChanged = !hasOld || old.confHash != confHash
   var titleChanged = Vec<bool>.new(a)
   _ = titleChanged.pushRepeated(false, all.len())
   for (var k: usize = 0; k < pubs.len; k++) {
-    var f = all.at(pubs[k])
+    const f = all.at(pubs[k])
     if (f.page == NONE) continue
-    var oi = lookup(&oldMap, f.rel.asBytes())
+    const oi = lookup(&oldMap, f.rel.asBytes())
     if (oi != NONE && !all.at(oi).draft && all.at(oi).titleBytes() != f.titleBytes()) {
       titleChanged.asMutSlice()[pubs[k]] = true
     }
   }
   var ou: Outputs = { .hasOld = hasOld, .oldHash = HashMap<str, u64>.new(a) }
-  var op = old.outPaths.asSlice()
+  const op = old.outPaths.asSlice()
   for (var i: usize = 0; i < op.len; i++) {
-    var key = op[i].asStr()
+    const key = op[i].asStr()
     _ = ou.oldHash.insert(key, old.outHashes.asSlice()[i])
   }
 
@@ -383,17 +383,17 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   var body = ByteBuf.new(a)
   var html = ByteBuf.new(a)
   for (var k: usize = 0; k < pubs.len; k++) {
-    var idx = pubs[k]
+    const idx = pubs[k]
     var hout: u64 = 0
     {
-      var pgs = all.asSlice()
-      var p = &pgs[idx]
-      var t = ts.find(p.templateName())
+      const pgs = all.asSlice()
+      const p = &pgs[idx]
+      const t = ts.find(p.templateName())
       if (closure.asSlice()[t] == 0) {
         closure.asMutSlice()[t] = closureChanged(&ts, t, tplChanged.asSlice(), &mut seen, &mut todo) ? 2 : 1
       }
-      var missing = hasOld && missingOutput(a, o.out, p.url.asBytes())
-      var need = !hasOld || p.page != NONE || confChanged || closure.asSlice()[t] == 2 || missing
+      const missing = hasOld && missingOutput(a, o.out, p.url.asBytes())
+      const need = !hasOld || p.page != NONE || confChanged || closure.asSlice()[t] == 2 || missing
         || refsChangedTitle(p, &published, titleChanged.asSlice())
       if (!need) continue
       body.clear()
@@ -405,17 +405,17 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
       st.pagesRendered++
       hout = try writeChanged(a, o, &ou, p.url.asBytes(), html.asBytes(), missing, &mut st)
     }
-    var fm = &mut all.asMutSlice()[idx]
+    const fm = &mut all.asMutSlice()[idx]
     fm.outHash = hout
     fm.hasOutHash = true
   }
-  var pgs = all.asSlice()
+  const pgs = all.asSlice()
 
   var globals = Vec<u64>.new(a)
   html.clear()
   frames.clear()
   _ = frames.push({ .scope = S_NAV, .page = 0, .tag = 0 })
-  var t = ts.find("nav")
+  const t = ts.find("nav")
   render(&ts, t, ts.tpl(t).nodes.asSlice()[0].firstChild, &mut frames, &conf, pgs, nav.asSlice(), "", "", &mut html)
   var miss = hasOld && missingOutput(a, o.out, "nav.html")
   _ = globals.push(try writeChanged(a, o, &ou, "nav.html", html.asBytes(), miss, &mut st))
@@ -424,8 +424,8 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   html.clear()
   _ = html.pushStr("{\"pages\":[\n")
   for (var k: usize = 0; k < pubs.len; k++) {
-    var p = &pgs[pubs[k]]
-    var tc = p.terms.asSlice()
+    const p = &pgs[pubs[k]]
+    const tc = p.terms.asSlice()
     for (var q: usize = 0; q < tc.len; q++) {
       _ = posts.push({ .term = tc[q].id, .page = k, .count = tc[q].count })
     }
@@ -463,11 +463,11 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   } else {
     var changed = Vec<bool>.new(a)
     _ = changed.pushRepeated(false, terms.count())
-    var none = Vec<TermCount>.new(a)
+    const none = Vec<TermCount>.new(a)
     for (var k: usize = 0; k < pubs.len; k++) {
-      var p = &pgs[pubs[k]]
+      const p = &pgs[pubs[k]]
       if (p.page == NONE) continue
-      var oi = lookup(&oldMap, p.rel.asBytes())
+      const oi = lookup(&oldMap, p.rel.asBytes())
       if (oi != NONE && !pgs[oi].draft) {
         terms.markDiff(pgs[oi].terms.asSlice(), p.terms.asSlice(), &mut changed)
       } else {
@@ -479,7 +479,7 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
       terms.markDiff(pgs[oi].terms.asSlice(), none.asSlice(), &mut changed)
     }
     var n: u64 = 0
-    var chs = changed.asSlice()
+    const chs = changed.asSlice()
     for (var i: usize = 0; i < chs.len; i++) {
       if (chs[i]) n++
     }
@@ -489,24 +489,24 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   // Stale managed outputs, in ascending path order.
   var produced = HashMap<str, usize>.new(a)
   for (var k: usize = 0; k < pubs.len; k++) {
-    var key = pgs[pubs[k]].url.asStr()
+    const key = pgs[pubs[k]].url.asStr()
     _ = produced.insert(key, k)
   }
   for (var g: usize = 0; g < 3; g++) { _ = produced.insert(globalName(g), g) }
   var stale = Vec<ByteBuf>.new(a)
   for (var i: usize = 0; i < op.len; i++) {
-    var key = op[i].asStr()
+    const key = op[i].asStr()
     if (produced.contains(&key)) continue
     var b = ByteBuf.new(a)
     _ = b.pushBytes(op[i].asBytes())
     _ = stale.push(b)
   }
   slice.sortBy<ByteBuf>(stale.asMutSlice(), byBytes)
-  var ss = stale.asSlice()
+  const ss = stale.asSlice()
   for (var i: usize = 0; i < ss.len; i++) {
-    var dest = srcPath(a, o.out, ss[i].asBytes())
+    const dest = srcPath(a, o.out, ss[i].asBytes())
     if (lstatKind(a, dest.asBytes()) != KIND_FILE) continue
-    var ok = match fs.removeFile(a, dest.asStr()) {
+    const ok = match fs.removeFile(a, dest.asStr()) {
       .Ok(_) => true,
       .Err(_) => false,
     }
@@ -515,7 +515,7 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
   }
 
   // The cache, last.
-  var size = match saveCache(a, o.cache, o.out, confHash, &ts, pgs, cur.asSlice(), pubs, globals.asSlice(), &terms) {
+  const size = match saveCache(a, o.cache, o.out, confHash, &ts, pgs, cur.asSlice(), pubs, globals.asSlice(), &terms) {
     .Some(n) => n,
     .None => { return .Err(siteError(a, IO, o.cache, 0)) },
   }

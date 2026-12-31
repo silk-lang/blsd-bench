@@ -16,10 +16,10 @@ pub struct Soft { pub rate: f32, pub mass: f32, pub impulse: f32, }
 
 pub fn soften(hertz: f32, damping: f32, h: f32) -> Soft {
   if (hertz <= 0.0f) return Soft { 0.0f, 1.0f, 0.0f }
-  var omega = 2.0f * PI * hertz
-  var x = 2.0f * damping + h * omega
-  var y = h * omega * x
-  var z = 1.0f / (1.0f + y)
+  const omega = 2.0f * PI * hertz
+  const x = 2.0f * damping + h * omega
+  const y = h * omega * x
+  const z = 1.0f / (1.0f + y)
   return Soft { omega / x, y * z, z }
 }
 
@@ -93,7 +93,7 @@ impl Work {
   /// A spring as strong as everything that hangs on the joint needs.
   fn load(self: &Self, s: Soft, mass: f32) -> Soft {
     if (self.weight <= mass || mass <= 0.0f || s.impulse <= 0.0f) return s
-    var a = (1.0f / s.impulse - 1.0f) * self.weight / mass
+    const a = (1.0f / s.impulse - 1.0f) * self.weight / mass
     return Soft { s.rate, a / (1.0f + a), 1.0f / (1.0f + a) }
   }
   /// Has rows that the tree solver doesn't handle.
@@ -108,7 +108,7 @@ fn push(w: &mut Work, r: Row, ia: &Inert, ib: &Inert) {
   var row = r
   row.ia = ia.i.mul(r.la)
   row.ib = ib.i.mul(r.lb)
-  var k = r.la.dot(row.ia) + r.lb.dot(row.ib) + mul3(r.u, r.u).dot(ia.m.add(ib.m))
+  const k = r.la.dot(row.ia) + r.lb.dot(row.ib) + mul3(r.u, r.u).dot(ia.m.add(ib.m))
   row.mass = k > 1e-12f ? 1.0f / k : 0.0f
   if (r.kind == .Spring && len2(r.u) == 0.0f) {
     row.soft = w.load(r.soft, row.mass)
@@ -177,9 +177,9 @@ fn limit(w: &mut Work, base: Row, value: f32, lo: f32, hi: f32, slot: u32, ia: &
 
 /// skew(r) * I * skew(r)^T, the share of an anchor's lever in its mass.
 fn lever(i: &Mat3, r: Vec3) -> Mat3 {
-  var x = vec(0.0f, r.z, -r.y)
-  var y = vec(-r.z, 0.0f, r.x)
-  var z = vec(r.y, -r.x, 0.0f)
+  const x = vec(0.0f, r.z, -r.y)
+  const y = vec(-r.z, 0.0f, r.x)
+  const z = vec(r.y, -r.x, 0.0f)
   // Rows of skew(r) turned around: a force along e gives the torque r x e.
   return Mat3 { i.mul(x).cross(r), i.mul(y).cross(r), i.mul(z).cross(r) }
 }
@@ -188,18 +188,18 @@ const X_AXIS: Vec3 = { 1.0, 0.0, 0.0 }
 
 /// Rows for the current pose of the two bodies.
 unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const Inert, h: f32) {
-  var a = states + w.sa
-  var b = states + w.sb
-  var ia = &*(inerts + w.sa)
-  var ib = &*(inerts + w.sb)
-  var info = &j.info
+  const a = states + w.sa
+  const b = states + w.sb
+  const ia = &*(inerts + w.sa)
+  const ib = &*(inerts + w.sb)
+  const info = &j.info
   w.count = 0
-  var ra = rotate((*a).q, w.pa)
-  var rb = rotate((*b).q, w.pb)
-  var d = w.gap.add((*b).move).sub((*a).move).add(rb).sub(ra)
-  var qa = (*a).q.mul(w.qa)
-  var qb = (*b).q.mul(w.qb)
-  var o = vec(0.0f, 0.0f, 0.0f)
+  const ra = rotate((*a).q, w.pa)
+  const rb = rotate((*b).q, w.pb)
+  const d = w.gap.add((*b).move).sub((*a).move).add(rb).sub(ra)
+  const qa = (*a).q.mul(w.qa)
+  const qb = (*b).q.mul(w.qb)
+  const o = vec(0.0f, 0.0f, 0.0f)
   // A joint has six rows in the tree solver and holds some itself.
   w.budget = info.hold != .Point || info.turnLo == info.turnHi ? 0 : info.turn == .Hinge ? 1 : info.turn == .Locked ? 0 : 3
 
@@ -207,10 +207,10 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
     var rel = conj(qa).mul(qb)
     if (rel.w < 0.0f) rel = Quat { -rel.x, -rel.y, -rel.z, -rel.w }
     if (info.pose.hertz > 0.0f && info.turn != .Locked) {
-      var soft = soften(info.pose.hertz, info.pose.damping, h)
-      var most = info.pose.strength > 0.0f ? info.pose.strength * h : 3e38f
+      const soft = soften(info.pose.hertz, info.pose.damping, h)
+      const most = info.pose.strength > 0.0f ? info.pose.strength * h : 3e38f
       if (info.turn == .Hinge) {
-        var axis = rotate(qa, X_AXIS)
+        const axis = rotate(qa, X_AXIS)
         var r = blank(o, axis, axis, 16)
         r.kind = .Spring
         r.c = 2.0f * (sf.atan2(rel.x, rel.w) - sf.atan2(j.aim.x, j.aim.w))
@@ -221,9 +221,9 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
       } else {
         var turn = rel.mul(conj(j.aim))
         if (turn.w < 0.0f) turn = Quat { -turn.x, -turn.y, -turn.z, -turn.w }
-        var err = rotate(qa, rotationVector(turn))
+        const err = rotate(qa, rotationVector(turn))
         for (var i: u32 = 0; i < 3; i++) {
-          var e = vec(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f)
+          const e = vec(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f)
           var r = blank(o, e, e, 16 + i)
           r.kind = .Spring
           r.c = component(err, i)
@@ -235,7 +235,7 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
     }
     if (info.drag > 0.0f) {
       for (var i: u32 = 0; i < 3; i++) {
-        var e = vec(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f)
+        const e = vec(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f)
         var r = blank(o, e, e, 19 + i)
         r.kind = .Motor
         r.most = info.drag * h
@@ -243,15 +243,15 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
       }
     }
     if (info.turn == .Hinge || info.turn == .Cone) {
-      var xa = rotate(qa, X_AXIS)
-      var xb = rotate(qb, X_AXIS)
-      var angle = 2.0f * sf.atan2(rel.x, rel.w)
+      const xa = rotate(qa, X_AXIS)
+      const xb = rotate(qb, X_AXIS)
+      const angle = 2.0f * sf.atan2(rel.x, rel.w)
       if (info.turn == .Hinge) {
         drive(w, &info.spin, blank(o, xa, xa, 0), angle, h, 8, ia, ib)
         if (info.turnLo <= info.turnHi) limit(w, blank(o, xa, xa, 0), angle, info.turnLo, info.turnHi, 10, ia, ib)
-        var tilt = xa.cross(xb)
-        var p = rotate(qa, vec(0.0f, 1.0f, 0.0f))
-        var q = rotate(qa, vec(0.0f, 0.0f, 1.0f))
+        const tilt = xa.cross(xb)
+        const p = rotate(qa, vec(0.0f, 1.0f, 0.0f))
+        const q = rotate(qa, vec(0.0f, 0.0f, 1.0f))
         var r = blank(o, p, p, 13)
         r.c = tilt.dot(p)
         push(w, r, ia, ib)
@@ -259,11 +259,11 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
         r.c = tilt.dot(q)
         push(w, r, ia, ib)
       } else {
-        var mid = unitOr(xa.add(xb), xa)
+        const mid = unitOr(xa.add(xb), xa)
         if (info.turnLo <= info.turnHi) limit(w, blank(o, mid, mid, 0), angle, info.turnLo, info.turnHi, 10, ia, ib)
         if (info.cone < PI) {
           var n = xa.cross(xb)
-          var s = len(n)
+          const s = len(n)
           n = s > 1e-6f ? n.scale(-1.0f / s) : rotate(qa, vec(0.0f, 0.0f, 1.0f))
           var r = blank(o, n, n, 12)
           r.kind = .Lower
@@ -278,16 +278,16 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
     }
   }
 
-  var arm = ra.add(d)
+  const arm = ra.add(d)
   if (info.hold == .Point) {
     w.ra = ra
     w.rb = rb
     w.off = d
-    var k = Mat3.diagonal(ia.m.x + ib.m.x, ia.m.y + ib.m.y, ia.m.z + ib.m.z)
+    const k = Mat3.diagonal(ia.m.x + ib.m.x, ia.m.y + ib.m.y, ia.m.z + ib.m.z)
     w.linearMass = k.add(lever(&ia.i, ra)).add(lever(&ib.i, rb))
   } else if (info.hold == .Distance) {
-    var l = len(d)
-    var u = l > 1e-6f ? d.scale(1.0f / l) : vec(0.0f, 1.0f, 0.0f)
+    const l = len(d)
+    const u = l > 1e-6f ? d.scale(1.0f / l) : vec(0.0f, 1.0f, 0.0f)
     var base = blank(u, ra.cross(u), rb.cross(u), 0)
     drive(w, &info.push, base, l, h, 6, ia, ib)
     if (info.lo.x >= 0.0f && info.hi.x >= info.lo.x) limit(w, base, l, info.lo.x, info.hi.x, 0, ia, ib)
@@ -302,12 +302,12 @@ unsafe fn build(w: &mut Work, j: &JointRow, states: *const State, inerts: *const
     }
   } else if (info.hold == .Axes) {
     for (var i: u32 = 0; i < 3; i++) {
-      var u = rotate(qa, vec(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f))
-      var value = d.dot(u)
-      var base = blank(u, arm.cross(u), rb.cross(u), 0)
+      const u = rotate(qa, vec(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f))
+      const value = d.dot(u)
+      const base = blank(u, arm.cross(u), rb.cross(u), 0)
       if (i == info.along) drive(w, &info.push, base, value, h, 6, ia, ib)
-      var lo = component(info.lo, i)
-      var hi = component(info.hi, i)
+      const lo = component(info.lo, i)
+      const hi = component(info.hi, i)
       if (lo <= hi) limit(w, base, value, lo, hi, i * 2, ia, ib)
     }
   }
@@ -344,8 +344,8 @@ pub fn begin(
 }
 
 pub unsafe fn warmJoint(w: &mut Work, j: &mut JointRow, states: *State, inerts: *const Inert, h: f32) {
-  var info = &j.info
-  var pose = max(abs(j.impulse[16]), max(abs(j.impulse[17]), abs(j.impulse[18])))
+  const info = &j.info
+  const pose = max(abs(j.impulse[16]), max(abs(j.impulse[17]), abs(j.impulse[18])))
   w.strained = (info.pose.strength > 0.0f && pose >= info.pose.strength * h) || (info.spin.strength > 0.0f && abs(j.impulse[8]) >= info.spin.strength * h)
   build(w, j, states, inerts, h)
   if (w.direct) {
@@ -354,21 +354,21 @@ pub unsafe fn warmJoint(w: &mut Work, j: &mut JointRow, states: *State, inerts: 
     j.linear = vec(0.0f, 0.0f, 0.0f)
     j.angular = j.linear
   }
-  var a = states + w.sa
-  var b = states + w.sb
-  var ia = &*(inerts + w.sa)
-  var ib = &*(inerts + w.sb)
+  const a = states + w.sa
+  const b = states + w.sb
+  const ia = &*(inerts + w.sa)
+  const ib = &*(inerts + w.sb)
   for (var i: usize = 0; i < w.count; i++) {
-    var r = &w.rows[i]
+    const r = &w.rows[i]
     if (w.direct && (r.kind == .Lock || r.tied)) j.impulse[r.slot] = 0.0f
-    var p = j.impulse[r.slot]
+    const p = j.impulse[r.slot]
     (*a).v = madd((*a).v, mul3(ia.m, r.u), -p)
     (*b).v = madd((*b).v, mul3(ib.m, r.u), p)
     (*a).w = madd((*a).w, r.ia, -p)
     (*b).w = madd((*b).w, r.ib, p)
   }
-  var pull = w.locked ? j.linear : vec(0.0f, 0.0f, 0.0f)
-  var twist = w.turned ? j.angular : vec(0.0f, 0.0f, 0.0f)
+  const pull = w.locked ? j.linear : vec(0.0f, 0.0f, 0.0f)
+  const twist = w.turned ? j.angular : vec(0.0f, 0.0f, 0.0f)
   (*a).v = (*a).v.sub(mul3(ia.m, pull))
   (*b).v = (*b).v.add(mul3(ib.m, pull))
   (*a).w = (*a).w.sub(ia.i.mul(twist.add(w.ra.cross(pull))))
@@ -378,16 +378,16 @@ pub unsafe fn warmJoint(w: &mut Work, j: &mut JointRow, states: *State, inerts: 
 pub unsafe fn solveJoint(w: &mut Work, j: &mut JointRow, states: *State, inerts: *const Inert, h: f32, biased: bool) {
   // The relaxing pass sees the bodies where they moved to.
   if (!biased) build(w, j, states, inerts, h)
-  var a = states + w.sa
-  var b = states + w.sb
-  var ia = &*(inerts + w.sa)
-  var ib = &*(inerts + w.sb)
-  var soft = biased || j.info.softness > 0.0f ? w.soft : Soft { 0.0f, 1.0f, 0.0f }
+  const a = states + w.sa
+  const b = states + w.sb
+  const ia = &*(inerts + w.sa)
+  const ib = &*(inerts + w.sb)
+  const soft = biased || j.info.softness > 0.0f ? w.soft : Soft { 0.0f, 1.0f, 0.0f }
   for (var i: usize = 0; i < w.count; i++) {
-    var r = &w.rows[i]
+    const r = &w.rows[i]
     if (w.direct && (r.kind == .Lock || r.tied)) continue
-    var v = r.u.dot((*b).v.sub((*a).v)) + r.lb.dot((*b).w) - r.la.dot((*a).w)
-    var old = j.impulse[r.slot]
+    const v = r.u.dot((*b).v.sub((*a).v)) + r.lb.dot((*b).w) - r.la.dot((*a).w)
+    const old = j.impulse[r.slot]
     var next: f32 = 0.0f
     match r.kind {
       .Lock => { next = old - r.mass * soft.mass * (v + soft.rate * r.c) - soft.impulse * old },
@@ -399,7 +399,7 @@ pub unsafe fn solveJoint(w: &mut Work, j: &mut JointRow, states: *State, inerts:
       .Spring => { next = clamp(old - r.mass * r.soft.mass * (v + r.soft.rate * r.c) - r.soft.impulse * old, -r.most, r.most) },
       .Motor => { next = clamp(old - r.mass * (v - r.speed), -r.most, r.most) },
     }
-    var p = next - old
+    const p = next - old
     j.impulse[r.slot] = next
     (*a).v = madd((*a).v, mul3(ia.m, r.u), -p)
     (*b).v = madd((*b).v, mul3(ib.m, r.u), p)
@@ -408,18 +408,18 @@ pub unsafe fn solveJoint(w: &mut Work, j: &mut JointRow, states: *State, inerts:
   }
   if (w.direct) return
   if (w.turned) {
-    var v = madd((*b).w.sub((*a).w), w.tilt, soft.rate)
-    var p = w.angularMass.solve(v).scale(-soft.mass).sub(j.angular.scale(soft.impulse))
+    const v = madd((*b).w.sub((*a).w), w.tilt, soft.rate)
+    const p = w.angularMass.solve(v).scale(-soft.mass).sub(j.angular.scale(soft.impulse))
     j.angular = j.angular.add(p)
     (*a).w = (*a).w.sub(ia.i.mul(p))
     (*b).w = (*b).w.add(ib.i.mul(p))
   }
   if (w.locked) {
-    var v = (*b).v.add((*b).w.cross(w.rb)).sub((*a).v).sub((*a).w.cross(w.ra))
+    const v = (*b).v.add((*b).w.cross(w.rb)).sub((*a).v).sub((*a).w.cross(w.ra))
     var p = w.linearMass.solve(madd(v, w.off, soft.rate)).scale(-soft.mass).sub(j.linear.scale(soft.impulse))
     var next = j.linear.add(p)
     if (j.info.grip > 0.0f) {
-      var l = len(next)
+      const l = len(next)
       if (l > j.info.grip * h) next = next.scale(j.info.grip * h / l)
       p = next.sub(j.linear)
     }
@@ -437,7 +437,7 @@ pub fn endJoint(w: &Work, j: &mut JointRow, invH: f32) {
   var torque = w.turned ? j.angular : vec(0.0f, 0.0f, 0.0f)
   var used: u32 = 0
   for (var i: usize = 0; i < w.count; i++) {
-    var r = &w.rows[i]
+    const r = &w.rows[i]
     used |= 1u32 << r.slot
     force = madd(force, r.u, j.impulse[r.slot])
     if (len2(r.u) == 0.0f) torque = madd(torque, r.lb, j.impulse[r.slot])
@@ -458,7 +458,7 @@ pub fn place(info: &Joint, a: Pose, b: Pose) -> JointRow {
   var y = len2(up) > 1e-8f ? unitOr(up, x) : perpendicular(x)
   // Plain axes stay plain, so limits per axis mean what they say.
   if (len2(up) <= 1e-8f && info.axis.x == 1.0f) y = info.inside ? rotate(a.q, vec(0.0f, 1.0f, 0.0f)) : vec(0.0f, 1.0f, 0.0f)
-  var frame = fromAxes(x, y, x.cross(y))
+  const frame = fromAxes(x, y, x.cross(y))
   var pa = info.inside ? a.apply(info.anchor) : info.anchor
   if (info.centered) pa = b.p
   var pb = pa
@@ -467,7 +467,7 @@ pub fn place(info: &Joint, a: Pose, b: Pose) -> JointRow {
   j.frameB = b.relative(Pose { pb, frame })
   j.aim = Pose.identity().q
   if (info.measured) {
-    var d = len(pb.sub(pa))
+    const d = len(pb.sub(pa))
     if (info.lo.x == 0.0f) j.info.lo.x = d
     if (info.hi.x == 0.0f) j.info.hi.x = d
     if (info.push.target < 0.0f) j.info.push.target = d
@@ -482,7 +482,7 @@ pub fn place(info: &Joint, a: Pose, b: Pose) -> JointRow {
 
 /// Angle of a hinge or twist, from -pi to pi.
 pub fn angleOf(j: &JointRow, a: Quat, b: Quat) -> f32 {
-  var rel = conj(a.mul(j.frameA.q)).mul(b.mul(j.frameB.q))
+  const rel = conj(a.mul(j.frameA.q)).mul(b.mul(j.frameB.q))
   if (rel.w < 0.0f) return 2.0f * sf.atan2(-rel.x, -rel.w)
   return 2.0f * sf.atan2(rel.x, rel.w)
 }

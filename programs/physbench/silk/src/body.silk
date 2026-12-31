@@ -145,7 +145,7 @@ pub struct Body {
 
 impl Body {
   fn make(motion: Motion, shape: Shape, hasShape: bool) -> Body {
-    var o = vec(0.0f, 0.0f, 0.0f)
+    const o = vec(0.0f, 0.0f, 0.0f)
     return Body {
       motion, Collider.of(shape), hasShape, o, Quat { 0.0f, 0.0f, 0.0f, 1.0f }, o, o, 0.0f, 1.0f, 0.0f, 0.05f, 0, false, true,
       false, 0,

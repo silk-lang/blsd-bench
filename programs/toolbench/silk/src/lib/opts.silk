@@ -29,7 +29,7 @@ pub fn next(o: &mut Opts, args: &[str<'static>], spec: str) -> i32 {
   o.arg = ""
   if (o.pos == 0) {
     if (o.index >= args.len) return -1
-    var a = args[o.index]
+    const a = args[o.index]
     if (a.len < 2 || a[0] != '-') return -1
     if (a.len == 2 && a[1] == '-') {
       o.index = o.index + 1
@@ -37,10 +37,10 @@ pub fn next(o: &mut Opts, args: &[str<'static>], spec: str) -> i32 {
     }
     o.pos = 1
   }
-  var a = args[o.index]
-  var c = a[o.pos]
+  const a = args[o.index]
+  const c = a[o.pos]
   var letter: [2]u8 = { '-', c }
-  var kind = find(spec, c)
+  const kind = find(spec, c)
   if (kind == 0) {
     _ = diag.usage("invalid option: ", letter[0..2])
     return '?'

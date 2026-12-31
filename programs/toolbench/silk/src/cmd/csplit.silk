@@ -23,7 +23,7 @@ fn contains(h: &[u8], needle: &[u8]) -> bool {
 
 /// Removes the files this run created (failures are ignored).
 fn removeAll(created: &mut Vec<ByteBuf>) {
-  var s = created.asMutSlice()
+  const s = created.asMutSlice()
   var i: usize = 0
   while (i < s.len) {
     match s[i].asCStr() {
@@ -40,7 +40,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveN = false
   var nArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "f:n:")
+    const c = opts.next(&mut o, args, "f:n:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'f') prefix = o.arg
@@ -51,41 +51,41 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var digits: usize = 2
   if (haveN) {
-    var v = numconv.parsePositive(nArg)
+    const v = numconv.parsePositive(nArg)
     if (v < 0) return diag.usage("invalid number: ", nArg)
     digits = @cast<usize>(v)
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 2) return diag.usageMsg("missing operand")
   var k = o.index + 1
   while (k < args.len) {
-    var p = args[k]
-    var isNum = numconv.parsePositive(p) > 0
-    var isText = p.len >= 2 && p[0] == '/' && p[p.len - 1] == '/'
+    const p = args[k]
+    const isNum = numconv.parsePositive(p) > 0
+    const isText = p.len >= 2 && p[0] == '/' && p[p.len - 1] == '/'
     if (!isNum && !isText) return diag.usage("invalid argument: ", p)
     k = k + 1
   }
-  var op = args[o.index]
-  var al = heap.allocRef()
+  const op = args[o.index]
+  const al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
-  var d = buf.asBytes()
+  const d = buf.asBytes()
   var iv = Vec<usize>.new(al)
   lines.index(d, &mut iv)
-  var x = iv.asSlice()
-  var count = x.len - 1
+  const x = iv.asSlice()
+  const count = x.len - 1
   var created = Vec<ByteBuf>.new(al)
   var cur: usize = 0
   var pi: usize = 0
   // Each round emits the piece cur..to; the last round takes the rest.
   while (true) {
     var to = count
-    var last = o.index + 1 + pi >= args.len
+    const last = o.index + 1 + pi >= args.len
     if (!last) {
-      var p = args[o.index + 1 + pi]
-      var v = numconv.parsePositive(p)
+      const p = args[o.index + 1 + pi]
+      const v = numconv.parsePositive(p)
       if (v > 0) {
-        var t = @cast<u64>(v - 1)
+        const t = @cast<u64>(v - 1)
         if (t < @cast<u64>(cur) || t > @cast<u64>(count) || (t == @cast<u64>(cur) && pi > 0)) {
           removeAll(&mut created)
           var msg = ByteBuf.new(al)
@@ -96,7 +96,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         }
         to = @cast<usize>(t)
       } else {
-        var text = p[1..p.len - 1]
+        const text = p[1..p.len - 1]
         var i = pi == 0 ? cur : cur + 1
         while (i < count && !contains(lines.chomp(d[x[i]..x[i + 1]]), text)) i++
         if (i >= count) {
@@ -113,8 +113,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
     var name = ByteBuf.new(al)
     _ = name.pushBytes(prefix)
     numconv.pushRadix(&mut name, @cast<u64>(created.len()), 10, digits, false)
-    var piece = d[x[cur]..x[to]]
-    var fd = stream.openOutput(name.asBytes(), false)
+    const piece = d[x[cur]..x[to]]
+    const fd = stream.openOutput(name.asBytes(), false)
     if (fd < 0) {
       diag.fileError(name.asBytes(), diag.reason(stream.errno()))
       return 2

@@ -49,7 +49,7 @@ impl F4 {
   pub fn shrink(limit: F4, len2: F4) -> F4 {
     var r: F4 = {}
     for (var i: usize = 0; i < 4; i++) {
-      var over = len2.v[i] > limit.v[i] * limit.v[i]
+      const over = len2.v[i] > limit.v[i] * limit.v[i]
       r.v[i] = over ? limit.v[i] / sqrt(len2.v[i]) : 1.0f
     }
     return r
@@ -103,9 +103,9 @@ unsafe fn rows(s: *const State, i: &[4]u32, at: usize) -> Quad {
 
 [[gnu::always_inline]]
 pub unsafe fn gather(s: *const State, i: &[4]u32) -> Wide {
-  var a = rows(s, i, 0)
-  var b = rows(s, i, 1)
-  var c = rows(s, i, 2)
+  const a = rows(s, i, 0)
+  const b = rows(s, i, 1)
+  const c = rows(s, i, 2)
   return Wide { V4 { a.a, a.b, a.c }, V4 { a.d, b.a, b.b }, V4 { b.c, b.d, c.a }, V4 { c.b, c.c, c.d } }
 }
 
@@ -113,13 +113,13 @@ pub unsafe fn gather(s: *const State, i: &[4]u32) -> Wide {
 /// nothing can change the velocity of a body with infinite mass.
 [[gnu::always_inline]]
 pub unsafe fn scatter(s: *State, i: &[4]u32, b: &Wide) {
-  var t = transpose(Quad { b.v.x, b.v.y, b.v.z, b.w.x })
+  const t = transpose(Quad { b.v.x, b.v.y, b.v.z, b.w.x })
   *@cast<*F4>(s + i[0]) = t.a
   *@cast<*F4>(s + i[1]) = t.b
   *@cast<*F4>(s + i[2]) = t.c
   *@cast<*F4>(s + i[3]) = t.d
   for (var k: usize = 0; k < 4; k++) {
-    var w = &mut (*(s + i[k])).w
+    const w = &mut (*(s + i[k])).w
     w.y = b.w.y.v[k]
     w.z = b.w.z.v[k]
   }

@@ -10,7 +10,7 @@ import std.proc { Command }
 fn runner(ctx: &mut build.TaskCtx, mode: str) -> i32 {
   _ = fs.mkdirAll(ctx.alloc, ".work")
   var make = Command.new(ctx.alloc, ctx.silkExe)
-  var how: [6]str = { "--root", "runner", "-O2", "-o", ".work/bench", "runner/bench.silk" }
+  const how: [6]str = { "--root", "runner", "-O2", "-o", ".work/bench", "runner/bench.silk" }
   make.args(how[..])
   if (match make.status() { .Ok(s) => !s.ok(), .Err(_) => true }) {
     io.eprintln("the runner did not build")

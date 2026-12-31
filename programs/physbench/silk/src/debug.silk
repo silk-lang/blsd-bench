@@ -36,10 +36,10 @@ impl<'a> Pen<'a> {
   /// Part of an ellipse with half axes `u` and `v`.
   fn arc(self: &mut Self, c: Vec3, u: Vec3, v: Vec3, turn: f32) -> Result<bool, AllocError> {
     var last = c.add(u)
-    var n: u32 = turn > 4.0f ? 24 : 12
+    const n: u32 = turn > 4.0f ? 24 : 12
     for (var i: u32 = 1; i <= n; i++) {
-      var t = turn * @cast<f32>(i) / @cast<f32>(n)
-      var p = madd(madd(c, u, sf.cos(t)), v, sf.sin(t))
+      const t = turn * @cast<f32>(i) / @cast<f32>(n)
+      const p = madd(madd(c, u, sf.cos(t)), v, sf.sin(t))
       try self.line(last, p)
       last = p
     }
@@ -57,9 +57,9 @@ fn drawBox(p: &mut Pen, center: Vec3, h: Vec3) -> Result<bool, AllocError> {
 }
 
 fn drawShape(core: &Core, s: Shape, p: &mut Pen) -> Result<bool, AllocError> {
-  var o = vec(0.0f, 0.0f, 0.0f)
-  var r = s.radius
-  var h = s.half
+  const o = vec(0.0f, 0.0f, 0.0f)
+  const r = s.radius
+  const h = s.half
   match s.kind {
     .Sphere => {
       _ = try p.arc(o, vec(r, 0.0f, 0.0f), vec(0.0f, r, 0.0f), 2.0f * PI)
@@ -68,8 +68,8 @@ fn drawShape(core: &Core, s: Shape, p: &mut Pen) -> Result<bool, AllocError> {
     },
     .Capsule => {
       for (var i: u32 = 0; i < 2; i++) {
-        var up: f32 = i == 0 ? 1.0f : -1.0f
-        var c = vec(0.0f, up * h.y, 0.0f)
+        const up: f32 = i == 0 ? 1.0f : -1.0f
+        const c = vec(0.0f, up * h.y, 0.0f)
         _ = try p.arc(c, vec(r, 0.0f, 0.0f), vec(0.0f, 0.0f, r), 2.0f * PI)
         _ = try p.arc(c, vec(r, 0.0f, 0.0f), vec(0.0f, up * r, 0.0f), PI)
         _ = try p.arc(c, vec(0.0f, 0.0f, r), vec(0.0f, up * r, 0.0f), PI)
@@ -79,10 +79,10 @@ fn drawShape(core: &Core, s: Shape, p: &mut Pen) -> Result<bool, AllocError> {
     },
     .Box => { _ = try drawBox(p, o, h) },
     .Cylinder | .Cone => {
-      var cone = s.kind == .Cone
+      const cone = s.kind == .Cone
       _ = try p.arc(vec(0.0f, -h.y, 0.0f), vec(h.x, 0.0f, 0.0f), vec(0.0f, 0.0f, h.x), 2.0f * PI)
       if (!cone) _ = try p.arc(vec(0.0f, h.y, 0.0f), vec(h.x, 0.0f, 0.0f), vec(0.0f, 0.0f, h.x), 2.0f * PI)
-      var top = cone ? 0.0f : h.x
+      const top = cone ? 0.0f : h.x
       _ = try p.line(vec(h.x, -h.y, 0.0f), vec(top, h.y, 0.0f))
       _ = try p.line(vec(-h.x, -h.y, 0.0f), vec(-top, h.y, 0.0f))
       _ = try p.line(vec(0.0f, -h.y, h.x), vec(0.0f, h.y, top))
@@ -90,31 +90,31 @@ fn drawShape(core: &Core, s: Shape, p: &mut Pen) -> Result<bool, AllocError> {
     },
     .Plane => {
       for (var i: i32 = -10; i <= 10; i++) {
-        var x = @cast<f32>(i)
+        const x = @cast<f32>(i)
         _ = try p.line(vec(x, 0.0f, -10.0f), vec(x, 0.0f, 10.0f))
         _ = try p.line(vec(-10.0f, 0.0f, x), vec(10.0f, 0.0f, x))
       }
     },
     .Hull => {
-      var hull = &core.hulls.asSlice()[s.asset]
-      var pts = hull.points.asSlice()
-      var edges = hull.edges.asSlice()
+      const hull = &core.hulls.asSlice()[s.asset]
+      const pts = hull.points.asSlice()
+      const edges = hull.edges.asSlice()
       for (var i: usize = 0; i < edges.len; i++) _ = try p.line(pts[edges[i].a], pts[edges[i].b])
     },
     .Mesh => {
-      var mesh = &core.meshes.asSlice()[s.asset]
+      const mesh = &core.meshes.asSlice()[s.asset]
       for (var i: u32 = 0; i < mesh.count(); i++) {
-        var t = mesh.triangle(i)
+        const t = mesh.triangle(i)
         _ = try p.line(t.a, t.b)
         _ = try p.line(t.b, t.c)
         _ = try p.line(t.c, t.a)
       }
     },
     .Heights => {
-      var land = &core.heights.asSlice()[s.asset]
+      const land = &core.heights.asSlice()[s.asset]
       for (var i: u32 = 0; i < land.cellCount() * 2; i++) {
         if (!land.solid(i)) continue
-        var t = land.triangle(i)
+        const t = land.triangle(i)
         _ = try p.line(t.a, t.b)
         _ = try p.line(t.c, t.a)
       }
@@ -127,9 +127,9 @@ fn drawShape(core: &Core, s: Shape, p: &mut Pen) -> Result<bool, AllocError> {
 pub fn drawWorld(core: &Core, options: DebugOptions, out: &mut Vec<Line>) -> Result<bool, AllocError> {
   var pen: Pen = { out, Pose.identity(), 0 }
   for (var i: usize = 0; i < core.colliders.len(); i++) {
-    var c = &core.colliders.asSlice()[i]
+    const c = &core.colliders.asSlice()[i]
     if (!c.alive || c.leaf == NIL) continue
-    var b = &core.bodies.asSlice()[c.body]
+    const b = &core.bodies.asSlice()[c.body]
     if (options.shapes) {
       pen.pose = b.pose().mul(c.local)
       pen.rgba = c.info.sensor ? TRIGGER : b.motion == .Fixed ? FIXED : b.motion == .Kinematic ? KINEMATIC : b.awake != NIL ? AWAKE : ASLEEP
@@ -138,23 +138,23 @@ pub fn drawWorld(core: &Core, options: DebugOptions, out: &mut Vec<Line>) -> Res
     pen.pose = Pose.identity()
     if (options.boxes && c.info.shape.kind != .Plane) {
       pen.rgba = BOUNDS
-      var h = c.fat.max.sub(c.fat.min).scale(0.5f)
+      const h = c.fat.max.sub(c.fat.min).scale(0.5f)
       try drawBox(&mut pen, c.fat.min.add(h), h)
     }
   }
   if (options.contacts) {
     pen.rgba = TOUCH
     for (var i: usize = 0; i < core.active.len(); i++) {
-      var c = &core.contacts.asSlice()[core.active.asSlice()[i]]
+      const c = &core.contacts.asSlice()[core.active.asSlice()[i]]
       if ((c.flags & (TOUCHING | SENSOR)) != TOUCHING) continue
-      var from = core.bodies.asSlice()[c.bodyA].center
+      const from = core.bodies.asSlice()[c.bodyA].center
       var m = c.first
       for (var p: u32 = 0; p < c.patches; p++) {
-        var row = &core.manifolds.asSlice()[m]
+        const row = &core.manifolds.asSlice()[m]
         for (var k: usize = 0; k < row.count; k++) {
-          var at = from.add(row.points[k].a)
+          const at = from.add(row.points[k].a)
           try pen.line(at, madd(at, row.normal, 0.2f))
-          var side = perpendicular(row.normal).scale(0.03f)
+          const side = perpendicular(row.normal).scale(0.03f)
           try pen.line(at.sub(side), at.add(side))
         }
         m = row.next
@@ -164,22 +164,22 @@ pub fn drawWorld(core: &Core, options: DebugOptions, out: &mut Vec<Line>) -> Res
   if (options.joints) {
     pen.rgba = HINGE
     for (var i: usize = 0; i < core.joints.len(); i++) {
-      var j = &core.joints.asSlice()[i]
+      const j = &core.joints.asSlice()[i]
       if (!j.alive) continue
-      var a = &core.bodies.asSlice()[j.a]
-      var b = &core.bodies.asSlice()[j.b]
-      var fa = a.pose().mul(j.frameA)
-      var fb = b.pose().mul(j.frameB)
+      const a = &core.bodies.asSlice()[j.a]
+      const b = &core.bodies.asSlice()[j.b]
+      const fa = a.pose().mul(j.frameA)
+      const fb = b.pose().mul(j.frameB)
       if (a.motion != .Fixed) try pen.line(a.center, fa.p)
       try pen.line(fa.p, fb.p)
       if (b.motion != .Fixed) try pen.line(fb.p, b.center)
-      var axis = rotate(fa.q, vec(0.15f, 0.0f, 0.0f))
+      const axis = rotate(fa.q, vec(0.15f, 0.0f, 0.0f))
       try pen.line(fa.p.sub(axis), fa.p.add(axis))
     }
   }
   if (options.centers) {
     for (var s: usize = 1; s < core.awake.len(); s++) {
-      var b = &core.bodies.asSlice()[core.awake.asSlice()[s]]
+      const b = &core.bodies.asSlice()[core.awake.asSlice()[s]]
       pen.pose = Pose { b.center, b.q }
       pen.rgba = 0xff0000ffu32
       try pen.line(vec(0.0f, 0.0f, 0.0f), vec(0.2f, 0.0f, 0.0f))

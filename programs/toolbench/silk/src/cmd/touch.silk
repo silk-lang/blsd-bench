@@ -11,7 +11,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveD = false
   var dArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "cd:")
+    const c = opts.next(&mut o, args, "cd:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'c') noCreate = true
@@ -32,13 +32,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var failed = false
   var k = o.index
   while (k < args.len) {
-    var f: &[u8] = args[k]
+    const f: &[u8] = args[k]
     k++
     var r = fsx.setTimes(f, sec, nsec, true)
     if (r == fsx.ENOENT) {
       if (noCreate) continue
       var err: i32 = 0
-      var fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
+      const fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
       if (fd < 0) {
         r = err
       } else {

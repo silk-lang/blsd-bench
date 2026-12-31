@@ -16,15 +16,15 @@ struct Patches { count: usize, list: [8]Patch, }
 struct Region { normal: Vec3, count: usize, deepest: f32, points: [24]Touch, }
 
 fn collideMesh(core: &Core, mesh: &ColliderRow, other: &ColliderRow, pm: Pose, po: Pose, ids: &mut Vec<u32>, out: &mut Patches) -> Result<bool, AllocError> {
-  var shape = mesh.info.shape
-  var solid = core.solid(other.info.shape)
+  const shape = mesh.info.shape
+  const solid = core.solid(other.info.shape)
   // Bounds of the solid in the frame of the mesh.
-  var into = pm.relative(po)
+  const into = pm.relative(po)
   var box = core.boundsOf(other.info.shape, into)
-  var grow = vec(MARGIN, MARGIN, MARGIN)
+  const grow = vec(MARGIN, MARGIN, MARGIN)
   box = Aabb.new(box.min.sub(grow), box.max.add(grow))
   ids.clear()
-  var terrain = shape.kind == .Heights
+  const terrain = shape.kind == .Heights
   if (terrain) {
     // Reach up through thick ground, so that nothing sinks below it unseen.
     try core.heights.asSlice()[shape.asset].query(box, ids)
@@ -33,16 +33,16 @@ fn collideMesh(core: &Core, mesh: &ColliderRow, other: &ColliderRow, pm: Pose, p
   }
   var regions: [8]Region = {}
   var used: usize = 0
-  var back = into.inverse()
-  var r = Mat3.fromQuat(back.q)
-  var list = ids.asSlice()
+  const back = into.inverse()
+  const r = Mat3.fromQuat(back.q)
+  const list = ids.asSlice()
   for (var i: usize = 0; i < list.len; i++) {
     var t = terrain ? core.heights.asSlice()[shape.asset].triangle(list[i]) : core.meshes.asSlice()[shape.asset].triangle(list[i])
     t.a = back.p.add(r.mul(t.a))
     t.b = back.p.add(r.mul(t.b))
     t.c = back.p.add(r.mul(t.c))
     t.normal = r.mul(t.normal)
-    var p = collideTriangle(&solid, &t, shape.half.x > 0.0f, MARGIN)
+    const p = collideTriangle(&solid, &t, shape.half.x > 0.0f, MARGIN)
     if (p.count == 0) continue
     var slot = used
     for (var k: usize = 0; k < used; k++) {
@@ -66,7 +66,7 @@ fn collideMesh(core: &Core, mesh: &ColliderRow, other: &ColliderRow, pm: Pose, p
       regions[slot].count = 0
       regions[slot].deepest = deepest
     }
-    var region = &mut regions[slot]
+    const region = &mut regions[slot]
     region.deepest = min(region.deepest, deepest)
     for (var k: usize = 0; k < p.count; k++) {
       // Neighbours often report the same corner twice.
@@ -99,16 +99,16 @@ fn store(m: &mut Manifold, old: &Manifold, patch: &Patch, frame: Pose, flip: boo
   m.rolling = old.rolling
   var used: u32 = 0
   for (var i: usize = 0; i < patch.count; i++) {
-    var t = patch.points[i]
-    var p = frame.apply(t.p)
-    var ra = madd(p, normal, -0.5f * t.separation).sub(a.center)
-    var rb = madd(p, normal, 0.5f * t.separation).sub(b.center)
+    const t = patch.points[i]
+    const p = frame.apply(t.p)
+    const ra = madd(p, normal, -0.5f * t.separation).sub(a.center)
+    const rb = madd(p, normal, 0.5f * t.separation).sub(b.center)
     var point: Point = { ra, rb, unrotate(a.q, ra), unrotate(b.q, rb), t.separation, 0.0f, 0.0f, 0.0f }
     var best: f32 = 0.03f * 0.03f
     var pick: u32 = 4
     for (var k: u32 = 0; k < old.count; k++) {
       if ((used & (1u32 << k)) != 0) continue
-      var d = min(len2(old.points[k].localA.sub(point.localA)), len2(old.points[k].localB.sub(point.localB)))
+      const d = min(len2(old.points[k].localA.sub(point.localA)), len2(old.points[k].localB.sub(point.localB)))
       if (d < best) {
         best = d
         pick = k
@@ -124,9 +124,9 @@ fn store(m: &mut Manifold, old: &Manifold, patch: &Patch, frame: Pose, flip: boo
 
 /// The bodies barely moved against each other: slide the old points along.
 fn follow(m: &mut Manifold, a: &BodyRow, b: &BodyRow) {
-  var between = b.center.sub(a.center)
+  const between = b.center.sub(a.center)
   for (var i: usize = 0; i < m.count; i++) {
-    var p = &mut m.points[i]
+    const p = &mut m.points[i]
     p.a = rotate(a.q, p.localA)
     p.b = rotate(b.q, p.localB)
     p.separation = between.add(p.b).sub(p.a).dot(m.normal)
@@ -136,26 +136,26 @@ fn follow(m: &mut Manifold, a: &BodyRow, b: &BodyRow) {
 /// Update one contact. Only touches that contact and its manifolds, so
 /// different contacts can run on different threads.
 pub unsafe fn update(core: *Core, id: u32, ids: &mut Vec<u32>) -> Result<bool, AllocError> {
-  var c = (*core).contacts.asMutSlice().ptr + id
-  var ca = (*core).colliders.asSlice().ptr + (*c).a
-  var cb = (*core).colliders.asSlice().ptr + (*c).b
+  const c = (*core).contacts.asMutSlice().ptr + id
+  const ca = (*core).colliders.asSlice().ptr + (*c).a
+  const cb = (*core).colliders.asSlice().ptr + (*c).b
   (*c).flags &= ~(STARTED | STOPPED | GONE | CROWDED)
   if (!overlaps((*ca).fat.min, (*ca).fat.max, (*cb).fat.min, (*cb).fat.max)) {
     (*c).flags |= GONE
     return .Ok(true)
   }
-  var a = (*core).bodies.asSlice().ptr + (*c).bodyA
-  var b = (*core).bodies.asSlice().ptr + (*c).bodyB
-  var pa = (*a).pose().mul((*ca).local)
-  var pb = (*b).pose().mul((*cb).local)
-  var rel = pa.relative(pb)
-  var manifolds = (*core).manifolds.asMutSlice().ptr
-  var moved = rel.p.sub((*c).seen.p)
-  var sv = vec((*c).seen.q.x, (*c).seen.q.y, (*c).seen.q.z)
-  var qv = vec(rel.q.x, rel.q.y, rel.q.z)
-  var turned = qv.scale((*c).seen.q.w).sub(sv.scale(rel.q.w)).sub(qv.cross(sv))
+  const a = (*core).bodies.asSlice().ptr + (*c).bodyA
+  const b = (*core).bodies.asSlice().ptr + (*c).bodyB
+  const pa = (*a).pose().mul((*ca).local)
+  const pb = (*b).pose().mul((*cb).local)
+  const rel = pa.relative(pb)
+  const manifolds = (*core).manifolds.asMutSlice().ptr
+  const moved = rel.p.sub((*c).seen.p)
+  const sv = vec((*c).seen.q.x, (*c).seen.q.y, (*c).seen.q.z)
+  const qv = vec(rel.q.x, rel.q.y, rel.q.z)
+  const turned = qv.scale((*c).seen.q.w).sub(sv.scale(rel.q.w)).sub(qv.cross(sv))
   // Within a fraction of a millimetre the old points are as good as new ones.
-  var reach = (*b).reach
+  const reach = (*b).reach
   if (len2(moved) + 4.0f * len2(turned) * reach * reach < 0.0004f * 0.0004f && ((*c).flags & SENSOR) == 0) {
     var m = (*c).first
     for (var k: u32 = 0; k < (*c).patches; k++) {
@@ -176,23 +176,23 @@ pub unsafe fn update(core: *Core, id: u32, ids: &mut Vec<u32>) -> Result<bool, A
       return .Ok(true)
     }
     var old: [8]Manifold = {}
-    var olds = (*c).patches
+    const olds = (*c).patches
     var m = (*c).first
     for (var k: u32 = 0; k < olds; k++) {
       old[k] = *(manifolds + m)
       m = (*(manifolds + m)).next
     }
     var used: u32 = 0
-    var fresh: Manifold = {}
+    const fresh: Manifold = {}
     m = (*c).first
     for (var k: u32 = 0; k < count; k++) {
       // Hand impulses on from the old patch that faced the same way.
-      var n = neg(rotate(pb.q, patches.list[k].normal))
+      const n = neg(rotate(pb.q, patches.list[k].normal))
       var pick: u32 = 8
       var best: f32 = 0.95f
       for (var j: u32 = 0; j < olds; j++) {
         if ((used & (1u32 << j)) != 0) continue
-        var d = old[j].normal.dot(n)
+        const d = old[j].normal.dot(n)
         if (d > best) {
           best = d
           pick = j
@@ -203,22 +203,22 @@ pub unsafe fn update(core: *Core, id: u32, ids: &mut Vec<u32>) -> Result<bool, A
       m = (*(manifolds + m)).next
     }
   } else {
-    var sa = (*core).solid((*ca).info.shape)
-    var sb = (*core).solid((*cb).info.shape)
+    const sa = (*core).solid((*ca).info.shape)
+    const sb = (*core).solid((*cb).info.shape)
     var patch: Patch = {}
     var frame = pa
     var flip = false
     if ((*ca).info.shape.kind == .Plane) {
       frame = pb
       flip = true
-      var up = rel.q
-      var n = unrotate(up, vec(0.0f, 1.0f, 0.0f))
+      const up = rel.q
+      const n = unrotate(up, vec(0.0f, 1.0f, 0.0f))
       patch = collidePlane(&sb, n, -rel.p.y, MARGIN)
     } else {
       patch = collide(&sa, &sb, &rel, MARGIN, &mut (*c).guess)
     }
     if (patch.count > 0) {
-      var m = manifolds + (*c).first
+      const m = manifolds + (*c).first
       var old = *m
       if ((*c).patches == 0) old = Manifold {}
       store(&mut *m, &old, &patch, frame, flip, &*a, &*b)
@@ -237,7 +237,7 @@ pub unsafe fn update(core: *Core, id: u32, ids: &mut Vec<u32>) -> Result<bool, A
       m = (*(manifolds + m)).next
     }
   }
-  var was = ((*c).flags & TOUCHING) != 0
+  const was = ((*c).flags & TOUCHING) != 0
   if (touching && !was) (*c).flags |= STARTED
   if (!touching && was) (*c).flags |= STOPPED
   return .Ok(true)
@@ -252,7 +252,7 @@ pub fn widen(core: &mut Core, id: u32) -> Result<bool, AllocError> {
     have++
   }
   while (have < MAX_PATCHES) {
-    var m = try core.takeManifold()
+    const m = try core.takeManifold()
     core.manifolds.asMutSlice()[last].next = m
     last = m
     have++

@@ -40,7 +40,7 @@ pub fn overlaps(aMin: Vec3, aMax: Vec3, bMin: Vec3, bMax: Vec3) -> bool {
 
 [[gnu::always_inline]]
 fn halfArea(lo: Vec3, hi: Vec3) -> f32 {
-  var d = hi.sub(lo)
+  const d = hi.sub(lo)
   return d.x * d.y + d.y * d.z + d.z * d.x
 }
 
@@ -48,14 +48,14 @@ fn halfArea(lo: Vec3, hi: Vec3) -> f32 {
 /// the direction and `grow` widens the box for swept shapes.
 [[gnu::always_inline]]
 pub fn rayBox(lo: Vec3, hi: Vec3, grow: Vec3, from: Vec3, inv: Vec3, limit: f32) -> f32 {
-  var ax = (lo.x - grow.x - from.x) * inv.x
-  var bx = (hi.x + grow.x - from.x) * inv.x
-  var ay = (lo.y - grow.y - from.y) * inv.y
-  var by = (hi.y + grow.y - from.y) * inv.y
-  var az = (lo.z - grow.z - from.z) * inv.z
-  var bz = (hi.z + grow.z - from.z) * inv.z
-  var near = max(max(min(ax, bx), min(ay, by)), max(min(az, bz), 0.0f))
-  var far = min(min(max(ax, bx), max(ay, by)), min(max(az, bz), limit))
+  const ax = (lo.x - grow.x - from.x) * inv.x
+  const bx = (hi.x + grow.x - from.x) * inv.x
+  const ay = (lo.y - grow.y - from.y) * inv.y
+  const by = (hi.y + grow.y - from.y) * inv.y
+  const az = (lo.z - grow.z - from.z) * inv.z
+  const bz = (hi.z + grow.z - from.z) * inv.z
+  const near = max(max(min(ax, bx), min(ay, by)), max(min(az, bz), 0.0f))
+  const far = min(min(max(ax, bx), max(ay, by)), min(max(az, bz), limit))
   return near <= far ? near : HUGE
 }
 
@@ -68,21 +68,21 @@ pub fn reciprocal(d: Vec3) -> Vec3 {
 
 /// Distance along a ray to a triangle, from either side, or HUGE.
 pub fn rayTriangle(from: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f32 {
-  var u = b.sub(a)
-  var v = c.sub(a)
-  var h = dir.cross(v)
-  var det = u.dot(h)
+  const u = b.sub(a)
+  const v = c.sub(a)
+  const h = dir.cross(v)
+  const det = u.dot(h)
   if (det == 0.0f) return HUGE
-  var f = 1.0f / det
-  var s = from.sub(a)
+  const f = 1.0f / det
+  const s = from.sub(a)
   // A little slack closes the seam between neighbours.
   const E: f32 = 1e-6f
-  var x = f * s.dot(h)
+  const x = f * s.dot(h)
   if (!(x >= -E && x <= 1.0f + E)) return HUGE
-  var q = s.cross(u)
-  var y = f * dir.dot(q)
+  const q = s.cross(u)
+  const y = f * dir.dot(q)
   if (!(y >= -E && x + y <= 1.0f + E)) return HUGE
-  var t = f * v.dot(q)
+  const t = f * v.dot(q)
   return t >= 0.0f ? t : HUGE
 }
 
@@ -99,36 +99,36 @@ impl Mesh {
     var ids = HashMap<PointKey, u32>.new(a)
     var weld = Vec<u32>.new(a)
     for (var i: usize = 0; i < points.len; i++) {
-      var p = points[i]
+      const p = points[i]
       // Adding zero turns -0 into 0, which compares equal but hashes apart.
-      var key: PointKey = { f32ToBits(p.x + 0.0f), f32ToBits(p.y + 0.0f), f32ToBits(p.z + 0.0f) }
+      const key: PointKey = { f32ToBits(p.x + 0.0f), f32ToBits(p.y + 0.0f), f32ToBits(p.z + 0.0f) }
       match ids.get(&key) {
         .Some(id) => {
-          var same = *id
+          const same = *id
           try weld.push(same)
           continue
         },
         .None => {},
       }
-      var id = @cast<u32>(mesh.points.len())
+      const id = @cast<u32>(mesh.points.len())
       try mesh.points.push(p)
       try ids.insert(key, id)
       try weld.push(id)
     }
-    var pts = mesh.points.asSlice()
+    const pts = mesh.points.asSlice()
     for (var i: usize = 0; i + 2 < indices.len; i += 3) {
       if (indices[i] >= points.len || indices[i + 1] >= points.len || indices[i + 2] >= points.len) continue
-      var t: MeshTri = { weld.asSlice()[indices[i]], weld.asSlice()[indices[i + 1]], weld.asSlice()[indices[i + 2]], 7 }
-      var n = pts[t.b].sub(pts[t.a]).cross(pts[t.c].sub(pts[t.a]))
+      const t: MeshTri = { weld.asSlice()[indices[i]], weld.asSlice()[indices[i + 1]], weld.asSlice()[indices[i + 2]], 7 }
+      const n = pts[t.b].sub(pts[t.a]).cross(pts[t.c].sub(pts[t.a]))
       if (!(len2(n) > 1e-24f)) continue
       try mesh.tris.push(t)
       try mesh.order.push(@cast<u32>(i / 3))
     }
     var sum = MassSum.new()
     if (mesh.tris.len() > 0) {
-      var o = pts[mesh.tris.asSlice()[0].a]
+      const o = pts[mesh.tris.asSlice()[0].a]
       for (var i: usize = 0; i < mesh.tris.len(); i++) {
-        var t = mesh.tris.asSlice()[i]
+        const t = mesh.tris.asSlice()[i]
         sum.triangle(pts[t.a].sub(o), pts[t.b].sub(o), pts[t.c].sub(o))
       }
       mesh.mass = sum.finish(o)
@@ -145,21 +145,21 @@ impl Mesh {
     var open = HashMap<EdgeKey, u32>.new(a)
     for (var i: u32 = 0; i < self.tris.len(); i++) {
       for (var e: u32 = 0; e < 3; e++) {
-        var t = self.tris.asSlice()[i]
-        var from = self.corner(&t, e)
-        var to = self.corner(&t, (e + 1) % 3)
-        var twin = open.remove(&EdgeKey { to, from })
+        const t = self.tris.asSlice()[i]
+        const from = self.corner(&t, e)
+        const to = self.corner(&t, (e + 1) % 3)
+        const twin = open.remove(&EdgeKey { to, from })
         match twin {
           .None => { _ = try open.insert(EdgeKey { from, to }, i * 3 + e) },
           .Some(packed) => {
-            var o = self.tris.asSlice()[packed / 3]
-            var opposite = self.points.asSlice()[self.corner(&o, (packed % 3 + 2) % 3)]
-            var pts = self.points.asSlice()
-            var n = unitOr(pts[t.b].sub(pts[t.a]).cross(pts[t.c].sub(pts[t.a])), vec(0.0f, 1.0f, 0.0f))
-            var m = unitOr(pts[o.b].sub(pts[o.a]).cross(pts[o.c].sub(pts[o.a])), vec(0.0f, 1.0f, 0.0f))
-            var convex = n.dot(opposite.sub(pts[from])) < 0.0f
+            const o = self.tris.asSlice()[packed / 3]
+            const opposite = self.points.asSlice()[self.corner(&o, (packed % 3 + 2) % 3)]
+            const pts = self.points.asSlice()
+            const n = unitOr(pts[t.b].sub(pts[t.a]).cross(pts[t.c].sub(pts[t.a])), vec(0.0f, 1.0f, 0.0f))
+            const m = unitOr(pts[o.b].sub(pts[o.a]).cross(pts[o.c].sub(pts[o.a])), vec(0.0f, 1.0f, 0.0f))
+            const convex = n.dot(opposite.sub(pts[from])) < 0.0f
             if (!convex || n.dot(m) > 0.996f) {
-              var tris = self.tris.asMutSlice()
+              const tris = self.tris.asMutSlice()
               tris[i].edges &= ~(1u32 << e)
               tris[packed / 3].edges &= ~(1u32 << (packed % 3))
             }
@@ -171,26 +171,26 @@ impl Mesh {
   }
 
   fn buildTree(self: &mut Self, a: AllocRef) -> Result<bool, AllocError> {
-    var n = self.tris.len()
+    const n = self.tris.len()
     if (n == 0) return .Ok(true)
     var work = Vec<Range>.new(a)
     try self.nodes.push(BvhNode {})
     try work.push(Range { 0, 0, @cast<u32>(n) })
     while let .Some(r) = work.pop() {
-      var tris = self.tris.asMutSlice()
-      var order = self.order.asMutSlice()
-      var pts = self.points.asSlice()
+      const tris = self.tris.asMutSlice()
+      const order = self.order.asMutSlice()
+      const pts = self.points.asSlice()
       var lo = vec(HUGE, HUGE, HUGE)
       var hi = vec(-HUGE, -HUGE, -HUGE)
       var clo = lo
       var chi = hi
       for (var i = r.first; i < r.first + r.count; i++) {
-        var t = tris[i]
-        var tl = min3(pts[t.a], min3(pts[t.b], pts[t.c]))
-        var th = max3(pts[t.a], max3(pts[t.b], pts[t.c]))
+        const t = tris[i]
+        const tl = min3(pts[t.a], min3(pts[t.b], pts[t.c]))
+        const th = max3(pts[t.a], max3(pts[t.b], pts[t.c]))
         lo = min3(lo, tl)
         hi = max3(hi, th)
-        var c = tl.add(th)
+        const c = tl.add(th)
         clo = min3(clo, c)
         chi = max3(chi, c)
       }
@@ -201,17 +201,17 @@ impl Mesh {
         var bestAxis: usize = 0
         var bestSplit: usize = 0
         for (var axis: usize = 0; axis < 3; axis++) {
-          var base = component(clo, axis)
-          var extent = component(chi, axis) - base
+          const base = component(clo, axis)
+          const extent = component(chi, axis) - base
           if (!(extent > 0.0f)) continue
-          var k = 15.999f / extent
+          const k = 15.999f / extent
           var bins: [16]Bin = {}
           for (var i: usize = 0; i < BINS; i++) bins[i] = Bin { vec(HUGE, HUGE, HUGE), vec(-HUGE, -HUGE, -HUGE), 0 }
           for (var i = r.first; i < r.first + r.count; i++) {
-            var t = tris[i]
-            var tl = min3(pts[t.a], min3(pts[t.b], pts[t.c]))
-            var th = max3(pts[t.a], max3(pts[t.b], pts[t.c]))
-            var b = &mut bins[@cast<usize>((component(tl.add(th), axis) - base) * k)]
+            const t = tris[i]
+            const tl = min3(pts[t.a], min3(pts[t.b], pts[t.c]))
+            const th = max3(pts[t.a], max3(pts[t.b], pts[t.c]))
+            const b = &mut bins[@cast<usize>((component(tl.add(th), axis) - base) * k)]
             b.lo = min3(b.lo, tl)
             b.hi = max3(b.hi, th)
             b.count++
@@ -226,7 +226,7 @@ impl Mesh {
           for (var i: usize = 1; i < BINS; i++) {
             acc = Bin { min3(acc.lo, bins[i - 1].lo), max3(acc.hi, bins[i - 1].hi), acc.count + bins[i - 1].count }
             if (acc.count == 0) continue
-            var cost = right[i] == HUGE ? HUGE : halfArea(acc.lo, acc.hi) * @cast<f32>(acc.count) + right[i]
+            const cost = right[i] == HUGE ? HUGE : halfArea(acc.lo, acc.hi) * @cast<f32>(acc.count) + right[i]
             if (cost < bestCost) {
               bestCost = cost
               bestAxis = axis
@@ -235,14 +235,14 @@ impl Mesh {
           }
         }
         if (bestCost < HUGE) {
-          var base = component(clo, bestAxis)
-          var k = 15.999f / (component(chi, bestAxis) - base)
+          const base = component(clo, bestAxis)
+          const k = 15.999f / (component(chi, bestAxis) - base)
           for (var i = r.first; i < r.first + r.count; i++) {
-            var t = tris[i]
-            var tl = min3(pts[t.a], min3(pts[t.b], pts[t.c]))
-            var th = max3(pts[t.a], max3(pts[t.b], pts[t.c]))
+            const t = tris[i]
+            const tl = min3(pts[t.a], min3(pts[t.b], pts[t.c]))
+            const th = max3(pts[t.a], max3(pts[t.b], pts[t.c]))
             if (@cast<usize>((component(tl.add(th), bestAxis) - base) * k) >= bestSplit) continue
-            var o = order[i]
+            const o = order[i]
             tris[i] = tris[mid]
             order[i] = order[mid]
             tris[mid] = t
@@ -257,7 +257,7 @@ impl Mesh {
         self.nodes.asMutSlice()[r.node] = BvhNode { lo, r.first, hi, r.count }
         continue
       }
-      var child = @cast<u32>(self.nodes.len())
+      const child = @cast<u32>(self.nodes.len())
       self.nodes.asMutSlice()[r.node] = BvhNode { lo, child, hi, 0 }
       try self.nodes.push(BvhNode {})
       try self.nodes.push(BvhNode {})
@@ -269,18 +269,18 @@ impl Mesh {
 
   pub fn bounds(self: &Self) -> Aabb {
     if (self.nodes.len() == 0) return Aabb.new(vec(0.0f, 0.0f, 0.0f), vec(0.0f, 0.0f, 0.0f))
-    var n = self.nodes.asSlice()[0]
+    const n = self.nodes.asSlice()[0]
     return Aabb.new(n.min, n.max)
   }
 
   pub fn triangle(self: &Self, i: u32) -> Triangle {
-    var t = self.tris.asSlice()[i]
-    var pts = self.points.asSlice()
-    var a = pts[t.a]
-    var b = pts[t.b]
-    var c = pts[t.c]
-    var o = self.order.asSlice()[i]
-    var m = self.materials.asSlice()
+    const t = self.tris.asSlice()[i]
+    const pts = self.points.asSlice()
+    const a = pts[t.a]
+    const b = pts[t.b]
+    const c = pts[t.c]
+    const o = self.order.asSlice()[i]
+    const m = self.materials.asSlice()
     return Triangle { a, b, c, unitOr(b.sub(a).cross(c.sub(a)), vec(0.0f, 1.0f, 0.0f)), t.edges, o < m.len ? m[o] : 0 }
   }
 
@@ -289,14 +289,14 @@ impl Mesh {
 
   pub fn query(self: &Self, box: Aabb, out: &mut Vec<u32>) -> Result<bool, AllocError> {
     if (self.nodes.len() == 0) return .Ok(true)
-    var nodes = self.nodes.asSlice()
-    var tris = self.tris.asSlice()
-    var pts = self.points.asSlice()
+    const nodes = self.nodes.asSlice()
+    const tris = self.tris.asSlice()
+    const pts = self.points.asSlice()
     var stack: [64]u32 = {}
     var top: usize = 1
     while (top > 0) {
       top--
-      var n = &nodes[stack[top]]
+      const n = &nodes[stack[top]]
       if (!overlaps(n.min, n.max, box.min, box.max)) continue
       if (n.count == 0) {
         if (top + 2 > 64) continue
@@ -306,9 +306,9 @@ impl Mesh {
         continue
       }
       for (var i = n.first; i < n.first + n.count; i++) {
-        var a = pts[tris[i].a]
-        var b = pts[tris[i].b]
-        var c = pts[tris[i].c]
+        const a = pts[tris[i].a]
+        const b = pts[tris[i].b]
+        const c = pts[tris[i].c]
         if (overlaps(min3(a, min3(b, c)), max3(a, max3(b, c)), box.min, box.max)) try out.push(i)
       }
     }
@@ -321,8 +321,8 @@ impl Mesh {
   /// it), roughly near to far. `visit` returns the new limit, 0 to stop.
   pub fn cast(self: &Self, from: Vec3, dir: Vec3, limit: f32, grow: Vec3, visit: mut fn(u32, f32) -> f32) {
     if (self.nodes.len() == 0) return
-    var nodes = self.nodes.asSlice()
-    var inv = reciprocal(dir)
+    const nodes = self.nodes.asSlice()
+    const inv = reciprocal(dir)
     var far = limit
     var stack: [64]u32 = {}
     var near: [64]f32 = {}
@@ -330,7 +330,7 @@ impl Mesh {
     while (top > 0) {
       top--
       if (near[top] > far) continue
-      var n = &nodes[stack[top]]
+      const n = &nodes[stack[top]]
       if (n.count > 0) {
         for (var i = n.first; i < n.first + n.count; i++) {
           far = visit(i, far)
@@ -338,11 +338,11 @@ impl Mesh {
         }
         continue
       }
-      var a = rayBox(nodes[n.first].min, nodes[n.first].max, grow, from, inv, far)
-      var b = rayBox(nodes[n.first + 1].min, nodes[n.first + 1].max, grow, from, inv, far)
-      var swap = a > b
-      var l = swap ? b : a
-      var r = swap ? a : b
+      const a = rayBox(nodes[n.first].min, nodes[n.first].max, grow, from, inv, far)
+      const b = rayBox(nodes[n.first + 1].min, nodes[n.first + 1].max, grow, from, inv, far)
+      const swap = a > b
+      const l = swap ? b : a
+      const r = swap ? a : b
       if (r < HUGE && top < 64) {
         stack[top] = swap ? n.first : n.first + 1
         near[top] = r
@@ -370,7 +370,7 @@ pub owned struct Heights {
 
 impl Heights {
   pub fn build(a: AllocRef, heights: &[f32], columns: u32, width: f32, depth: f32, materials: &[u32]) -> Result<Self, AllocError> {
-    var rows: u32 = columns > 0 ? @cast<u32>(heights.len / columns) : 0
+    const rows: u32 = columns > 0 ? @cast<u32>(heights.len / columns) : 0
     var h: Heights = {
       columns, rows, width / @cast<f32>(columns > 1 ? columns - 1 : 1), depth / @cast<f32>(rows > 1 ? rows - 1 : 1),
       try Vec<f32>.fromSlice(a, heights), try Vec<u32>.fromSlice(a, materials), HUGE, -HUGE,
@@ -393,8 +393,8 @@ impl Heights {
   }
 
   pub fn bounds(self: &Self) -> Aabb {
-    var x = @cast<f32>(self.columns > 0 ? self.columns - 1 : 0) * 0.5f * self.cellX
-    var z = @cast<f32>(self.rows > 0 ? self.rows - 1 : 0) * 0.5f * self.cellZ
+    const x = @cast<f32>(self.columns > 0 ? self.columns - 1 : 0) * 0.5f * self.cellX
+    const z = @cast<f32>(self.rows > 0 ? self.rows - 1 : 0) * 0.5f * self.cellZ
     return Aabb.new(vec(-x, self.low, -z), vec(x, self.high, z))
   }
 
@@ -407,31 +407,31 @@ impl Heights {
   }
 
   pub fn triangle(self: &Self, i: u32) -> Triangle {
-    var cell = i >> 1
-    var x = cell % (self.columns - 1)
-    var z = cell / (self.columns - 1)
-    var p00 = self.point(x, z)
-    var p10 = self.point(x + 1, z)
-    var p01 = self.point(x, z + 1)
-    var p11 = self.point(x + 1, z + 1)
-    var m = self.materials.asSlice()
-    var up = vec(0.0f, 1.0f, 0.0f)
-    var lower = unitOr(p01.sub(p00).cross(p10.sub(p00)), up)
-    var upper = unitOr(p10.sub(p11).cross(p01.sub(p11)), up)
+    const cell = i >> 1
+    const x = cell % (self.columns - 1)
+    const z = cell / (self.columns - 1)
+    const p00 = self.point(x, z)
+    const p10 = self.point(x + 1, z)
+    const p01 = self.point(x, z + 1)
+    const p11 = self.point(x + 1, z + 1)
+    const m = self.materials.asSlice()
+    const up = vec(0.0f, 1.0f, 0.0f)
+    const lower = unitOr(p01.sub(p00).cross(p10.sub(p00)), up)
+    const upper = unitOr(p10.sub(p11).cross(p01.sub(p11)), up)
     var t: Triangle = {}
     var bits: u32 = 0
-    var diagonal: u32 = Heights.folds(lower, upper, p10, p11) ? 1 : 0
+    const diagonal: u32 = Heights.folds(lower, upper, p10, p11) ? 1 : 0
     if ((i & 1) == 0) {
       // Edges: 00 to 01 (minimum X side), the diagonal, 10 to 00 (minimum Z side).
       bits = diagonal << 1
       if (x == 0) bits |= 1
       else {
-        var far = self.point(x - 1, z + 1)
+        const far = self.point(x - 1, z + 1)
         if (Heights.folds(lower, unitOr(p00.sub(p01).cross(far.sub(p01)), up), p00, far)) bits |= 1
       }
       if (z == 0) bits |= 4
       else {
-        var far = self.point(x + 1, z - 1)
+        const far = self.point(x + 1, z - 1)
         if (Heights.folds(lower, unitOr(far.sub(p10).cross(p00.sub(p10)), up), p00, far)) bits |= 4
       }
       t = Triangle { p00, p01, p10, lower, bits, 0 }
@@ -440,12 +440,12 @@ impl Heights {
       bits = diagonal << 1
       if (x + 2 >= self.columns) bits |= 1
       else {
-        var far = self.point(x + 2, z)
+        const far = self.point(x + 2, z)
         if (Heights.folds(upper, unitOr(p11.sub(p10).cross(far.sub(p10)), up), p11, far)) bits |= 1
       }
       if (z + 2 >= self.rows) bits |= 4
       else {
-        var far = self.point(x, z + 2)
+        const far = self.point(x, z + 2)
         if (Heights.folds(upper, unitOr(far.sub(p01).cross(p11.sub(p01)), up), p11, far)) bits |= 4
       }
       t = Triangle { p11, p10, p01, upper, bits, 0 }
@@ -456,16 +456,16 @@ impl Heights {
 
   /// Whether the triangle has three real corners.
   pub fn solid(self: &Self, i: u32) -> bool {
-    var cell = i >> 1
-    var at = cell / (self.columns - 1) * self.columns + cell % (self.columns - 1)
-    var h = self.heights.asSlice()
-    var own = (i & 1) == 0 ? h[at] : h[at + self.columns + 1]
-    var s = own + h[at + 1] + h[at + self.columns]
+    const cell = i >> 1
+    const at = cell / (self.columns - 1) * self.columns + cell % (self.columns - 1)
+    const h = self.heights.asSlice()
+    const own = (i & 1) == 0 ? h[at] : h[at + self.columns + 1]
+    const s = own + h[at + 1] + h[at + self.columns]
     return s - s == 0.0f
   }
 
   fn cellAt(v: f32, size: f32, cells: u32) -> i64 {
-    var c = sf.floor(v / size + @cast<f32>(cells) * 0.5f)
+    const c = sf.floor(v / size + @cast<f32>(cells) * 0.5f)
     if (!(c > -1.0f)) return -1
     if (c >= @cast<f32>(cells)) return @cast<i64>(cells)
     return @cast<i64>(c)
@@ -473,23 +473,23 @@ impl Heights {
 
   pub fn query(self: &Self, box: Aabb, out: &mut Vec<u32>) -> Result<bool, AllocError> {
     if (self.cellCount() == 0 || box.max.y < self.low || box.min.y > self.high) return .Ok(true)
-    var cx = self.columns - 1
-    var cz = self.rows - 1
-    var fromX = Heights.cellAt(box.min.x, self.cellX, cx)
-    var toX = Heights.cellAt(box.max.x, self.cellX, cx)
-    var fromZ = Heights.cellAt(box.min.z, self.cellZ, cz)
-    var toZ = Heights.cellAt(box.max.z, self.cellZ, cz)
-    var h = self.heights.asSlice()
+    const cx = self.columns - 1
+    const cz = self.rows - 1
+    const fromX = Heights.cellAt(box.min.x, self.cellX, cx)
+    const toX = Heights.cellAt(box.max.x, self.cellX, cx)
+    const fromZ = Heights.cellAt(box.min.z, self.cellZ, cz)
+    const toZ = Heights.cellAt(box.max.z, self.cellZ, cz)
+    const h = self.heights.asSlice()
     for (var z = fromZ < 0 ? 0 : fromZ; z <= toZ && z < cz; z++) {
       for (var x = fromX < 0 ? 0 : fromX; x <= toX && x < cx; x++) {
-        var at = @cast<usize>(z) * self.columns + @cast<usize>(x)
-        var a = h[at]
-        var b = h[at + 1]
-        var c = h[at + self.columns]
-        var d = h[at + self.columns + 1]
+        const at = @cast<usize>(z) * self.columns + @cast<usize>(x)
+        const a = h[at]
+        const b = h[at + 1]
+        const c = h[at + self.columns]
+        const d = h[at + self.columns + 1]
         // Skips cells above or below the box. NaN corners fail `solid`.
         if (max(max(a, b), max(c, d)) < box.min.y || min(min(a, b), min(c, d)) > box.max.y) continue
-        var id = (@cast<u32>(z) * cx + @cast<u32>(x)) * 2
+        const id = (@cast<u32>(z) * cx + @cast<u32>(x)) * 2
         if (self.solid(id)) try out.push(id)
         if (self.solid(id + 1)) try out.push(id + 1)
       }

@@ -1,6 +1,6 @@
 --- a/cpu.silk
 +++ b/cpu.silk
-@@ -1646,6 +1646,7 @@ pub fn cpuRun(gb: &mut GB) {
+@@ -1646,6 +1646,7 @@
        gb.u.pendingCycles = 2
        gb.ioRegisters[GB_IO_IF] &= ~(1 << interruptBit)
        gb.registers[PC] = interruptBit * 8 + 0x40
@@ -10,7 +10,7 @@
      }
 --- a/main.silk
 +++ b/main.silk
-@@ -426,6 +426,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
+@@ -426,6 +426,8 @@
    pushHex(&mut out, gb.registers[GB_REGISTER_SP], 4)
    _ = out.pushStr(" pc=")
    pushHex(&mut out, gb.registers[GB_REGISTER_PC], 4)
@@ -21,7 +21,7 @@
    if (haveTrace) {
 --- a/state.silk
 +++ b/state.silk
-@@ -370,6 +370,8 @@ pub struct Unsaved {
+@@ -370,6 +370,8 @@
    pub turboDontSkip: bool,
    pub bootRom: [0x900]u8,
    pub vblankJustOccured: bool,

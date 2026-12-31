@@ -21,8 +21,8 @@ fn render(out: &mut ByteBuf, off: usize, chunk: &[u8], canon: bool) {
     numconv.pushRadix(out, @cast<u64>(off), 16, 7, false)
     var i: usize = 0
     while (i < chunk.len) {
-      var lo = @cast<u64>(chunk[i])
-      var hi: u64 = i + 1 < chunk.len ? @cast<u64>(chunk[i + 1]) : 0
+      const lo = @cast<u64>(chunk[i])
+      const hi: u64 = i + 1 < chunk.len ? @cast<u64>(chunk[i + 1]) : 0
       _ = out.push(' ')
       numconv.pushRadix(out, lo | (hi << 8), 16, 4, false)
       i = i + 2
@@ -31,7 +31,7 @@ fn render(out: &mut ByteBuf, off: usize, chunk: &[u8], canon: bool) {
   }
   numconv.pushRadix(out, @cast<u64>(off), 16, 8, false)
   _ = out.pushStr("  ")
-  var area = out.len()
+  const area = out.len()
   var i: usize = 0
   while (i < chunk.len) {
     numconv.pushRadix(out, @cast<u64>(chunk[i]), 16, 2, false)
@@ -43,7 +43,7 @@ fn render(out: &mut ByteBuf, off: usize, chunk: &[u8], canon: bool) {
   _ = out.pushStr(" |")
   i = 0
   while (i < chunk.len) {
-    var c = chunk[i]
+    const c = chunk[i]
     _ = out.push((c >= 0x20 && c <= 0x7e) ? c : '.')
     i = i + 1
   }
@@ -54,26 +54,26 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var canon = false
   while (true) {
-    var c = opts.next(&mut o, args, "C")
+    const c = opts.next(&mut o, args, "C")
     if (c == -1) break
     if (c == '?') return 2
     canon = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var al = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
-  var d = buf.asBytes()
+  const d = buf.asBytes()
   var line = ByteBuf.new(al)
   var prevStart: usize = 0
   var havePrev = false
   var starred = false
   var off: usize = 0
   while (off < d.len) {
-    var end = d.len - off > 16 ? off + 16 : d.len
-    var chunk = d[off..end]
+    const end = d.len - off > 16 ? off + 16 : d.len
+    const chunk = d[off..end]
     if (havePrev && chunk.len == 16 && same(chunk, d[prevStart..prevStart + 16])) {
       if (!starred) {
         stream.write("*\n")

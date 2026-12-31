@@ -12,7 +12,7 @@ const MAGIC: u32 = 0x59485053
 const VERSION: u32 = 1
 
 fn put<T>(out: &mut Vec<u8>, v: &Vec<T>) -> Result<bool, AllocError> {
-  var n = @cast<u64>(v.len())
+  const n = @cast<u64>(v.len())
   unsafe {
     try raw(out, @cast<*const u8>(&n), 8)
     if (n > 0) try raw(out, @cast<*const u8>(v.asSlice().ptr), v.len() * Type.sizeOf<T>())
@@ -21,7 +21,7 @@ fn put<T>(out: &mut Vec<u8>, v: &Vec<T>) -> Result<bool, AllocError> {
 }
 
 unsafe fn raw(out: &mut Vec<u8>, from: *const u8, n: usize) -> Result<bool, AllocError> {
-  var bytes: &[u8] = { .ptr = from, .len = n }
+  const bytes: &[u8] = { .ptr = from, .len = n }
   return out.pushSlice(bytes)
 }
 
@@ -60,7 +60,7 @@ fn get<T>(r: &mut Reader, v: &mut Vec<T>) -> Result<bool, AllocError> {
 }
 
 fn word(out: &mut Vec<u8>, w: u32) -> Result<bool, AllocError> {
-  var x = w
+  const x = w
   return unsafe { raw(out, @cast<*const u8>(&x), 4) }
 }
 
@@ -87,12 +87,12 @@ fn getTree(r: &mut Reader, t: &mut Tree) -> Result<bool, AllocError> {
 }
 
 pub fn save(c: &Core, extra: &[f32], out: &mut Vec<u8>) -> Result<bool, AllocError> {
-  var start = out.len()
+  const start = out.len()
   try word(out, MAGIC)
   try word(out, VERSION)
   try word(out, layout())
   try word(out, 0)
-  var numbers: [12]u32 = {
+  const numbers: [12]u32 = {
     c.freeBody, c.bodyCount, c.freeCollider, c.freeContact, c.freeManifold, c.freeJoint, c.jointCount, @cast<u32>(c.hulls.len()),
     @cast<u32>(c.meshes.len()), @cast<u32>(c.heights.len()), @cast<u32>(extra.len), 0,
   }
@@ -115,7 +115,7 @@ pub fn save(c: &Core, extra: &[f32], out: &mut Vec<u8>) -> Result<bool, AllocErr
   try put(out, &c.movedBodies)
   try putTree(out, &c.fixed)
   try putTree(out, &c.movers)
-  var sum = digest(out.asSlice()[start + 16..])
+  const sum = digest(out.asSlice()[start + 16..])
   unsafe { *@cast<*u32>(out.asMutSlice().ptr + start + 12) = sum }
   return .Ok(true)
 }
@@ -159,7 +159,7 @@ pub fn load(c: &mut Core, extra: &mut [f32], bytes: &[u8]) -> Result<bool, Alloc
   c.jointsDirty = true
   c.pairs.clear()
   for (var i: u32 = 0; i < c.contacts.len(); i++) {
-    var row = &c.contacts.asSlice()[i]
+    const row = &c.contacts.asSlice()[i]
     if ((row.flags & LIVE) != 0) try c.pairs.insert(pairKey(row.a, row.b), i)
   }
   return .Ok(true)

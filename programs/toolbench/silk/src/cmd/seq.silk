@@ -21,7 +21,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var wide = false
   var i: usize = 1
   while (i < args.len) {
-    var a = args[i]
+    const a = args[i]
     if (a == "--") {
       i = i + 1
       break
@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (a.len < 2 || a[0] != '-' || (a[1] >= '0' && a[1] <= '9')) break
     var j: usize = 1
     while (j < a.len) {
-      var c = a[j]
+      const c = a[j]
       if (c == 'w') {
         wide = true
         j = j + 1
@@ -49,7 +49,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     i = i + 1
   }
-  var n = args.len - i
+  const n = args.len - i
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 3) return diag.usage("extra operand: ", args[i + 3])
   var vals: [3]i64 = { 0, 0, 0 }
@@ -60,16 +60,16 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var first: i64 = 1
   var incr: i64 = 1
-  var last = vals[n - 1]
+  const last = vals[n - 1]
   if (n >= 2) first = vals[0]
   if (n == 3) {
     incr = vals[1]
     if (incr == 0) return diag.usage("invalid argument: ", args[i + 1])
   }
   var width = digitsOf(first)
-  var wl = digitsOf(last)
+  const wl = digitsOf(last)
   if (wl > width) width = wl
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var item = ByteBuf.new(al)
   var v = first
   var any = false
@@ -78,8 +78,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
     any = true
     item.clear()
     if (wide) {
-      var neg = v < 0
-      var mag: u64 = neg ? @cast<u64>(0) - @cast<u64>(v) : @cast<u64>(v)
+      const neg = v < 0
+      const mag: u64 = neg ? @cast<u64>(0) - @cast<u64>(v) : @cast<u64>(v)
       if (neg) _ = item.push('-')
       numconv.pushRadix(&mut item, mag, 10, neg ? width - 1 : width, false)
     } else {

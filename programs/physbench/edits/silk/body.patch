@@ -3,9 +3,9 @@
 @@ -551,7 +551,7 @@
      if (vv > top * top) v = v.scale(top / sqrt(vv))
      // More than half a turn per step would look like turning backwards.
-     var spin = len2(w)
--    var most = 0.4f * PI / h
-+    var most = 0.3f * PI / h
+     const spin = len2(w)
+-    const most = 0.4f * PI / h
++    const most = 0.3f * PI / h
      if (spin > most * most) w = w.scale(most / sqrt(spin))
      s.v = v
      s.w = w

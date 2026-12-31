@@ -208,7 +208,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> Result<bool, str<'static>> {
   if (cartDef(cartIndex).mbcType == GB_MMM01) {
     return .Err(UNSUPPORTED_MMM01)
   } else if (gb.u.romSize > 0x8000) {
-    var maybeIndex: u32 = romAt(gb, gb.u.romSize - 0x8000 + 0x147)
+    const maybeIndex: u32 = romAt(gb, gb.u.romSize - 0x8000 + 0x147)
     if (romRangesEqual(gb, 0x104, gb.u.romSize - 0x8000 + 0x104, 0x30)) {
       if (cartDef(maybeIndex).mbcType == GB_MMM01) {
         return .Err(UNSUPPORTED_MMM01)
@@ -228,7 +228,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> Result<bool, str<'static>> {
     cartIndex++
     cart = cartDef(cartIndex)
   }
-  var m = cart.mbcType
+  const m = cart.mbcType
   if (m == GB_MBC7) return .Err("unsupported cartridge type (MBC7)")
   if (m == GB_HUC1) return .Err("unsupported cartridge type (HuC1)")
   if (m == GB_HUC3) return .Err("unsupported cartridge type (HuC3)")
@@ -244,12 +244,12 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> Result<bool, str<'static>> {
     if (m == GB_MBC2) {
       gb.mbcRamSize = 0x200
     } else {
-      var ramSizes: [6]u32 = { 0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000 }
-      var code: u32 = romAt(gb, 0x149)
+      const ramSizes: [6]u32 = { 0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000 }
+      const code: u32 = romAt(gb, 0x149)
       gb.mbcRamSize = code < 6 ? ramSizes[code] : 0
     }
     if (gb.mbcRamSize) {
-      var p = match allocRawArray<u8>(a, gb.mbcRamSize) {
+      const p = match allocRawArray<u8>(a, gb.mbcRamSize) {
         .Ok(v) => v,
         .Err(_) => { return .Err("out of memory") },
       }

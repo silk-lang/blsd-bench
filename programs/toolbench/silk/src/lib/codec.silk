@@ -8,14 +8,14 @@ const B32: str<'static> = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
 /// Appends the padded base64 text of data to out (no line breaks).
 pub fn base64Encode(data: &[u8], out: &mut ByteBuf) {
-  var start = out.len()
+  const start = out.len()
   _ = out.pushRepeated('=', (data.len + 2) / 3 * 4)
-  var o = out.asMutBytes()[start..]
+  const o = out.asMutBytes()[start..]
   var i: usize = 0
   var k: usize = 0
   while (i + 3 <= data.len) {
-    var v = (@cast<u32>(data[i]) << 16) | (@cast<u32>(data[i + 1]) << 8) | @cast<u32>(data[i + 2])
-    var g = o[k..k + 4]
+    const v = (@cast<u32>(data[i]) << 16) | (@cast<u32>(data[i + 1]) << 8) | @cast<u32>(data[i + 2])
+    const g = o[k..k + 4]
     g[0] = B64[@cast<usize>((v >> 18) & 63)]
     g[1] = B64[@cast<usize>((v >> 12) & 63)]
     g[2] = B64[@cast<usize>((v >> 6) & 63)]
@@ -24,8 +24,8 @@ pub fn base64Encode(data: &[u8], out: &mut ByteBuf) {
     k = k + 4
   }
   if (i < data.len) {
-    var two = i + 1 < data.len
-    var v = (@cast<u32>(data[i]) << 16) | (two ? @cast<u32>(data[i + 1]) << 8 : 0)
+    const two = i + 1 < data.len
+    const v = (@cast<u32>(data[i]) << 16) | (two ? @cast<u32>(data[i + 1]) << 8 : 0)
     o[k] = B64[@cast<usize>((v >> 18) & 63)]
     o[k + 1] = B64[@cast<usize>((v >> 12) & 63)]
     if (two) o[k + 2] = B64[@cast<usize>((v >> 6) & 63)]
@@ -48,22 +48,22 @@ const VALUES: [256]u8 = base64Values()
 /// "=" only as the last one or two. Trailing bits are not checked. Returns
 /// false when text is invalid: out is of no use then.
 pub fn base64Decode(text: &[u8], out: &mut ByteBuf) -> bool {
-  var n = text.len
+  const n = text.len
   if (n % 4 != 0) return false
   var end = n
   while (end > 0 && n - end < 2 && text[end - 1] == '=') end = end - 1
-  var start = out.len()
+  const start = out.len()
   _ = out.pushRepeated(0, end / 4 * 3)
-  var o = out.asMutBytes()[start..]
+  const o = out.asMutBytes()[start..]
   var i: usize = 0
   var at: usize = 0
   while (i + 4 <= end) {
-    var a = VALUES[text[i]]
-    var b = VALUES[text[i + 1]]
-    var c = VALUES[text[i + 2]]
-    var d = VALUES[text[i + 3]]
+    const a = VALUES[text[i]]
+    const b = VALUES[text[i + 1]]
+    const c = VALUES[text[i + 2]]
+    const d = VALUES[text[i + 3]]
     if (((a | b | c | d) & NO_DIGIT) != 0) return false
-    var g = o[at..at + 3]
+    const g = o[at..at + 3]
     g[0] = (a << 2) | (b >> 4)
     g[1] = (b << 4) | (c >> 2)
     g[2] = (c << 6) | d
@@ -75,7 +75,7 @@ pub fn base64Decode(text: &[u8], out: &mut ByteBuf) -> bool {
   var v: u32 = 0
   var k: usize = 0
   while (k < 4) {
-    var d = i + k < end ? VALUES[text[i + k]] : 0
+    const d = i + k < end ? VALUES[text[i + k]] : 0
     if (d == NO_DIGIT) return false
     v = (v << 6) | @cast<u32>(d)
     k = k + 1
@@ -90,7 +90,7 @@ pub fn hexEncode(data: &[u8], out: &mut ByteBuf) {
   _ = out.reserve(data.len * 2)
   var i: usize = 0
   while (i < data.len) {
-    var b = data[i]
+    const b = data[i]
     _ = out.push(HEX[@cast<usize>(b >> 4)])
     _ = out.push(HEX[@cast<usize>(b & 15)])
     i = i + 1
@@ -117,8 +117,8 @@ pub fn hexDecode(digits: &[u8], out: &mut ByteBuf) -> bool {
   _ = out.reserve(digits.len / 2)
   i = 0
   while (i < digits.len) {
-    var hi = hexValue(digits[i])
-    var lo = hexValue(digits[i + 1])
+    const hi = hexValue(digits[i])
+    const lo = hexValue(digits[i + 1])
     _ = out.push(@cast<u8>(hi * 16 + lo))
     i = i + 2
   }
@@ -130,11 +130,11 @@ pub fn base32Encode(data: &[u8], out: &mut ByteBuf) {
   _ = out.reserve((data.len + 4) / 5 * 8)
   var i: usize = 0
   while (i < data.len) {
-    var n = data.len - i < 5 ? data.len - i : 5
+    const n = data.len - i < 5 ? data.len - i : 5
     var bits: u64 = 0
     var k: usize = 0
     while (k < 5) {
-      var b: u64 = k < n ? @cast<u64>(data[i + k]) : 0
+      const b: u64 = k < n ? @cast<u64>(data[i + k]) : 0
       bits = (bits << 8) | b
       k = k + 1
     }
@@ -167,13 +167,13 @@ fn b32Value(c: u8) -> i32 {
 /// at the end of the final group with 0, 1, 3, 4 or 6 "=". Trailing bits
 /// are not checked. Returns false, appending nothing, when text is invalid.
 pub fn base32Decode(text: &[u8], out: &mut ByteBuf) -> bool {
-  var n = text.len
+  const n = text.len
   if (n % 8 != 0) return false
   var g: usize = 0
   while (g < n) {
     var body: usize = 8
     while (body > 0 && text[g + body - 1] == '=') body = body - 1
-    var pad = 8 - body
+    const pad = 8 - body
     if (pad != 0 && g + 8 != n) return false
     if (pad == 2 || pad == 5 || pad > 6) return false
     var k: usize = 0
@@ -193,8 +193,8 @@ pub fn base32Decode(text: &[u8], out: &mut ByteBuf) -> bool {
       bits = (bits << 5) | @cast<u64>(b32Value(text[g + k]))
       k = k + 1
     }
-    var nbits = 5 * body
-    var nbytes = nbits / 8
+    const nbits = 5 * body
+    const nbytes = nbits / 8
     bits = bits >> @cast<u64>(nbits - 8 * nbytes)
     k = nbytes
     while (k > 0) {

@@ -64,7 +64,7 @@ fn binary(x: &[u8], op: &[u8], y: &[u8]) -> i32 {
 }
 
 fn ev(a: &[str<'static>]) -> i32 {
-  var n = a.len
+  const n = a.len
   if (n == 0) return FALSE
   if (n == 1) return truth(a[0].len != 0)
   if (n == 2) {
@@ -91,7 +91,7 @@ fn ev(a: &[str<'static>]) -> i32 {
 }
 
 pub fn main(args: &[str<'static>]) -> i32 {
-  var r = ev(args[1..args.len])
+  const r = ev(args[1..args.len])
   if (r == ERROR) return 2
   return r == TRUE ? 0 : 1
 }

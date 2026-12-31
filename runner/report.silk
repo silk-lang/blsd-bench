@@ -9,10 +9,10 @@ import util as u { put }
 
 /// The newest results before `than`. Names begin with the time.
 fn newest(a: AllocRef, than: str) -> str<'static> {
-  var names = match fs.listDir(a, "results") { .Ok(v) => v, .Err(_) => { u.fail("there are no results yet", "silk task bench") } }
+  const names = match fs.listDir(a, "results") { .Ok(v) => v, .Err(_) => { u.fail("there are no results yet", "silk task bench") } }
   var best: str<'static> = ""
   for (var i: usize = 0; i < names.len(); i++) {
-    var n = names.at(i).asStr()
+    const n = names.at(i).asStr()
     if (!text.endsWith(n, ".jsonl") || (than.len > 0 && !less(n, than)) || !less(best, n)) continue
     best = u.keep(n)
   }
@@ -28,14 +28,14 @@ fn less(x: str, y: str) -> bool {
 fn records(a: AllocRef, file: str, out: &mut ByteBuf) {
   put(out, "[")
   if (file.len > 0) {
-    var all = u.lines(a, u.read(a, file))
+    const all = u.lines(a, u.read(a, file))
     for (var i: usize = 0; i < all.len(); i++) {
       if (i > 0) put(out, ",\n")
       // Nothing in the data may end the script.
-      var line = *all.at(i)
+      const line = *all.at(i)
       var from: usize = 0
       while (true) {
-        var next = match text.findByte(line, '<', from) { .Some(n) => n, .None => line.len }
+        const next = match text.findByte(line, '<', from) { .Some(n) => n, .None => line.len }
         put(out, line[from..next])
         if (next == line.len) break
         put(out, "\\u003c")
@@ -48,21 +48,21 @@ fn records(a: AllocRef, file: str, out: &mut ByteBuf) {
 
 /// `--report [NEW [OLD]]`: the page of NEW, compared with OLD. Without names, the newest results.
 pub fn make(a: AllocRef, args: &Vec<str>) -> i32 {
-  var file = args.len() > 1 ? u.keep(*args.at(1)) : u.cat2(a, "results/", newest(a, ""))
-  var old = args.len() > 2 ? u.keep(*args.at(2)) : ""
+  const file = args.len() > 1 ? u.keep(*args.at(1)) : u.cat2(a, "results/", newest(a, ""))
+  const old = args.len() > 2 ? u.keep(*args.at(2)) : ""
   if (!text.endsWith(file, ".jsonl")) u.fail("there are no results yet", "silk task bench")
-  var page = u.read(a, "report/template.html")
+  const page = u.read(a, "report/template.html")
   const mark: str = "/*RECORDS*/"
   const other: str = "/*OLDER*/"
-  var at = match text.findStr(page, mark, 0) { .Some(n) => n, .None => { u.fail("no place for records in", "report/template.html") } }
-  var then = match text.findStr(page, other, at) { .Some(n) => n, .None => { u.fail("no place for records in", "report/template.html") } }
+  const at = match text.findStr(page, mark, 0) { .Some(n) => n, .None => { u.fail("no place for records in", "report/template.html") } }
+  const then = match text.findStr(page, other, at) { .Some(n) => n, .None => { u.fail("no place for records in", "report/template.html") } }
   var out = ByteBuf.new(a)
   put(&mut out, page[..at])
   records(a, file, &mut out)
   put(&mut out, page[at + mark.len..then])
   records(a, old, &mut out)
   put(&mut out, page[then + other.len..])
-  var target = u.cat2(a, file[..file.len - 6], ".html")
+  const target = u.cat2(a, file[..file.len - 6], ".html")
   u.write(a, target, out.asStr())
   io.println(u.cat2(a, "report: ", target))
   static if (Target.os == TargetOs.Darwin) {

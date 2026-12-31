@@ -55,14 +55,14 @@ const PHOTO_H: u64 = 576
 
 /// A colour of the photo at a place given in 1/256 of its pixels.
 fn between(photo: &[u8], x: u64, y: u64, colour: u64) -> u8 {
-  var x0 = x >> 8
-  var y0 = y >> 8
-  var x1 = x0 + 1 < PHOTO_W ? x0 + 1 : x0
-  var y1 = y0 + 1 < PHOTO_H ? y0 + 1 : y0
-  var fx = x & 255
-  var fy = y & 255
-  var top = @cast<u64>(photo[(y0 * PHOTO_W + x0) * 3 + colour]) * (256 - fx) + @cast<u64>(photo[(y0 * PHOTO_W + x1) * 3 + colour]) * fx
-  var low = @cast<u64>(photo[(y1 * PHOTO_W + x0) * 3 + colour]) * (256 - fx) + @cast<u64>(photo[(y1 * PHOTO_W + x1) * 3 + colour]) * fx
+  const x0 = x >> 8
+  const y0 = y >> 8
+  const x1 = x0 + 1 < PHOTO_W ? x0 + 1 : x0
+  const y1 = y0 + 1 < PHOTO_H ? y0 + 1 : y0
+  const fx = x & 255
+  const fy = y & 255
+  const top = @cast<u64>(photo[(y0 * PHOTO_W + x0) * 3 + colour]) * (256 - fx) + @cast<u64>(photo[(y0 * PHOTO_W + x1) * 3 + colour]) * fx
+  const low = @cast<u64>(photo[(y1 * PHOTO_W + x0) * 3 + colour]) * (256 - fx) + @cast<u64>(photo[(y1 * PHOTO_W + x1) * 3 + colour]) * fx
   return @cast<u8>((top * (256 - fy) + low * fy + 32768) >> 16)
 }
 
@@ -73,20 +73,20 @@ fn picture(a: AllocRef, p: &Picture, photo: &[u8], file: str) {
   put(&mut head, "\nHEIGHT ")
   u.num(&mut head, p.h)
   put(&mut head, "\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
-  var skip = @cast<u64>(head.len())
+  const skip = @cast<u64>(head.len())
   var room = match ByteBuf.zeroed(a, @cast<usize>(skip + p.w * p.h * 4)) { .Ok(b) => b, .Err(_) => { u.fail("out of memory", "") } }
-  var out = room.asMutBytes()
+  const out = room.asMutBytes()
   for (var i: u64 = 0; i < skip; i++) out[i] = head.asStr()[i]
   var noise = Rng.new(7)
   // An odd width shows the same picture as the even one, without its last column.
-  var wide = p.w == 1919 ? 1920 : p.w
-  var kind = p.name[0]
+  const wide = p.w == 1919 ? 1920 : p.w
+  const kind = p.name[0]
   for (var y: u64 = 0; y < p.h; y++) {
-    var py = y * ((PHOTO_H - 1) << 8) / (p.h - 1)
+    const py = y * ((PHOTO_H - 1) << 8) / (p.h - 1)
     for (var x: u64 = 0; x < p.w; x++) {
-      var at = skip + (y * p.w + x) * 4
+      const at = skip + (y * p.w + x) * 4
       if (kind == 'p') {
-        var px = x * ((PHOTO_W - 1) << 8) / (wide - 1)
+        const px = x * ((PHOTO_W - 1) << 8) / (wide - 1)
         for (var k: u64 = 0; k < 3; k++) out[at + k] = between(photo, px, py, k)
         out[at + 3] = 255
       } else if (kind == 'o') {
@@ -94,10 +94,10 @@ fn picture(a: AllocRef, p: &Picture, photo: &[u8], file: str) {
         out[at] = @cast<u8>(x * 255 / (wide - 1))
         out[at + 1] = @cast<u8>(y * 255 / (p.h - 1))
         out[at + 2] = @cast<u8>((x ^ y) & 255)
-        var tile = (x / 64 + y / 64) % 4
+        const tile = (x / 64 + y / 64) % 4
         out[at + 3] = @cast<u8>(tile == 0 ? 0 : tile == 1 ? 255 : tile == 2 ? x * 255 / (wide - 1) : (x + y) & 255)
       } else {
-        var v = noise.next()
+        const v = noise.next()
         for (var k: u64 = 0; k < 4; k++) out[at + k] = @cast<u8>((v >> (k * 8)) & 255)
       }
     }
@@ -106,7 +106,7 @@ fn picture(a: AllocRef, p: &Picture, photo: &[u8], file: str) {
 }
 
 fn images(a: AllocRef, dir: str) {
-  var bytes = u.load(a, "programs/imagebench/fixtures/photo.ppm")
+  const bytes = u.load(a, "programs/imagebench/fixtures/photo.ppm")
   const head: str = "P6\n1024 576\n255\n"
   if (!text.startsWith(bytes.asStr(), head)) u.fail("unexpected photo", "")
   for (var i: usize = 0; i < 7; i++) {
@@ -145,9 +145,9 @@ fn toolInputs(a: AllocRef, dir: str) {
   }
   u.write(a, u.cat2(a, dir, "app.log"), log.asStr())
   var data = match ByteBuf.zeroed(a, 16 * MIB) { .Ok(b) => b, .Err(_) => { u.fail("out of memory", "") } }
-  var bytes = data.asMutBytes()
+  const bytes = data.asMutBytes()
   for (var i: usize = 0; i < bytes.len; i += 8) {
-    var v = r.next()
+    const v = r.next()
     for (var k: usize = 0; k < 8; k++) bytes[i + k] = @cast<u8>((v >> @cast<u64>(k * 8)) & 255)
   }
   u.write(a, u.cat2(a, dir, "data.bin"), data.asStr())
@@ -192,13 +192,13 @@ fn folders(a: AllocRef, dir: str) {
   }
   var r = Rng.new(120)
   for (var s: usize = 0; s < 4; s++) {
-    var folder = u.cat2(a, dir, sets[s].name)
+    const folder = u.cat2(a, dir, sets[s].name)
     u.mkdir(a, folder)
     var order = Vec<usize>.new(a)
     for (var i: usize = 0; i < sets[s].files; i++) add(&mut order, i)
     r.shuffle(order.asMutSlice())
     for (var k: usize = 0; k < order.len(); k++) {
-      var i = *order.at(k)
+      const i = *order.at(k)
       var file = ByteBuf.new(a)
       put(&mut file, folder)
       put(&mut file, i % 2 == 1 ? "/ABcd-" : "/aBcD-")
@@ -207,9 +207,9 @@ fn folders(a: AllocRef, dir: str) {
       put(&mut file, kinds[i % 7])
       u.write(a, file.asStr(), "")
       if (i % 37 == 0) _ = fs.chmod(a, file.asStr(), 0o755)
-      var path = match file.asCStr() { .Ok(p) => p, .Err(_) => { u.fail("out of memory", "") } }
-      var when: Timespec = { .sec = 1600000000 + @cast<i64>(i), .nsec = 0 }
-      var times: [2]Timespec = { when, when }
+      const path = match file.asCStr() { .Ok(p) => p, .Err(_) => { u.fail("out of memory", "") } }
+      const when: Timespec = { .sec = 1600000000 + @cast<i64>(i), .nsec = 0 }
+      const times: [2]Timespec = { when, when }
       unsafe {
         if (i % 5 == 0) _ = truncate(path, @cast<i64>(i * 1237 % 10000000))
         _ = utimensat(-100, path, &times[0], 0)
@@ -274,10 +274,10 @@ const SCENES: [4]Scene = {
 
 /// Make the inputs of a program once. They are the same in every run and on every machine.
 pub fn inputs(a: AllocRef, lab: &Lab, program: str) {
-  var dir = u.cat3(a, lab.work, "/inputs/", program)
+  const dir = u.cat3(a, lab.work, "/inputs/", program)
   if (u.exists(a, dir)) return
   if (program != "imagebench" && program != "toolbench" && program != "blsd") return
-  var making = u.cat2(a, dir, ".new/")
+  const making = u.cat2(a, dir, ".new/")
   u.remove(a, making[..making.len - 1])
   u.mkdir(a, making)
   if (program == "imagebench") images(a, making)
@@ -314,7 +314,7 @@ fn agree(a: AllocRef, agreed: &mut Agreed, name: str, sha: str<'static>) -> str<
 }
 
 fn check(a: AllocRef, file: str, want: str, what: str) -> str<'static> {
-  var got = u.shaFile(a, file)
+  const got = u.shaFile(a, file)
   if (got == want) return ""
   var parts: [4]str = { "wrong result for ", what, ", digest ", got }
   return u.cat(a, parts[..])
@@ -322,11 +322,11 @@ fn check(a: AllocRef, file: str, want: str, what: str) -> str<'static> {
 
 /// Do one piece of work once and check it. The answer says what is wrong with the program, if anything.
 pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>, agreed: &mut Agreed, out: &mut Vec<Sample>) -> str<'static> {
-  var dir = u.join(a, lab.work, "run")
+  const dir = u.join(a, lab.work, "run")
   u.mkdir(a, dir)
-  var result = u.join(a, dir, "out")
-  var fixtures = u.cat3(a, "programs/", program, "/fixtures/")
-  var made = u.cat3(a, lab.work, "/inputs/", program)
+  const result = u.join(a, dir, "out")
+  const fixtures = u.cat3(a, "programs/", program, "/fixtures/")
+  const made = u.cat3(a, lab.work, "/inputs/", program)
   var cmd = Command.new(a, lab.launch)
   cmd.envClear()
   cmd.env("PATH", "/usr/bin:/bin")
@@ -337,7 +337,7 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
   var want: str<'static> = ""
   var checked = result
   if (program == "sqlbench") {
-    var db = u.join(a, dir, "db")
+    const db = u.join(a, dir, "db")
     if (which == 0) {
       name = "load"
       u.remove(a, db)
@@ -364,7 +364,7 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
     add(&mut args, result)
     want = "f04c8d156f0171db99e8f74db1ef44a54b6e018d5a130df0571cae3d9e7a05e5"
   } else if (program == "gbbench") {
-    var color = which == 1
+    const color = which == 1
     name = color ? "color" : "dmg"
     const options: [6]str = { "--frames", "300", "--every", "60", "--audio", "48000" }
     add(&mut args, "--model")
@@ -378,12 +378,12 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
   } else if (program == "imagebench") {
     // The ten with plain code, then those that have vector code too.
     var at = which
-    var vector = which >= 10
+    const vector = which >= 10
     if (vector) {
       const again: [4]usize = { 0, 2, 4, 8 }
       at = again[which - 10]
     }
-    var c = &IMAGES[at]
+    const c = &IMAGES[at]
     name = vector ? u.cat2(a, c.name, " vector") : c.name
     add(&mut args, c.op)
     add(&mut args, u.cat3(a, made, "/", u.cat2(a, c.first, ".pam")))
@@ -416,7 +416,7 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
     cmd.env("HOME", u.join(a, made, "home"))
     cmd.env("XDG_CONFIG_HOME", u.join(a, made, "home"))
     cmd.cwd(made)
-    var given = u.words(a, LISTS[which].args)
+    const given = u.words(a, LISTS[which].args)
     for (var i: usize = 0; i < given.len(); i++) add(&mut args, *given.at(i))
     checked = m.outFile(a, lab)
   } else if (program == "sitebench") {
@@ -439,11 +439,11 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
     add(&mut args, result)
     add(&mut args, "programs/sqlbench/silk/src/main.silk")
   }
-  var shell = program == "toolbench"
+  const shell = program == "toolbench"
   var cost = m.run(a, lab, &mut cmd, !shell && program != "self", "120", shell ? "/bin/bash" : exe, args.asSlice())
   if (program == "imagebench" && which >= 10 && cost.code == 5) return ""  // This compiler has no vector code here.
   if (cost.code != 0) return u.cat3(a, name, " failed: ", m.message(a, lab))
-  var wrong = want.len > 0 ? check(a, checked, want, name) : agree(a, agreed, name, u.shaFile(a, checked))
+  const wrong = want.len > 0 ? check(a, checked, want, name) : agree(a, agreed, name, u.shaFile(a, checked))
   if (wrong.len > 0) return wrong
   if (shell && TOOLS[which].alone.len > 0) {
     // Bash is larger than many of the tools. The memory is that of a run without it.
@@ -453,8 +453,8 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
     own.env("LC_ALL", "C")
     own.env("TZ", "UTC")
     own.cwd(made)
-    var words = u.words(a, TOOLS[which].alone)
-    var second = m.run(a, lab, &mut own, false, "120", exe, words.asSlice())
+    const words = u.words(a, TOOLS[which].alone)
+    const second = m.run(a, lab, &mut own, false, "120", exe, words.asSlice())
     if (second.code != 0) return u.cat3(a, name, " failed without a shell: ", m.message(a, lab))
     cost.kib = second.kib
   }
@@ -463,7 +463,7 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
     return ""
   }
   // Reading and writing the files is not the work: the program times that itself.
-  var said = u.read(a, m.errFile(a, lab))
+  const said = u.read(a, m.errFile(a, lab))
   const key: str = "process_ns="
   var ns: u64 = 0
   if let .Some(n) = text.findStr(said, key, 0) {
@@ -476,20 +476,20 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
 
 /// Generate a site, then again with everything up to date.
 fn site(a: AllocRef, lab: &Lab, exe: str<'static>, dir: str, out: &mut Vec<Sample>) -> str<'static> {
-  var result = u.join(a, dir, "site")
-  var cache = u.join(a, dir, "site-cache")
+  const result = u.join(a, dir, "site")
+  const cache = u.join(a, dir, "site-cache")
   u.remove(a, result)
   u.remove(a, cache)
-  var expected = u.lines(a, u.read(a, "programs/sitebench/fixtures/expected.txt"))
+  const expected = u.lines(a, u.read(a, "programs/sitebench/fixtures/expected.txt"))
   const modes: [2]str<'static> = { "full", "incremental" }
   for (var i: usize = 0; i < 2; i++) {
     var cmd = Command.new(a, lab.launch)
     var args: [8]str = { "build", "programs/sitebench/fixtures/site", "--out", result, "--cache", cache, "--mode", modes[i] }
-    var cost = m.run(a, lab, &mut cmd, true, "120", exe, args[..])
+    const cost = m.run(a, lab, &mut cmd, true, "120", exe, args[..])
     if (cost.code != 0) return u.cat3(a, modes[i], " failed: ", m.message(a, lab))
     for (var k: usize = 0; k < expected.len(); k++) {
-      var line = *expected.at(k)
-      var wrong = check(a, u.join(a, result, line[66..]), line[..64], line[66..])
+      const line = *expected.at(k)
+      const wrong = check(a, u.join(a, result, line[66..]), line[..64], line[66..])
       if (wrong.len > 0) return wrong
     }
     add(out, { .name = modes[i], .ms = cost.ms, .wall = 0.0, .kib = cost.kib })

@@ -22,7 +22,7 @@ fn nextEntry(dp: *void, failed: &mut bool) -> *const u8 {
   // Only a failure sets errno.
   unsafe {
     *__errno_location() = 0
-    var ent = os_fs.readdir(dp)
+    const ent = os_fs.readdir(dp)
     if (ent == nullptr) *failed = os_fs.errno() != 0
     return ent
   }
@@ -43,11 +43,11 @@ pub fn srcPath(a: AllocRef, src: &[u8], rel: &[u8]) -> ByteBuf {
 }
 
 fn entryKind(a: AllocRef, ent: *const u8, abs: &ByteBuf) -> u8 {
-  var t = unsafe { os_fs.direntType(ent) }
+  const t = unsafe { os_fs.direntType(ent) }
   if (t == os_fs.DT_DIR) return KIND_DIR
   if (t == os_fs.DT_REG) return KIND_FILE
   if (t != os_fs.DT_UNKNOWN) return KIND_OTHER
-  var m = match fs.lstat(a, abs.asStr()) {
+  const m = match fs.lstat(a, abs.asStr()) {
     .Ok(x) => x,
     .Err(_) => { return KIND_FAILED },
   }
@@ -58,28 +58,28 @@ fn entryKind(a: AllocRef, ent: *const u8, abs: &ByteBuf) -> u8 {
 }
 
 fn isMd(name: &[u8]) -> bool {
-  var n = name.len
+  const n = name.len
   return n >= 3 && name[n - 3] == '.' && name[n - 2] == 'm' && name[n - 1] == 'd'
 }
 
 fn walk(a: AllocRef, abs: &mut ByteBuf, rel: &ByteBuf, out: &mut Vec<ByteBuf>) -> Result<bool, SiteError> {
-  var cdir = match abs.asCStr() {
+  const cdir = match abs.asCStr() {
     .Ok(p) => p,
     .Err(_) => { return .Err(siteError(a, IO, rel.asBytes(), 0)) },
   }
-  var dp = unsafe { os_fs.opendir(cdir) }
+  const dp = unsafe { os_fs.opendir(cdir) }
   if (dp == nullptr) return .Err(siteError(a, IO, rel.asBytes(), 0))
   var failed = false
   while (true) {
-    var ent = nextEntry(dp, &mut failed)
+    const ent = nextEntry(dp, &mut failed)
     if (ent == nullptr) break
     // readdir ends the name of an entry with NUL and keeps it until the next readdir or closedir of dp.
-    var name = unsafe { @cast<&[u8]>({ .ptr = os_fs.direntNamePtr(ent), .len = os_fs.direntNameLen(ent) }) }
+    const name = unsafe { @cast<&[u8]>({ .ptr = os_fs.direntNamePtr(ent), .len = os_fs.direntNameLen(ent) }) }
     if ((name.len == 1 && name[0] == '.') || (name.len == 2 && name[0] == '.' && name[1] == '.')) continue
     var childAbs = concat(a, abs.asBytes(), true, name)
-    var k = entryKind(a, ent, &childAbs)
+    const k = entryKind(a, ent, &childAbs)
     if (k == KIND_DIR) {
-      var childRel = concat(a, rel.asBytes(), true, name)
+      const childRel = concat(a, rel.asBytes(), true, name)
       match walk(a, &mut childAbs, &childRel, out) {
         .Ok(_) => {},
         .Err(e) => {
@@ -90,7 +90,7 @@ fn walk(a: AllocRef, abs: &mut ByteBuf, rel: &ByteBuf, out: &mut Vec<ByteBuf>) -
     } else if (k == KIND_FILE && isMd(name)) {
       _ = out.push(concat(a, rel.asBytes(), true, name))
     } else if (k == KIND_FAILED) {
-      var e = siteError(a, IO, concat(a, rel.asBytes(), true, name).asBytes(), 0)
+      const e = siteError(a, IO, concat(a, rel.asBytes(), true, name).asBytes(), 0)
       _ = unsafe { os_fs.closedir(dp) }
       return .Err(e)
     }
@@ -103,7 +103,7 @@ fn walk(a: AllocRef, abs: &mut ByteBuf, rel: &ByteBuf, out: &mut Vec<ByteBuf>) -
 /// Relative paths (`content/...md`) of all pages, sorted as unsigned bytes.
 pub fn discoverPages(a: AllocRef, src: &[u8]) -> Result<Vec<ByteBuf>, SiteError> {
   var out = Vec<ByteBuf>.new(a)
-  var rel = concat(a, "content", false, "")
+  const rel = concat(a, "content", false, "")
   var abs = srcPath(a, src, "content")
   _ = try walk(a, &mut abs, &rel, &mut out)
   slice.sortBy<ByteBuf>(out.asMutSlice(), slice.compareBytes)
@@ -113,7 +113,7 @@ pub fn discoverPages(a: AllocRef, src: &[u8]) -> Result<Vec<ByteBuf>, SiteError>
 /// Kind of path without following a final symlink: KIND_DIR, KIND_FILE, or
 /// KIND_OTHER (also when missing).
 pub fn lstatKind(a: AllocRef, path: &[u8]) -> u8 {
-  var m = match fs.lstat(a, path) {
+  const m = match fs.lstat(a, path) {
     .Ok(x) => x,
     .Err(_) => { return KIND_OTHER },
   }
@@ -124,7 +124,7 @@ pub fn lstatKind(a: AllocRef, path: &[u8]) -> u8 {
 }
 
 fn isHtml(name: &[u8]) -> bool {
-  var n = name.len
+  const n = name.len
   return n >= 5 && name[n - 5] == '.' && name[n - 4] == 'h' && name[n - 3] == 't' && name[n - 2] == 'm' && name[n - 1] == 'l'
 }
 
@@ -133,21 +133,21 @@ fn isHtml(name: &[u8]) -> bool {
 pub fn listTemplates(a: AllocRef, src: &[u8]) -> Result<Vec<ByteBuf>, SiteError> {
   var out = Vec<ByteBuf>.new(a)
   var abs = srcPath(a, src, "templates")
-  var cdir = match abs.asCStr() {
+  const cdir = match abs.asCStr() {
     .Ok(p) => p,
     .Err(_) => { return .Err(siteError(a, IO, "templates", 0)) },
   }
-  var dp = unsafe { os_fs.opendir(cdir) }
+  const dp = unsafe { os_fs.opendir(cdir) }
   if (dp == nullptr) return .Err(siteError(a, IO, "templates", 0))
   var failed = false
   while (!failed) {
-    var ent = nextEntry(dp, &mut failed)
+    const ent = nextEntry(dp, &mut failed)
     if (ent == nullptr) break
     // readdir ends the name of an entry with NUL and keeps it until the next readdir or closedir of dp.
-    var name = unsafe { @cast<&[u8]>({ .ptr = os_fs.direntNamePtr(ent), .len = os_fs.direntNameLen(ent) }) }
+    const name = unsafe { @cast<&[u8]>({ .ptr = os_fs.direntNamePtr(ent), .len = os_fs.direntNameLen(ent) }) }
     if (!isHtml(name)) continue
-    var childAbs = concat(a, abs.asBytes(), true, name)
-    var k = entryKind(a, ent, &childAbs)
+    const childAbs = concat(a, abs.asBytes(), true, name)
+    const k = entryKind(a, ent, &childAbs)
     if (k == KIND_FILE) {
       _ = out.push(concat(a, name, false, ""))
     } else if (k == KIND_FAILED) {
@@ -176,7 +176,7 @@ pub fn isFile(a: AllocRef, path: &[u8]) -> bool {
 
 /// Reads SRC/rel whole; an OS failure is an `io` error on rel.
 pub fn readSource(a: AllocRef, src: &[u8], rel: &[u8]) -> Result<ByteBuf, SiteError> {
-  var p = srcPath(a, src, rel)
+  const p = srcPath(a, src, rel)
   return match fs.readFile(a, p.asStr()) {
     .Ok(b) => .Ok(b),
     .Err(_) => .Err(siteError(a, IO, rel, 0)),

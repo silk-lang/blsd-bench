@@ -14,8 +14,8 @@ fn pushLevel(out: &mut ByteBuf, level: u8) {
 }
 
 fn renderBlock(out: &mut Body, p: &Page, i: usize) {
-  var doc = &p.doc
-  var nd = doc.node(i)
+  const doc = &p.doc
+  const nd = doc.node(i)
   if (nd.kind == Kind.Heading) {
     _ = out.html.pushStr("<h")
     pushLevel(&mut out.html, nd.level)
@@ -31,7 +31,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
     renderInline(doc, nd.inl, out)
     _ = out.html.pushStr("</p>")
   } else if (nd.kind == Kind.Code) {
-    var d = p.data.asBytes()
+    const d = p.data.asBytes()
     if (nd.lang.end > nd.lang.start) {
       _ = out.html.pushStr("<pre><code class=\"language-")
       escapeText(&mut out.html, slice(d, nd.lang))
@@ -39,7 +39,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
     } else {
       _ = out.html.pushStr("<pre><code>")
     }
-    var segs = doc.segs.asSlice()
+    const segs = doc.segs.asSlice()
     for (var k: usize = 0; k < nd.segCount; k++) {
       escapeText(&mut out.html, slice(d, segs[nd.segFirst + k]))
       _ = out.html.push('\n')
@@ -74,7 +74,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
       _ = out.html.pushStr("<li>")
       var c = doc.node(it).firstChild
       while (c != NONE) {
-        var cn = doc.node(c)
+        const cn = doc.node(c)
         if (c != doc.node(it).firstChild) { _ = out.html.push('\n') }
         if (c == doc.node(it).firstChild && cn.kind == Kind.Paragraph) {
           renderInline(doc, cn.inl, out)
@@ -106,7 +106,7 @@ pub fn renderBody(out: &mut Body, p: &Page) {
 
 /// Appends the table of contents (nothing when it is empty).
 pub fn renderToc(out: &mut ByteBuf, p: &Page) {
-  var ts = p.toc.asSlice()
+  const ts = p.toc.asSlice()
   if (ts.len == 0) return
   _ = out.pushStr("<ul class=\"toc\">\n")
   for (var i: usize = 0; i < ts.len; i++) {

@@ -12,13 +12,13 @@ fn parseSize(s: &[u8]) -> i64 {
   var mult: i64 = 1
   var body = s
   if (s.len > 0) {
-    var c = s[s.len - 1]
+    const c = s[s.len - 1]
     if (c == 'K') mult = 1024
     if (c == 'M') mult = 1048576
     if (c == 'G') mult = 1073741824
     if (mult > 1) body = s[0..s.len - 1]
   }
-  var v = numconv.parseCount(body)
+  const v = numconv.parseCount(body)
   if (v < 0) return -1
   var r: i64 = 0
   if (@mulOverflow(v, mult, &mut r)) return -1
@@ -37,7 +37,7 @@ fn fail(name: &[u8], err: i32) -> i32 {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
@@ -54,13 +54,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var lcase = false
   var k = o.index
   while (k < args.len) {
-    var arg: &[u8] = args[k]
+    const arg: &[u8] = args[k]
     k++
     var e: usize = 0
     while (e < arg.len && arg[e] != '=') e++
     if (e >= arg.len) return diag.usage("invalid argument: ", arg)
-    var key = arg[0..e]
-    var val = arg[e + 1..arg.len]
+    const key = arg[0..e]
+    const val = arg[e + 1..arg.len]
     if (eq(key, "if")) {
       haveIf = true
       iname = val
@@ -68,11 +68,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
       haveOf = true
       oname = val
     } else if (eq(key, "bs")) {
-      var v = parseSize(val)
+      const v = parseSize(val)
       if (v <= 0) return diag.usage("invalid number: ", val)
       bs = v
     } else if (eq(key, "count") || eq(key, "skip") || eq(key, "seek")) {
-      var v = numconv.parseCount(val)
+      const v = numconv.parseCount(val)
       if (v < 0) return diag.usage("invalid number: ", val)
       if (eq(key, "count")) count = v
       if (eq(key, "skip")) skip = v
@@ -85,7 +85,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       while (s <= val.len) {
         var t = s
         while (t < val.len && val[t] != ',') t++
-        var item = val[s..t]
+        const item = val[s..t]
         if (eq(item, "notrunc")) {
           nt = true
         } else if (eq(item, "ucase")) {
@@ -126,7 +126,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     err = fsx.fdTruncate(ofd, off)
     if (err != 0) return fail(oname, err)
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var buf = ByteBuf.new(a)
   _ = buf.pushRepeated(0, @cast<usize>(bs))
   // skip * bs bytes, without overflow (saturating)
@@ -137,10 +137,10 @@ pub fn main(args: &[str<'static>]) -> i32 {
   } else {
     left = @cast<u64>(hiBits)
   }
-  var ubs = @cast<u64>(bs)
+  const ubs = @cast<u64>(bs)
   while (left > 0) {
-    var want = left < ubs ? left : ubs
-    var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(want)])
+    const want = left < ubs ? left : ubs
+    const r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(want)])
     if (r < 0) return fail(iname, stream.errno())
     if (r == 0) break
     left = left - @cast<u64>(r)
@@ -149,20 +149,20 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var part: u64 = 0
   var total: u64 = 0
   while (count < 0 || @cast<i64>(full + part) < count) {
-    var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(bs)])
+    const r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(bs)])
     if (r < 0) return fail(iname, stream.errno())
     if (r == 0) break
-    var n = @cast<usize>(r)
+    const n = @cast<usize>(r)
     if (r == bs) {
       full++
     } else {
       part++
     }
-    var b = buf.asMutBytes()
+    const b = buf.asMutBytes()
     if (ucase || lcase) {
       var i: usize = 0
       while (i < n) {
-        var c = b[i]
+        const c = b[i]
         if (ucase && c >= 'a' && c <= 'z') b[i] = c - 32
         if (lcase && c >= 'A' && c <= 'Z') b[i] = c + 32
         i++

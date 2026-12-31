@@ -12,21 +12,21 @@ fn isOct(c: u8) -> bool {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var a = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var out = ByteBuf.new(a)
   var i: usize = 0
   while (i < d.len) {
-    var b = d[i]
+    const b = d[i]
     if (b != '\\') {
       _ = out.push(b)
       i++
@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       diag.dataError(op)
       return 2
     }
-    var c = d[i + 1]
+    const c = d[i + 1]
     var v: i32 = -1
     if (c == 'a') v = 0x07
     if (c == 'b') v = 0x08

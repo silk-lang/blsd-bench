@@ -8,7 +8,7 @@ import lib.opts
 import lib.stream
 
 fn one(path: &[u8], st: &fsx.Stat, mode: &[u8], failed: &mut bool) {
-  var r = fsx.chmod(path, fsx.applyMode(mode, st.mode & 0o7777, fsx.isDir(st.mode)))
+  const r = fsx.chmod(path, fsx.applyMode(mode, st.mode & 0o7777, fsx.isDir(st.mode)))
   if (r != 0) {
     diag.fileError(path, diag.reason(r))
     *failed = true
@@ -45,22 +45,22 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var rec = false
   while (true) {
-    var c = opts.next(&mut o, args, "R")
+    const c = opts.next(&mut o, args, "R")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'R') rec = true
   }
   if (args.len - o.index < 2) return diag.usageMsg("missing operand")
-  var mode: &[u8] = args[o.index]
+  const mode: &[u8] = args[o.index]
   if (!fsx.modeValid(mode)) return diag.usage("invalid argument: ", mode)
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var failed = false
   var k = o.index + 1
   while (k < args.len) {
-    var p: &[u8] = args[k]
+    const p: &[u8] = args[k]
     k++
     var st = fsx.emptyStat()
-    var r = fsx.stat(p, &mut st)
+    const r = fsx.stat(p, &mut st)
     if (r != 0) {
       diag.fileError(p, diag.reason(r))
       failed = true

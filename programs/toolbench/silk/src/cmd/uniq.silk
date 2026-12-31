@@ -23,34 +23,34 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var dup = false
   var uni = false
   while (true) {
-    var c = opts.next(&mut o, args, "cdu")
+    const c = opts.next(&mut o, args, "cdu")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'c') count = true
     if (c == 'd') dup = true
     if (c == 'u') uni = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var fd = stream.openInput(op)
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var r = lines.open(a, fd)
   var prev = ByteBuf.new(a)
   var size: u64 = 0
   while (true) {
-    var got = lines.next(&mut r)
+    const got = lines.next(&mut r)
     if (got < 0) {
       stream.closeInput(fd)
       diag.fileError(op, diag.reason(r.err))
       return 2
     }
     if (got == 0) break
-    var body = lines.chomp(lines.line(&r))
+    const body = lines.chomp(lines.line(&r))
     if (size > 0 && body == prev.asBytes()) {
       size = size + 1
       continue

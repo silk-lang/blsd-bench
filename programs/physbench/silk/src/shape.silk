@@ -24,7 +24,7 @@ fn positive(x: f32) -> f32 { return x > 1e-4f ? x : 1e-4f }
 
 impl Shape {
   pub fn sphere(radius: f32) -> Shape {
-    var r = positive(radius)
+    const r = positive(radius)
     return Shape { .Sphere, r, vec(0.0f, 0.0f, 0.0f), 0 }
   }
   /// `length` is the straight part. The whole capsule is `length + 2 * radius` tall.
@@ -36,12 +36,12 @@ impl Shape {
   }
   pub fn cube(size: f32) -> Shape { return Shape.box(size, size, size) }
   pub fn cylinder(radius: f32, height: f32) -> Shape {
-    var r = positive(radius)
+    const r = positive(radius)
     return Shape { .Cylinder, 0.0f, vec(r, positive(height * 0.5f), r), 0 }
   }
   /// The point is up. The origin is halfway up the axis, not the centre of mass.
   pub fn cone(radius: f32, height: f32) -> Shape {
-    var r = positive(radius)
+    const r = positive(radius)
     return Shape { .Cone, 0.0f, vec(r, positive(height * 0.5f), r), 0 }
   }
   /// An endless floor: everything below the local Y = 0 plane is solid.
@@ -75,13 +75,13 @@ impl Mass {
   pub fn zero() -> Mass { return Mass { 0.0f, vec(0.0f, 0.0f, 0.0f), Mat3.zero() } }
   /// The same mass placed at `pose`.
   pub fn at(self: Self, pose: Pose) -> Mass {
-    var r = Mat3.fromQuat(pose.q)
+    const r = Mat3.fromQuat(pose.q)
     return Mass { self.mass, pose.apply(self.center), r.mulMat(self.inertia).mulMat(r.transpose()) }
   }
   fn shifted(self: Self, to: Vec3) -> Mat3 {
-    var d = self.center.sub(to)
-    var s = len2(d)
-    var m = self.mass
+    const d = self.center.sub(to)
+    const s = len2(d)
+    const m = self.mass
     return self.inertia.add(Mat3 {
       vec(m * (s - d.x * d.x), -m * d.x * d.y, -m * d.x * d.z),
       vec(-m * d.x * d.y, m * (s - d.y * d.y), -m * d.y * d.z),
@@ -89,9 +89,9 @@ impl Mass {
     })
   }
   pub fn add(self: Self, b: Mass) -> Mass {
-    var mass = self.mass + b.mass
+    const mass = self.mass + b.mass
     if (mass <= 0.0f) return Mass.zero()
-    var c = self.center.scale(self.mass / mass).add(b.center.scale(b.mass / mass))
+    const c = self.center.scale(self.mass / mass).add(b.center.scale(b.mass / mass))
     return Mass { mass, c, self.shifted(c).add(b.shifted(c)) }
   }
   pub fn scaled(self: Self, by: f32) -> Mass {
@@ -101,38 +101,38 @@ impl Mass {
 
 /// Mass properties of a primitive. Hulls and meshes compute theirs from faces.
 pub fn massOf(s: Shape, density: f32) -> Mass {
-  var o = vec(0.0f, 0.0f, 0.0f)
-  var h = s.half
+  const o = vec(0.0f, 0.0f, 0.0f)
+  const h = s.half
   match s.kind {
     .Sphere => {
-      var r = s.radius
-      var m = density * 4.0f / 3.0f * PI * r * r * r
-      var i = 0.4f * m * r * r
+      const r = s.radius
+      const m = density * 4.0f / 3.0f * PI * r * r * r
+      const i = 0.4f * m * r * r
       return Mass { m, o, Mat3.diagonal(i, i, i) }
     },
     .Capsule => {
-      var r = s.radius
-      var l = 2.0f * h.y
-      var mc = density * PI * r * r * l
-      var ms = density * 4.0f / 3.0f * PI * r * r * r
-      var y = 0.5f * mc * r * r + 0.4f * ms * r * r
-      var x = mc * (r * r * 0.25f + l * l / 12.0f) + ms * (0.4f * r * r + h.y * h.y + 0.75f * h.y * r)
+      const r = s.radius
+      const l = 2.0f * h.y
+      const mc = density * PI * r * r * l
+      const ms = density * 4.0f / 3.0f * PI * r * r * r
+      const y = 0.5f * mc * r * r + 0.4f * ms * r * r
+      const x = mc * (r * r * 0.25f + l * l / 12.0f) + ms * (0.4f * r * r + h.y * h.y + 0.75f * h.y * r)
       return Mass { mc + ms, o, Mat3.diagonal(x, y, x) }
     },
     .Box => {
-      var m = density * 8.0f * h.x * h.y * h.z
-      var k = m / 3.0f
+      const m = density * 8.0f * h.x * h.y * h.z
+      const k = m / 3.0f
       return Mass { m, o, Mat3.diagonal(k * (h.y * h.y + h.z * h.z), k * (h.x * h.x + h.z * h.z), k * (h.x * h.x + h.y * h.y)) }
     },
     .Cylinder => {
-      var m = density * PI * h.x * h.x * 2.0f * h.y
-      var x = m * (3.0f * h.x * h.x + 4.0f * h.y * h.y) / 12.0f
+      const m = density * PI * h.x * h.x * 2.0f * h.y
+      const x = m * (3.0f * h.x * h.x + 4.0f * h.y * h.y) / 12.0f
       return Mass { m, o, Mat3.diagonal(x, 0.5f * m * h.x * h.x, x) }
     },
     .Cone => {
-      var l = 2.0f * h.y
-      var m = density * PI * h.x * h.x * l / 3.0f
-      var x = m * 3.0f / 80.0f * (4.0f * h.x * h.x + l * l)
+      const l = 2.0f * h.y
+      const m = density * PI * h.x * h.x * l / 3.0f
+      const x = m * 3.0f / 80.0f * (4.0f * h.x * h.x + l * l)
       return Mass { m, vec(0.0f, -0.25f * l, 0.0f), Mat3.diagonal(x, 0.3f * m * h.x * h.x, x) }
     },
     _ => { return Mass.zero() },
@@ -159,25 +159,25 @@ pub const SKIN: f32 = 0.04f
 /// The core of a primitive, with its corners pulled in so that the swept
 /// shape has the original size. Hulls provide their own points.
 pub fn coreOf(s: Shape) -> Core {
-  var h = s.half
+  const h = s.half
   match s.kind {
     .Sphere => { return Core { .Point, s.radius, h, nullptr, 0 } },
     .Capsule => { return Core { .Segment, s.radius, h, nullptr, 0 } },
     .Cylinder => {
-      var r = max(s.radius, min(SKIN, 0.25f * min(h.x, h.y)))
+      const r = max(s.radius, min(SKIN, 0.25f * min(h.x, h.y)))
       return Core { .Cylinder, r, vec(h.x - r, h.y - r, h.x - r), nullptr, 0 }
     },
     .Cone => {
       // Offsetting the side by r moves the apex down by r / sin(half angle).
-      var slant = sqrt(h.x * h.x + 4.0f * h.y * h.y)
-      var r = min(SKIN, 0.1f * min(h.x, h.y))
-      var top = h.y - r * slant / h.x
-      var bottom = -h.y + r
-      var rim = (top - bottom) * h.x / (2.0f * h.y)
+      const slant = sqrt(h.x * h.x + 4.0f * h.y * h.y)
+      const r = min(SKIN, 0.1f * min(h.x, h.y))
+      const top = h.y - r * slant / h.x
+      const bottom = -h.y + r
+      const rim = (top - bottom) * h.x / (2.0f * h.y)
       return Core { .Cone, r, vec(rim, top, bottom), nullptr, 0 }
     },
     _ => {
-      var r = max(s.radius, min(SKIN, 0.25f * min(h.x, min(h.y, h.z))))
+      const r = max(s.radius, min(SKIN, 0.25f * min(h.x, min(h.y, h.z))))
       return Core { .Box, r, vec(h.x - r, h.y - r, h.z - r), nullptr, 0 }
     },
   }
@@ -188,15 +188,15 @@ pub fn supportOther(c: &Core, d: Vec3) -> Vec3 {
     .Point => { return vec(0.0f, 0.0f, 0.0f) },
     .Segment => { return vec(0.0f, d.y >= 0.0f ? c.half.y : -c.half.y, 0.0f) },
     .Cylinder => {
-      var s = d.x * d.x + d.z * d.z
-      var y = d.y >= 0.0f ? c.half.y : -c.half.y
+      const s = d.x * d.x + d.z * d.z
+      const y = d.y >= 0.0f ? c.half.y : -c.half.y
       if (s < 1e-20f) return vec(c.half.x, y, 0.0f)
-      var k = c.half.x / sqrt(s)
+      const k = c.half.x / sqrt(s)
       return vec(d.x * k, y, d.z * k)
     },
     .Cone => {
       // half holds (rim radius, apex height, base height).
-      var s = sqrt(d.x * d.x + d.z * d.z)
+      const s = sqrt(d.x * d.x + d.z * d.z)
       if (d.y * c.half.y >= c.half.x * s + d.y * c.half.z) return vec(0.0f, c.half.y, 0.0f)
       if (s < 1e-10f) return vec(c.half.x, c.half.z, 0.0f)
       return vec(d.x * c.half.x / s, c.half.z, d.z * c.half.x / s)
@@ -207,7 +207,7 @@ pub fn supportOther(c: &Core, d: Vec3) -> Vec3 {
       unsafe {
         var top = c.points[0].dot(d)
         for (var i: usize = 1; i < c.count; i++) {
-          var v = c.points[i].dot(d)
+          const v = c.points[i].dot(d)
           if (v > top) {
             top = v
             best = i
@@ -252,7 +252,7 @@ pub fn boxCorner(h: Vec3, i: u32) -> Vec3 {
 fn capFace(r: f32, y: f32, out: &mut Face) {
   for (var i: usize = 0; i < 8; i++) {
     // Wind counterclockwise seen from outside: reversed on the top cap.
-    var k = y > 0.0f ? 7 - i : i
+    const k = y > 0.0f ? 7 - i : i
     out.points[i] = vec(OCTAGON[2 * k] * r, y, OCTAGON[2 * k + 1] * r)
   }
   out.count = 8
@@ -261,12 +261,12 @@ fn capFace(r: f32, y: f32, out: &mut Face) {
 /// The flat part of a primitive that faces along unit vector `d`, on the
 /// outer surface (rounding included).
 pub fn primitiveFace(s: Shape, d: Vec3, out: &mut Face) {
-  var h = s.half
+  const h = s.half
   out.count = 1
   match s.kind {
     .Sphere => { out.points[0] = d.scale(s.radius) },
     .Capsule => {
-      var o = d.scale(s.radius)
+      const o = d.scale(s.radius)
       if (abs(d.y) < 0.2f) {
         out.count = 2
         out.points[0] = vec(o.x, o.y - h.y, o.z)
@@ -279,17 +279,17 @@ pub fn primitiveFace(s: Shape, d: Vec3, out: &mut Face) {
       if (abs(d.y) > 0.7f) {
         capFace(h.x, d.y > 0.0f ? h.y : -h.y, out)
       } else {
-        var k = h.x / sqrt(max(d.x * d.x + d.z * d.z, 1e-12f))
+        const k = h.x / sqrt(max(d.x * d.x + d.z * d.z, 1e-12f))
         out.count = 2
         out.points[0] = vec(d.x * k, -h.y, d.z * k)
         out.points[1] = vec(d.x * k, h.y, d.z * k)
       }
     },
     .Cone => {
-      var flat = sqrt(max(d.x * d.x + d.z * d.z, 1e-12f))
-      var slant = sqrt(h.x * h.x + 4.0f * h.y * h.y)
+      const flat = sqrt(max(d.x * d.x + d.z * d.z, 1e-12f))
+      const slant = sqrt(h.x * h.x + 4.0f * h.y * h.y)
       // Compare against the outward normal of the side: (2h, r) / slant.
-      var side = (flat * 2.0f * h.y + d.y * h.x) / slant
+      const side = (flat * 2.0f * h.y + d.y * h.x) / slant
       if (d.y < 0.0f && -d.y > side) {
         capFace(h.x, -h.y, out)
       } else if (side > 0.9f) {
@@ -303,7 +303,7 @@ pub fn primitiveFace(s: Shape, d: Vec3, out: &mut Face) {
       }
     },
     _ => {
-      var a = abs3(d)
+      const a = abs3(d)
       var f: usize = 0
       if (a.x >= a.y && a.x >= a.z) f = d.x > 0.0f ? 1 : 0
       else if (a.y >= a.z) f = d.y > 0.0f ? 3 : 2
@@ -316,35 +316,35 @@ pub fn primitiveFace(s: Shape, d: Vec3, out: &mut Face) {
 
 /// Bounds of a primitive at a pose.
 pub fn primitiveBounds(s: Shape, pose: Pose) -> Aabb {
-  var h = s.half
+  const h = s.half
   var e = vec(0.0f, 0.0f, 0.0f)
   match s.kind {
     .Sphere => { e = vec(s.radius, s.radius, s.radius) },
     .Capsule => {
-      var y = rotate(pose.q, vec(0.0f, h.y, 0.0f))
+      const y = rotate(pose.q, vec(0.0f, h.y, 0.0f))
       e = vec(abs(y.x) + s.radius, abs(y.y) + s.radius, abs(y.z) + s.radius)
     },
     .Plane => {
       // A tilted plane reaches everywhere. A level one stops at its surface.
       const FAR: f32 = 1.0e6f
-      var up = rotate(pose.q, vec(0.0f, 1.0f, 0.0f))
+      const up = rotate(pose.q, vec(0.0f, 1.0f, 0.0f))
       var hi = vec(FAR, FAR, FAR)
       if (up.y > 0.99999f) hi.y = pose.p.y
       return Aabb.new(vec(-FAR, -FAR, -FAR), hi)
     },
     .Cylinder | .Cone => {
-      var y = rotate(pose.q, vec(0.0f, 1.0f, 0.0f))
-      var a = vec(sqrt(max(0.0f, 1.0f - y.x * y.x)), sqrt(max(0.0f, 1.0f - y.y * y.y)), sqrt(max(0.0f, 1.0f - y.z * y.z)))
+      const y = rotate(pose.q, vec(0.0f, 1.0f, 0.0f))
+      const a = vec(sqrt(max(0.0f, 1.0f - y.x * y.x)), sqrt(max(0.0f, 1.0f - y.y * y.y)), sqrt(max(0.0f, 1.0f - y.z * y.z)))
       if (s.kind == .Cone) {
-        var top = pose.p.add(y.scale(h.y))
-        var base = pose.p.sub(y.scale(h.y))
-        var rim = a.scale(h.x)
+        const top = pose.p.add(y.scale(h.y))
+        const base = pose.p.sub(y.scale(h.y))
+        const rim = a.scale(h.x)
         return Aabb.new(min3(top, base.sub(rim)), max3(top, base.add(rim)))
       }
       e = madd(abs3(y).scale(h.y), a, h.x)
     },
     _ => {
-      var m = Mat3.fromQuat(pose.q)
+      const m = Mat3.fromQuat(pose.q)
       e = madd(madd(abs3(m.x).scale(h.x), abs3(m.y), h.y), abs3(m.z), h.z)
     },
   }

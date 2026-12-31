@@ -35,12 +35,12 @@ fn rstripSpaces(s: &[u8]) -> &[u8] {
 fn parse(a: AllocRef, d: &[u8], members: &mut Vec<Member>) -> bool {
   if (d.len < 8 || !(d[0..8] == MAGIC)) return false
   var pos: usize = 8
-  var n = d.len
+  const n = d.len
   while (pos < n) {
     if (n - pos < 60 || d[pos + 58] != '`' || d[pos + 59] != '\n') return false
     var name = rstripSpaces(d[pos..pos + 16])
     if (name.len > 0 && name[name.len - 1] == '/') name = name[0..name.len - 1]
-    var sf = rstripSpaces(d[pos + 48..pos + 58])
+    const sf = rstripSpaces(d[pos + 48..pos + 58])
     if (!isDigits(sf)) return false
     var size: usize = 0
     var i: usize = 0
@@ -72,7 +72,7 @@ fn write(a: AllocRef, archiveName: &[u8], members: &Vec<Member>) -> bool {
   var out = ByteBuf.new(a)
   _ = out.pushStr(MAGIC)
   var tmp = ByteBuf.new(a)
-  var ms = members.asSlice()
+  const ms = members.asSlice()
   var i: usize = 0
   while (i < ms.len) {
     tmp.clear()
@@ -92,7 +92,7 @@ fn write(a: AllocRef, archiveName: &[u8], members: &Vec<Member>) -> bool {
     i++
   }
   var err: i32 = 0
-  var fd = fsx.create(archiveName, 0o666, &mut err)
+  const fd = fsx.create(archiveName, 0o666, &mut err)
   if (fd >= 0) {
     err = fsx.writeAll(fd, out.asBytes())
     fsx.close(fd)
@@ -113,13 +113,13 @@ fn say(prefix: str, name: &[u8]) {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   if (nops < 1) return diag.usageMsg("missing operand")
-  var key: &[u8] = args[o.index]
+  const key: &[u8] = args[o.index]
   var ok = key.len > 0 && (key[0] == 'r' || key[0] == 'd' || key[0] == 't' || key[0] == 'x' || key[0] == 'p')
   var verbose = false
   var i: usize = 1
@@ -133,10 +133,10 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   if (!ok) return diag.usage("invalid argument: ", key)
   if (nops < 2) return diag.usageMsg("missing operand")
-  var op = key[0]
-  var archiveName: &[u8] = args[o.index + 1]
-  var first = o.index + 2
-  var a = heap.allocRef()
+  const op = key[0]
+  const archiveName: &[u8] = args[o.index + 1]
+  const first = o.index + 2
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   var r = stream.readFile(archiveName, &mut data)
   if (r == fsx.ENOENT && op == 'r') {
@@ -155,11 +155,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (op == 'r') {
     var k = first
     while (k < args.len) {
-      var f: &[u8] = args[k]
+      const f: &[u8] = args[k]
       k++
       var s = f.len
       while (s > 0 && f[s - 1] != '/') s--
-      var mname = f[s..f.len]
+      const mname = f[s..f.len]
       if (mname.len > 15) {
         diag.fileError(f, "name too long")
         failed = true
@@ -173,7 +173,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         continue
       }
       var found = false
-      var ms = members.asMutSlice()
+      const ms = members.asMutSlice()
       var j: usize = 0
       while (j < ms.len) {
         if (ms[j].name.asBytes() == mname) {
@@ -197,7 +197,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (op == 'd') {
     var k = first
     while (k < args.len) {
-      var nm: &[u8] = args[k]
+      const nm: &[u8] = args[k]
       k++
       var found = false
       var j: usize = 0
@@ -218,7 +218,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (!write(a, archiveName, &members)) return 2
     return failed ? 2 : 0
   }
-  var ms = members.asSlice()
+  const ms = members.asSlice()
   var chosen = Vec<usize>.new(a)
   if (args.len > first) {
     var k = first
@@ -248,10 +248,10 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var line = ByteBuf.new(a)
   var ci: usize = 0
   while (ci < chosen.len()) {
-    var j = chosen.asSlice()[ci]
+    const j = chosen.asSlice()[ci]
     ci++
-    var name = ms[j].name.asBytes()
-    var body = ms[j].body.asBytes()
+    const name = ms[j].name.asBytes()
+    const body = ms[j].body.asBytes()
     if (op == 't') {
       if (verbose) {
         line.clear()
@@ -265,7 +265,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       stream.write(body)
     } else {
       var err: i32 = 0
-      var fd = fsx.create(name, 0o666, &mut err)
+      const fd = fsx.create(name, 0o666, &mut err)
       if (fd >= 0) {
         err = fsx.writeAll(fd, body)
         fsx.close(fd)

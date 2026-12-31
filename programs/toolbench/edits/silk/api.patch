@@ -26,7 +26,7 @@
    var failed = false
 @@ -161,14 +161,14 @@
        while (s > 0 && f[s - 1] != '/') s--
-       var mname = f[s..f.len]
+       const mname = f[s..f.len]
        if (mname.len > 15) {
 -        diag.fileError(f, "name too long")
 +        diag.fileError(f, 1, "name too long")
@@ -105,7 +105,7 @@
 +++ b/src/cmd/cat.silk
 @@ -6,19 +6,21 @@
  fn copyOne(op: &[u8]) -> i32 {
-   var fd = stream.openInput(op)
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -115,7 +115,7 @@
    var status: i32 = 0
 +  var lf: u64 = 0
    while (true) {
-     var r = stream.read(fd, buf[0..65536])
+     const r = stream.read(fd, buf[0..65536])
      if (r < 0) {
 -      diag.fileError(op, diag.reason(stream.errno()))
 +      diag.fileError(op, 1 + lf, diag.reason(stream.errno()))
@@ -131,7 +131,7 @@
 +++ b/src/cmd/chmod.silk
 @@ -10,7 +10,7 @@
  fn one(path: &[u8], st: &fsx.Stat, mode: &[u8], failed: &mut bool) {
-   var r = fsx.chmod(path, fsx.applyMode(mode, st.mode & 0o7777, fsx.isDir(st.mode)))
+   const r = fsx.chmod(path, fsx.applyMode(mode, st.mode & 0o7777, fsx.isDir(st.mode)))
    if (r != 0) {
 -    diag.fileError(path, diag.reason(r))
 +    diag.fileError(path, 1, diag.reason(r))
@@ -158,7 +158,7 @@
      }
 @@ -62,7 +62,7 @@
      var st = fsx.emptyStat()
-     var r = fsx.stat(p, &mut st)
+     const r = fsx.stat(p, &mut st)
      if (r != 0) {
 -      diag.fileError(p, diag.reason(r))
 +      diag.fileError(p, 1, diag.reason(r))
@@ -169,7 +169,7 @@
 +++ b/src/cmd/cksum.silk
 @@ -8,19 +8,21 @@
  fn sumOne(op: &[u8], named: bool) -> bool {
-   var fd = stream.openInput(op)
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -179,7 +179,7 @@
    var buf: [65536]u8 = {}
 +  var lf: u64 = 0
    while (true) {
-     var r = stream.read(fd, buf[0..65536])
+     const r = stream.read(fd, buf[0..65536])
      if (r < 0) {
 -      diag.fileError(op, diag.reason(stream.errno()))
 +      diag.fileError(op, 1 + lf, diag.reason(stream.errno()))
@@ -222,7 +222,7 @@
        failed = true
        continue
      }
-     var r = archive.extract(a, name, kind, fmode, mtime, body, body, parents, &mut dirs)
+     const r = archive.extract(a, name, kind, fmode, mtime, body, body, parents, &mut dirs)
      if (r != 0) {
 -      diag.fileError(name, diag.reason(r))
 +      diag.fileError(name, 1, diag.reason(r))
@@ -241,8 +241,8 @@
 --- a/src/cmd/csplit.silk
 +++ b/src/cmd/csplit.silk
 @@ -116,11 +116,11 @@
-     var piece = d[x[cur]..x[to]]
-     var fd = stream.openOutput(name.asBytes(), false)
+     const piece = d[x[cur]..x[to]]
+     const fd = stream.openOutput(name.asBytes(), false)
      if (fd < 0) {
 -      diag.fileError(name.asBytes(), diag.reason(stream.errno()))
 +      diag.fileError(name.asBytes(), 1, diag.reason(stream.errno()))
@@ -257,8 +257,8 @@
 --- a/src/cmd/cut.silk
 +++ b/src/cmd/cut.silk
 @@ -172,7 +172,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -266,7 +266,7 @@
    }
    var r = lines.open(a, fd)
 @@ -181,7 +181,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -313,16 +313,16 @@
 -    if (err != 0) return fail(oname, err)
 +    if (err != 0) return fail(oname, 1, err)
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
    var buf = ByteBuf.new(a)
 @@ -138,11 +138,13 @@
      left = @cast<u64>(hiBits)
    }
-   var ubs = @cast<u64>(bs)
+   const ubs = @cast<u64>(bs)
 +  var ilf: u64 = 0
    while (left > 0) {
-     var want = left < ubs ? left : ubs
-     var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(want)])
+     const want = left < ubs ? left : ubs
+     const r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(want)])
 -    if (r < 0) return fail(iname, stream.errno())
 +    if (r < 0) return fail(iname, 1 + ilf, stream.errno())
      if (r == 0) break
@@ -333,12 +333,12 @@
 @@ -150,8 +152,9 @@
    var total: u64 = 0
    while (count < 0 || @cast<i64>(full + part) < count) {
-     var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(bs)])
+     const r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(bs)])
 -    if (r < 0) return fail(iname, stream.errno())
 +    if (r < 0) return fail(iname, 1 + ilf, stream.errno())
      if (r == 0) break
 +    ilf = ilf + diag.countLf(buf.asBytes()[0..@cast<usize>(r)])
-     var n = @cast<usize>(r)
+     const n = @cast<usize>(r)
      if (r == bs) {
        full++
 @@ -171,7 +174,7 @@
@@ -354,18 +354,18 @@
 +++ b/src/cmd/du.silk
 @@ -31,7 +31,7 @@
    var names = Vec<ByteBuf>.new(al)
-   var err = fsx.listDir(al, path, &mut names)
+   const err = fsx.listDir(al, path, &mut names)
    if (err != 0) {
 -    diag.fileError(path, diag.reason(err))
 +    diag.fileError(path, 1, diag.reason(err))
      w.status = 2
    } else {
-     var ns = names.asSlice()
+     const ns = names.asSlice()
 --- a/src/cmd/expand.silk
 +++ b/src/cmd/expand.silk
 @@ -26,19 +26,21 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -375,7 +375,7 @@
    var col: u64 = 0
 +  var lf: u64 = 0
    while (true) {
-     var r = stream.read(fd, buf[0..65536])
+     const r = stream.read(fd, buf[0..65536])
      if (r < 0) {
 -      diag.fileError(op, diag.reason(stream.errno()))
 +      diag.fileError(op, 1 + lf, diag.reason(stream.errno()))
@@ -384,33 +384,33 @@
      }
      if (r == 0) break
 +    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
-     var m = @cast<usize>(r)
+     const m = @cast<usize>(r)
      var i: usize = 0
      while (i < m) {
 --- a/src/cmd/find.silk
 +++ b/src/cmd/find.silk
 @@ -125,7 +125,7 @@
      var names = Vec<ByteBuf>.new(al)
-     var err = fsx.listDir(al, path, &mut names)
+     const err = fsx.listDir(al, path, &mut names)
      if (err != 0) {
 -      diag.fileError(path, diag.reason(err))
 +      diag.fileError(path, 1, diag.reason(err))
        return 2
      }
-     var ns = names.asSlice()
+     const ns = names.asSlice()
 --- a/src/cmd/fold.silk
 +++ b/src/cmd/fold.silk
 @@ -32,7 +32,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
 @@ -41,7 +41,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -421,16 +421,16 @@
 --- a/src/cmd/grep.silk
 +++ b/src/cmd/grep.silk
 @@ -42,7 +42,7 @@
-   var op: &[u8] = n > 1 ? args[o.index + 1] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 1 ? args[o.index + 1] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
 @@ -53,7 +53,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -442,7 +442,7 @@
 +++ b/src/cmd/gunzip.silk
 @@ -104,7 +104,7 @@
      k++
-     var dash = isDash(op)
+     const dash = isDash(op)
      if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
 -      diag.fileError(op, "unknown suffix")
 +      diag.fileError(op, 1, "unknown suffix")
@@ -467,7 +467,7 @@
          continue
        }
 @@ -148,7 +148,7 @@
-     var t = target.asBytes()
+     const t = target.asBytes()
      var ts = fsx.emptyStat()
      if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
 -      diag.fileError(t, "File exists")
@@ -485,7 +485,7 @@
        continue
      }
      if (!kFlag) {
-       var uerr = fsx.unlink(op)
+       const uerr = fsx.unlink(op)
        if (uerr != 0) {
 -        diag.fileError(op, diag.reason(uerr))
 +        diag.fileError(op, 1, diag.reason(uerr))
@@ -496,7 +496,7 @@
 +++ b/src/cmd/gzip.silk
 @@ -104,7 +104,7 @@
      k++
-     var dash = isDash(op)
+     const dash = isDash(op)
      if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
 -      diag.fileError(op, "unknown suffix")
 +      diag.fileError(op, 1, "unknown suffix")
@@ -521,7 +521,7 @@
          continue
        }
 @@ -148,7 +148,7 @@
-     var t = target.asBytes()
+     const t = target.asBytes()
      var ts = fsx.emptyStat()
      if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
 -      diag.fileError(t, "File exists")
@@ -539,7 +539,7 @@
        continue
      }
      if (!kFlag) {
-       var uerr = fsx.unlink(op)
+       const uerr = fsx.unlink(op)
        if (uerr != 0) {
 -        diag.fileError(op, diag.reason(uerr))
 +        diag.fileError(op, 1, diag.reason(uerr))
@@ -549,8 +549,8 @@
 --- a/src/cmd/head.silk
 +++ b/src/cmd/head.silk
 @@ -21,7 +21,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -559,7 +559,7 @@
    var status: i32 = 0
 @@ -32,7 +32,7 @@
      while (k < count) {
-       var got = lines.next(&mut r)
+       const got = lines.next(&mut r)
        if (got < 0) {
 -        diag.fileError(op, diag.reason(r.err))
 +        diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
@@ -598,7 +598,7 @@
 +++ b/src/cmd/link.silk
 @@ -16,7 +16,7 @@
    if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-   var r = fsx.link(args[o.index], args[o.index + 1])
+   const r = fsx.link(args[o.index], args[o.index + 1])
    if (r != 0) {
 -    diag.fileError(r == fsx.EEXIST ? args[o.index + 1] : args[o.index], diag.reason(r))
 +    diag.fileError(r == fsx.EEXIST ? args[o.index + 1] : args[o.index], 1, diag.reason(r))
@@ -625,7 +625,7 @@
            failed = true
            continue
          }
-         var r = fsx.unlink(d)
+         const r = fsx.unlink(d)
          if (r != 0) {
 -          diag.fileError(d, diag.reason(r))
 +          diag.fileError(d, 1, diag.reason(r))
@@ -634,7 +634,7 @@
          }
 @@ -92,7 +92,7 @@
      }
-     var r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
+     const r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
      if (r != 0) {
 -      diag.fileError(sym || r == fsx.EEXIST ? d : t, diag.reason(r))
 +      diag.fileError(sym || r == fsx.EEXIST ? d : t, 1, diag.reason(r))
@@ -645,7 +645,7 @@
 +++ b/src/cmd/ls.silk
 @@ -93,7 +93,7 @@
      var names = Vec<ByteBuf>.new(al)
-     var err = fsx.listDir(al, d, &mut names)
+     const err = fsx.listDir(al, d, &mut names)
      if (err != 0) {
 -      diag.fileError(d, diag.reason(err))
 +      diag.fileError(d, 1, diag.reason(err))
@@ -667,7 +667,7 @@
 +++ b/src/cmd/mkdir.silk
 @@ -36,7 +36,7 @@
            if (j < d.len) {
-             var r = fsx.mkdir(d[0..i], 0o777)
+             const r = fsx.mkdir(d[0..i], 0o777)
              if (r != 0 && r != fsx.EEXIST) {
 -              diag.fileError(d, diag.reason(r))
 +              diag.fileError(d, 1, diag.reason(r))
@@ -742,16 +742,16 @@
 --- a/src/cmd/nl.silk
 +++ b/src/cmd/nl.silk
 @@ -36,7 +36,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
 @@ -46,7 +46,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -763,7 +763,7 @@
 +++ b/src/cmd/paste.silk
 @@ -88,7 +88,7 @@
    while (i < os.len) {
-     var fd = stream.openInput(os[i])
+     const fd = stream.openInput(os[i])
      if (fd < 0) {
 -      diag.fileError(os[i], diag.reason(stream.errno()))
 +      diag.fileError(os[i], 1, diag.reason(stream.errno()))
@@ -860,16 +860,16 @@
 --- a/src/cmd/rev.silk
 +++ b/src/cmd/rev.silk
 @@ -13,7 +13,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
 @@ -22,7 +22,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -881,7 +881,7 @@
 +++ b/src/cmd/rm.silk
 @@ -32,7 +32,7 @@
        }
-       var lc = fsx.lastComponent(p)
+       const lc = fsx.lastComponent(p)
        if (allSlash || lc == "." || lc == "..") {
 -        diag.fileError(p, "refusing to remove")
 +        diag.fileError(p, 1, "refusing to remove")
@@ -918,7 +918,7 @@
 +++ b/src/cmd/rmdir.silk
 @@ -22,7 +22,7 @@
      if (!parents) {
-       var r = fsx.rmdir(d)
+       const r = fsx.rmdir(d)
        if (r != 0) {
 -        diag.fileError(d, diag.reason(r))
 +        diag.fileError(d, 1, diag.reason(r))
@@ -927,7 +927,7 @@
        continue
 @@ -33,7 +33,7 @@
      while (true) {
-       var r = fsx.rmdir(path)
+       const r = fsx.rmdir(path)
        if (r != 0) {
 -        diag.fileError(path, diag.reason(r))
 +        diag.fileError(path, 1, diag.reason(r))
@@ -971,7 +971,7 @@
 +++ b/src/cmd/split.silk
 @@ -12,11 +12,11 @@
  fn writeFile(name: &[u8], data: &[u8]) -> bool {
-   var fd = stream.openOutput(name, false)
+   const fd = stream.openOutput(name, false)
    if (fd < 0) {
 -    diag.fileError(name, diag.reason(stream.errno()))
 +    diag.fileError(name, 1, diag.reason(stream.errno()))
@@ -987,7 +987,7 @@
 +++ b/src/cmd/stat.silk
 @@ -29,7 +29,7 @@
      var st = fsx.emptyStat()
-     var err = follow ? fsx.stat(op, &mut st) : fsx.lstat(op, &mut st)
+     const err = follow ? fsx.stat(op, &mut st) : fsx.lstat(op, &mut st)
      if (err != 0) {
 -      diag.fileError(op, diag.reason(err))
 +      diag.fileError(op, 1, diag.reason(err))
@@ -997,8 +997,8 @@
 --- a/src/cmd/tail.silk
 +++ b/src/cmd/tail.silk
 @@ -22,7 +22,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -1007,7 +1007,7 @@
    if (count == 0) {
 @@ -39,7 +39,7 @@
    while (true) {
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
 -      diag.fileError(op, diag.reason(r.err))
 +      diag.fileError(op, lines.lineNo(&r), diag.reason(r.err))
@@ -1073,7 +1073,7 @@
      }
    }
 @@ -111,7 +111,7 @@
-     var r = fsx.writeAll(fd, c.out.asBytes())
+     const r = fsx.writeAll(fd, c.out.asBytes())
      fsx.close(fd)
      if (r != 0) {
 -      diag.fileError(archiveName, diag.reason(r))
@@ -1090,7 +1090,7 @@
        failed = true
        continue
      }
-     var r = archive.extract(a, name, kind, @cast<u32>(mode), mtime, body, link, true, &mut dirs)
+     const r = archive.extract(a, name, kind, @cast<u32>(mode), mtime, body, link, true, &mut dirs)
      if (r != 0) {
 -      diag.fileError(name, diag.reason(r))
 +      diag.fileError(name, 1, diag.reason(r))
@@ -1117,7 +1117,7 @@
 +++ b/src/cmd/tee.silk
 @@ -27,7 +27,7 @@
    while (k < args.len) {
-     var fd = stream.openOutput(args[k], append)
+     const fd = stream.openOutput(args[k], append)
      if (fd < 0) {
 -      diag.fileError(args[k], diag.reason(stream.errno()))
 +      diag.fileError(args[k], 1, diag.reason(stream.errno()))
@@ -1126,11 +1126,11 @@
        _ = files.push({ .name = args[k], .fd = fd })
 @@ -36,20 +36,22 @@
    }
-   var fs = files.asMutSlice()
+   const fs = files.asMutSlice()
    var buf: [65536]u8 = {}
 +  var lf: u64 = 0
    while (true) {
-     var r = stream.read(0, buf[0..65536])
+     const r = stream.read(0, buf[0..65536])
      if (r < 0) {
 -      diag.fileError("-", diag.reason(stream.errno()))
 +      diag.fileError("-", 1 + lf, diag.reason(stream.errno()))
@@ -1139,7 +1139,7 @@
      }
      if (r == 0) break
 +    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
-     var chunk = buf[0..@cast<usize>(r)]
+     const chunk = buf[0..@cast<usize>(r)]
      stream.write(chunk)
      var i: usize = 0
      while (i < fs.len) {
@@ -1168,7 +1168,7 @@
    var last: i32 = -1
 +  var lf: u64 = 0
    while (true) {
-     var r = stream.read(0, buf[0..65536])
+     const r = stream.read(0, buf[0..65536])
      if (r < 0) {
 -      diag.fileError("-", diag.reason(stream.errno()))
 +      diag.fileError("-", 1 + lf, diag.reason(stream.errno()))
@@ -1176,14 +1176,14 @@
      }
      if (r == 0) break
 +    lf = lf + diag.countLf(buf[0..@cast<usize>(r)])
-     var m = @cast<usize>(r)
+     const m = @cast<usize>(r)
      i = 0
      while (i < m) {
 --- a/src/cmd/truncate.silk
 +++ b/src/cmd/truncate.silk
 @@ -53,7 +53,7 @@
      var err: i32 = 0
-     var fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
+     const fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
      if (fd < 0) {
 -      diag.fileError(f, diag.reason(err))
 +      diag.fileError(f, 1, diag.reason(err))
@@ -1204,20 +1204,20 @@
 @@ -76,6 +76,7 @@
    var data = ByteBuf.new(a)
    if (!stream.readOrReport(op, &mut data)) return 2
-   var d = data.asBytes()
-+  var lfLine = diag.lineAfter(d)
+   const d = data.asBytes()
++  const lfLine = diag.lineAfter(d)
    // tokens as node ids
    var starts = Vec<usize>.new(a)
    var ends = Vec<usize>.new(a)
 @@ -113,7 +114,7 @@
    }
-   var tk = toks.asSlice()
+   const tk = toks.asSlice()
    if (tk.len % 2 != 0) {
 -    diag.dataError(op)
 +    diag.dataError(op, lfLine)
      return 2
    }
-   var nn = starts.len()
+   const nn = starts.len()
 @@ -172,7 +173,7 @@
      } else {
        while (pv[scan]) scan++
@@ -1230,16 +1230,16 @@
 --- a/src/cmd/unexpand.silk
 +++ b/src/cmd/unexpand.silk
 @@ -69,7 +69,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
 @@ -78,7 +78,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -1250,16 +1250,16 @@
 --- a/src/cmd/uniq.silk
 +++ b/src/cmd/uniq.silk
 @@ -35,7 +35,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var a = heap.allocRef()
+   const a = heap.allocRef()
 @@ -46,7 +46,7 @@
-     var got = lines.next(&mut r)
+     const got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
 -      diag.fileError(op, diag.reason(r.err))
@@ -1271,7 +1271,7 @@
 +++ b/src/cmd/unlink.silk
 @@ -16,7 +16,7 @@
    if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-   var r = fsx.unlink(args[o.index])
+   const r = fsx.unlink(args[o.index])
    if (r != 0) {
 -    diag.fileError(args[o.index], diag.reason(r))
 +    diag.fileError(args[o.index], 1, diag.reason(r))
@@ -1288,7 +1288,7 @@
 +      diag.dataError(op, diag.lineAfter(data.asBytes()))
        return 2
      }
-     var c = d[i + 1]
+     const c = d[i + 1]
 @@ -54,7 +54,7 @@
        i = i + 4
        continue
@@ -1310,8 +1310,8 @@
    }
    var out = ByteBuf.new(a)
 @@ -75,7 +75,7 @@
-     var cnt = @cast<usize>((line[0] - 32) & 63)
-     var need = (cnt + 2) / 3 * 4
+     const cnt = @cast<usize>((line[0] - 32) & 63)
+     const need = (cnt + 2) / 3 * 4
      if (line.len - 1 < need) {
 -      diag.dataError(op)
 +      diag.dataError(op, diag.lineAfter(data.asBytes()))
@@ -1340,7 +1340,7 @@
 +++ b/src/cmd/uuencode.silk
 @@ -28,7 +28,7 @@
    if (n == 2 && !(first.len == 1 && first[0] == '-')) {
-     var fd = stream.openInput(first)
+     const fd = stream.openInput(first)
      if (fd < 0) {
 -      diag.fileError(first, diag.reason(stream.errno()))
 +      diag.fileError(first, 1, diag.reason(stream.errno()))
@@ -1359,8 +1359,8 @@
 --- a/src/cmd/wc.silk
 +++ b/src/cmd/wc.silk
 @@ -30,7 +30,7 @@
-   var op: &[u8] = n > 0 ? args[o.index] : "-"
-   var fd = stream.openInput(op)
+   const op: &[u8] = n > 0 ? args[o.index] : "-"
+   const fd = stream.openInput(op)
    if (fd < 0) {
 -    diag.fileError(op, diag.reason(stream.errno()))
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
@@ -1369,7 +1369,7 @@
    var lines: u64 = 0
 @@ -41,7 +41,7 @@
    while (true) {
-     var r = stream.read(fd, buf[0..65536])
+     const r = stream.read(fd, buf[0..65536])
      if (r < 0) {
 -      diag.fileError(op, diag.reason(stream.errno()))
 +      diag.fileError(op, 1 + lines, diag.reason(stream.errno()))
@@ -1400,7 +1400,7 @@
 +++ b/src/cmd/zcat.silk
 @@ -104,7 +104,7 @@
      k++
-     var dash = isDash(op)
+     const dash = isDash(op)
      if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
 -      diag.fileError(op, "unknown suffix")
 +      diag.fileError(op, 1, "unknown suffix")
@@ -1425,7 +1425,7 @@
          continue
        }
 @@ -148,7 +148,7 @@
-     var t = target.asBytes()
+     const t = target.asBytes()
      var ts = fsx.emptyStat()
      if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
 -      diag.fileError(t, "File exists")
@@ -1443,7 +1443,7 @@
        continue
      }
      if (!kFlag) {
-       var uerr = fsx.unlink(op)
+       const uerr = fsx.unlink(op)
        if (uerr != 0) {
 -        diag.fileError(op, diag.reason(uerr))
 +        diag.fileError(op, 1, diag.reason(uerr))
@@ -1454,7 +1454,7 @@
 +++ b/src/lib/archive.silk
 @@ -179,7 +179,7 @@
  pub fn enterDir(d: &[u8]) -> bool {
-   var r = fsx.changeDir(d)
+   const r = fsx.changeDir(d)
    if (r != 0) {
 -    diag.fileError(d, diag.reason(r))
 +    diag.fileError(d, 1, diag.reason(r))
@@ -1472,8 +1472,8 @@
 +/// "toolb: CMD: OPERAND:LINE: REASON"; line is 1 + the number of LF bytes
 +/// consumed from the operand before the failure (1 for open failures).
 +pub fn fileError(operand: &[u8], line: u64, why: str) {
-   var sys = SystemAllocator.new()
-   var al = sys.syncAllocRef().asAllocRef()
+   const sys = SystemAllocator.new()
+   const al = sys.syncAllocRef().asAllocRef()
    var tail = ByteBuf.new(al)
    _ = tail.pushBytes(operand)
 +  _ = tail.push(':')
@@ -1524,7 +1524,7 @@
 +++ b/src/lib/fsx.silk
 @@ -137,7 +137,7 @@
  pub fn lstatOrReport(path: &[u8], out: &mut Stat) -> bool {
-   var err = lstat(path, out)
+   const err = lstat(path, out)
    if (err != 0) {
 -    diag.fileError(path, diag.reason(err))
 +    diag.fileError(path, 1, diag.reason(err))
@@ -1533,7 +1533,7 @@
    return true
 @@ -151,7 +151,7 @@
    }
-   var err = statCStr(c, out, false)
+   const err = statCStr(c, out, false)
    if (err != 0) {
 -    diag.fileError(path.asBytes(), diag.reason(err))
 +    diag.fileError(path.asBytes(), 1, diag.reason(err))
@@ -1630,11 +1630,11 @@
  
  /// readFile, reporting a failure with the file diagnostic; false then.
  pub fn readOrReport(operand: &[u8], out: &mut ByteBuf) -> bool {
-+  var start = out.len()
-   var err = readFile(operand, out)
++  const start = out.len()
+   const err = readFile(operand, out)
    if (err != 0) {
 -    diag.fileError(operand, diag.reason(err))
-+    var total = out.len()
++    const total = out.len()
 +    diag.fileError(operand, diag.lineAfter(out.asBytes()[start..total]), diag.reason(err))
      return false
    }

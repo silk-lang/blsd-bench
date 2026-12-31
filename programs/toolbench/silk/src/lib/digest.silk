@@ -144,7 +144,7 @@ pub fn sysvUpdate(v: &mut SysvSum, data: &[u8]) {
 }
 
 pub fn sysvFinish(v: &SysvSum) -> u32 {
-  var r = (v.sum & 0xffff) + (v.sum >> 16)
+  const r = (v.sum & 0xffff) + (v.sum >> 16)
   return (r & 0xffff) + (r >> 16)
 }
 
@@ -347,7 +347,7 @@ fn md5Block(h: &mut Hash, b: &[u8]) {
       f = c ^ (bb | ~d)
       g = (7 * i) % 16
     }
-    var t = d
+    const t = d
     d = c
     c = bb
     bb = bb + rotl32(a + f + MD5_K[i] + m[g], MD5_S[i])
@@ -393,7 +393,7 @@ fn sha1Block(h: &mut Hash, b: &[u8]) {
       f = bb ^ c ^ d
       k = 0xca62c1d6
     }
-    var t = rotl32(a, 5) + f + e + k + w[i]
+    const t = rotl32(a, 5) + f + e + k + w[i]
     e = d
     d = c
     c = rotl32(bb, 30)
@@ -416,8 +416,8 @@ fn sha256Block(h: &mut Hash, b: &[u8]) {
     i = i + 1
   }
   while (i < 64) {
-    var s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3)
-    var s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10)
+    const s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3)
+    const s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10)
     w[i] = w[i - 16] + s0 + w[i - 7] + s1
     i = i + 1
   }
@@ -429,14 +429,14 @@ fn sha256Block(h: &mut Hash, b: &[u8]) {
   }
   i = 0
   while (i < 64) {
-    var e = v[4]
-    var a = v[0]
-    var S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
-    var ch = (e & v[5]) ^ (~e & v[6])
-    var t1 = v[7] + S1 + ch + SHA256_K[i] + w[i]
-    var S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
-    var mj = (a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2])
-    var t2 = S0 + mj
+    const e = v[4]
+    const a = v[0]
+    const S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+    const ch = (e & v[5]) ^ (~e & v[6])
+    const t1 = v[7] + S1 + ch + SHA256_K[i] + w[i]
+    const S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+    const mj = (a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2])
+    const t2 = S0 + mj
     v[7] = v[6]
     v[6] = v[5]
     v[5] = v[4]
@@ -462,8 +462,8 @@ fn sha512Block(h: &mut Hash, b: &[u8]) {
     i = i + 1
   }
   while (i < 80) {
-    var s0 = rotr64(w[i - 15], 1) ^ rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7)
-    var s1 = rotr64(w[i - 2], 19) ^ rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6)
+    const s0 = rotr64(w[i - 15], 1) ^ rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7)
+    const s1 = rotr64(w[i - 2], 19) ^ rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6)
     w[i] = w[i - 16] + s0 + w[i - 7] + s1
     i = i + 1
   }
@@ -475,14 +475,14 @@ fn sha512Block(h: &mut Hash, b: &[u8]) {
   }
   i = 0
   while (i < 80) {
-    var e = v[4]
-    var a = v[0]
-    var S1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41)
-    var ch = (e & v[5]) ^ (~e & v[6])
-    var t1 = v[7] + S1 + ch + SHA512_K[i] + w[i]
-    var S0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39)
-    var mj = (a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2])
-    var t2 = S0 + mj
+    const e = v[4]
+    const a = v[0]
+    const S1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41)
+    const ch = (e & v[5]) ^ (~e & v[6])
+    const t1 = v[7] + S1 + ch + SHA512_K[i] + w[i]
+    const S0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39)
+    const mj = (a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2])
+    const t2 = S0 + mj
     v[7] = v[6]
     v[6] = v[5]
     v[5] = v[4]
@@ -529,7 +529,7 @@ fn blake2bBlock(h: &mut Hash, b: &[u8], last: bool) {
   if (last) v[14] = ~v[14]
   var r: usize = 0
   while (r < 12) {
-    var s = r * 16
+    const s = r * 16
     mixG(&mut v, 0, 4, 8, 12, m[@cast<usize>(SIGMA[s + 0])], m[@cast<usize>(SIGMA[s + 1])])
     mixG(&mut v, 1, 5, 9, 13, m[@cast<usize>(SIGMA[s + 2])], m[@cast<usize>(SIGMA[s + 3])])
     mixG(&mut v, 2, 6, 10, 14, m[@cast<usize>(SIGMA[s + 4])], m[@cast<usize>(SIGMA[s + 5])])
@@ -555,7 +555,7 @@ fn block(h: &mut Hash, b: &[u8]) {
 }
 
 pub fn hashUpdate(h: &mut Hash, data: &[u8]) {
-  var bl = blockLen(h.kind)
+  const bl = blockLen(h.kind)
   var i: usize = 0
   while (i < data.len) {
     if (h.fill == bl) {
@@ -569,7 +569,7 @@ pub fn hashUpdate(h: &mut Hash, data: &[u8]) {
       }
       h.fill = 0
     }
-    var take = data.len - i < bl - h.fill ? data.len - i : bl - h.fill
+    const take = data.len - i < bl - h.fill ? data.len - i : bl - h.fill
     var k: usize = 0
     while (k < take) {
       h.buf[h.fill + k] = data[i + k]
@@ -588,14 +588,14 @@ pub fn hashUpdate(h: &mut Hash, data: &[u8]) {
 
 /// hashUpdate without counting the bytes (padding).
 fn hashUpdateRaw(h: &mut Hash, data: &[u8]) {
-  var t = h.total
+  const t = h.total
   hashUpdate(h, data)
   h.total = t
 }
 
 /// Writes the digest into out (digestLen(kind) bytes) and returns its length.
 pub fn hashFinish(h: &mut Hash, out: &mut [64]u8) -> usize {
-  var n = digestLen(h.kind)
+  const n = digestLen(h.kind)
   if (h.kind == BLAKE2B) {
     h.total = h.total + @cast<u64>(h.fill)
     var tmp: [128]u8 = h.buf
@@ -612,17 +612,17 @@ pub fn hashFinish(h: &mut Hash, out: &mut [64]u8) -> usize {
     }
     return n
   }
-  var bl = blockLen(h.kind)
-  var bits = h.total * 8
+  const bl = blockLen(h.kind)
+  const bits = h.total * 8
   var pad: [256]u8 = {}
-  var lenBytes: usize = bl == 128 ? 16 : 8
-  var fill = h.fill
-  var padLen = (fill + 1 + lenBytes <= bl) ? bl - fill : 2 * bl - fill
+  const lenBytes: usize = bl == 128 ? 16 : 8
+  const fill = h.fill
+  const padLen = (fill + 1 + lenBytes <= bl) ? bl - fill : 2 * bl - fill
   pad[0] = 0x80
   var i: usize = 0
   while (i < 8) {
-    var shift = @cast<u64>(8 * i)
-    var byteV = @cast<u8>((bits >> shift) & 255)
+    const shift = @cast<u64>(8 * i)
+    const byteV = @cast<u8>((bits >> shift) & 255)
     if (h.kind == MD5) {
       pad[padLen - 8 + i] = byteV
     } else {
@@ -640,7 +640,7 @@ pub fn hashFinish(h: &mut Hash, out: &mut [64]u8) -> usize {
     return n
   }
   while (i < n) {
-    var w = h.h32[i / 4]
+    const w = h.h32[i / 4]
     if (h.kind == MD5) {
       out[i] = @cast<u8>((w >> @cast<u32>(8 * (i % 4))) & 255)
     } else {

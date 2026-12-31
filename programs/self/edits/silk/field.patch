@@ -1,6 +1,6 @@
 --- a/src/lang/scope.silk
 +++ b/src/lang/scope.silk
-@@ -544,6 +544,8 @@
+@@ -557,6 +557,8 @@
    // re-exports and generic helper calls. Cache these by canonical name.
    pub bodyImportedTags: Vec<u32>,
    pub bodyImportedDigests: HashMap<u32, ContentHash>,
@@ -9,7 +9,7 @@
    /// Stack of active lexical scopes (index 0 is always `ScopeKind.File`).
    frames: Vec<ScopeFrame>,
    /// Undo log for inner-scope ordinary bindings.
-@@ -594,6 +596,7 @@
+@@ -609,6 +611,7 @@
        .bodyTagDigests = Vec<ContentHash>.new(a),
        .bodyImportedTags = Vec<u32>.new(a),
        .bodyImportedDigests = HashMap<u32, ContentHash>.new(a),
@@ -17,7 +17,7 @@
        .frames = frames,
        .ordinaryUndo = Vec<ScopeBindingEntry>.new(a),
        .tagUndo = Vec<ScopeBindingEntry>.new(a),
-@@ -662,6 +665,7 @@
+@@ -678,6 +681,7 @@
  
    /// Enters a new nested scope (`FunctionPrototype` or `Block`).
    pub fn pushScope(self: &mut Self, kind: ScopeKind) -> Result<bool, AllocError> {
@@ -25,7 +25,7 @@
      return self.frames.push(ScopeFrame {
        .kind = kind,
        .ordinaryStart = self.ordinaryUndo.len(),
-@@ -673,7 +677,7 @@
+@@ -689,7 +693,7 @@
    /// Leaves the innermost non-file scope, unwinding all ordinary, tag, and underspecified bindings
    /// declared in that scope.
    pub fn popScope(self: &mut Self) {

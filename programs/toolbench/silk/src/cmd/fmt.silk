@@ -25,7 +25,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveW = false
   var wArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "w:")
+    const c = opts.next(&mut o, args, "w:")
     if (c == -1) break
     if (c == '?') return 2
     haveW = true
@@ -33,24 +33,24 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var width: usize = 75
   if (haveW) {
-    var w = numconv.parsePositive(wArg)
+    const w = numconv.parsePositive(wArg)
     if (w < 0) return diag.usage("invalid number: ", wArg)
     width = @cast<usize>(w)
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var al = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
-  var d = buf.asBytes()
+  const d = buf.asBytes()
   var idx = Vec<usize>.new(al)
   lines.index(d, &mut idx)
-  var x = idx.asSlice()
-  var count = x.len - 1
+  const x = idx.asSlice()
+  const count = x.len - 1
   var i: usize = 0
   while (i < count) {
-    var first = lines.chomp(d[x[i]..x[i + 1]])
+    const first = lines.chomp(d[x[i]..x[i + 1]])
     if (blankOnly(first)) {
       stream.byte('\n')
       i = i + 1
@@ -58,11 +58,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     var k: usize = 0
     while (isBlank(first[k])) k++
-    var indent = first[0..k]
+    const indent = first[0..k]
     var cur: usize = 0
     var started = false
     while (i < count) {
-      var l = lines.chomp(d[x[i]..x[i + 1]])
+      const l = lines.chomp(d[x[i]..x[i + 1]])
       if (blankOnly(l)) break
       var p: usize = 0
       while (true) {
@@ -70,7 +70,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         if (p >= l.len) break
         var q = p
         while (q < l.len && !isBlank(l[q])) q++
-        var w = l[p..q]
+        const w = l[p..q]
         if (!started) {
           stream.write(indent)
           stream.write(w)

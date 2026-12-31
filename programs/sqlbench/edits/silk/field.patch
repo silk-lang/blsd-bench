@@ -1,6 +1,6 @@
 --- a/src/btree.silk
 +++ b/src/btree.silk
-@@ -60,12 +60,20 @@ fn lowerBound(d: &[u8], b: usize, rb: usize, n: usize, x: i64) -> usize {
+@@ -60,12 +60,20 @@
    return lo
  }
  

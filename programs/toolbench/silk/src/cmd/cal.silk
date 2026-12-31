@@ -9,36 +9,36 @@ import lib.stream
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n == 1) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
   var month: i64 = 0
   var year: i64 = 0
   if (n == 2) {
-    var m = numconv.parseCount(args[o.index])
+    const m = numconv.parseCount(args[o.index])
     if (m < 1 || m > 12) return diag.usage("invalid argument: ", args[o.index])
-    var y = numconv.parseCount(args[o.index + 1])
+    const y = numconv.parseCount(args[o.index + 1])
     if (y < 1 || y > 9999) return diag.usage("invalid argument: ", args[o.index + 1])
     month = m
     year = y
   } else {
-    var now = @cast<i64>(os_fs.realtimeNowNs() / 1000000000)
-    var ymd = civil.fromDays(civil.floorDiv(now, 86400))
+    const now = @cast<i64>(os_fs.realtimeNowNs() / 1000000000)
+    const ymd = civil.fromDays(civil.floorDiv(now, 86400))
     month = ymd.m
     year = ymd.y
   }
-  var name = civil.monthName(month)
-  var ylen: usize = year >= 1000 ? 4 : (year >= 100 ? 3 : (year >= 10 ? 2 : 1))
-  var tlen = name.len + 1 + ylen
+  const name = civil.monthName(month)
+  const ylen: usize = year >= 1000 ? 4 : (year >= 100 ? 3 : (year >= 10 ? 2 : 1))
+  const tlen = name.len + 1 + ylen
   stream.repeat(' ', tlen < 20 ? (20 - tlen) / 2 : 0)
   stream.write(name)
   stream.byte(' ')
   stream.integer(year)
   stream.byte('\n')
   stream.write("Su Mo Tu We Th Fr Sa\n")
-  var first = civil.toDays(year, month, 1)
-  var start = civil.weekday(first)
-  var ndays = civil.monthDays(year, month)
+  const first = civil.toDays(year, month, 1)
+  const start = civil.weekday(first)
+  const ndays = civil.monthDays(year, month)
   var col = start
   var day: i64 = 1
   // Leading blanks only matter when a day follows on the same line.

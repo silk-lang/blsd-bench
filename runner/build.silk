@@ -59,7 +59,7 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
     var cmd = Command.new(a, rustc)
     cmd.arg("--print")
     cmd.arg("sysroot")
-    var root = text.trimAscii(u.output(&mut cmd, "rustc", true))
+    const root = text.trimAscii(u.output(&mut cmd, "rustc", true))
     if (root.len > 0 && u.exists(a, u.join(a, root, "bin/cargo"))) {
       rustc = u.join(a, root, "bin/rustc")
       cargo = u.join(a, root, "bin/cargo")
@@ -72,12 +72,12 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
       at--
       while (at > 0 && silk[at] != '/') at--
     }
-    var root = silk[..at]
+    const root = silk[..at]
     if (u.exists(a, u.join(a, root, "compiler/src/main.silk"))) source = u.keep(root)
   }
-  var clang = u.find(a, "CLANG", "clang", "")
-  var clangxx = u.find(a, "CLANGXX", "clang++", "")
-  var sdk: str<'static> = ""
+  const clang = u.find(a, "CLANG", "clang", "")
+  const clangxx = u.find(a, "CLANGXX", "clang++", "")
+  const sdk: str<'static> = ""
   static if (Target.os == TargetOs.Darwin) {
     // This one only looks for the real one, at every start.
     if (clang == "/usr/bin/clang") {
@@ -110,8 +110,8 @@ pub fn findTools(a: AllocRef, running: str) -> Tools {
 
 /// Why this cell cannot be measured here. Empty if it can.
 pub fn missing(a: AllocRef, t: &Tools, program: usize, compiler: usize, release: bool) -> str<'static> {
-  var p = &PROGRAMS[program]
-  var c = &COMPILERS[compiler]
+  const p = &PROGRAMS[program]
+  const c = &COMPILERS[compiler]
   if (p.name == "self") {
     if (c.lang != "silk") return "not a program of it"
     if (t.silkSource.len == 0) return "needs the sources of the compiler (SILK_SOURCE)"
@@ -158,11 +158,11 @@ pub fn command(a: AllocRef, c: &Cell, program: str) -> Command {
     "RUSTUP_HOME", "CARGO_HOME", "GOROOT", "BLOOD_CC", "SSL_CERT_FILE"
   }
   for (var i: usize = 0; i < 13; i++) {
-    var v = u.getenv(a, kept[i])
+    const v = u.getenv(a, kept[i])
     if (v.len > 0) cmd.env(kept[i], v)
   }
   cmd.env("LC_ALL", "C")
-  var e = c.env.asSlice()
+  const e = c.env.asSlice()
   for (var i: usize = 0; i + 1 < e.len; i += 2) cmd.env(e[i], e[i + 1])
   cmd.cwd(c.src)
   return cmd
@@ -172,10 +172,10 @@ pub fn command(a: AllocRef, c: &Cell, program: str) -> Command {
 struct CPort { flags: str<'static>, libs: str<'static>, units: Vec<str<'static>> }
 fn cPort(a: AllocRef, src: str) -> CPort {
   var port: CPort = { .flags = "", .libs = "", .units = Vec<str<'static>>.new(a) }
-  var lines = u.lines(a, u.read(a, u.join(a, src, "build.txt")))
+  const lines = u.lines(a, u.read(a, u.join(a, src, "build.txt")))
   var files = false
   for (var i: usize = 0; i < lines.len(); i++) {
-    var line = *lines.at(i)
+    const line = *lines.at(i)
     if (files) add(&mut port.units, line)
     else if (text.startsWith(line, "flags ")) port.flags = line[6..]
     else if (text.startsWith(line, "libs ")) port.libs = line[5..]
@@ -193,11 +193,11 @@ fn shellWord(out: &mut ByteBuf, w: str) {
 
 /// The command of a cell with C or C++. Called again when an edit has added a file.
 pub fn graph(a: AllocRef, t: &Tools, c: &mut Cell) {
-  var name = COMPILERS[c.compiler].name
+  const name = COMPILERS[c.compiler].name
   if (!isC(COMPILERS[c.compiler].lang)) return
-  var port = cPort(a, c.src)
-  var flags = u.words(a, port.flags)
-  var libs = u.words(a, port.libs)
+  const port = cPort(a, c.src)
+  const flags = u.words(a, port.flags)
+  const libs = u.words(a, port.libs)
   var driver = Vec<str<'static>>.new(a)
   if (name == "c-clang") add(&mut driver, t.clang)
   else if (name == "cpp-clang") add(&mut driver, t.clangxx)
@@ -239,9 +239,9 @@ pub fn graph(a: AllocRef, t: &Tools, c: &mut Cell) {
   put(&mut file, "\n")
   var objects = ByteBuf.new(a)
   for (var i: usize = 0; i < port.units.len(); i++) {
-    var unit = *port.units.at(i)
+    const unit = *port.units.at(i)
     var parts: [5]str = { c.dir, "/obj/", unit, ".o", "" }
-    var object = u.cat(a, parts[..])
+    const object = u.cat(a, parts[..])
     var line: [5]str = { "build ", object, ": cc ", unit, "\n" }
     put(&mut file, u.cat(a, line[..]))
     put(&mut objects, " ")
@@ -249,7 +249,7 @@ pub fn graph(a: AllocRef, t: &Tools, c: &mut Cell) {
   }
   var last: [5]str = { "build ", c.exe, ": link", objects.asStr(), "\n" }
   put(&mut file, u.cat(a, last[..]))
-  var graphFile = u.join(a, c.dir, "build.ninja")
+  const graphFile = u.join(a, c.dir, "build.ninja")
   u.write(a, graphFile, file.asStr())
   c.tool = t.ninja
   add(&mut c.args, "-f")
@@ -258,13 +258,13 @@ pub fn graph(a: AllocRef, t: &Tools, c: &mut Cell) {
 
 /// Standard packages for a clean Go build, compiled once per profile of the machine.
 fn goSeed(a: AllocRef, t: &Tools, c: &Cell, work: str, package: str) -> str<'static> {
-  var seed = u.cat3(a, work, "/seeds/go-", PROGRAMS[c.program].name)
+  const seed = u.cat3(a, work, "/seeds/go-", PROGRAMS[c.program].name)
   if (u.exists(a, seed)) return seed
   io.println("preparing Go's standard library, once per program")
   var list = command(a, c, t.go)
   var ask: [5]str = { "list", "-deps", "-f", "{{if .Standard}}{{.ImportPath}}{{end}}", package }
   list.args(ask[..])
-  var found = u.lines(a, u.output(&mut list, "go list", false))
+  const found = u.lines(a, u.output(&mut list, "go list", false))
   var build = command(a, c, t.go)
   build.env("GOCACHE", seed)
   build.arg("build")
@@ -275,11 +275,11 @@ fn goSeed(a: AllocRef, t: &Tools, c: &Cell, work: str, package: str) -> str<'sta
 
 /// Make the folder of a cell: sources and the command. What a compiler prepares for itself is made here too.
 pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usize, release: bool) -> Cell {
-  var p = &PROGRAMS[program]
-  var k = &COMPILERS[compiler]
+  const p = &PROGRAMS[program]
+  const k = &COMPILERS[compiler]
   var parts: [5]str = { p.name, "/", k.name, "/", release ? "opt" : "dev" }
-  var name = u.cat(a, parts[..])
-  var dir = u.cat3(a, work, "/cells/", name)
+  const name = u.cat(a, parts[..])
+  const dir = u.cat3(a, work, "/cells/", name)
   var c: Cell = {
     .program = program, .compiler = compiler, .release = release, .name = name, .dir = dir,
     .src = u.join(a, dir, "src"), .exe = u.join(a, dir, "program"), .tool = "",
@@ -287,7 +287,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
   }
   u.remove(a, dir)
   u.mkdir(a, dir)
-  var own = p.name == "self"
+  const own = p.name == "self"
   u.copyTree(a, own ? u.join(a, t.silkSource, "compiler") : u.join(a, u.cat2(a, "programs/", p.name), k.lang), c.src)
   if (k.tool == "silk") {
     set(&mut c, "SILK_HOME", u.join(a, dir, "home"))
@@ -302,7 +302,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
     graph(a, t, &mut c)
   } else if (k.lang == "silk") {
     c.tool = t.silk
-    var inner = u.exists(a, u.join(a, c.src, "src/main.silk"))
+    const inner = u.exists(a, u.join(a, c.src, "src/main.silk"))
     add(&mut c.args, k.name == "silk-llvm" ? "--backend=llvm" : "--backend=direct")
     add(&mut c.args, "--cache-dir")
     add(&mut c.args, u.join(a, dir, "cache"))
@@ -336,7 +336,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
     c.exe = u.join(a, dir, u.cat2(a, release ? "target/release/" : "target/debug/", p.exe))
   } else if (k.lang == "go") {
     c.tool = t.go
-    var package = u.cat2(a, "./cmd/", p.exe)
+    const package = u.cat2(a, "./cmd/", p.exe)
     set(&mut c, "GOCACHE", u.join(a, dir, "cache"))
     set(&mut c, "GOWORK", "off")
     set(&mut c, "GOENV", "off")
@@ -368,7 +368,7 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
     c.exe = u.join(a, dir, u.cat2(a, "out/bin/", p.exe))
   } else {
     c.tool = t.blood
-    var direct = k.name == "blood-direct"
+    const direct = k.name == "blood-direct"
     c.store = direct ? u.cat3(a, work, "/stores/", p.name) : ""
     set(&mut c, "BLOOD_DAEMON", "0")
     set(&mut c, "BLOOD_OBJ_CACHE", "0")
@@ -396,9 +396,9 @@ pub fn prepare(a: AllocRef, t: &Tools, work: str, program: usize, compiler: usiz
 
 /// What the installer of Silk prepares: the common modules of the standard library, for all projects.
 pub fn warm(a: AllocRef, t: &Tools, work: str) -> str<'static> {
-  var home = u.cat2(a, work, "/seeds/silk")
+  const home = u.cat2(a, work, "/seeds/silk")
   u.remove(a, home)
-  var none: Cell = {
+  const none: Cell = {
     .program = 0, .compiler = 0, .release = true, .name = "", .dir = "", .src = ".", .exe = "", .tool = "",
     .args = Vec<str<'static>>.new(a), .env = Vec<str<'static>>.new(a), .seed = "", .own = Vec<str<'static>>.new(a), .store = "",
   }
@@ -428,14 +428,14 @@ pub fn uninstall(a: AllocRef, c: &mut Cell) { c.args = replace(&mut c.own, Vec<s
 
 /// Take away everything that earlier builds have left.
 pub fn clean(a: AllocRef, c: &Cell) {
-  var names = match fs.listDir(a, c.dir) { .Ok(v) => v, .Err(_) => { u.fail("cannot list", c.dir) } }
+  const names = match fs.listDir(a, c.dir) { .Ok(v) => v, .Err(_) => { u.fail("cannot list", c.dir) } }
   for (var i: usize = 0; i < names.len(); i++) {
-    var name = names.at(i).asStr()
+    const name = names.at(i).asStr()
     if (name == "src" || name == "build.ninja" || name == "prepare") continue
     u.remove(a, u.join(a, c.dir, name))
   }
   if (c.store.len > 0) u.remove(a, c.store)
-  var lang = COMPILERS[c.compiler].lang
+  const lang = COMPILERS[c.compiler].lang
   if (lang == "blood" || COMPILERS[c.compiler].tool == "ftlc") u.mkdir(a, u.join(a, c.dir, "home"))
   if (c.seed.len > 0) u.copyTree(a, c.seed, u.join(a, c.dir, "cache"))
 }

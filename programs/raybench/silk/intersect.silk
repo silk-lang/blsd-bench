@@ -38,12 +38,12 @@ pub fn newCounters() -> Counters {
 
 /// Sphere test (d normalized); t with tmin < t <= tlim, or -1.0 on a miss.
 pub fn hitSphere(o: Vec3, d: Vec3, c: Vec3, r: f64, tmin: f64, tlim: f64) -> f64 {
-  var oc = sub(o, c)
-  var b = dot(oc, d)
-  var cc = dot(oc, oc) - r * r
-  var disc = b * b - cc
+  const oc = sub(o, c)
+  const b = dot(oc, d)
+  const cc = dot(oc, oc) - r * r
+  const disc = b * b - cc
   if (disc < 0.0) return -1.0
-  var s = sqrt(disc)
+  const s = sqrt(disc)
   var t = -b - s
   if (t > tmin && t <= tlim) return t
   t = -b + s
@@ -53,17 +53,17 @@ pub fn hitSphere(o: Vec3, d: Vec3, c: Vec3, r: f64, tmin: f64, tlim: f64) -> f64
 
 /// Two-sided Moller-Trumbore; t with tmin < t <= tlim, or -1.0 on a miss.
 pub fn hitTriangle(o: Vec3, d: Vec3, v0: Vec3, e1: Vec3, e2: Vec3, tmin: f64, tlim: f64) -> f64 {
-  var p = cross(d, e2)
-  var det = dot(e1, p)
+  const p = cross(d, e2)
+  const det = dot(e1, p)
   if (det == 0.0) return -1.0
-  var inv = 1.0 / det
-  var s = sub(o, v0)
-  var u = dot(s, p) * inv
+  const inv = 1.0 / det
+  const s = sub(o, v0)
+  const u = dot(s, p) * inv
   if (u < 0.0 || u > 1.0) return -1.0
-  var q = cross(s, e1)
-  var v = dot(d, q) * inv
+  const q = cross(s, e1)
+  const v = dot(d, q) * inv
   if (v < 0.0 || u + v > 1.0) return -1.0
-  var t = dot(e2, q) * inv
+  const t = dot(e2, q) * inv
   if (t > tmin && t <= tlim) return t
   return -1.0
 }
@@ -77,8 +77,8 @@ pub fn hitPrim(g: &GPrim, o: Vec3, d: Vec3, tlim: f64) -> f64 {
 pub fn makeGeometry(a: AllocRef, prims: &[Prim], ids: &[u32]) -> Result<Vec<GPrim>, AllocError> {
   var g = try Vec<GPrim>.withCapacity(a, ids.len)
   for (var k: usize = 0; k < ids.len; k++) {
-    var id = ids[k]
-    var p = &prims[@cast<usize>(id)]
+    const id = ids[k]
+    const p = &prims[@cast<usize>(id)]
     if (p.kind == PRIM_SPHERE) {
       try g.push({ .p0 = p.a, .p1 = p.b, .p2 = p.c, .id = id, .kind = p.kind })
     } else {
@@ -94,9 +94,9 @@ pub fn closestBrute(geo: &[GPrim], o: Vec3, d: Vec3, ctr: &mut Counters) -> Hit 
   var bestId: i64 = -1
   var bestK: usize = 0
   for (var k: usize = 0; k < geo.len; k++) {
-    var t = hitPrim(&geo[k], o, d, bestT)
+    const t = hitPrim(&geo[k], o, d, bestT)
     if (t >= 0.0) {
-      var id = @cast<i64>(geo[k].id)
+      const id = @cast<i64>(geo[k].id)
       if (t < bestT || id < bestId) {
         bestT = t
         bestId = id
@@ -111,11 +111,11 @@ pub fn closestBrute(geo: &[GPrim], o: Vec3, d: Vec3, ctr: &mut Counters) -> Hit 
 /// Barycentrics (u, v) of the Moller-Trumbore test for a triangle known to
 /// be hit (the same expressions as hitTriangle; they do not depend on tlim).
 pub fn triangleUv(o: Vec3, d: Vec3, v0: Vec3, e1: Vec3, e2: Vec3, u: &mut f64, v: &mut f64) {
-  var p = cross(d, e2)
-  var det = dot(e1, p)
-  var inv = 1.0 / det
-  var s = sub(o, v0)
+  const p = cross(d, e2)
+  const det = dot(e1, p)
+  const inv = 1.0 / det
+  const s = sub(o, v0)
   *u = dot(s, p) * inv
-  var q = cross(s, e1)
+  const q = cross(s, e1)
   *v = dot(d, q) * inv
 }

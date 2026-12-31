@@ -92,8 +92,8 @@ fn addRegex(a: AllocRef, sc: &mut Script, body: &[u8], d: u8) -> i64 {
 }
 
 fn addr(a: AllocRef, s: &[u8], p: &mut Parser, sc: &mut Script) -> Addr {
-  var none: Addr = { .kind = A_NONE, .num = 0, .re = 0 }
-  var i = p.i
+  const none: Addr = { .kind = A_NONE, .num = 0, .re = 0 }
+  const i = p.i
   if (i < s.len && s[i] >= '0' && s[i] <= '9') {
     var j = i
     var v: i64 = 0
@@ -118,7 +118,7 @@ fn addr(a: AllocRef, s: &[u8], p: &mut Parser, sc: &mut Script) -> Addr {
     var en: usize = 0
     delimited(s, p, '/', &mut st, &mut en)
     if (!p.ok) return none
-    var k = addRegex(a, sc, s[st..en], '/')
+    const k = addRegex(a, sc, s[st..en], '/')
     if (k < 0) {
       p.ok = false
       return none
@@ -138,9 +138,9 @@ fn parseRepl(a: AllocRef, sc: &mut Script, r: &[u8], d: u8, ngroups: usize) -> b
   var lit = ByteBuf.new(a)
   var i: usize = 0
   while (i < r.len) {
-    var c = r[i]
+    const c = r[i]
     if (c == '\\') {
-      var e = r[i + 1]
+      const e = r[i + 1]
       i = i + 2
       if (e == d) {
         _ = lit.push(e)
@@ -171,7 +171,7 @@ fn parseRepl(a: AllocRef, sc: &mut Script, r: &[u8], d: u8, ngroups: usize) -> b
 
 fn parse(a: AllocRef, s: &[u8], sc: &mut Script) -> bool {
   var p: Parser = { .i = 0, .ok = true }
-  var n = s.len
+  const n = s.len
   while (true) {
     p.i = blanks(s, p.i)
     if (p.i >= n) break
@@ -194,13 +194,13 @@ fn parse(a: AllocRef, s: &[u8], sc: &mut Script) -> bool {
       p.i = blanks(s, p.i + 1)
     }
     if (p.i >= n) return false
-    var k = s[p.i]
+    const k = s[p.i]
     p.i++
     if (k == 'p' || k == 'd' || k == 'q' || k == '=') {
       c.op = k
     } else if (k == 's') {
       if (p.i >= n || s[p.i] == '\\' || s[p.i] == '\n') return false
-      var d = s[p.i]
+      const d = s[p.i]
       p.i++
       var bs: usize = 0
       var be: usize = 0
@@ -210,17 +210,17 @@ fn parse(a: AllocRef, s: &[u8], sc: &mut Script) -> bool {
       var rend: usize = 0
       delimited(s, &mut p, d, &mut rs, &mut rend)
       if (!p.ok) return false
-      var ri = addRegex(a, sc, s[bs..be], d)
+      const ri = addRegex(a, sc, s[bs..be], d)
       if (ri < 0) return false
       c.op = 's'
       c.re = @cast<usize>(ri)
       c.partStart = sc.parts.len()
-      var ng = sc.res.asSlice()[c.re].ngroups
+      const ng = sc.res.asSlice()[c.re].ngroups
       if (!parseRepl(a, sc, s[rs..rend], d, ng)) return false
       c.partEnd = sc.parts.len()
       var haveNth = false
       while (p.i < n && s[p.i] != ' ' && s[p.i] != '\t' && s[p.i] != ';' && s[p.i] != '\n') {
-        var f = s[p.i]
+        const f = s[p.i]
         if (f == 'g' && !c.g) {
           c.g = true
           p.i++
@@ -255,9 +255,9 @@ fn parse(a: AllocRef, s: &[u8], sc: &mut Script) -> bool {
 /// Applies s command c to ps; true when a replacement was made (result in
 /// out).
 fn substitute(sc: &Script, c: &Cmd, ps: &[u8], out: &mut ByteBuf) -> bool {
-  var re = &sc.res.asSlice()[c.re]
-  var parts = sc.parts.asSlice()
-  var lits = sc.lits.asBytes()
+  const re = &sc.res.asSlice()[c.re]
+  const parts = sc.parts.asSlice()
+  const lits = sc.lits.asBytes()
   var caps: [128]i64 = {}
   out.clear()
   var copied: usize = 0
@@ -266,18 +266,18 @@ fn substitute(sc: &Script, c: &Cmd, ps: &[u8], out: &mut ByteBuf) -> bool {
   var did = false
   while (pos <= ps.len) {
     if (!regex.search(re, ps, pos, &mut caps)) break
-    var s0 = @cast<usize>(caps[0])
-    var e0 = @cast<usize>(caps[1])
+    const s0 = @cast<usize>(caps[0])
+    const e0 = @cast<usize>(caps[1])
     count++
     if (count == c.nth || (c.g && count > c.nth)) {
       _ = out.pushBytes(ps[copied..s0])
       var k = c.partStart
       while (k < c.partEnd) {
-        var pt = parts[k]
+        const pt = parts[k]
         if (pt.group < 0) {
           _ = out.pushBytes(lits[pt.off..pt.off + pt.len])
         } else {
-          var g = @cast<usize>(pt.group)
+          const g = @cast<usize>(pt.group)
           _ = out.pushBytes(ps[@cast<usize>(caps[2 * g])..@cast<usize>(caps[2 * g + 1])])
         }
         k++
@@ -325,21 +325,21 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var quiet = false
   while (true) {
-    var c = opts.next(&mut o, args, "n")
+    const c = opts.next(&mut o, args, "n")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'n') quiet = true
   }
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   if (nops < 1) return diag.usageMsg("missing operand")
   if (nops > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var sc: Script = { .cmds = Vec<Cmd>.new(a), .res = Vec<regex.Regex>.new(a), .parts = Vec<Part>.new(a), .lits = ByteBuf.new(a) }
   if (!parse(a, args[o.index], &mut sc)) return diag.usageMsg("invalid script")
-  var op: &[u8] = nops > 1 ? args[o.index + 1] : "-"
+  const op: &[u8] = nops > 1 ? args[o.index + 1] : "-"
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var ps = ByteBuf.new(a)
   var tmp = ByteBuf.new(a)
   var num = ByteBuf.new(a)
@@ -349,21 +349,21 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var pos: usize = 0
   var lineno: i64 = 0
   while (pos < d.len) {
-    var e = lines.endOf(d, pos)
-    var line = d[pos..e]
+    const e = lines.endOf(d, pos)
+    const line = d[pos..e]
     pos = e
     lineno++
-    var last = e == d.len
-    var hasNl = line[line.len - 1] == '\n'
+    const last = e == d.len
+    const hasNl = line[line.len - 1] == '\n'
     ps.clear()
     _ = ps.pushBytes(lines.chomp(line))
     var stop = false
     var deleted = false
-    var cmds = sc.cmds.asSlice()
-    var act = active.asMutSlice()
+    const cmds = sc.cmds.asSlice()
+    const act = active.asMutSlice()
     var k: usize = 0
     while (k < cmds.len) {
-      var c = &cmds[k]
+      const c = &cmds[k]
       k++
       var sel = false
       if (c.a1.kind == A_NONE) {

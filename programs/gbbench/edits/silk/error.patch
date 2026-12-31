@@ -1,6 +1,6 @@
 --- a/mbc.silk
 +++ b/mbc.silk
-@@ -280,6 +280,6 @@ pub fn resetMbc(gb: &mut GB) {
+@@ -280,6 +280,6 @@
      gb.mbc5RomBankLow = 1
      gb.mbcRomBank = 1
    } else {

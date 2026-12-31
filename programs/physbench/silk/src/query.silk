@@ -71,7 +71,7 @@ pub struct Hit {
 }
 
 pub fn passes(core: &Core, f: &Filter, i: u32) -> bool {
-  var c = &core.colliders.asSlice()[i]
+  const c = &core.colliders.asSlice()[i]
   if ((c.info.layer & f.mask) == 0) return false
   if (c.info.sensor && !f.sensors) return false
   if (c.body == f.skip.index && f.skip.valid()) return false
@@ -79,7 +79,7 @@ pub fn passes(core: &Core, f: &Filter, i: u32) -> bool {
 }
 
 fn fill(core: &Core, i: u32) -> Hit {
-  var c = &core.colliders.asSlice()[i]
+  const c = &core.colliders.asSlice()[i]
   var h: Hit = {}
   h.body = core.bodyId(c.body)
   h.collider = core.colliderId(i)
@@ -93,11 +93,11 @@ fn half(box: Aabb) -> Vec3 { return box.max.sub(box.min).scale(0.5f) }
 /// Cast a ray (null `solid`) or a shape along `dir`, a unit vector. With
 /// `all`, every collider on the way lands in `out`, otherwise the nearest.
 pub fn cast(core: &Core, solid: *const Solid, start: Pose, dir: Vec3, distance: f32, f: &Filter, all: bool, out: &mut Vec<Hit>) -> Result<bool, AllocError> {
-  var motion = dir.scale(distance)
+  const motion = dir.scale(distance)
   var grow = vec(0.0f, 0.0f, 0.0f)
   var mid = start.p
   if (solid != nullptr) {
-    var box = core.boundsOf(unsafe { (*solid).shape }, start)
+    const box = core.boundsOf(unsafe { (*solid).shape }, start)
     grow = half(box)
     mid = box.min.add(grow)
   }
@@ -107,7 +107,7 @@ pub fn cast(core: &Core, solid: *const Solid, start: Pose, dir: Vec3, distance: 
   var failed: Option<AllocError> = .None
   for (var side: u32 = 0; side < 2; side++) {
     if (side == 0 ? !f.still : !f.moving) continue
-    var tree = side == 0 ? &core.fixed : &core.movers
+    const tree = side == 0 ? &core.fixed : &core.movers
     tree.cast(mid, motion, any && !all ? found.distance / distance : 1.0f, grow, ALL_LAYERS, |i: u32, far: f32| {
       if (!passes(core, f, i)) return far
       match castAt(core, i, solid, start, motion, 0.0f, &mut ids) {
@@ -144,9 +144,9 @@ pub fn cast(core: &Core, solid: *const Solid, start: Pose, dir: Vec3, distance: 
   if (any) try out.push(found)
   if (all) {
     // Nearest first. Lists are short, so insertion does.
-    var s = out.asMutSlice()
+    const s = out.asMutSlice()
     for (var i: usize = 1; i < s.len; i++) {
-      var h = s[i]
+      const h = s[i]
       var j = i
       while (j > 0 && s[j - 1].distance > h.distance) {
         s[j] = s[j - 1]
@@ -163,40 +163,40 @@ pub struct Near { pub distance: f32, pub normal: Vec3, pub point: Vec3, pub tria
 /// Distance from collider `i` to a solid in world space, up to `reach`. The
 /// normal points from the collider to the solid.
 pub fn distanceTo(core: &Core, i: u32, solid: &Solid, pose: Pose, reach: f32, ids: &mut Vec<u32>) -> Result<Near, AllocError> {
-  var c = &core.colliders.asSlice()[i]
-  var own = core.bodies.asSlice()[c.body].pose().mul(c.local)
-  var at = own.relative(pose)
-  var body = solid.core()
-  var shape = c.info.shape
+  const c = &core.colliders.asSlice()[i]
+  const own = core.bodies.asSlice()[c.body].pose().mul(c.local)
+  const at = own.relative(pose)
+  const body = solid.core()
+  const shape = c.info.shape
   var out: Near = { HUGE, vec(0.0f, 1.0f, 0.0f), at.p, 0, c.info.material }
   match shape.kind {
     .Plane => {
-      var low = at.p.add(rotate(at.q, shapes.support(&body, unrotate(at.q, vec(0.0f, -1.0f, 0.0f)))))
+      const low = at.p.add(rotate(at.q, shapes.support(&body, unrotate(at.q, vec(0.0f, -1.0f, 0.0f)))))
       out.distance = low.y - body.round
       out.point = vec(low.x, 0.0f, low.z)
     },
     .Mesh | .Heights => {
       var box = core.boundsOf(solid.shape, at)
-      var grow = vec(reach, reach, reach)
+      const grow = vec(reach, reach, reach)
       box = Aabb.new(box.min.sub(grow), box.max.add(grow))
       ids.clear()
-      var terrain = shape.kind == .Heights
+      const terrain = shape.kind == .Heights
       if (terrain) try core.heights.asSlice()[shape.asset].query(box, ids)
       else try core.meshes.asSlice()[shape.asset].query(box, ids)
       for (var k: usize = 0; k < ids.len(); k++) {
-        var id = ids.asSlice()[k]
-        var t = terrain ? core.heights.asSlice()[shape.asset].triangle(id) : core.meshes.asSlice()[shape.asset].triangle(id)
-        var pts: [3]Vec3 = { t.a, t.b, t.c }
-        var tri: shapes.Core = { .Points, 0.0f, vec(0.0f, 0.0f, 0.0f), &pts[0], 3 }
-        var g = gap(&tri, &body, at, at.p.sub(t.a))
-        var d = g.distance - body.round
+        const id = ids.asSlice()[k]
+        const t = terrain ? core.heights.asSlice()[shape.asset].triangle(id) : core.meshes.asSlice()[shape.asset].triangle(id)
+        const pts: [3]Vec3 = { t.a, t.b, t.c }
+        const tri: shapes.Core = { .Points, 0.0f, vec(0.0f, 0.0f, 0.0f), &pts[0], 3 }
+        const g = gap(&tri, &body, at, at.p.sub(t.a))
+        const d = g.distance - body.round
         if (d >= out.distance) continue
         out = Near { d, g.normal, g.a, terrain ? id : core.meshes.asSlice()[shape.asset].original(id), t.material != 0 ? t.material : c.info.material }
       }
     },
     _ => {
-      var core2 = core.solid(shape).core()
-      var g = gap(&core2, &body, at, at.p)
+      const core2 = core.solid(shape).core()
+      const g = gap(&core2, &body, at, at.p)
       out.distance = g.distance - core2.round - body.round
       out.normal = g.normal
       out.point = madd(g.a, g.normal, core2.round)
@@ -210,16 +210,16 @@ pub fn distanceTo(core: &Core, i: u32, solid: &Solid, pose: Pose, reach: f32, id
 /// Everything within `reach` of a solid.
 pub fn around(core: &Core, solid: &Solid, pose: Pose, reach: f32, f: &Filter, out: &mut Vec<Hit>) -> Result<bool, AllocError> {
   var box = core.boundsOf(solid.shape, pose)
-  var grow = vec(reach, reach, reach)
+  const grow = vec(reach, reach, reach)
   box = Aabb.new(box.min.sub(grow), box.max.add(grow))
   var near = Vec<u32>.new(core.alloc)
   var ids = Vec<u32>.new(core.alloc)
   if (f.still) try core.fixed.query(box, ALL_LAYERS, &mut near)
   if (f.moving) try core.movers.query(box, ALL_LAYERS, &mut near)
   for (var k: usize = 0; k < near.len(); k++) {
-    var i = near.asSlice()[k]
+    const i = near.asSlice()[k]
     if (!passes(core, f, i)) continue
-    var n = try distanceTo(core, i, solid, pose, reach, &mut ids)
+    const n = try distanceTo(core, i, solid, pose, reach, &mut ids)
     if (n.distance > reach) continue
     var h = fill(core, i)
     h.point = n.point

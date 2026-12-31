@@ -39,7 +39,7 @@ fn min64(a: usize, b: usize) -> usize { return a < b ? a : b }
 
 /// Spin gained from an angular impulse.
 fn turnBy(b: &BodyRow, l: Vec3) -> Vec3 {
-  var q = b.q.mul(b.axes)
+  const q = b.q.mul(b.axes)
   return rotate(q, mul3(b.invInertia, unrotate(q, l)))
 }
 
@@ -109,7 +109,7 @@ impl World {
     if (self.broken) return
     for (var i: u32 = 0; i < self.core.bodies.len(); i++) {
       if ((self.row(i).flags & ENABLED) == 0) continue
-      var r = self.core.wake(i)
+      const r = self.core.wake(i)
       self.note(r)
     }
   }
@@ -118,9 +118,9 @@ impl World {
 
   fn publish(self: &mut Self) {
     // Keep events that calls made since the last step.
-    var n = self.core.events.len()
-    var kept = n - min64(self.shown, n)
-    var events = self.core.events.asMutSlice()
+    const n = self.core.events.len()
+    const kept = n - min64(self.shown, n)
+    const events = self.core.events.asMutSlice()
     for (var i: usize = 0; i < kept; i++) events[i] = events[n - kept + i]
     self.core.events.truncate(kept)
   }
@@ -136,7 +136,7 @@ impl World {
     while (self.owed >= self.tick * 0.9999f && steps < self.most && !self.broken) {
       if (steps == 0) clearMoved(&mut self.core)
       self.owed = max(0.0f, self.owed - self.tick)
-      var r = run(&mut self.core, &mut self.solver, self.tick)
+      const r = run(&mut self.core, &mut self.solver, self.tick)
       self.note(r)
       steps++
     }
@@ -152,7 +152,7 @@ impl World {
     if (self.broken || !(seconds > 0.0f)) return
     self.publish()
     clearMoved(&mut self.core)
-    var r = run(&mut self.core, &mut self.solver, seconds)
+    const r = run(&mut self.core, &mut self.solver, seconds)
     self.note(r)
     clearForces(&mut self.core)
     self.alpha = 1.0f
@@ -176,7 +176,7 @@ impl World {
   /// The smallest convex shape around some points, for props and debris. At
   /// most 64 corners are kept.
   pub fn hull(self: &mut Self, points: &[Vec3]) -> Shape {
-    var spare = Shape.cube(0.1f)
+    const spare = Shape.cube(0.1f)
     if (self.broken || points.len == 0) return spare
     match self.makeHull(points) {
       .Ok(s) => { return s },
@@ -187,7 +187,7 @@ impl World {
     }
   }
   fn makeHull(self: &mut Self, points: &[Vec3]) -> Result<Shape, AllocError> {
-    var built = try buildHull(self.core.alloc, points, MAX_HULL)
+    const built = try buildHull(self.core.alloc, points, MAX_HULL)
     match built {
       .Some(h) => { try self.core.hulls.push(h) },
       .None => {
@@ -200,12 +200,12 @@ impl World {
         }
         var normal = vec(0.0f, 0.0f, 0.0f)
         for (var i: usize = 1; i + 1 < points.len; i++) {
-          var n = points[i].sub(points[0]).cross(points[i + 1].sub(points[0]))
+          const n = points[i].sub(points[0]).cross(points[i + 1].sub(points[0]))
           if (len2(n) > len2(normal)) normal = n
         }
-        var line = unitOr(hi.sub(lo), vec(0.0f, 1.0f, 0.0f))
-        var a = len2(normal) > 1e-16f ? unitOr(normal, line) : perpendicular(line)
-        var b = len2(normal) > 1e-16f ? a : line.cross(a)
+        const line = unitOr(hi.sub(lo), vec(0.0f, 1.0f, 0.0f))
+        const a = len2(normal) > 1e-16f ? unitOr(normal, line) : perpendicular(line)
+        const b = len2(normal) > 1e-16f ? a : line.cross(a)
         var more = Vec<Vec3>.new(self.core.alloc)
         for (var i: usize = 0; i < points.len; i++) {
           try more.push(madd(points[i], a, 0.01f))
@@ -213,7 +213,7 @@ impl World {
           try more.push(madd(points[i], b, 0.01f))
           try more.push(madd(points[i], b, -0.01f))
         }
-        var thick = try buildHull(self.core.alloc, more.asSlice(), MAX_HULL)
+        const thick = try buildHull(self.core.alloc, more.asSlice(), MAX_HULL)
         match thick {
           .Some(h) => { try self.core.hulls.push(h) },
           .None => { return .Ok(Shape.sphere(0.01f)) },
@@ -238,7 +238,7 @@ impl World {
     }
   }
   fn makeMesh(self: &mut Self, points: &[Vec3], triangles: &[u32], materials: &[u32]) -> Result<Shape, AllocError> {
-    var m = try Mesh.build(self.core.alloc, points, triangles, materials)
+    const m = try Mesh.build(self.core.alloc, points, triangles, materials)
     try self.core.meshes.push(m)
     try self.core.meshHulls.push(NIL)
     return .Ok(Shape { .Mesh, 0.0f, vec(0.0f, 0.0f, 0.0f), @cast<u32>(self.core.meshes.len() - 1) })
@@ -262,7 +262,7 @@ impl World {
     }
   }
   fn makeHeights(self: &mut Self, heights: &[f32], columns: u32, width: f32, depth: f32, materials: &[u32]) -> Result<Shape, AllocError> {
-    var h = try Heights.build(self.core.alloc, heights, columns, width, depth, materials)
+    const h = try Heights.build(self.core.alloc, heights, columns, width, depth, materials)
     try self.core.heights.push(h)
     return .Ok(Shape { .Heights, 0.0f, vec(0.0f, 0.0f, 0.0f), @cast<u32>(self.core.heights.len() - 1) })
   }
@@ -281,16 +281,16 @@ impl World {
   }
   /// Remove a body with its colliders and joints. Things resting on it wake.
   pub fn remove(self: &mut Self, id: BodyId) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return
-    var r = self.core.removeBody(i)
+    const r = self.core.removeBody(i)
     self.note(r)
   }
   /// Give a body one more shape.
   pub fn attach(self: &mut Self, id: BodyId, collider: Collider) -> ColliderId {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return ColliderId.none()
-    var w = self.core.wake(i)
+    const w = self.core.wake(i)
     self.note(w)
     match self.core.attach(i, collider) {
       .Ok(c) => { return c },
@@ -304,9 +304,9 @@ impl World {
     if (self.broken) return
     match self.core.findCollider(id) {
       .Some(i) => {
-        var c = @cast<u32>(i)
-        var body = self.core.colliders.asSlice()[c].body
-        var r = self.core.wake(body)
+        const c = @cast<u32>(i)
+        const body = self.core.colliders.asSlice()[c].body
+        const r = self.core.wake(body)
         self.note(r)
         self.core.detach(c)
         self.core.weigh(body)
@@ -316,7 +316,7 @@ impl World {
   }
   /// The first collider of a body, the one it was added with.
   pub fn colliderOf(self: &Self, id: BodyId) -> ColliderId {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return ColliderId.none()
     var at = self.row(i).colliders
     if (at == NIL) return ColliderId.none()
@@ -334,7 +334,7 @@ impl World {
     if (self.broken) return
     match self.core.findCollider(id) {
       .Some(i) => {
-        var r = self.core.change(@cast<u32>(i), collider)
+        const r = self.core.change(@cast<u32>(i), collider)
         self.note(r)
       },
       .None => {},
@@ -342,7 +342,7 @@ impl World {
   }
   /// Swap the shape of a body, for crouching, growing or breaking.
   pub fn setShape(self: &mut Self, id: BodyId, shape: Shape) {
-    var c = self.colliderOf(id)
+    const c = self.colliderOf(id)
     match self.collider(c) {
       .Some(old) => {
         var info = old
@@ -354,11 +354,11 @@ impl World {
   }
   /// Swap layer and mask on every collider of a body.
   pub fn setLayers(self: &mut Self, id: BodyId, layer: u32, mask: u32) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return
     for (var c = self.row(i).colliders; c != NIL; c = self.core.colliders.asSlice()[c].next) {
-      var info = self.core.colliders.asSlice()[c].info.onLayer(layer, mask)
-      var r = self.core.change(c, info)
+      const info = self.core.colliders.asSlice()[c].info.onLayer(layer, mask)
+      const r = self.core.change(c, info)
       self.note(r)
     }
   }
@@ -367,11 +367,11 @@ impl World {
   pub fn count(self: &Self) -> usize { return self.core.bodyCount }
   pub fn awakeCount(self: &Self) -> usize { return self.core.awake.len() > 0 ? self.core.awake.len() - 1 : 0 }
   pub fn tag(self: &Self, id: BodyId) -> u64 {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? 0 : self.row(i).tag
   }
   pub fn setTag(self: &mut Self, id: BodyId, tag: u64) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i != NIL) self.core.body(i).tag = tag
   }
 
@@ -380,57 +380,57 @@ impl World {
   /// 0 is where the last step began and 1 where it ended.
   pub fn transformAt(self: &Self, id: BodyId, alpha: f32) -> Transform {
     var t = Transform.identity()
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return t
-    var b = self.row(i)
+    const b = self.row(i)
     if (alpha >= 1.0f) {
       t.translation = b.origin
       t.rotation = b.q
       return t
     }
-    var p = b.before.q
-    var q = b.q
-    var s: f32 = p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w < 0.0f ? -alpha : alpha
-    var r = 1.0f - alpha
+    const p = b.before.q
+    const q = b.q
+    const s: f32 = p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w < 0.0f ? -alpha : alpha
+    const r = 1.0f - alpha
     t.translation = lerp(b.before.p, b.origin, alpha)
     t.rotation = normQ(Quat { p.x * r + q.x * s, p.y * r + q.y * s, p.z * r + q.z * s, p.w * r + q.w * s })
     return t
   }
   /// The exact position after the last step, without blending.
   pub fn position(self: &Self, id: BodyId) -> Vec3 {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? vec(0.0f, 0.0f, 0.0f) : self.row(i).origin
   }
   pub fn rotation(self: &Self, id: BodyId) -> Quat {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? Pose.identity().q : self.row(i).q
   }
   /// Centre of mass in world space.
   pub fn center(self: &Self, id: BodyId) -> Vec3 {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? vec(0.0f, 0.0f, 0.0f) : self.row(i).center
   }
   pub fn velocity(self: &Self, id: BodyId) -> Vec3 {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? vec(0.0f, 0.0f, 0.0f) : self.row(i).v
   }
   /// Radians per second around each world axis.
   pub fn spin(self: &Self, id: BodyId) -> Vec3 {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? vec(0.0f, 0.0f, 0.0f) : self.row(i).w
   }
   /// Speed of the point of the body that is at `point` now.
   pub fn velocityAt(self: &Self, id: BodyId, point: Vec3) -> Vec3 {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return vec(0.0f, 0.0f, 0.0f)
-    var b = self.row(i)
+    const b = self.row(i)
     return b.v.add(b.w.cross(point.sub(b.center)))
   }
   /// The same for the coming step, which counts a `moveTo` already given.
   pub fn nextVelocityAt(self: &Self, id: BodyId, point: Vec3, dt: f32) -> Vec3 {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return vec(0.0f, 0.0f, 0.0f)
-    var b = self.row(i)
+    const b = self.row(i)
     if (b.motion != .Kinematic || (b.flags & (TARGET | DRIVEN)) == 0) return self.velocityAt(id, point)
     if ((b.flags & TARGET) == 0) return vec(0.0f, 0.0f, 0.0f)
     return b.target.apply(b.pose().applyInverse(point)).sub(point).scale(1.0f / dt)
@@ -438,28 +438,28 @@ impl World {
   /// How much speed a kick of 1 at a point gives at most, 0 for bodies that
   /// don't give way. Helps to couple your own simulations to bodies.
   pub fn yielding(self: &Self, id: BodyId, point: Vec3) -> f32 {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return 0.0f
-    var b = self.row(i)
+    const b = self.row(i)
     if (b.motion != .Dynamic) return 0.0f
     return b.invMass + len2(point.sub(b.center)) * max(b.invInertia.x, max(b.invInertia.y, b.invInertia.z))
   }
   /// Kilograms, or 0 for bodies that nothing can push.
   pub fn mass(self: &Self, id: BodyId) -> f32 {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL || self.row(i).invMass == 0.0f) return 0.0f
     return 1.0f / self.row(i).invMass
   }
   pub fn motion(self: &Self, id: BodyId) -> Motion {
-    var i = self.find(id)
+    const i = self.find(id)
     return i == NIL ? .Fixed : self.row(i).motion
   }
   pub fn isAwake(self: &Self, id: BodyId) -> bool {
-    var i = self.find(id)
+    const i = self.find(id)
     return i != NIL && self.core.isAwake(i)
   }
   pub fn isEnabled(self: &Self, id: BodyId) -> bool {
-    var i = self.find(id)
+    const i = self.find(id)
     return i != NIL && (self.row(i).flags & ENABLED) != 0
   }
 
@@ -467,29 +467,29 @@ impl World {
 
   /// The body, awake and ready for changes, or null.
   fn stir(self: &mut Self, id: BodyId) -> *BodyRow {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL || self.row(i).motion == .Fixed) return nullptr
-    var r = self.core.wake(i)
+    const r = self.core.wake(i)
     self.note(r)
     if (self.broken) return nullptr
     return unsafe { self.core.bodies.asMutSlice().ptr + i }
   }
   pub fn setVelocity(self: &mut Self, id: BodyId, velocity: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr && finite3(velocity)) unsafe { (*b).v = velocity }
   }
   pub fn setSpin(self: &mut Self, id: BodyId, spin: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr && finite3(spin)) unsafe { (*b).w = spin }
   }
   /// Push with a force in newtons for the coming step. Call it every frame
   /// for engines, magnets and wind.
   pub fn push(self: &mut Self, id: BodyId, force: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr && finite3(force)) unsafe { (*b).force = (*b).force.add(force) }
   }
   pub fn pushAt(self: &mut Self, id: BodyId, force: Vec3, point: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr || !finite3(force) || !finite3(point)) return
     unsafe {
       (*b).force = (*b).force.add(force)
@@ -498,16 +498,16 @@ impl World {
   }
   /// Turn with a torque in newton metres for the coming step.
   pub fn twist(self: &mut Self, id: BodyId, torque: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr && finite3(torque)) unsafe { (*b).torque = (*b).torque.add(torque) }
   }
   /// Change speed at once by `impulse / mass`: jumps, kicks, shots.
   pub fn kick(self: &mut Self, id: BodyId, impulse: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr && finite3(impulse)) unsafe { (*b).v = madd((*b).v, impulse, (*b).invMass) }
   }
   pub fn kickAt(self: &mut Self, id: BodyId, impulse: Vec3, point: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr || !finite3(impulse) || !finite3(point)) return
     unsafe {
       (*b).v = madd((*b).v, impulse, (*b).invMass)
@@ -516,23 +516,23 @@ impl World {
   }
   /// Change spin at once, in newton metre seconds.
   pub fn spinKick(self: &mut Self, id: BodyId, impulse: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr && finite3(impulse)) unsafe { (*b).w = (*b).w.add(turnBy(&*b, impulse)) }
   }
   /// Jump somewhere without passing through the space between.
   pub fn teleport(self: &mut Self, id: BodyId, position: Vec3, rotation: Quat) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL || !finite3(position)) return
-    var r = self.core.setPose(i, position, rotation)
+    const r = self.core.setPose(i, position, rotation)
     self.note(r)
   }
   /// Send a kinematic body somewhere by the end of the next step, pushing
   /// and carrying whatever it meets. Other bodies jump there.
   pub fn moveTo(self: &mut Self, id: BodyId, position: Vec3, rotation: Quat) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL || !finite3(position)) return
     if (self.row(i).motion != .Kinematic) return self.teleport(id, position, rotation)
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr) return
     unsafe {
       (*b).target = Pose { position, normQ(rotation) }
@@ -544,20 +544,20 @@ impl World {
   }
   /// Take a body out of the world for a while, or bring it back.
   pub fn enable(self: &mut Self, id: BodyId, on: bool) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return
-    var r = self.core.setEnabled(i, on)
+    const r = self.core.setEnabled(i, on)
     self.note(r)
   }
   pub fn setMotion(self: &mut Self, id: BodyId, motion: Motion) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return
-    var r = self.core.setMotion(i, motion)
+    const r = self.core.setMotion(i, motion)
     self.note(r)
   }
   /// Kilograms, or 0 to go back to size times density.
   pub fn setMass(self: &mut Self, id: BodyId, mass: f32) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr) return
     unsafe {
       (*b).setMass = mass
@@ -569,7 +569,7 @@ impl World {
   /// Put the centre of mass somewhere else, in the body's own space. Low makes
   /// cars and boats steady.
   pub fn setCenter(self: &mut Self, id: BodyId, center: Vec3) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr || !finite3(center)) return
     unsafe {
       (*b).setCenter = center
@@ -579,11 +579,11 @@ impl World {
   }
   /// Multiplies the world's gravity for this body.
   pub fn setFloat(self: &mut Self, id: BodyId, gravity: f32) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b != nullptr) unsafe { (*b).gravity = gravity }
   }
   pub fn setDrag(self: &mut Self, id: BodyId, drag: f32, spinDrag: f32) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr) return
     unsafe {
       (*b).drag = max(drag, 0.0f)
@@ -591,7 +591,7 @@ impl World {
     }
   }
   pub fn setLocks(self: &mut Self, id: BodyId, locks: u32) {
-    var b = self.stir(id)
+    const b = self.stir(id)
     if (b == nullptr) return
     unsafe { (*b).locks = locks }
     self.core.jointsDirty = true
@@ -603,17 +603,17 @@ impl World {
     var hits = Vec<Hit>.new(self.core.alloc)
     self.touching(Shape.sphere(radius), at, Pose.identity().q, Filter.all().movingOnly(), &mut hits)
     for (var k: usize = 0; k < hits.len(); k++) {
-      var h = hits.asSlice()[k]
+      const h = hits.asSlice()[k]
       var again = false
       for (var j: usize = 0; j < k; j++) if (hits.asSlice()[j].body.same(h.body)) again = true
       if (again) continue
-      var b = self.stir(h.body)
+      const b = self.stir(h.body)
       if (b == nullptr) continue
       unsafe {
-        var away = (*b).center.sub(at)
-        var size = max((*b).inner, 0.05f)
-        var near = max(0.0f, 1.0f - max(0.0f, len(away) - size) / radius)
-        var push = unitOr(away, vec(0.0f, 1.0f, 0.0f)).scale(impulse * near * 3.14159f * size * size)
+        const away = (*b).center.sub(at)
+        const size = max((*b).inner, 0.05f)
+        const near = max(0.0f, 1.0f - max(0.0f, len(away) - size) / radius)
+        const push = unitOr(away, vec(0.0f, 1.0f, 0.0f)).scale(impulse * near * 3.14159f * size * size)
         // A little above the closest point, which makes debris tumble.
         self.kickAt(h.body, push, lerp((*b).center, h.point, 0.3f))
       }
@@ -626,8 +626,8 @@ impl World {
   /// the world itself.
   pub fn join(self: &mut Self, a: BodyId, b: BodyId, joint: Joint) -> JointId {
     if (self.broken) return JointId.none()
-    var i = a.valid() ? self.find(a) : 0
-    var k = b.valid() ? self.find(b) : 0
+    const i = a.valid() ? self.find(a) : 0
+    const k = b.valid() ? self.find(b) : 0
     if (i == NIL || k == NIL || i == k) return JointId.none()
     match self.core.addJoint(i, k, &joint) {
       .Ok(id) => { return id },
@@ -642,7 +642,7 @@ impl World {
   pub fn unjoin(self: &mut Self, id: JointId) {
     match self.core.findJoint(id) {
       .Some(i) => {
-        var r = self.core.removeJoint(@cast<u32>(i))
+        const r = self.core.removeJoint(@cast<u32>(i))
         self.note(r)
       },
       .None => {},
@@ -655,20 +655,20 @@ impl World {
   /// Read a joint, change it, and give it back to `setJoint`. Anchors and
   /// axes stay as they were when joined.
   pub fn joint(self: &Self, id: JointId) -> Option<Joint> {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL) return .None
     return .Some(self.core.joints.asSlice()[i].info)
   }
   pub fn setJoint(self: &mut Self, id: JointId, joint: Joint) {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL) return
-    var a = self.core.joints.asSlice()[i].a
-    var b = self.core.joints.asSlice()[i].b
+    const a = self.core.joints.asSlice()[i].a
+    const b = self.core.joints.asSlice()[i].b
     self.core.joints.asMutSlice()[i].info = joint
     self.core.jointsDirty = true
-    var r = self.core.wake(a)
+    const r = self.core.wake(a)
     self.note(r)
-    var s = self.core.wake(b)
+    const s = self.core.wake(b)
     self.note(s)
   }
   /// Speed and strength of a joint's motor, see `Joint.motor`.
@@ -699,66 +699,66 @@ impl World {
   /// Turn a `posed` joint towards a rotation of the second body relative to
   /// how it was joined, seen from the first body. Drives ragdolls from animation.
   pub fn aimJoint(self: &mut Self, id: JointId, rotation: Quat) {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL) return
-    var j = &mut self.core.joints.asMutSlice()[i]
+    const j = &mut self.core.joints.asMutSlice()[i]
     j.aim = conj(j.frameA.q).mul(normQ(rotation)).mul(j.frameA.q)
-    var b = j.b
-    var r = self.core.wake(b)
+    const b = j.b
+    const r = self.core.wake(b)
     self.note(r)
   }
   /// Move the anchor on the first body, for instance the hand of a `grab`.
   pub fn setAnchor(self: &mut Self, id: JointId, point: Vec3) {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL || !finite3(point)) return
-    var a = self.core.joints.asSlice()[i].a
-    var pose = self.row(a).pose()
-    var j = &mut self.core.joints.asMutSlice()[i]
+    const a = self.core.joints.asSlice()[i].a
+    const pose = self.row(a).pose()
+    const j = &mut self.core.joints.asMutSlice()[i]
     j.frameA.p = pose.applyInverse(point)
-    var b = j.b
-    var r = self.core.wake(b)
+    const b = j.b
+    const r = self.core.wake(b)
     self.note(r)
   }
   pub fn enableJoint(self: &mut Self, id: JointId, on: bool) {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL) return
     self.core.joints.asMutSlice()[i].enabled = on
     self.core.jointsDirty = true
-    var b = self.core.joints.asSlice()[i].b
-    var a = self.core.joints.asSlice()[i].a
-    var r = self.core.wake(b)
+    const b = self.core.joints.asSlice()[i].b
+    const a = self.core.joints.asSlice()[i].a
+    const r = self.core.wake(b)
     self.note(r)
-    var s = self.core.wake(a)
+    const s = self.core.wake(a)
     self.note(s)
   }
   /// Angle of a hinge, wheel or twist since joining, from -pi to pi.
   pub fn jointAngle(self: &Self, id: JointId) -> f32 {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL) return 0.0f
-    var j = &self.core.joints.asSlice()[i]
+    const j = &self.core.joints.asSlice()[i]
     return angleOf(j, self.row(j.a).q, self.row(j.b).q)
   }
   /// How far the second anchor is from the first, along the joint's own axes.
   pub fn jointOffset(self: &Self, id: JointId) -> Vec3 {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     if (i == NIL) return vec(0.0f, 0.0f, 0.0f)
-    var j = &self.core.joints.asSlice()[i]
+    const j = &self.core.joints.asSlice()[i]
     return self.row(j.a).pose().mul(j.frameA).applyInverse(self.row(j.b).pose().apply(j.frameB.p))
   }
   /// Newtons and newton metres the joint held in the last step.
   pub fn jointForce(self: &Self, id: JointId) -> f32 {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     return i == NIL ? 0.0f : self.core.joints.asSlice()[i].force
   }
   pub fn jointTorque(self: &Self, id: JointId) -> f32 {
-    var i = self.jointIndex(id)
+    const i = self.jointIndex(id)
     return i == NIL ? 0.0f : self.core.joints.asSlice()[i].torque
   }
 
   // -- Queries --------------------------------------------------------------
 
   fn shoot(self: &Self, solid: *const Solid, start: Pose, dir: Vec3, distance: f32, filter: Filter) -> Option<Hit> {
-    var l = len(dir)
+    const l = len(dir)
     if (self.broken || !(l > 0.0f) || !(distance > 0.0f) || !finite3(start.p) || !finite3(dir)) return .None
     var out = Vec<Hit>.new(self.core.alloc)
     match cast(&self.core, solid, start, dir.scale(1.0f / l), min(distance, 1e6f), &filter, false, &mut out) {
@@ -774,26 +774,26 @@ impl World {
   }
   /// Everything on the way, nearest first.
   pub fn raycastAll(self: &Self, from: Vec3, dir: Vec3, distance: f32, filter: Filter, out: &mut Vec<Hit>) {
-    var l = len(dir)
+    const l = len(dir)
     if (self.broken || !(l > 0.0f) || !(distance > 0.0f) || !finite3(from) || !finite3(dir)) return
     _ = cast(&self.core, nullptr, Pose { from, Pose.identity().q }, dir.scale(1.0f / l), min(distance, 1e6f), &filter, true, out)
   }
   /// Slide a convex shape along `dir` until it hits something.
   pub fn shapecast(self: &Self, shape: Shape, from: Vec3, rotation: Quat, dir: Vec3, distance: f32, filter: Filter) -> Option<Hit> {
     if (!shape.isConvex()) return .None
-    var solid = self.core.solid(shape)
+    const solid = self.core.solid(shape)
     return self.shoot(&solid, Pose { from, normQ(rotation) }, dir, distance, filter)
   }
   /// Everything a convex shape overlaps, one hit per collider.
   pub fn touching(self: &Self, shape: Shape, at: Vec3, rotation: Quat, filter: Filter, out: &mut Vec<Hit>) {
     if (self.broken || !shape.isConvex() || !finite3(at)) return
-    var solid = self.core.solid(shape)
+    const solid = self.core.solid(shape)
     _ = around(&self.core, &solid, Pose { at, normQ(rotation) }, 0.0f, &filter, out)
   }
   /// Every surface within `reach` of `point`, one hit per collider.
   pub fn nearby(self: &Self, point: Vec3, reach: f32, filter: Filter, out: &mut Vec<Hit>) {
     if (self.broken || !finite3(point)) return
-    var solid = Solid.of(Shape.sphere(0.0f))
+    const solid = Solid.of(Shape.sphere(0.0f))
     _ = around(&self.core, &solid, Pose { point, Pose.identity().q }, max(reach, 0.0f), &filter, out)
   }
   /// The surface point closest to `point`, if any is within `reach`.
@@ -845,9 +845,9 @@ impl World {
   pub fn checksum(self: &Self) -> u64 {
     var h: u64 = 14695981039346656037u64
     for (var i: usize = 0; i < self.core.bodies.len(); i++) {
-      var b = &self.core.bodies.asSlice()[i]
+      const b = &self.core.bodies.asSlice()[i]
       if ((b.flags & ALIVE) == 0) continue
-      var words: [13]f32 = {
+      const words: [13]f32 = {
         b.origin.x, b.origin.y, b.origin.z, b.q.x, b.q.y, b.q.z, b.q.w, b.v.x, b.v.y, b.v.z, b.w.x, b.w.y, b.w.z,
       }
       for (var k: usize = 0; k < 13; k++) h = (h ^ f32ToBits(words[k])) * 1099511628211u64
@@ -857,21 +857,21 @@ impl World {
 
   /// Where a body touches others right now.
   pub fn contacts(self: &Self, id: BodyId, out: &mut Vec<Contact>) {
-    var i = self.find(id)
+    const i = self.find(id)
     if (i == NIL) return
     var at = self.row(i).contacts
     while (at != NIL) {
-      var c = &self.core.contacts.asSlice()[at >> 1]
-      var first = (at & 1) == 0
+      const c = &self.core.contacts.asSlice()[at >> 1]
+      const first = (at & 1) == 0
       at = first ? c.nextA : c.nextB
       if ((c.flags & (TOUCHING | SENSOR)) != TOUCHING) continue
-      var other = first ? c.bodyB : c.bodyA
-      var material = self.core.colliders.asSlice()[first ? c.b : c.a].info.material
+      const other = first ? c.bodyB : c.bodyA
+      const material = self.core.colliders.asSlice()[first ? c.b : c.a].info.material
       var m = c.first
       for (var p: u32 = 0; p < c.patches; p++) {
-        var row = &self.core.manifolds.asSlice()[m]
+        const row = &self.core.manifolds.asSlice()[m]
         for (var k: usize = 0; k < row.count; k++) {
-          var x = Contact {
+          const x = Contact {
             self.core.bodyId(other), self.row(c.bodyA).center.add(row.points[k].a), first ? neg(row.normal) : row.normal, row.points[k].separation,
             row.points[k].impulse, material,
           }

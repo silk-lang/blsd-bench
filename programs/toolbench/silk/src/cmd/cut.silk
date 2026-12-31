@@ -22,29 +22,29 @@ fn parseList(s: &[u8], out: &mut Vec<Range>) -> bool {
   while (p <= s.len) {
     var q = p
     while (q < s.len && s[q] != ',') q++
-    var part = s[p..q]
+    const part = s[p..q]
     var dash: usize = 0
     while (dash < part.len && part[dash] != '-') dash++
     var r: Range = { .lo = 0, .hi = 0 }
     if (dash < part.len) {
-      var left = part[0..dash]
-      var right = part[dash + 1..part.len]
+      const left = part[0..dash]
+      const right = part[dash + 1..part.len]
       if (left.len == 0 && right.len == 0) return false
       r.lo = 1
       r.hi = MAX
       if (left.len > 0) {
-        var v = numconv.parsePositive(left)
+        const v = numconv.parsePositive(left)
         if (v < 0) return false
         r.lo = @cast<u64>(v)
       }
       if (right.len > 0) {
-        var v = numconv.parsePositive(right)
+        const v = numconv.parsePositive(right)
         if (v < 0) return false
         r.hi = @cast<u64>(v)
       }
       if (r.lo > r.hi) return false
     } else {
-      var v = numconv.parsePositive(part)
+      const v = numconv.parsePositive(part)
       if (v < 0) return false
       r.lo = @cast<u64>(v)
       r.hi = r.lo
@@ -53,10 +53,10 @@ fn parseList(s: &[u8], out: &mut Vec<Range>) -> bool {
     p = q + 1
   }
   // Sort by lo (lists are short) and merge overlapping or adjacent ranges.
-  var v = out.asMutSlice()
+  const v = out.asMutSlice()
   var i: usize = 1
   while (i < v.len) {
-    var x = v[i]
+    const x = v[i]
     var j = i
     while (j > 0 && v[j - 1].lo > x.lo) {
       v[j] = v[j - 1]
@@ -81,11 +81,11 @@ fn parseList(s: &[u8], out: &mut Vec<Range>) -> bool {
 }
 
 fn cutBytes(body: &[u8], rs: &[Range]) {
-  var n = @cast<u64>(body.len)
+  const n = @cast<u64>(body.len)
   var i: usize = 0
   while (i < rs.len) {
     if (rs[i].lo > n) break
-    var e = rs[i].hi < n ? rs[i].hi : n
+    const e = rs[i].hi < n ? rs[i].hi : n
     stream.write(body[@cast<usize>(rs[i].lo - 1)..@cast<usize>(e)])
     i = i + 1
   }
@@ -139,7 +139,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var fArg: &'static [u8] = ""
   var dArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "sb:f:d:")
+    const c = opts.next(&mut o, args, "sb:f:d:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 's') onlyDelimited = true
@@ -158,34 +158,34 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   if (haveB && haveF) return diag.usageMsg("conflicting options")
   if (!haveB && !haveF) return diag.usageMsg("missing option")
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var ranges = Vec<Range>.new(a)
-  var list = haveB ? bArg : fArg
+  const list = haveB ? bArg : fArg
   if (!parseList(list, &mut ranges)) return diag.usage("invalid argument: ", list)
   var sep: u8 = '\t'
   if (haveD) {
     if (dArg.len != 1) return diag.usage("invalid argument: ", dArg)
     sep = dArg[0]
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var fd = stream.openInput(op)
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
   var r = lines.open(a, fd)
-  var rs = ranges.asSlice()
+  const rs = ranges.asSlice()
   while (true) {
-    var got = lines.next(&mut r)
+    const got = lines.next(&mut r)
     if (got < 0) {
       stream.closeInput(fd)
       diag.fileError(op, diag.reason(r.err))
       return 2
     }
     if (got == 0) break
-    var body = lines.chomp(lines.line(&r))
+    const body = lines.chomp(lines.line(&r))
     if (haveB) {
       cutBytes(body, rs)
     } else {

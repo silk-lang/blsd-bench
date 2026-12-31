@@ -30,7 +30,7 @@ fn fill(s: &mut Src, args: &[str<'static>], first: usize) -> bool {
       }
       return false
     }
-    var op: &[u8] = args[s.next]
+    const op: &[u8] = args[s.next]
     s.next++
     s.buf.clear()
     s.pos = 0
@@ -48,7 +48,7 @@ fn peek(s: &mut Src, args: &[str<'static>], first: usize) -> i32 {
 }
 
 fn take(s: &mut Src, args: &[str<'static>], first: usize) -> i32 {
-  var c = peek(s, args, first)
+  const c = peek(s, args, first)
   if (c >= 0) s.pos++
   return c
 }
@@ -57,7 +57,7 @@ fn isqrt(n: i64) -> i64 {
   var lo: i64 = 0
   var hi: i64 = 3037000499
   while (lo < hi) {
-    var mid = lo + (hi - lo + 1) / 2
+    const mid = lo + (hi - lo + 1) / 2
     if (mid <= n / mid) {
       lo = mid
     } else {
@@ -68,7 +68,7 @@ fn isqrt(n: i64) -> i64 {
 }
 
 fn top(st: &Vec<i64>, k: usize) -> i64 {
-  var s = st.asSlice()
+  const s = st.asSlice()
   return s[s.len - 1 - k]
 }
 
@@ -82,28 +82,28 @@ fn printNum(v: i64, nl: bool) {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
-  var first = o.index
-  var a = heap.allocRef()
+  const first = o.index
+  const a = heap.allocRef()
   var src: Src = { .buf = ByteBuf.new(a), .pos = 0, .next = first, .failed = false }
   var st = Vec<i64>.new(a)
   var regs: [256]i64 = {}
   var errs = false
   var one: [1]u8 = {}
   while (true) {
-    var c = take(&mut src, args, first)
+    const c = take(&mut src, args, first)
     if (c < 0) break
     if (c == ' ' || c == '\t' || c == '\n') continue
     if ((c >= '0' && c <= '9') || c == '_') {
-      var neg = c == '_'
+      const neg = c == '_'
       var v: u64 = neg ? 0 : @cast<u64>(c - '0')
       var nd: usize = neg ? 0 : 1
       var over = false
       while (true) {
-        var p = peek(&mut src, args, first)
+        const p = peek(&mut src, args, first)
         if (p < '0' || p > '9') break
         _ = take(&mut src, args, first)
         nd++
@@ -128,7 +128,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       _ = st.push(neg ? -@cast<i64>(v - 1) - 1 : @cast<i64>(v))
       if (neg && v == 0) {
         {
-          var nl_ = st.len() - 1
+          const nl_ = st.len() - 1
           st.truncate(nl_)
         }
         _ = st.push(0)
@@ -141,8 +141,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
         errs = true
         continue
       }
-      var x = top(&st, 1)
-      var y = top(&st, 0)
+      const x = top(&st, 1)
+      const y = top(&st, 0)
       if ((c == '/' || c == '%') && y == 0) {
         diag.say("division by zero")
         errs = true
@@ -190,7 +190,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         continue
       }
       {
-        var nl_ = st.len() - 2
+        const nl_ = st.len() - 2
         st.truncate(nl_)
       }
       _ = st.push(r)
@@ -204,9 +204,9 @@ pub fn main(args: &[str<'static>]) -> i32 {
         diag.say("square root of negative number")
         errs = true
       } else {
-        var v = isqrt(top(&st, 0))
+        const v = isqrt(top(&st, 0))
         {
-          var nl_ = st.len() - 1
+          const nl_ = st.len() - 1
           st.truncate(nl_)
         }
         _ = st.push(v)
@@ -222,7 +222,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       } else if (c == 'n') {
         printNum(top(&st, 0), false)
         {
-          var nl_ = st.len() - 1
+          const nl_ = st.len() - 1
           st.truncate(nl_)
         }
       } else {
@@ -247,10 +247,10 @@ pub fn main(args: &[str<'static>]) -> i32 {
         diag.say("stack empty")
         errs = true
       } else {
-        var x = top(&st, 1)
-        var y = top(&st, 0)
+        const x = top(&st, 1)
+        const y = top(&st, 0)
         {
-          var nl_ = st.len() - 2
+          const nl_ = st.len() - 2
           st.truncate(nl_)
         }
         _ = st.push(y)
@@ -263,7 +263,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       continue
     }
     if (c == 's' || c == 'l') {
-      var r = take(&mut src, args, first)
+      const r = take(&mut src, args, first)
       if (r < 0) {
         diag.say(c == 's' ? "unknown command: s" : "unknown command: l")
         errs = true
@@ -277,7 +277,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       } else {
         regs[@cast<usize>(r)] = top(&st, 0)
         {
-          var nl_ = st.len() - 1
+          const nl_ = st.len() - 1
           st.truncate(nl_)
         }
       }

@@ -29,7 +29,7 @@ fn need(b: &mut Bits, data: &[u8], n: u32) -> bool {
 }
 
 fn take(b: &mut Bits, n: u32) -> u32 {
-  var v = @cast<u32>(b.acc & ((@cast<u64>(1) << @cast<u64>(n)) - 1))
+  const v = @cast<u32>(b.acc & ((@cast<u64>(1) << @cast<u64>(n)) - 1))
   b.acc = b.acc >> @cast<u64>(n)
   b.nbits = b.nbits - n
   return v
@@ -98,17 +98,17 @@ fn build(h: &mut Huff, lens: &[u8], codeLengths: bool) -> bool {
     l++
   }
   h.bits = maxLen
-  var size: usize = @cast<usize>(1) << @cast<usize>(maxLen)
+  const size: usize = @cast<usize>(1) << @cast<usize>(maxLen)
   _ = h.table.pushRepeated(0, size)
-  var t = h.table.asMutSlice()
+  const t = h.table.asMutSlice()
   var s: usize = 0
   while (s < lens.len) {
-    var ln = @cast<u32>(lens[s])
+    const ln = @cast<u32>(lens[s])
     if (ln > 0) {
-      var r = reverse(next[@cast<usize>(ln)], ln)
+      const r = reverse(next[@cast<usize>(ln)], ln)
       next[@cast<usize>(ln)]++
-      var e = @cast<u16>((s << 4) | @cast<usize>(ln))
-      var step: usize = @cast<usize>(1) << @cast<usize>(ln)
+      const e = @cast<u16>((s << 4) | @cast<usize>(ln))
+      const step: usize = @cast<usize>(1) << @cast<usize>(ln)
       var k = @cast<usize>(r)
       while (k < size) {
         t[k] = e
@@ -123,9 +123,9 @@ fn build(h: &mut Huff, lens: &[u8], codeLengths: bool) -> bool {
 /// The next symbol, or -1 for an invalid code or the end of the input.
 fn decodeSym(b: &mut Bits, data: &[u8], h: &Huff) -> i32 {
   fill(b, data, h.bits)
-  var mask = (@cast<u64>(1) << @cast<u64>(h.bits)) - 1
-  var e = h.table.asSlice()[@cast<usize>(b.acc & mask)]
-  var ln = @cast<u32>(e & 15)
+  const mask = (@cast<u64>(1) << @cast<u64>(h.bits)) - 1
+  const e = h.table.asSlice()[@cast<usize>(b.acc & mask)]
+  const ln = @cast<u32>(e & 15)
   if (ln == 0 || ln > b.nbits) return -1
   _ = take(b, ln)
   return @cast<i32>(e >> 4)
@@ -133,37 +133,37 @@ fn decodeSym(b: &mut Bits, data: &[u8], h: &Huff) -> i32 {
 
 fn codes(b: &mut Bits, data: &[u8], out: &mut ByteBuf, lit: &Huff, dist: &Huff, start: usize) -> bool {
   while (true) {
-    var sym = decodeSym(b, data, lit)
+    const sym = decodeSym(b, data, lit)
     if (sym < 0) return false
     if (sym < 256) {
       _ = out.push(@cast<u8>(sym))
       continue
     }
     if (sym == 256) return true
-    var k = @cast<usize>(sym - 257)
+    const k = @cast<usize>(sym - 257)
     if (k >= 29) return false
-    var eb = @cast<u32>(LEN_EXTRA[k])
+    const eb = @cast<u32>(LEN_EXTRA[k])
     if (!need(b, data, eb)) return false
-    var length = @cast<usize>(LEN_BASE[k]) + @cast<usize>(take(b, eb))
-    var ds = decodeSym(b, data, dist)
+    const length = @cast<usize>(LEN_BASE[k]) + @cast<usize>(take(b, eb))
+    const ds = decodeSym(b, data, dist)
     if (ds < 0 || ds >= 30) return false
-    var db = @cast<u32>(DIST_EXTRA[@cast<usize>(ds)])
+    const db = @cast<u32>(DIST_EXTRA[@cast<usize>(ds)])
     if (!need(b, data, db)) return false
-    var d = @cast<usize>(DIST_BASE[@cast<usize>(ds)]) + @cast<usize>(take(b, db))
+    const d = @cast<usize>(DIST_BASE[@cast<usize>(ds)]) + @cast<usize>(take(b, db))
     if (d > out.len() - start) return false
-    var from = out.len() - d
+    const from = out.len() - d
     if (d >= length) {
       _ = out.reserve(length)
       var j: usize = 0
       while (j < length) {
-        var c = out.asBytes()[from + j]
+        const c = out.asBytes()[from + j]
         _ = out.push(c)
         j++
       }
     } else {
       var j: usize = 0
       while (j < length) {
-        var c = out.asBytes()[from + j]
+        const c = out.asBytes()[from + j]
         _ = out.push(c)
         j++
       }
@@ -176,20 +176,20 @@ fn codes(b: &mut Bits, data: &[u8], out: &mut ByteBuf, lit: &Huff, dist: &Huff, 
 /// out; on success *pos is the offset just after the stream's last byte.
 pub fn inflate(a: AllocRef, data: &[u8], pos: &mut usize, out: &mut ByteBuf) -> bool {
   var b: Bits = { .pos = *pos, .acc = 0, .nbits = 0 }
-  var start = out.len()
+  const start = out.len()
   var lit: Huff = { .table = Vec<u16>.new(a), .bits = 0 }
   var dist: Huff = { .table = Vec<u16>.new(a), .bits = 0 }
   var cl: Huff = { .table = Vec<u16>.new(a), .bits = 0 }
   var lens: [320]u8 = {}
   while (true) {
     if (!need(&mut b, data, 3)) return false
-    var last = take(&mut b, 1)
-    var kind = take(&mut b, 2)
+    const last = take(&mut b, 1)
+    const kind = take(&mut b, 2)
     if (kind == 0) {
       _ = take(&mut b, b.nbits % 8)
       if (!need(&mut b, data, 32)) return false
-      var ln = take(&mut b, 16)
-      var nl = take(&mut b, 16)
+      const ln = take(&mut b, 16)
+      const nl = take(&mut b, 16)
       if ((ln ^ 0xFFFF) != nl) return false
       // whole bytes still buffered come first
       var n = @cast<usize>(ln)
@@ -216,9 +216,9 @@ pub fn inflate(a: AllocRef, data: &[u8], pos: &mut usize, out: &mut ByteBuf) -> 
       if (!codes(&mut b, data, out, &lit, &dist, start)) return false
     } else if (kind == 2) {
       if (!need(&mut b, data, 14)) return false
-      var nlen = @cast<usize>(take(&mut b, 5)) + 257
-      var ndist = @cast<usize>(take(&mut b, 5)) + 1
-      var ncode = @cast<usize>(take(&mut b, 4)) + 4
+      const nlen = @cast<usize>(take(&mut b, 5)) + 257
+      const ndist = @cast<usize>(take(&mut b, 5)) + 1
+      const ncode = @cast<usize>(take(&mut b, 4)) + 4
       if (nlen > 286 || ndist > 30) return false
       var cll: [19]u8 = {}
       var i: usize = 0
@@ -228,10 +228,10 @@ pub fn inflate(a: AllocRef, data: &[u8], pos: &mut usize, out: &mut ByteBuf) -> 
         i++
       }
       if (!build(&mut cl, cll[0..19], true)) return false
-      var total = nlen + ndist
+      const total = nlen + ndist
       i = 0
       while (i < total) {
-        var sym = decodeSym(&mut b, data, &cl)
+        const sym = decodeSym(&mut b, data, &cl)
         if (sym < 0) return false
         if (sym < 16) {
           lens[i] = @cast<u8>(sym)
@@ -308,20 +308,20 @@ fn fixedLit(w: &mut Writer, out: &mut ByteBuf, v: u32) {
 const HASH_BITS: usize = 16
 
 fn key(d: &[u8], p: usize) -> usize {
-  var k = (@cast<u32>(d[p]) << 16) | (@cast<u32>(d[p + 1]) << 8) | @cast<u32>(d[p + 2])
+  const k = (@cast<u32>(d[p]) << 16) | (@cast<u32>(d[p + 1]) << 8) | @cast<u32>(d[p + 2])
   return @cast<usize>((k * @cast<u32>(2654435761)) >> @cast<u32>(32 - HASH_BITS))
 }
 
 /// Appends the deflate stream of data: one final fixed-Huffman block with
 /// the LZ77 sequence of spec/full.md section 8.
 pub fn compressFixed(a: AllocRef, data: &[u8], out: &mut ByteBuf) {
-  var n = data.len
+  const n = data.len
   var head = Vec<i64>.new(a)
   _ = head.pushRepeated(-1, @cast<usize>(1) << HASH_BITS)
   var prev = Vec<i64>.new(a)
   _ = prev.pushRepeated(-1, n)
-  var hd = head.asMutSlice()
-  var pv = prev.asMutSlice()
+  const hd = head.asMutSlice()
+  const pv = prev.asMutSlice()
   var w: Writer = { .acc = 0, .nbits = 0 }
   bits(&mut w, out, 1, 1)
   bits(&mut w, out, 1, 2)
@@ -330,11 +330,11 @@ pub fn compressFixed(a: AllocRef, data: &[u8], out: &mut ByteBuf) {
     var best: usize = 0
     var dist: usize = 0
     if (n - i >= 3) {
-      var maxlen: usize = n - i < 258 ? n - i : 258
+      const maxlen: usize = n - i < 258 ? n - i : 258
       var seen: usize = 0
       var j = hd[key(data, i)]
       while (j >= 0) {
-        var ju = @cast<usize>(j)
+        const ju = @cast<usize>(j)
         if (i - ju > 32768 || seen == 128) break
         if (data[ju] == data[i] && data[ju + 1] == data[i + 1] && data[ju + 2] == data[i + 2]) {
           seen++
@@ -360,10 +360,10 @@ pub fn compressFixed(a: AllocRef, data: &[u8], out: &mut ByteBuf) {
       while (d + 1 < 30 && @cast<usize>(DIST_BASE[d + 1]) <= dist) d++
       code(&mut w, out, @cast<u32>(d), 5)
       bits(&mut w, out, @cast<u32>(dist - @cast<usize>(DIST_BASE[d])), @cast<u32>(DIST_EXTRA[d]))
-      var e = i + best
+      const e = i + best
       while (i < e) {
         if (i + 3 <= n) {
-          var h = key(data, i)
+          const h = key(data, i)
           pv[i] = hd[h]
           hd[h] = @cast<i64>(i)
         }
@@ -372,7 +372,7 @@ pub fn compressFixed(a: AllocRef, data: &[u8], out: &mut ByteBuf) {
     } else {
       fixedLit(&mut w, out, @cast<u32>(data[i]))
       if (i + 3 <= n) {
-        var h = key(data, i)
+        const h = key(data, i)
         pv[i] = hd[h]
         hd[h] = @cast<i64>(i)
       }

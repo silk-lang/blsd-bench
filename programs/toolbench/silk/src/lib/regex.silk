@@ -51,10 +51,10 @@ pub fn compile(re: &mut Regex, rx: &[u8], delim: u8) -> bool {
   var depth: usize = 0
   var closed: [64]bool = {}
   var i: usize = 0
-  var n = rx.len
+  const n = rx.len
   while (i < n) {
-    var c = rx[i]
-    var cnt = re.nodes.len()
+    const c = rx[i]
+    const cnt = re.nodes.len()
     if (c == '^' && i == 0) {
       _ = re.nodes.push({ .kind = K_BOL, .inner = 0, .arg = 0 })
       i++
@@ -66,10 +66,10 @@ pub fn compile(re: &mut Regex, rx: &[u8], delim: u8) -> bool {
       continue
     }
     if (c == '*') {
-      var pk: u8 = cnt > 0 ? re.nodes.asSlice()[cnt - 1].kind : 0
+      const pk: u8 = cnt > 0 ? re.nodes.asSlice()[cnt - 1].kind : 0
       if (pk == K_CLOSE) return false
       if (pk == K_LIT || pk == K_ANY || pk == K_SET || pk == K_REF) {
-        var ns = re.nodes.asMutSlice()
+        const ns = re.nodes.asMutSlice()
         ns[cnt - 1].inner = pk
         ns[cnt - 1].kind = K_STAR
       } else {
@@ -80,7 +80,7 @@ pub fn compile(re: &mut Regex, rx: &[u8], delim: u8) -> bool {
     }
     if (c == '\\') {
       if (i + 1 >= n) return false
-      var d = rx[i + 1]
+      const d = rx[i + 1]
       i = i + 2
       if (d == delim) {
         _ = re.nodes.push({ .kind = K_LIT, .inner = 0, .arg = @cast<usize>(d) })
@@ -93,11 +93,11 @@ pub fn compile(re: &mut Regex, rx: &[u8], delim: u8) -> bool {
       } else if (d == ')') {
         if (depth == 0) return false
         depth--
-        var k = stack[depth]
+        const k = stack[depth]
         closed[k] = true
         _ = re.nodes.push({ .kind = K_CLOSE, .inner = 0, .arg = k })
       } else if (d >= '1' && d <= '9') {
-        var k = @cast<usize>(d - '0')
+        const k = @cast<usize>(d - '0')
         if (!closed[k]) return false
         _ = re.nodes.push({ .kind = K_REF, .inner = 0, .arg = k })
       } else if (isSpecial(d)) {
@@ -147,7 +147,7 @@ pub fn compile(re: &mut Regex, rx: &[u8], delim: u8) -> bool {
           i++
         }
       }
-      var off = re.sets.len()
+      const off = re.sets.len()
       var x: usize = 0
       while (x < 256) {
         _ = re.sets.push(members[x] != neg ? 1 : 0)
@@ -180,11 +180,11 @@ fn startsAt(s: &[u8], pos: usize, t: &[u8]) -> bool {
 
 /// Matches nodes[i..] at pos; the end offset, or -1.
 fn m(re: &Regex, s: &[u8], i: usize, pos: usize, caps: &mut [128]i64) -> i64 {
-  var nodes = re.nodes.asSlice()
+  const nodes = re.nodes.asSlice()
   if (i == nodes.len) return @cast<i64>(pos)
-  var nd = nodes[i]
-  var k = nd.kind
-  var n = s.len
+  const nd = nodes[i]
+  const k = nd.kind
+  const n = s.len
   if (k == K_LIT || k == K_ANY || k == K_SET) {
     if (pos < n && oneOk(re, k, nd.arg, s[pos])) return m(re, s, i + 1, pos + 1, caps)
     return -1
@@ -192,25 +192,25 @@ fn m(re: &Regex, s: &[u8], i: usize, pos: usize, caps: &mut [128]i64) -> i64 {
   if (k == K_BOL) return pos == 0 ? m(re, s, i + 1, pos, caps) : -1
   if (k == K_EOL) return pos == n ? m(re, s, i + 1, pos, caps) : -1
   if (k == K_OPEN || k == K_CLOSE) {
-    var slot = 2 * nd.arg + (k == K_OPEN ? 0 : 1)
-    var old = caps[slot]
+    const slot = 2 * nd.arg + (k == K_OPEN ? 0 : 1)
+    const old = caps[slot]
     caps[slot] = @cast<i64>(pos)
-    var r = m(re, s, i + 1, pos, caps)
+    const r = m(re, s, i + 1, pos, caps)
     if (r < 0) caps[slot] = old
     return r
   }
   if (k == K_REF) {
-    var t = s[@cast<usize>(caps[2 * nd.arg])..@cast<usize>(caps[2 * nd.arg + 1])]
+    const t = s[@cast<usize>(caps[2 * nd.arg])..@cast<usize>(caps[2 * nd.arg + 1])]
     if (startsAt(s, pos, t)) return m(re, s, i + 1, pos + t.len, caps)
     return -1
   }
   if (nd.inner == K_REF) {
-    var t = s[@cast<usize>(caps[2 * nd.arg])..@cast<usize>(caps[2 * nd.arg + 1])]
+    const t = s[@cast<usize>(caps[2 * nd.arg])..@cast<usize>(caps[2 * nd.arg + 1])]
     if (t.len == 0) return m(re, s, i + 1, pos, caps)
     var e = pos
     while (startsAt(s, e, t)) e = e + t.len
     while (true) {
-      var r = m(re, s, i + 1, e, caps)
+      const r = m(re, s, i + 1, e, caps)
       if (r >= 0) return r
       if (e == pos) break
       e = e - t.len
@@ -220,7 +220,7 @@ fn m(re: &Regex, s: &[u8], i: usize, pos: usize, caps: &mut [128]i64) -> i64 {
   var e = pos
   while (e < n && oneOk(re, nd.inner, nd.arg, s[e])) e++
   while (true) {
-    var r = m(re, s, i + 1, e, caps)
+    const r = m(re, s, i + 1, e, caps)
     if (r >= 0) return r
     if (e == pos) break
     e--
@@ -237,7 +237,7 @@ pub fn search(re: &Regex, s: &[u8], pos: usize, caps: &mut [128]i64) -> bool {
       caps[j] = -1
       j++
     }
-    var end = m(re, s, 0, st, caps)
+    const end = m(re, s, 0, st, caps)
     if (end >= 0) {
       caps[0] = @cast<i64>(st)
       caps[1] = end

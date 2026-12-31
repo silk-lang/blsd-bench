@@ -11,11 +11,11 @@
 +
  /// Gravity, forces, drag and gyroscopic motion for a range of slots.
  pub unsafe fn integrateVelocities(core: *Core, solver: *Solver, h: f32, from: usize, to: usize) {
-   var awake = (*core).awake.asSlice().ptr
+   const awake = (*core).awake.asSlice().ptr
 @@ -529,8 +534,8 @@
-     var s = &mut *(states + i)
-     var e = &*(inerts + i)
-     var free = e.m.scale(1.0f / b.invMass)
+     const s = &mut *(states + i)
+     const e = &*(inerts + i)
+     const free = e.m.scale(1.0f / b.invMass)
 -    var v = madd(s.v, mul3(madd(g.scale(b.gravity), b.force, b.invMass), free), h).scale(1.0f / (1.0f + h * b.drag))
 -    var w = madd(s.w, e.i.mul(b.torque), h).scale(1.0f / (1.0f + h * b.spinDrag))
 +    var v = madd(s.v, mul3(madd(g.scale(b.gravity), b.force, b.invMass), free), h).scale(slowed(b.drag, h))

@@ -31,7 +31,7 @@ fn oom(a: AllocRef) -> Fail {
 }
 
 pub fn newTree(a: AllocRef, pg: Pager) -> Result<Tree, Fail> {
-  var s = match Vec<u8>.zeroed(a, PAGE_SIZE) {
+  const s = match Vec<u8>.zeroed(a, PAGE_SIZE) {
     .Ok(v) => v,
     .Err(_) => { return .Err(oom(a)) },
   }
@@ -43,7 +43,7 @@ fn upperBound(d: &[u8], b: usize, n: usize, x: i64) -> usize {
   var lo: usize = 0
   var hi = n
   while (lo < hi) {
-    var mid = (lo + hi) / 2
+    const mid = (lo + hi) / 2
     if (innerKey(d, b, mid) <= x) { lo = mid + 1 } else { hi = mid }
   }
   return lo
@@ -54,7 +54,7 @@ fn lowerBound(d: &[u8], b: usize, rb: usize, n: usize, x: i64) -> usize {
   var lo: usize = 0
   var hi = n
   while (lo < hi) {
-    var mid = (lo + hi) / 2
+    const mid = (lo + hi) / 2
     if (leafKey(d, b, rb, mid) < x) { lo = mid + 1 } else { hi = mid }
   }
   return lo
@@ -73,20 +73,20 @@ impl Tree {
   /// the child index taken in `path` (format.md section 5).
   fn descend(self: &mut Self, a: AllocRef, t: u32, x: i64) -> Result<LeafPos, Fail> {
     self.path.clear()
-    var m = self.pg.tables[@cast<usize>(t)]
+    const m = self.pg.tables[@cast<usize>(t)]
     var p = m.root
     for (var level: u32 = 1; level < m.depth; level++) {
-      var b = try self.pg.fetch(a, p, t, KIND_INTERNAL)
-      var d = self.pg.buf.asSlice()
-      var i = upperBound(d, b, pageCount(d, b), x)
-      var child = innerChild(d, b, i)
+      const b = try self.pg.fetch(a, p, t, KIND_INTERNAL)
+      const d = self.pg.buf.asSlice()
+      const i = upperBound(d, b, pageCount(d, b), x)
+      const child = innerChild(d, b, i)
       match self.path.push({ .page = p, .base = b, .idx = i }) {
         .Ok(_) => {},
         .Err(_) => { return .Err(oom(a)) },
       }
       p = child
     }
-    var b = try self.pg.fetch(a, p, t, KIND_LEAF)
+    const b = try self.pg.fetch(a, p, t, KIND_LEAF)
     return .Ok({ .page = p, .base = b })
   }
 
@@ -94,12 +94,12 @@ impl Tree {
   /// Does not touch rows_visited (the caller counts a found `get`).
   pub fn lookup(self: &mut Self, a: AllocRef, t: u32, x: i64, out: &mut Row) -> Result<bool, Fail> {
     if (self.pg.tables[@cast<usize>(t)].root == 0) return .Ok(false)
-    var leaf = try self.descend(a, t, x)
-    var cols = tableCols(t)
-    var rb = 8 * cols
-    var d = self.pg.buf.asSlice()
-    var n = pageCount(d, leaf.base)
-    var i = lowerBound(d, leaf.base, rb, n, x)
+    const leaf = try self.descend(a, t, x)
+    const cols = tableCols(t)
+    const rb = 8 * cols
+    const d = self.pg.buf.asSlice()
+    const n = pageCount(d, leaf.base)
+    const i = lowerBound(d, leaf.base, rb, n, x)
     if (i < n && leafKey(d, leaf.base, rb, i) == x) {
       readRow(d, leaf.base + BODY + i * rb, cols, out)
       return .Ok(true)
@@ -112,14 +112,14 @@ impl Tree {
   /// Ok(false) means the key is absent and nothing changed.
   pub fn updateInPlace(self: &mut Self, a: AllocRef, t: u32, row: &Row) -> Result<bool, Fail> {
     if (self.pg.tables[@cast<usize>(t)].root == 0) return .Ok(false)
-    var x = row.v[0]
-    var leaf = try self.descend(a, t, x)
-    var cols = tableCols(t)
-    var rb = 8 * cols
+    const x = row.v[0]
+    const leaf = try self.descend(a, t, x)
+    const cols = tableCols(t)
+    const rb = 8 * cols
     var n: usize = 0
     var i: usize = 0
     {
-      var d = self.pg.buf.asSlice()
+      const d = self.pg.buf.asSlice()
       n = pageCount(d, leaf.base)
       i = lowerBound(d, leaf.base, rb, n, x)
       if (i >= n || leafKey(d, leaf.base, rb, i) != x) return .Ok(false)
@@ -132,15 +132,15 @@ impl Tree {
   /// Inserts one row (format.md section 6). Ok(false) means the key is
   /// already present and the tree is unchanged.
   pub fn insert(self: &mut Self, a: AllocRef, t: u32, row: &Row) -> Result<bool, Fail> {
-    var ti = @cast<usize>(t)
-    var cols = tableCols(t)
-    var rb = 8 * cols
-    var lc = tableLc(t)
-    var x = row.v[0]
+    const ti = @cast<usize>(t)
+    const cols = tableCols(t)
+    const rb = 8 * cols
+    const lc = tableLc(t)
+    const x = row.v[0]
     if (self.pg.tables[ti].root == 0) {
-      var p = try self.pg.allocate(a)
-      var b = self.pg.mruBase()
-      var d = self.pg.buf.asMutSlice()
+      const p = try self.pg.allocate(a)
+      const b = self.pg.mruBase()
+      const d = self.pg.buf.asMutSlice()
       writeU32Le(d, b, KIND_LEAF)
       writeU32Le(d, b + 4, t)
       writeU32Le(d, b + 8, 1)
@@ -148,20 +148,20 @@ impl Tree {
       self.pg.tables[ti] = { .root = p, .rows = 1, .depth = 1, .first = p }
       return .Ok(true)
     }
-    var leaf = try self.descend(a, t, x)
-    var lb = leaf.base
+    const leaf = try self.descend(a, t, x)
+    const lb = leaf.base
     var i: usize = 0
     var n: usize = 0
     {
-      var d = self.pg.buf.asSlice()
+      const d = self.pg.buf.asSlice()
       n = pageCount(d, lb)
       i = lowerBound(d, lb, rb, n, x)
       if (i < n && leafKey(d, lb, rb, i) == x) return .Ok(false)
     }
     self.pg.markDirty(lb)
     if (n < lc) {
-      var d = self.pg.buf.asMutSlice()
-      var at = lb + BODY + i * rb
+      const d = self.pg.buf.asMutSlice()
+      const at = lb + BODY + i * rb
       unsafe {
         _ = @memmove(@cast<*void>(d.ptr + at + rb), @cast<*const void>(d.ptr + at), (n - i) * rb)
       }
@@ -171,12 +171,12 @@ impl Tree {
       return .Ok(true)
     }
     // Leaf split: form the LC + 1 rows in scratch, left keeps the first half.
-    var total = n + 1
-    var half = total / 2
+    const total = n + 1
+    const half = total / 2
     var oldNext: u64 = 0
     {
-      var d = self.pg.buf.asSlice()
-      var s = self.scratch.asMutSlice()
+      const d = self.pg.buf.asSlice()
+      const s = self.scratch.asMutSlice()
       oldNext = leafNext(d, lb)
       unsafe {
         _ = @memcpy(@cast<*void>(s.ptr), @cast<*const void>(d.ptr + lb + BODY), i * rb)
@@ -184,12 +184,12 @@ impl Tree {
       }
       writeRow(s, i * rb, cols, row)
     }
-    var rp = try self.pg.allocate(a)
-    var rbase = self.pg.mruBase()
+    const rp = try self.pg.allocate(a)
+    const rbase = self.pg.mruBase()
     var sep: i64 = 0
     {
-      var d = self.pg.buf.asMutSlice()
-      var s = self.scratch.asSlice()
+      const d = self.pg.buf.asMutSlice()
+      const s = self.scratch.asSlice()
       unsafe {
         _ = @memcpy(@cast<*void>(d.ptr + lb + BODY), @cast<*const void>(s.ptr), half * rb)
         _ = @memset(@cast<*void>(d.ptr + lb + BODY + half * rb), 0, PAGE_SIZE - BODY - half * rb)
@@ -209,9 +209,9 @@ impl Tree {
     while (true) {
       if (self.path.len() == 0) {
         // Root split: a new root above the old one.
-        var np = try self.pg.allocate(a)
-        var nb = self.pg.mruBase()
-        var d = self.pg.buf.asMutSlice()
+        const np = try self.pg.allocate(a)
+        const nb = self.pg.mruBase()
+        const d = self.pg.buf.asMutSlice()
         writeU32Le(d, nb, KIND_INTERNAL)
         writeU32Le(d, nb + 4, t)
         writeU32Le(d, nb + 8, 1)
@@ -223,17 +223,17 @@ impl Tree {
         self.pg.st.rootSplits++
         break
       }
-      var e = match self.path.pop() {
+      const e = match self.path.pop() {
         .Some(v) => v,
         .None => { return .Err(fail(a, 2, "internal: empty path")) },
       }
-      var eb = e.base
-      var ci = e.idx
+      const eb = e.base
+      const ci = e.idx
       self.pg.markDirty(eb)
-      var k = pageCount(self.pg.buf.asSlice(), eb)
+      const k = pageCount(self.pg.buf.asSlice(), eb)
       if (k < IC) {
-        var d = self.pg.buf.asMutSlice()
-        var at = eb + 40 + 16 * ci
+        const d = self.pg.buf.asMutSlice()
+        const at = eb + 40 + 16 * ci
         unsafe {
           _ = @memmove(@cast<*void>(d.ptr + at + 16), @cast<*const void>(d.ptr + at), 16 * (k - ci))
         }
@@ -243,11 +243,11 @@ impl Tree {
         break
       }
       // Internal split: scratch holds child 0 then IC + 1 (key, right child) units.
-      var mid = (IC + 1) / 2
-      var units = k + 1
+      const mid = (IC + 1) / 2
+      const units = k + 1
       {
-        var d = self.pg.buf.asSlice()
-        var s = self.scratch.asMutSlice()
+        const d = self.pg.buf.asSlice()
+        const s = self.scratch.asMutSlice()
         unsafe {
           _ = @memcpy(@cast<*void>(s.ptr), @cast<*const void>(d.ptr + eb + BODY), 8 + 16 * ci)
           _ = @memcpy(@cast<*void>(s.ptr + 8 + 16 * (ci + 1)), @cast<*const void>(d.ptr + eb + 40 + 16 * ci), 16 * (k - ci))
@@ -256,8 +256,8 @@ impl Tree {
         writeU64Le(s, 16 + 16 * ci, child)
       }
       {
-        var d = self.pg.buf.asMutSlice()
-        var s = self.scratch.asSlice()
+        const d = self.pg.buf.asMutSlice()
+        const s = self.scratch.asSlice()
         unsafe {
           _ = @memcpy(@cast<*void>(d.ptr + eb + 40), @cast<*const void>(s.ptr + 8), 16 * mid)
           _ = @memset(@cast<*void>(d.ptr + eb + 40 + 16 * mid), 0, PAGE_SIZE - 40 - 16 * mid)
@@ -265,11 +265,11 @@ impl Tree {
         writeU32Le(d, eb + 8, @cast<u32>(mid))
         sep = readI64Le(s, 8 + 16 * mid)
       }
-      var rp2 = try self.pg.allocate(a)
-      var r2 = self.pg.mruBase()
+      const rp2 = try self.pg.allocate(a)
+      const r2 = self.pg.mruBase()
       {
-        var d = self.pg.buf.asMutSlice()
-        var s = self.scratch.asSlice()
+        const d = self.pg.buf.asMutSlice()
+        const s = self.scratch.asSlice()
         writeU32Le(d, r2, KIND_INTERNAL)
         writeU32Le(d, r2 + 4, t)
         writeU32Le(d, r2 + 8, @cast<u32>(units - mid - 1))
@@ -324,11 +324,11 @@ pub fn scanStart(a: AllocRef, tr: &mut Tree, t: u32) -> Result<Cursor, Fail> {
     .Ok(v) => v,
     .Err(_) => { return .Err(oom(a)) },
   }
-  var first = tr.pg.tables[@cast<usize>(t)].first
+  const first = tr.pg.tables[@cast<usize>(t)].first
   if (first != 0) {
     c.seen.asMutSlice()[@cast<usize>(first)] = true
-    var b = try tr.pg.fetch(a, first, t, KIND_LEAF)
-    var d = tr.pg.buf.asSlice()
+    const b = try tr.pg.fetch(a, first, t, KIND_LEAF)
+    const d = tr.pg.buf.asSlice()
     c.base = b
     c.n = pageCount(d, b)
     c.nextLeaf = leafNext(d, b)
@@ -341,8 +341,8 @@ pub fn scanStart(a: AllocRef, tr: &mut Tree, t: u32) -> Result<Cursor, Fail> {
 pub fn rangeStart(a: AllocRef, tr: &mut Tree, t: u32, lo: i64, hi: i64) -> Result<Cursor, Fail> {
   var c = newCursor(a, t, false, hi)
   if (lo > hi || tr.pg.tables[@cast<usize>(t)].root == 0) return .Ok(c)
-  var leaf = try tr.descend(a, t, lo)
-  var d = tr.pg.buf.asSlice()
+  const leaf = try tr.descend(a, t, lo)
+  const d = tr.pg.buf.asSlice()
   c.base = leaf.base
   c.n = pageCount(d, leaf.base)
   c.idx = lowerBound(d, leaf.base, 8 * c.cols, c.n, lo)
@@ -362,9 +362,9 @@ impl Cursor {
         return .Ok(false)
       }
       if (self.idx < self.n) {
-        var rb = 8 * self.cols
+        const rb = 8 * self.cols
         readRow(tr.pg.buf.asSlice(), self.base + BODY + self.idx * rb, self.cols, row)
-        var id = row.v[0]
+        const id = row.v[0]
         if (self.isScan) {
           if (self.havePrev && id <= self.prevId) return .Err(fail(a, 2, "format: ids not increasing"))
           self.havePrev = true
@@ -378,21 +378,21 @@ impl Cursor {
         tr.pg.st.rowsVisited++
         return .Ok(true)
       }
-      var p = self.nextLeaf
+      const p = self.nextLeaf
       if (p == 0) {
         self.active = false
         continue
       }
       if (self.isScan) {
-        var sn = self.seen.asMutSlice()
+        const sn = self.seen.asMutSlice()
         if (sn[@cast<usize>(p)]) return .Err(fail(a, 2, "format: leaf chain cycle"))
         sn[@cast<usize>(p)] = true
       } else {
         self.hops++
         if (self.hops >= tr.pg.pageCount) return .Err(fail(a, 2, "format: leaf chain cycle"))
       }
-      var b = try tr.pg.fetch(a, p, self.table, KIND_LEAF)
-      var d = tr.pg.buf.asSlice()
+      const b = try tr.pg.fetch(a, p, self.table, KIND_LEAF)
+      const d = tr.pg.buf.asSlice()
       self.base = b
       self.idx = 0
       self.n = pageCount(d, b)

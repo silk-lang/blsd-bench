@@ -22,7 +22,7 @@ fn lineFail(a: AllocRef, code: i32, line: u64, msg: str) -> Fail {
 
 /// Reads the whole trace file; checks the final LF (spec: else line 1 is a bad op).
 pub fn readTrace(a: AllocRef, path: str) -> Result<ByteBuf, Fail> {
-  var buf = match fs.readFile(a, path) {
+  const buf = match fs.readFile(a, path) {
     .Ok(b) => b,
     .Err(_) => {
       var f = fail(a, 2, "io: cannot read ")
@@ -30,7 +30,7 @@ pub fn readTrace(a: AllocRef, path: str) -> Result<ByteBuf, Fail> {
       return .Err(f)
     },
   }
-  var d = buf.asBytes()
+  const d = buf.asBytes()
   if (d.len > 0 && d[d.len - 1] != '\n') return .Err(lineFail(a, 2, 1, "bad op"))
   return .Ok(buf)
 }
@@ -55,10 +55,10 @@ fn runAccessOp(a: AllocRef, e: &mut Engine, tr: &mut Tree, ln: str, line: u64, o
       s = i + 1
     }
   }
-  var op = ln[starts[0]..ends[0]]
-  var isL = op == "L"
+  const op = ln[starts[0]..ends[0]]
+  const isL = op == "L"
   if (!(isL && nf == 3) && !(op == "R" && nf == 4)) return .Err(badOp(a, line))
-  var name = ln[starts[1]..ends[1]]
+  const name = ln[starts[1]..ends[1]]
   var t: u32 = 0
   if (name == "orders") {
     t = 1
@@ -84,7 +84,7 @@ fn sqlLineFail(a: AllocRef, f: Fail, line: u64) -> Fail {
 /// One `Q` line: the script after "Q ", run in the trace's session. SQL
 /// errors (exit 1) get the line prefix; io and format errors pass through.
 fn runScriptOp(a: AllocRef, e: &mut Engine, tr: &mut Tree, sql: str, line: u64, o: &mut Out) -> Result<bool, Fail> {
-  var stmts = match parseScript(a, sql) {
+  const stmts = match parseScript(a, sql) {
     .Ok(v) => v,
     .Err(f) => { return .Err(sqlLineFail(a, f, line)) },
   }
@@ -95,9 +95,9 @@ fn runScriptOp(a: AllocRef, e: &mut Engine, tr: &mut Tree, sql: str, line: u64, 
 }
 
 fn pushHex16(b: &mut ByteBuf, v: u64) {
-  var digits: str = "0123456789abcdef"
+  const digits: str = "0123456789abcdef"
   for (var i: u32 = 0; i < 16; i++) {
-    var shift: u32 = (15 - i) * 4
+    const shift: u32 = (15 - i) * 4
     _ = b.push(digits[@cast<usize>((v >> shift) & 15u64)])
   }
 }
@@ -105,7 +105,7 @@ fn pushHex16(b: &mut ByteBuf, v: u64) {
 /// Runs the trace in `data` against the open tree. Prints the digest line
 /// to `out` and `batch_ns` on stderr; writes LATFILE when `latPath` is set.
 pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latPath: str, wantLat: bool, out: &mut Out) -> Result<bool, Fail> {
-  var d = data.asBytes()
+  const d = data.asBytes()
   var ops: usize = 0
   for (var i: usize = 0; i < d.len; i++) {
     if (d[i] == '\n') ops++
@@ -118,16 +118,16 @@ pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latP
     }
   }
   var o = Out.newHashing(a)
-  var text: str = d
+  const text: str = d
   var pos: usize = 0
   var line: u64 = 0
-  var t0 = Instant.now()
+  const t0 = Instant.now()
   var prev: u64 = t0.ns
   while (pos < d.len) {
     line++
     var end = pos
     while (d[end] != '\n') end++
-    var ln = text[pos..end]
+    const ln = text[pos..end]
     pos = end + 1
     if (ln.len >= 2 && ln[0] == 'Q' && ln[1] == ' ') {
       _ = try runScriptOp(a, e, tr, ln[2..], line, &mut o)
@@ -136,16 +136,16 @@ pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latP
     }
     o.flush()
     if (wantLat) {
-      var now = Instant.now()
+      const now = Instant.now()
       _ = lat.push(now.ns - prev)
       prev = now.ns
     }
   }
-  var t1 = Instant.now()
-  var batch = t1.since(t0).asNs()
+  const t1 = Instant.now()
+  const batch = t1.since(t0).asNs()
   if (wantLat) {
     var lb = ByteBuf.new(a)
-    var ls = lat.asSlice()
+    const ls = lat.asSlice()
     for (var i: usize = 0; i < ls.len; i++) {
       _ = lb.pushU64(ls[i])
       _ = lb.push('\n')

@@ -243,7 +243,7 @@ impl Core {
   pub fn open(self: &mut Self) -> Result<bool, AllocError> {
     try self.awake.push(NIL)
     // Body 0 is the world itself, for joints that hang from nothing.
-    var ground = Body.empty(.Fixed)
+    const ground = Body.empty(.Fixed)
     _ = try self.addBody(&ground)
     self.bodyCount = 0
     return .Ok(true)
@@ -253,13 +253,13 @@ impl Core {
 
   pub fn find(self: &Self, id: BodyId) -> Option<usize> {
     if (id.generation == 0 || id.index >= self.bodies.len()) return .None
-    var b = &self.bodies.asSlice()[id.index]
+    const b = &self.bodies.asSlice()[id.index]
     if (b.generation != id.generation || (b.flags & ALIVE) == 0) return .None
     return .Some(id.index)
   }
   pub fn findCollider(self: &Self, id: ColliderId) -> Option<usize> {
     if (id.generation == 0 || id.index >= self.colliders.len()) return .None
-    var c = &self.colliders.asSlice()[id.index]
+    const c = &self.colliders.asSlice()[id.index]
     if (c.generation != id.generation || !c.alive) return .None
     return .Some(id.index)
   }
@@ -288,13 +288,13 @@ impl Core {
     var local: Aabb = {}
     match s.kind {
       .Hull => {
-        var h = &self.hulls.asSlice()[s.asset]
-        var r = Mat3.fromQuat(pose.q)
+        const h = &self.hulls.asSlice()[s.asset]
+        const r = Mat3.fromQuat(pose.q)
         var lo = vec(HUGE, HUGE, HUGE)
         var hi = vec(-HUGE, -HUGE, -HUGE)
-        var pts = h.points.asSlice()
+        const pts = h.points.asSlice()
         for (var i: usize = 0; i < pts.len; i++) {
-          var p = r.mul(pts[i])
+          const p = r.mul(pts[i])
           lo = min3(lo, p)
           hi = max3(hi, p)
         }
@@ -304,9 +304,9 @@ impl Core {
       .Heights => { local = self.heights.asSlice()[s.asset].bounds() },
       _ => { return primitiveBounds(s, pose) },
     }
-    var half = local.max.sub(local.min).scale(0.5f)
-    var mid = pose.apply(local.min.add(half))
-    var box = primitiveBounds(Shape { .Box, 0.0f, half, 0 }, Pose { mid, pose.q })
+    const half = local.max.sub(local.min).scale(0.5f)
+    const mid = pose.apply(local.min.add(half))
+    const box = primitiveBounds(Shape { .Box, 0.0f, half, 0 }, Pose { mid, pose.q })
     return box
   }
 
@@ -325,10 +325,10 @@ impl Core {
 
   /// Fixed and disabled bodies have no slot. Others join the solver.
   fn enlist(self: &mut Self, i: u32) -> Result<bool, AllocError> {
-    var b = self.body(i)
+    const b = self.body(i)
     if (b.awake != NIL || b.motion == .Fixed || (b.flags & ENABLED) == 0) return .Ok(true)
     b.still = 0.0f
-    var slot = @cast<u32>(self.awake.len())
+    const slot = @cast<u32>(self.awake.len())
     self.body(i).awake = slot
     try self.awake.push(i)
     self.jointsDirty = true
@@ -336,11 +336,11 @@ impl Core {
   }
 
   fn dismiss(self: &mut Self, i: u32) {
-    var slot = self.bodies.asSlice()[i].awake
+    const slot = self.bodies.asSlice()[i].awake
     if (slot == NIL) return
     _ = self.awake.swapRemove(slot)
     if (slot < self.awake.len()) {
-      var other = self.awake.asSlice()[slot]
+      const other = self.awake.asSlice()[slot]
       self.body(other).awake = slot
     }
     self.body(i).awake = NIL
@@ -349,18 +349,18 @@ impl Core {
 
   /// Wake a body and everything that fell asleep with it.
   pub fn wake(self: &mut Self, i: u32) -> Result<bool, AllocError> {
-    var b = self.body(i)
+    const b = self.body(i)
     b.still = 0.0f
     if (b.awake != NIL || b.motion == .Fixed || (b.flags & ENABLED) == 0) return .Ok(true)
     if (b.group == NIL) {
       try self.enlist(i)
       return self.listContacts(i)
     }
-    var group = b.group
+    const group = b.group
     var at = self.groups.asSlice()[group]
     while (at != NIL) {
-      var row = self.body(at)
-      var next = row.nextInGroup
+      const row = self.body(at)
+      const next = row.nextInGroup
       row.group = NIL
       row.nextInGroup = NIL
       try self.enlist(at)
@@ -375,8 +375,8 @@ impl Core {
   pub fn listContacts(self: &mut Self, i: u32) -> Result<bool, AllocError> {
     var at = self.bodies.asSlice()[i].contacts
     while (at != NIL) {
-      var id = at >> 1
-      var c = &mut self.contacts.asMutSlice()[id]
+      const id = at >> 1
+      const c = &mut self.contacts.asMutSlice()[id]
       at = (at & 1) == 0 ? c.nextA : c.nextB
       if (c.active == NIL) {
         c.active = @cast<u32>(self.active.len())
@@ -387,11 +387,11 @@ impl Core {
   }
 
   pub fn unlistContact(self: &mut Self, id: u32) {
-    var slot = self.contacts.asSlice()[id].active
+    const slot = self.contacts.asSlice()[id].active
     if (slot == NIL) return
     _ = self.active.swapRemove(slot)
     if (slot < self.active.len()) {
-      var other = self.active.asSlice()[slot]
+      const other = self.active.asSlice()[slot]
       self.contacts.asMutSlice()[other].active = slot
     }
     self.contacts.asMutSlice()[id].active = NIL
@@ -410,10 +410,10 @@ impl Core {
       },
     }
     for (var k: usize = 0; k < members.len; k++) {
-      var i = members[k]
+      const i = members[k]
       self.dismiss(i)
-      var head = self.groups.asSlice()[group]
-      var b = self.body(i)
+      const head = self.groups.asSlice()[group]
+      const b = self.body(i)
       b.group = group
       b.nextInGroup = head
       b.v = vec(0.0f, 0.0f, 0.0f)
@@ -424,8 +424,8 @@ impl Core {
     for (var k: usize = 0; k < members.len; k++) {
       var at = self.bodies.asSlice()[members[k]].contacts
       while (at != NIL) {
-        var id = at >> 1
-        var c = self.contacts.asSlice()[id]
+        const id = at >> 1
+        const c = self.contacts.asSlice()[id]
         at = (at & 1) == 0 ? c.nextA : c.nextB
         if (!self.isAwake(c.bodyA) && !self.isAwake(c.bodyB)) self.unlistContact(id)
       }
@@ -467,14 +467,14 @@ impl Core {
     var cb = self.colliders.asSlice()[b]
     // The narrow phase wants meshes and planes first, then flat shapes.
     if (Core.kindOrder(ca.info.shape.kind) > Core.kindOrder(cb.info.shape.kind)) {
-      var t = a
+      const t = a
       a = b
       b = t
-      var c = ca
+      const c = ca
       ca = cb
       cb = c
     }
-    var meshed = ca.info.shape.kind == .Mesh || ca.info.shape.kind == .Heights
+    const meshed = ca.info.shape.kind == .Mesh || ca.info.shape.kind == .Heights
     if (!cb.info.shape.isConvex()) return .Ok(false)
     var id = self.freeContact
     if (id == NIL) {
@@ -483,13 +483,13 @@ impl Core {
     } else {
       self.freeContact = self.contacts.asSlice()[id].nextFree
     }
-    var manifold = try self.takeManifold()
+    const manifold = try self.takeManifold()
     var flags = LIVE
     if (ca.info.sensor || cb.info.sensor) flags |= SENSOR
     if (ca.info.quiet || cb.info.quiet) flags |= QUIET
     if (meshed) flags |= MESHED
-    var headA = self.bodies.asSlice()[ca.body].contacts
-    var headB = self.bodies.asSlice()[cb.body].contacts
+    const headA = self.bodies.asSlice()[ca.body].contacts
+    const headB = self.bodies.asSlice()[cb.body].contacts
     // Geometric mean of friction, the livelier bounce, the stickier roll.
     self.contacts.asMutSlice()[id] = Contact {
       a, b, ca.body, cb.body, headA, NIL, headB, NIL, flags, NIL, manifold, 0, sqrt(ca.info.friction * cb.info.friction),
@@ -512,36 +512,36 @@ impl Core {
   /// Contact lists thread through both bodies. A link is contact * 2 + side.
   fn linkBack(self: &mut Self, link: u32, to: u32) {
     if (link == NIL) return
-    var c = &mut self.contacts.asMutSlice()[link >> 1]
+    const c = &mut self.contacts.asMutSlice()[link >> 1]
     if ((link & 1) == 0) c.prevA = to
     else c.prevB = to
   }
   fn linkOn(self: &mut Self, link: u32, to: u32) {
-    var c = &mut self.contacts.asMutSlice()[link >> 1]
+    const c = &mut self.contacts.asMutSlice()[link >> 1]
     if ((link & 1) == 0) c.nextA = to
     else c.nextB = to
   }
 
   /// Add an event about a contact and its point `at`.
   pub fn report(self: &mut Self, id: u32, kind: EventKind, speed: f32, impulse: f32, at: usize) -> Result<bool, AllocError> {
-    var c = &self.contacts.asSlice()[id]
+    const c = &self.contacts.asSlice()[id]
     if ((c.flags & QUIET) != 0) return .Ok(true)
-    var ca = &self.colliders.asSlice()[c.a]
-    var cb = &self.colliders.asSlice()[c.b]
-    var ba = &self.bodies.asSlice()[c.bodyA]
-    var bb = &self.bodies.asSlice()[c.bodyB]
+    const ca = &self.colliders.asSlice()[c.a]
+    const cb = &self.colliders.asSlice()[c.b]
+    const ba = &self.bodies.asSlice()[c.bodyA]
+    const bb = &self.bodies.asSlice()[c.bodyB]
     var e: Event = {
       kind, self.bodyId(c.bodyA), self.bodyId(c.bodyB), ba.tag, bb.tag, self.colliderId(c.a), self.colliderId(c.b), ca.info.material,
       cb.info.material, JointId.none(), ba.center, vec(0.0f, 1.0f, 0.0f), speed, impulse,
     }
     if (c.patches > 0 && kind != .Ended && kind != .Left) {
-      var m = &self.manifolds.asSlice()[c.first]
+      const m = &self.manifolds.asSlice()[c.first]
       e.normal = m.normal
       e.point = ba.center.add(m.points[at].a)
     }
     // The sensor comes first.
     if ((c.flags & SENSOR) != 0 && !ca.info.sensor) {
-      var t = e
+      const t = e
       e.a = t.b
       e.b = t.a
       e.tagA = t.tagB
@@ -556,7 +556,7 @@ impl Core {
   }
 
   pub fn removeContact(self: &mut Self, id: u32) {
-    var c = self.contacts.asSlice()[id]
+    const c = self.contacts.asSlice()[id]
     if ((c.flags & TOUCHING) != 0) {
       match self.report(id, (c.flags & SENSOR) != 0 ? .Left : .Ended, 0.0f, 0.0f, 0) { .Ok(_) => {}, .Err(_) => {}, }
     }
@@ -569,7 +569,7 @@ impl Core {
     self.linkBack(c.nextB, c.prevB)
     _ = self.pairs.remove(&pairKey(c.a, c.b))
     self.freeManifolds(c.first)
-    var row = &mut self.contacts.asMutSlice()[id]
+    const row = &mut self.contacts.asMutSlice()[id]
     row.flags = 0
     row.nextFree = self.freeContact
     self.freeContact = id
@@ -578,7 +578,7 @@ impl Core {
   pub fn freeManifolds(self: &mut Self, first: u32) {
     var m = first
     while (m != NIL) {
-      var next = self.manifolds.asSlice()[m].next
+      const next = self.manifolds.asSlice()[m].next
       self.manifolds.asMutSlice()[m].next = self.freeManifold
       self.freeManifold = m
       m = next
@@ -589,7 +589,7 @@ impl Core {
 
   pub fn findJoint(self: &Self, id: JointId) -> Option<usize> {
     if (id.generation == 0 || id.index >= self.joints.len()) return .None
-    var j = &self.joints.asSlice()[id.index]
+    const j = &self.joints.asSlice()[id.index]
     if (j.generation != id.generation || !j.alive) return .None
     return .Some(id.index)
   }
@@ -610,7 +610,7 @@ impl Core {
     row.b = b
     row.nextA = self.bodies.asSlice()[a].joints
     row.nextB = self.bodies.asSlice()[b].joints
-    var generation = row.generation
+    const generation = row.generation
     self.joints.asMutSlice()[i] = row
     self.body(a).joints = i * 2
     self.body(b).joints = i * 2 + 1
@@ -621,8 +621,8 @@ impl Core {
     if (!info.collides) {
       var at = self.bodies.asSlice()[a].contacts
       while (at != NIL) {
-        var c = self.contacts.asSlice()[at >> 1]
-        var id = at >> 1
+        const c = self.contacts.asSlice()[at >> 1]
+        const id = at >> 1
         at = (at & 1) == 0 ? c.nextA : c.nextB
         if ((c.bodyA == b || c.bodyB == b) && (c.flags & SENSOR) == 0) self.removeContact(id)
       }
@@ -631,16 +631,16 @@ impl Core {
   }
 
   fn unlinkJoint(self: &mut Self, body: u32, link: u32) {
-    var row = &self.joints.asSlice()[link >> 1]
-    var next = (link & 1) == 0 ? row.nextA : row.nextB
+    const row = &self.joints.asSlice()[link >> 1]
+    const next = (link & 1) == 0 ? row.nextA : row.nextB
     var at = self.bodies.asSlice()[body].joints
     if (at == link) {
       self.body(body).joints = next
       return
     }
     while (at != NIL) {
-      var j = &mut self.joints.asMutSlice()[at >> 1]
-      var after = (at & 1) == 0 ? j.nextA : j.nextB
+      const j = &mut self.joints.asMutSlice()[at >> 1]
+      const after = (at & 1) == 0 ? j.nextA : j.nextB
       if (after == link) {
         if ((at & 1) == 0) j.nextA = next
         else j.nextB = next
@@ -651,14 +651,14 @@ impl Core {
   }
 
   pub fn removeJoint(self: &mut Self, i: u32) -> Result<bool, AllocError> {
-    var a = self.joints.asSlice()[i].a
-    var b = self.joints.asSlice()[i].b
+    const a = self.joints.asSlice()[i].a
+    const b = self.joints.asSlice()[i].b
     try self.wake(a)
     try self.wake(b)
     self.unlinkJoint(a, i * 2)
     self.unlinkJoint(b, i * 2 + 1)
-    var free = self.freeJoint
-    var j = &mut self.joints.asMutSlice()[i]
+    const free = self.freeJoint
+    const j = &mut self.joints.asMutSlice()[i]
     j.alive = false
     j.generation++
     if (j.generation == 0) j.generation = 1
@@ -674,7 +674,7 @@ impl Core {
   /// Look for new pairs around a body in the next step.
   pub fn requeue(self: &mut Self, body: u32) -> Result<bool, AllocError> {
     for (var c = self.bodies.asSlice()[body].colliders; c != NIL; c = self.colliders.asSlice()[c].next) {
-      var row = &mut self.colliders.asMutSlice()[c]
+      const row = &mut self.colliders.asMutSlice()[c]
       if (row.queued || row.leaf == NIL) continue
       row.queued = true
       try self.moved.push(c)
@@ -685,11 +685,11 @@ impl Core {
   /// Whether a joint keeps two bodies from colliding.
   pub fn joined(self: &Self, a: u32, b: u32) -> bool {
     // Fixed bodies can carry any number of joints, so walk the other one.
-    var from = self.bodies.asSlice()[a].motion == .Fixed ? b : a
-    var to = from == a ? b : a
+    const from = self.bodies.asSlice()[a].motion == .Fixed ? b : a
+    const to = from == a ? b : a
     var at = self.bodies.asSlice()[from].joints
     while (at != NIL) {
-      var j = &self.joints.asSlice()[at >> 1]
+      const j = &self.joints.asSlice()[at >> 1]
       at = (at & 1) == 0 ? j.nextA : j.nextB
       if (!j.info.collides && (j.a == to || j.b == to)) return true
     }
@@ -702,17 +702,17 @@ impl Core {
   fn leafMask(c: &Collider) -> u32 { return c.group > 0 ? ALL_LAYERS : c.layer }
 
   pub fn place(self: &mut Self, i: u32) -> Result<bool, AllocError> {
-    var c = self.colliders.asSlice()[i]
-    var b = &self.bodies.asSlice()[c.body]
+    const c = self.colliders.asSlice()[i]
+    const b = &self.bodies.asSlice()[c.body]
     if ((b.flags & ENABLED) == 0) return .Ok(true)
-    var pose = b.pose().mul(c.local)
-    var fixed = b.motion == .Fixed
-    var pad: f32 = fixed ? MARGIN : PAD
+    const pose = b.pose().mul(c.local)
+    const fixed = b.motion == .Fixed
+    const pad: f32 = fixed ? MARGIN : PAD
     var box = self.boundsOf(c.info.shape, pose)
-    var grow = vec(pad, pad, pad)
+    const grow = vec(pad, pad, pad)
     box = Aabb.new(box.min.sub(grow), box.max.add(grow))
-    var leaf = fixed ? try self.fixed.insert(box, i, Core.leafMask(&c.info)) : try self.movers.insert(box, i, Core.leafMask(&c.info))
-    var row = &mut self.colliders.asMutSlice()[i]
+    const leaf = fixed ? try self.fixed.insert(box, i, Core.leafMask(&c.info)) : try self.movers.insert(box, i, Core.leafMask(&c.info))
+    const row = &mut self.colliders.asMutSlice()[i]
     row.fat = box
     row.leaf = leaf
     row.fixed = fixed
@@ -721,22 +721,22 @@ impl Core {
   }
 
   pub fn unplace(self: &mut Self, i: u32) {
-    var row = &mut self.colliders.asMutSlice()[i]
+    const row = &mut self.colliders.asMutSlice()[i]
     if (row.leaf == NIL) return
-    var leaf = row.leaf
-    var fixed = row.fixed
+    const leaf = row.leaf
+    const fixed = row.fixed
     row.leaf = NIL
     if (fixed) self.fixed.remove(leaf)
     else self.movers.remove(leaf)
-    var body = row.body
+    const body = row.body
     var at = self.bodies.asSlice()[body].contacts
     while (at != NIL) {
-      var c = self.contacts.asSlice()[at >> 1]
-      var id = at >> 1
+      const c = self.contacts.asSlice()[at >> 1]
+      const id = at >> 1
       at = (at & 1) == 0 ? c.nextA : c.nextB
       if (c.a != i && c.b != i) continue
       // Whatever rested on it has to notice.
-      var other = c.bodyA == body ? c.bodyB : c.bodyA
+      const other = c.bodyA == body ? c.bodyB : c.bodyA
       if ((c.flags & TOUCHING) != 0 && (c.flags & SENSOR) == 0) match self.wake(other) { .Ok(_) => {}, .Err(_) => {}, }
       self.removeContact(id)
     }
@@ -747,7 +747,7 @@ impl Core {
     if (s.kind != .Mesh || motion == .Fixed) return .Ok(s)
     var have = self.meshHulls.asSlice()[s.asset]
     if (have == NIL) {
-      var built = try buildMeshHull(self.alloc, &self.meshes.asSlice()[s.asset])
+      const built = try buildMeshHull(self.alloc, &self.meshes.asSlice()[s.asset])
       match built {
         .Some(h) => {
           have = @cast<u32>(self.hulls.len())
@@ -755,7 +755,7 @@ impl Core {
           self.meshHulls.asMutSlice()[s.asset] = have
         },
         .None => {
-          var b = self.meshes.asSlice()[s.asset].bounds()
+          const b = self.meshes.asSlice()[s.asset].bounds()
           return .Ok(Shape.box(max(0.02f, b.max.x - b.min.x), max(0.02f, b.max.y - b.min.y), max(0.02f, b.max.z - b.min.z)))
         },
       }
@@ -764,7 +764,7 @@ impl Core {
   }
 
   pub fn attach(self: &mut Self, body: u32, info: Collider) -> Result<ColliderId, AllocError> {
-    var motion = self.bodies.asSlice()[body].motion
+    const motion = self.bodies.asSlice()[body].motion
     var own = info
     own.shape = try self.usable(info.shape, motion)
     var i = self.freeCollider
@@ -776,7 +776,7 @@ impl Core {
     } else {
       self.freeCollider = self.colliders.asSlice()[i].nextFree
     }
-    var generation = self.colliders.asSlice()[i].generation
+    const generation = self.colliders.asSlice()[i].generation
     self.colliders.asMutSlice()[i] = ColliderRow {
       own, Pose { info.offset, normQ(info.rotation) }, body, self.bodies.asSlice()[body].colliders, NIL, generation, true, false, false,
       Aabb.empty(), Aabb.empty(), false, NIL,
@@ -789,14 +789,14 @@ impl Core {
 
   pub fn detach(self: &mut Self, i: u32) {
     self.unplace(i)
-    var c = self.colliders.asSlice()[i]
+    const c = self.colliders.asSlice()[i]
     var at = self.bodies.asSlice()[c.body].colliders
     if (at == i) self.body(c.body).colliders = c.next
     else {
       while (self.colliders.asSlice()[at].next != i) at = self.colliders.asSlice()[at].next
       self.colliders.asMutSlice()[at].next = c.next
     }
-    var row = &mut self.colliders.asMutSlice()[i]
+    const row = &mut self.colliders.asMutSlice()[i]
     row.alive = false
     row.generation++
     if (row.generation == 0) row.generation = 1
@@ -806,13 +806,13 @@ impl Core {
 
   /// Give a collider a new description in place.
   pub fn change(self: &mut Self, i: u32, info: Collider) -> Result<bool, AllocError> {
-    var body = self.colliders.asSlice()[i].body
-    var motion = self.bodies.asSlice()[body].motion
+    const body = self.colliders.asSlice()[i].body
+    const motion = self.bodies.asSlice()[body].motion
     try self.wake(body)
     self.unplace(i)
     var own = info
     own.shape = try self.usable(info.shape, motion)
-    var row = &mut self.colliders.asMutSlice()[i]
+    const row = &mut self.colliders.asMutSlice()[i]
     row.info = own
     row.local = Pose { info.offset, normQ(info.rotation) }
     try self.place(i)
@@ -826,9 +826,9 @@ impl Core {
     var sum = Mass.zero()
     var reach: f32 = 0.0f
     var inner = HUGE
-    var b = self.bodies.asSlice()[i]
+    const b = self.bodies.asSlice()[i]
     for (var c = b.colliders; c != NIL; c = self.colliders.asSlice()[c].next) {
-      var row = &self.colliders.asSlice()[c]
+      const row = &self.colliders.asSlice()[c]
       if (row.info.sensor) continue
       sum = sum.add(self.massOfShape(row.info.shape, row.info.density).at(row.local))
       inner = min(inner, self.innerRadius(row.info.shape))
@@ -837,13 +837,13 @@ impl Core {
     var center = sum.mass > 0.0f ? sum.center : vec(0.0f, 0.0f, 0.0f)
     if ((b.flags & OWN_CENTER) != 0) center = b.setCenter
     for (var c = b.colliders; c != NIL; c = self.colliders.asSlice()[c].next) {
-      var row = &self.colliders.asSlice()[c]
+      const row = &self.colliders.asSlice()[c]
       if (row.info.shape.kind == .Plane) continue
-      var box = self.boundsOf(row.info.shape, row.local)
+      const box = self.boundsOf(row.info.shape, row.local)
       reach = max(reach, len(max3(box.max.sub(center), center.sub(box.min))))
     }
     self.jointsDirty = true
-    var row = self.body(i)
+    const row = self.body(i)
     row.reach = reach
     row.inner = inner
     row.localCenter = center
@@ -857,14 +857,14 @@ impl Core {
     if (!(mass > 0.0f)) mass = 1.0f
     row.invMass = 1.0f / mass
     if (sum.mass > 0.0f) {
-      var p = principalAxes(sum.scaled(mass / sum.mass).inertia)
+      const p = principalAxes(sum.scaled(mass / sum.mass).inertia)
       row.axes = p.frame
       row.invInertia = vec(1.0f / max(p.values.x, 1e-9f), 1.0f / max(p.values.y, 1e-9f), 1.0f / max(p.values.z, 1e-9f))
-      var big = max(p.values.x, max(p.values.y, p.values.z))
-      var small = min(p.values.x, min(p.values.y, p.values.z))
+      const big = max(p.values.x, max(p.values.y, p.values.z))
+      const small = min(p.values.x, min(p.values.y, p.values.z))
       if (small < 0.8f * big) row.flags |= TUMBLES
     } else {
-      var k = 2.5f / (mass * 0.25f)
+      const k = 2.5f / (mass * 0.25f)
       row.invInertia = vec(k, k, k)
     }
   }
@@ -881,7 +881,7 @@ impl Core {
     } else {
       self.freeBody = self.bodies.asSlice()[i].nextFree
     }
-    var generation = self.bodies.asSlice()[i].generation
+    const generation = self.bodies.asSlice()[i].generation
     var b: BodyRow = {}
     b.generation = generation
     b.flags = ALIVE | ENABLED
@@ -926,16 +926,16 @@ impl Core {
   pub fn removeBody(self: &mut Self, i: u32) -> Result<bool, AllocError> {
     try self.wake(i)
     while (self.bodies.asSlice()[i].joints != NIL) {
-      var j = self.bodies.asSlice()[i].joints >> 1
+      const j = self.bodies.asSlice()[i].joints >> 1
       try self.removeJoint(j)
     }
     while (self.bodies.asSlice()[i].colliders != NIL) {
-      var c = self.bodies.asSlice()[i].colliders
+      const c = self.bodies.asSlice()[i].colliders
       self.detach(c)
     }
     self.dismiss(i)
-    var free = self.freeBody
-    var b = self.body(i)
+    const free = self.freeBody
+    const b = self.body(i)
     b.flags = 0
     b.generation++
     if (b.generation == 0) b.generation = 1
@@ -946,7 +946,7 @@ impl Core {
   }
 
   pub fn setEnabled(self: &mut Self, i: u32, on: bool) -> Result<bool, AllocError> {
-    var b = self.body(i)
+    const b = self.body(i)
     if (((b.flags & ENABLED) != 0) == on) return .Ok(true)
     if (on) {
       b.flags |= ENABLED
@@ -964,7 +964,7 @@ impl Core {
 
   pub fn setMotion(self: &mut Self, i: u32, motion: Motion) -> Result<bool, AllocError> {
     if (self.bodies.asSlice()[i].motion == motion) return .Ok(true)
-    var on = (self.bodies.asSlice()[i].flags & ENABLED) != 0
+    const on = (self.bodies.asSlice()[i].flags & ENABLED) != 0
     if (on) try self.setEnabled(i, false)
     self.body(i).motion = motion
     if (motion == .Fixed) {
@@ -972,8 +972,8 @@ impl Core {
       self.body(i).w = vec(0.0f, 0.0f, 0.0f)
     }
     for (var c = self.bodies.asSlice()[i].colliders; c != NIL; c = self.colliders.asSlice()[c].next) {
-      var was = self.colliders.asSlice()[c].info.shape
-      var shape = try self.usable(was, motion)
+      const was = self.colliders.asSlice()[c].info.shape
+      const shape = try self.usable(was, motion)
       self.colliders.asMutSlice()[c].info.shape = shape
     }
     self.weigh(i)
@@ -983,40 +983,40 @@ impl Core {
 
   /// Move a collider's box in the tree if it left its padding.
   pub fn refresh(self: &mut Self, i: u32, pose: Pose, force: bool) -> Result<bool, AllocError> {
-    var c = &self.colliders.asSlice()[i]
+    const c = &self.colliders.asSlice()[i]
     if (c.leaf == NIL) return .Ok(true)
-    var box = self.boundsOf(c.info.shape, pose.mul(c.local))
-    var f = c.fat
+    const box = self.boundsOf(c.info.shape, pose.mul(c.local))
+    const f = c.fat
     if (!force && box.min.x >= f.min.x && box.min.y >= f.min.y && box.min.z >= f.min.z && box.max.x <= f.max.x
       && box.max.y <= f.max.y && box.max.z <= f.max.z) return .Ok(true)
-    var pad: f32 = c.fixed ? MARGIN : PAD
-    var grow = vec(pad, pad, pad)
+    const pad: f32 = c.fixed ? MARGIN : PAD
+    const grow = vec(pad, pad, pad)
     return self.settle(i, Aabb.new(box.min.sub(grow), box.max.add(grow)))
   }
 
   /// Note a collider that left its padding. Touches only that collider.
   pub unsafe fn sense(core: *Core, i: u32, pose: Pose, ahead: Vec3) -> bool {
-    var c = (*core).colliders.asMutSlice().ptr + i
+    const c = (*core).colliders.asMutSlice().ptr + i
     if ((*c).leaf == NIL) return false
-    var box = (*core).boundsOf((*c).info.shape, pose.mul((*c).local))
-    var f = (*c).fat
+    const box = (*core).boundsOf((*c).info.shape, pose.mul((*c).local))
+    const f = (*c).fat
     if (box.min.x >= f.min.x && box.min.y >= f.min.y && box.min.z >= f.min.z && box.max.x <= f.max.x && box.max.y <= f.max.y
       && box.max.z <= f.max.z) return false
-    var pad: f32 = (*c).fixed ? MARGIN : PAD
-    var grow = vec(pad, pad, pad)
+    const pad: f32 = (*c).fixed ? MARGIN : PAD
+    const grow = vec(pad, pad, pad)
     // Reach ahead, so that falling and flying things change boxes rarely.
-    var zero = vec(0.0f, 0.0f, 0.0f)
+    const zero = vec(0.0f, 0.0f, 0.0f)
     (*c).fresh = Aabb.new(box.min.sub(grow).add(min3(ahead, zero)), box.max.add(grow).add(max3(ahead, zero)))
     (*c).stale = true
     return true
   }
 
   pub fn settle(self: &mut Self, i: u32, box: Aabb) -> Result<bool, AllocError> {
-    var row = &mut self.colliders.asMutSlice()[i]
+    const row = &mut self.colliders.asMutSlice()[i]
     row.fat = box
-    var queued = row.queued
+    const queued = row.queued
     row.queued = true
-    var leaf = row.leaf
+    const leaf = row.leaf
     if (row.fixed) self.fixed.move(leaf, box)
     else self.movers.move(leaf, box)
     if (!queued) try self.moved.push(i)
@@ -1025,17 +1025,17 @@ impl Core {
 
   pub fn setPose(self: &mut Self, i: u32, p: Vec3, q: Quat) -> Result<bool, AllocError> {
     try self.wake(i)
-    var b = self.body(i)
+    const b = self.body(i)
     b.origin = p
     b.q = normQ(q)
     b.center = p.add(rotate(b.q, b.localCenter))
     b.before = b.pose()
     b.flags = (b.flags & ~TARGET) | JUMPED
-    var pose = b.pose()
+    const pose = b.pose()
     // Anything leaning on the old place has to notice.
     var at = b.contacts
     while (at != NIL) {
-      var c = self.contacts.asSlice()[at >> 1]
+      const c = self.contacts.asSlice()[at >> 1]
       at = (at & 1) == 0 ? c.nextA : c.nextB
       if ((c.flags & TOUCHING) != 0) try self.wake(c.bodyA == i ? c.bodyB : c.bodyA)
     }

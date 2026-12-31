@@ -9,13 +9,13 @@ fn parseSize(s: &[u8]) -> i64 {
   var mult: i64 = 1
   var body = s
   if (s.len > 0) {
-    var c = s[s.len - 1]
+    const c = s[s.len - 1]
     if (c == 'K') mult = 1024
     if (c == 'M') mult = 1048576
     if (c == 'G') mult = 1073741824
     if (mult > 1) body = s[0..s.len - 1]
   }
-  var v = numconv.parseCount(body)
+  const v = numconv.parseCount(body)
   if (v < 0) return -1
   var r: i64 = 0
   if (@mulOverflow(v, mult, &mut r)) return -1
@@ -27,7 +27,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveS = false
   var sArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "s:")
+    const c = opts.next(&mut o, args, "s:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 's') {
@@ -42,16 +42,16 @@ pub fn main(args: &[str<'static>]) -> i32 {
     sign = body[0]
     body = body[1..body.len]
   }
-  var size = parseSize(body)
+  const size = parseSize(body)
   if (size < 0) return diag.usage("invalid number: ", sArg)
   if (args.len - o.index < 1) return diag.usageMsg("missing operand")
   var failed = false
   var k = o.index
   while (k < args.len) {
-    var f: &[u8] = args[k]
+    const f: &[u8] = args[k]
     k++
     var err: i32 = 0
-    var fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
+    const fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
     if (fd < 0) {
       diag.fileError(f, diag.reason(err))
       failed = true
@@ -60,7 +60,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     var st = fsx.emptyStat()
     var r = fsx.fstat(fd, &mut st)
     if (r == 0) {
-      var cur = st.size
+      const cur = st.size
       var nw: i64 = size
       if (sign == '+') {
         if (@addOverflow(cur, size, &mut nw)) r = fsx.EIO

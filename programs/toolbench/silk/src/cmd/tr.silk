@@ -14,9 +14,9 @@ fn parseSet(s: &[u8], out: &mut ByteBuf, atoms: &mut ByteBuf, dash: &mut ByteBuf
   // Atoms: single bytes; dash marks an unescaped '-'.
   var i: usize = 0
   while (i < s.len) {
-    var c = s[i]
+    const c = s[i]
     if (c == '\\' && i + 1 < s.len) {
-      var e = s[i + 1]
+      const e = s[i + 1]
       if (e == '\\') {
         _ = atoms.push('\\')
         i = i + 2
@@ -50,13 +50,13 @@ fn parseSet(s: &[u8], out: &mut ByteBuf, atoms: &mut ByteBuf, dash: &mut ByteBuf
       i = i + 1
     }
   }
-  var at = atoms.asBytes()
-  var ds = dash.asBytes()
+  const at = atoms.asBytes()
+  const ds = dash.asBytes()
   var k: usize = 0
   while (k < at.len) {
     if (k + 2 < at.len && ds[k + 1] == 1) {
-      var lo = at[k]
-      var hi = at[k + 2]
+      const lo = at[k]
+      const hi = at[k + 2]
       if (hi < lo) return false
       var v = @cast<u32>(lo)
       while (v <= @cast<u32>(hi)) {
@@ -77,31 +77,31 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var del = false
   var sq = false
   while (true) {
-    var c = opts.next(&mut o, args, "ds")
+    const c = opts.next(&mut o, args, "ds")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'd') del = true
     if (c == 's') sq = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
-  var needs2 = (!del && !sq) || (del && sq)
-  var allows2 = !(del && !sq)
+  const needs2 = (!del && !sq) || (del && sq)
+  const allows2 = !(del && !sq)
   if (needs2 && n < 2) return diag.usageMsg("missing operand")
-  var maxOps: usize = allows2 ? 2 : 1
+  const maxOps: usize = allows2 ? 2 : 1
   if (n > maxOps) return diag.usage("extra operand: ", args[o.index + maxOps])
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var set1 = ByteBuf.new(a)
   var set2 = ByteBuf.new(a)
   var scratchA = ByteBuf.new(a)
   var scratchD = ByteBuf.new(a)
-  var s1 = args[o.index]
+  const s1 = args[o.index]
   if (!parseSet(s1, &mut set1, &mut scratchA, &mut scratchD)) return diag.usage("invalid argument: ", s1)
-  var have2 = n > 1
+  const have2 = n > 1
   if (have2) {
     scratchA.clear()
     scratchD.clear()
-    var s2 = args[o.index + 1]
+    const s2 = args[o.index + 1]
     if (!parseSet(s2, &mut set2, &mut scratchA, &mut scratchD)) return diag.usage("invalid argument: ", s2)
     if (set2.len() == 0 && !del) return diag.usage("invalid argument: ", "")
   }
@@ -115,8 +115,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
     squeeze[i] = false
     i = i + 1
   }
-  var b1 = set1.asBytes()
-  var b2 = set2.asBytes()
+  const b1 = set1.asBytes()
+  const b2 = set2.asBytes()
   if (del) {
     i = 0
     while (i < b1.len) {
@@ -131,7 +131,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   } else if (have2) {
     i = 0
     while (i < b1.len) {
-      var to = i < b2.len ? b2[i] : b2[b2.len - 1]
+      const to = i < b2.len ? b2[i] : b2[b2.len - 1]
       table[@cast<usize>(b1[i])] = to
       i = i + 1
     }
@@ -150,19 +150,19 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var buf: [65536]u8 = {}
   var last: i32 = -1
   while (true) {
-    var r = stream.read(0, buf[0..65536])
+    const r = stream.read(0, buf[0..65536])
     if (r < 0) {
       diag.fileError("-", diag.reason(stream.errno()))
       return 2
     }
     if (r == 0) break
-    var m = @cast<usize>(r)
+    const m = @cast<usize>(r)
     i = 0
     while (i < m) {
-      var c = buf[i]
+      const c = buf[i]
       i = i + 1
       if (drop[@cast<usize>(c)]) continue
-      var t = table[@cast<usize>(c)]
+      const t = table[@cast<usize>(c)]
       if (sq && last == @cast<i32>(t) && squeeze[@cast<usize>(t)]) continue
       stream.byte(t)
       last = @cast<i32>(t)

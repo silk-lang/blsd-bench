@@ -1,6 +1,6 @@
 --- a/render.silk
 +++ b/render.silk
-@@ -253,8 +253,8 @@ fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+@@ -253,8 +253,8 @@
          var sx: f64 = 0.5
          var sy: f64 = 0.5
          if (spp != 1) {
@@ -9,11 +9,11 @@
 +          sx = rand01(c.seed, 1, pix, s, 0)
 +          sy = rand01(c.seed, 1, pix, s, 1)
          }
-         var d = rayDir(&c.cam, i, j, sx, sy)
+         const d = rayDir(&c.cam, i, j, sx, sy)
          wk.primary += 1
 --- a/sampling.silk
 +++ b/sampling.silk
-@@ -8,13 +8,14 @@ pub fn mix64(x: u64) -> u64 {
+@@ -8,13 +8,14 @@
    return z ^ (z >> 31)
  }
  

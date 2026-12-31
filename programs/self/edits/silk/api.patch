@@ -1,6 +1,6 @@
 --- a/src/lang/scope.silk
 +++ b/src/lang/scope.silk
-@@ -909,10 +909,10 @@
+@@ -960,10 +960,10 @@
    // Ordinary namespace: declare & lookup
    // -------------------------------------------------------------------------
    /// Bind an implicit type alias such as Self inside a method's block scope.
@@ -16,7 +16,7 @@
    /// Inserts or updates an ordinary-namespace declaration in the current scope.
 --- a/src/lang/parser/generics.silk
 +++ b/src/lang/parser/generics.silk
-@@ -1643,7 +1643,7 @@
+@@ -1797,7 +1797,7 @@
    if (concreteSelfTy.isValid()) {
      try ScopeTable.pushScope(&mut p.scope, ScopeKind.Block)
      if let .Some(selfIdent) = IdentTable.lookup(idents, "Self") {
@@ -25,7 +25,7 @@
      }
    }
    try pushTemplateTokens(p, session, templateIdx, true, arenaCopy)
-@@ -1958,7 +1958,7 @@
+@@ -1909,7 +1909,7 @@
    if (inferSelfTy.isValid()) {
      try ScopeTable.pushScope(&mut p.scope, ScopeKind.Block)
      if let .Some(selfIdent) = IdentTable.lookup(idents, "Self") {
@@ -36,7 +36,7 @@
    try pushTemplateTokens(p, session, templateIdx, true, arenaCopy)
 --- a/src/lang/parser/interfaces.silk
 +++ b/src/lang/parser/interfaces.silk
-@@ -1868,7 +1868,7 @@
+@@ -2030,7 +2030,7 @@
    const selfSentinelTy = try session.interfaces.ensureSelfSentinelType(&mut session.types)
    try ScopeTable.pushScope(&mut p.scope, ScopeKind.Block)
    if let .Some(selfIdent) = IdentTable.lookup(idents, "Self") {
@@ -45,7 +45,7 @@
    }
  
    var methods = Vec<InterfaceMethodSpec>.new(p.alloc)
-@@ -3130,7 +3130,7 @@
+@@ -3347,7 +3347,7 @@
    _ = try C.expectPunct(p, Tok.TK_LBRACE, chunkPool, embedPool, idents)
    try ScopeTable.pushScope(&mut p.scope, ScopeKind.Block)
    if let .Some(selfIdent) = IdentTable.lookup(idents, "Self") {
@@ -54,7 +54,7 @@
    }
  
    var activeStaticIfBranches: u32 = 0
-@@ -4352,7 +4352,7 @@
+@@ -4588,7 +4588,7 @@
  
    try ScopeTable.pushScope(&mut p.scope, ScopeKind.Block)
    if let .Some(selfIdent) = IdentTable.lookup(idents, "Self") {
@@ -65,7 +65,7 @@
    var seenMethod = try Vec<bool>.withCapacity(p.alloc, methodCount)
 --- a/src/lang/stmt.silk
 +++ b/src/lang/stmt.silk
-@@ -2972,7 +2972,7 @@
+@@ -3138,7 +3138,7 @@
    if (body.selfTy.isValid()) {
      match IdentTable.lookup(idents, "Self") {
        .Some(selfIdent) => {

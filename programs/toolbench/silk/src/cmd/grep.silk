@@ -8,8 +8,8 @@ import lib.stream
 fn contains(h: &[u8], needle: &[u8]) -> bool {
   if (needle.len == 0) return true
   if (needle.len > h.len) return false
-  var last = h.len - needle.len
-  var first = needle[0]
+  const last = h.len - needle.len
+  const first = needle[0]
   var i: usize = 0
   while (i <= last) {
     if (h[i] == first) {
@@ -28,29 +28,29 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var count = false
   var number = false
   while (true) {
-    var c = opts.next(&mut o, args, "Fvcn")
+    const c = opts.next(&mut o, args, "Fvcn")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'v') invert = true
     if (c == 'c') count = true
     if (c == 'n') number = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var pat = args[o.index]
-  var op: &[u8] = n > 1 ? args[o.index + 1] : "-"
-  var fd = stream.openInput(op)
+  const pat = args[o.index]
+  const op: &[u8] = n > 1 ? args[o.index + 1] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var r = lines.open(a, fd)
   var lineno: u64 = 0
   var selected: u64 = 0
   while (true) {
-    var got = lines.next(&mut r)
+    const got = lines.next(&mut r)
     if (got < 0) {
       stream.closeInput(fd)
       diag.fileError(op, diag.reason(r.err))
@@ -58,8 +58,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     if (got == 0) break
     lineno = lineno + 1
-    var l = lines.line(&r)
-    var body = (l.len > 0 && l[l.len - 1] == '\n') ? l[0..l.len - 1] : l
+    const l = lines.line(&r)
+    const body = (l.len > 0 && l[l.len - 1] == '\n') ? l[0..l.len - 1] : l
     if (contains(body, pat) == invert) continue
     selected = selected + 1
     if (count) continue

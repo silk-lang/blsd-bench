@@ -113,7 +113,7 @@ impl Parser {
   }
 
   fn expect(self: &mut Self, k: Tok) -> Result<Token, Fail> {
-    var t = self.peek()
+    const t = self.peek()
     if (t.kind != k) return .Err(self.unexpected())
     self.pos++
     return .Ok(t)
@@ -126,9 +126,9 @@ impl Parser {
   }
 
   fn colref(self: &mut Self) -> Result<ColRef, Fail> {
-    var t = try self.expect(.Ident)
+    const t = try self.expect(.Ident)
     if (self.eat(.Dot)) {
-      var n = try self.expect(.Ident)
+      const n = try self.expect(.Ident)
       return .Ok({ .qual = true, .qoff = t.off, .qlen = t.len, .noff = n.off, .nlen = n.len, .off = t.off })
     }
     return .Ok({ .qual = false, .qoff = 0, .qlen = 0, .noff = t.off, .nlen = t.len, .off = t.off })
@@ -136,8 +136,8 @@ impl Parser {
 
   /// `['-'] int` as an i64.
   fn lit(self: &mut Self) -> Result<i64, Fail> {
-    var neg = self.eat(.Minus)
-    var t = try self.expect(.Int)
+    const neg = self.eat(.Minus)
+    const t = try self.expect(.Int)
     if (!neg && t.mag > I64_MAX_U) {
       return .Err(failAt(self.a, 1, "range at", @cast<u64>(t.off), "integer literal too large"))
     }
@@ -146,7 +146,7 @@ impl Parser {
   }
 
   fn aggOrCol(self: &mut Self) -> Result<Item, Fail> {
-    var t = self.peek()
+    const t = self.peek()
     var it: Item = { .kind = .Col, .col = noCol(), .off = t.off, .desc = false }
     if (t.kind == .KwSum) {
       self.pos++
@@ -170,8 +170,8 @@ impl Parser {
 
   fn preds(self: &mut Self, out: &mut Vec<Pred>) -> Result<bool, Fail> {
     while (true) {
-      var c = try self.colref()
-      var k = self.peek().kind
+      const c = try self.colref()
+      const k = self.peek().kind
       var op: Op = .Eq
       if (k == .Eq) {
         op = .Eq
@@ -189,7 +189,7 @@ impl Parser {
         return .Err(self.unexpected())
       }
       self.pos++
-      var v = try self.lit()
+      const v = try self.lit()
       if (failed(out.push({ .col = c, .op = op, .val = v }))) return .Err(oom(self.a))
       if (!self.eat(.KwAnd)) break
     }
@@ -198,16 +198,16 @@ impl Parser {
 
   fn select(self: &mut Self, s: &mut Stmt) -> Result<bool, Fail> {
     while (true) {
-      var it = try self.aggOrCol()
+      const it = try self.aggOrCol()
       if (failed(s.items.push(it))) return .Err(oom(self.a))
       if (!self.eat(.Comma)) break
     }
     _ = try self.expect(.KwFrom)
-    var ft = try self.expect(.Ident)
+    const ft = try self.expect(.Ident)
     s.tabOff = ft.off
     s.tabLen = ft.len
     if (self.eat(.KwJoin)) {
-      var jt = try self.expect(.Ident)
+      const jt = try self.expect(.Ident)
       s.hasJoin = true
       s.joinOff = jt.off
       s.joinLen = jt.len
@@ -222,7 +222,7 @@ impl Parser {
     if (self.eat(.KwGroup)) {
       _ = try self.expect(.KwBy)
       while (true) {
-        var c = try self.colref()
+        const c = try self.colref()
         if (failed(s.group.push(c))) return .Err(oom(self.a))
         if (!self.eat(.Comma)) break
       }
@@ -243,7 +243,7 @@ impl Parser {
     if (self.peek().kind == .KwLimit) {
       s.limitOff = self.peek().off
       self.pos++
-      var t = try self.expect(.Int)
+      const t = try self.expect(.Int)
       if (t.mag > I64_MAX_U) {
         return .Err(failAt(self.a, 1, "range at", @cast<u64>(t.off), "integer literal too large"))
       }
@@ -254,8 +254,8 @@ impl Parser {
   }
 
   fn stmt(self: &mut Self) -> Result<Stmt, Fail> {
-    var a = self.a
-    var t = self.peek()
+    const a = self.a
+    const t = self.peek()
     if (t.kind == .KwSelect) {
       self.pos++
       var s = newStmt(a, .Select, t.off)
@@ -264,7 +264,7 @@ impl Parser {
     }
     if (t.kind == .KwExplain) {
       self.pos++
-      var s0 = try self.expect(.KwSelect)
+      const s0 = try self.expect(.KwSelect)
       var s = newStmt(a, .Select, s0.off)
       _ = try self.select(&mut s)
       s.explain = true
@@ -274,15 +274,15 @@ impl Parser {
       self.pos++
       var s = newStmt(a, .Insert, t.off)
       _ = try self.expect(.KwInto)
-      var tab = try self.expect(.Ident)
+      const tab = try self.expect(.Ident)
       s.tabOff = tab.off
       s.tabLen = tab.len
       _ = try self.expect(.KwValues)
       while (true) {
-        var lp = try self.expect(.LParen)
+        const lp = try self.expect(.LParen)
         var tp: Tuple = { .off = lp.off, .start = s.vals.len(), .n = 0 }
         while (true) {
-          var v = try self.lit()
+          const v = try self.lit()
           if (failed(s.vals.push(v))) return .Err(oom(a))
           tp.n++
           if (!self.eat(.Comma)) break
@@ -296,14 +296,14 @@ impl Parser {
     if (t.kind == .KwUpdate) {
       self.pos++
       var s = newStmt(a, .Update, t.off)
-      var tab = try self.expect(.Ident)
+      const tab = try self.expect(.Ident)
       s.tabOff = tab.off
       s.tabLen = tab.len
       _ = try self.expect(.KwSet)
       while (true) {
-        var c = try self.expect(.Ident)
+        const c = try self.expect(.Ident)
         _ = try self.expect(.Eq)
-        var v = try self.lit()
+        const v = try self.lit()
         if (failed(s.sets.push({ .off = c.off, .len = c.len, .val = v }))) return .Err(oom(a))
         if (!self.eat(.Comma)) break
       }
@@ -331,14 +331,14 @@ impl Parser {
 /// Lexes and parses a whole script (spec/m3.md section 3). Any lexical or
 /// syntax error is returned before anything runs.
 pub fn parseScript(a: AllocRef, sql: str) -> Result<Vec<Stmt>, Fail> {
-  var toks = try lex(a, sql)
+  const toks = try lex(a, sql)
   var p: Parser = { .a = a, .toks = toks, .pos = 0 }
   var out = Vec<Stmt>.new(a)
-  var first = try p.stmt()
+  const first = try p.stmt()
   if (failed(out.push(first))) return .Err(oom(a))
   while (p.eat(.Semi)) {
     if (p.peek().kind == .Eof) break
-    var s = try p.stmt()
+    const s = try p.stmt()
     if (failed(out.push(s))) return .Err(oom(a))
   }
   _ = try p.expect(.Eof)

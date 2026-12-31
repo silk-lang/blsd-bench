@@ -10,7 +10,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
   if (o.index >= args.len) return diag.usageMsg("missing operand")
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var res = ByteBuf.new(al)
   var status: i32 = 0
   var k = o.index

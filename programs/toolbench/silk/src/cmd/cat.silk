@@ -4,7 +4,7 @@ import lib.opts
 import lib.stream
 
 fn copyOne(op: &[u8]) -> i32 {
-  var fd = stream.openInput(op)
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
@@ -12,7 +12,7 @@ fn copyOne(op: &[u8]) -> i32 {
   var buf: [65536]u8 = {}
   var status: i32 = 0
   while (true) {
-    var r = stream.read(fd, buf[0..65536])
+    const r = stream.read(fd, buf[0..65536])
     if (r < 0) {
       diag.fileError(op, diag.reason(stream.errno()))
       status = 2

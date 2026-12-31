@@ -1,6 +1,6 @@
 --- a/src/backend/ssa_inline.silk
 +++ b/src/backend/ssa_inline.silk
-@@ -5689,7 +5689,7 @@
+@@ -7055,7 +7055,7 @@
      return .Ok(.None)
    }
    const entry = &poolSlice[index]

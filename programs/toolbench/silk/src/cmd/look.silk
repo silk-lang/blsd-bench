@@ -14,25 +14,25 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var fold = false
   while (true) {
-    var c = opts.next(&mut o, args, "f")
+    const c = opts.next(&mut o, args, "f")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'f') fold = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 2) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var prefix: &[u8] = args[o.index]
-  var op: &[u8] = args[o.index + 1]
-  var a = heap.allocRef()
+  const prefix: &[u8] = args[o.index]
+  const op: &[u8] = args[o.index + 1]
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var found = false
   var pos: usize = 0
   while (pos < d.len) {
-    var e = lines.endOf(d, pos)
-    var line = lines.chomp(d[pos..e])
+    const e = lines.endOf(d, pos)
+    const line = lines.chomp(d[pos..e])
     pos = e
     if (line.len < prefix.len) continue
     var ok = true

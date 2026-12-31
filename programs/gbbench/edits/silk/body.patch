@@ -1,6 +1,6 @@
 --- a/core.silk
 +++ b/core.silk
-@@ -2308,7 +2308,7 @@ fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
+@@ -2308,7 +2308,7 @@
          return gb.ioRegisters[addr & 0xFF]
        case GB_IO_TIMA:
          if (gb.timaReloadState == GB_TIMA_RELOADING) {

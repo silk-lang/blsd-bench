@@ -1,6 +1,6 @@
 --- a/src/main.silk
 +++ b/src/main.silk
-@@ -14,7 +14,7 @@ import exec { Out, emitCols, newEngine, runScript }
+@@ -14,7 +14,7 @@
  import trace { readTrace, runTrace }
  import fail { Fail, fail }
  

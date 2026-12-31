@@ -138,7 +138,7 @@ pub fn parseInt(t: &[u8], lo: i64, hi: i64, out: &mut i64) -> bool {
     neg = true
     i = 1
   }
-  var n = t.len - i
+  const n = t.len - i
   if (n < 1 || n > 10) return false
   var v: i64 = 0
   while (i < t.len) {
@@ -156,8 +156,8 @@ pub fn parseInt(t: &[u8], lo: i64, hi: i64, out: &mut i64) -> bool {
 pub fn isName(t: &[u8]) -> bool {
   if (t.len < 1 || t.len > 64) return false
   for (var i: usize = 0; i < t.len; i++) {
-    var c = t[i]
-    var alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+    const c = t[i]
+    const alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
     if (!alpha && !(i > 0 && isDigit(c))) return false
   }
   return true
@@ -184,7 +184,7 @@ fn tokenize(raw: &[u8], tk: &mut Toks) {
   while (i < raw.len) {
     while (i < raw.len && (raw[i] == ' ' || raw[i] == '\t')) i++
     if (i >= raw.len) break
-    var st = i
+    const st = i
     while (i < raw.len && raw[i] != ' ' && raw[i] != '\t') i++
     if (tk.n < MAX_TOKS) {
       tk.s[tk.n] = st
@@ -220,7 +220,7 @@ fn lineRule(raw: &[u8]) -> u32 {
   while (f < raw.len && (raw[f] == ' ' || raw[f] == '\t')) f++
   if (f == raw.len || raw[f] == '#') return LINE_SKIP
   for (var i: usize = 0; i < raw.len; i++) {
-    var c = raw[i]
+    const c = raw[i]
     if (c >= 0x80 || (c < 0x20 && c != 9) || c == 0x7F) return LINE_BYTE
   }
   return LINE_OK
@@ -250,13 +250,13 @@ fn parseRef(t: &[u8], vi: &mut u64, ti: &mut u64, hasTex: &mut bool) -> bool {
   if (i == t.len) return true
   if (t[i] != '/') return false
   i++
-  var st = i
+  const st = i
   var w: u64 = 0
   while (i < t.len && isDigit(t[i])) {
     if (i - st < 10) w = w * 10 + @cast<u64>(t[i] - '0')
     i++
   }
-  var n = i - st
+  const n = i - st
   if (n < 1 || n > 10 || i != t.len) return false
   *ti = w
   *hasTex = true
@@ -276,15 +276,15 @@ fn parseObj(a: AllocRef, data: &[u8], path: str, mat: u32, prims: &mut Vec<Prim>
   while (pos < data.len) {
     var end = pos
     while (end < data.len && data[end] != '\n') end++
-    var raw = data[pos..end]
+    const raw = data[pos..end]
     pos = end + 1
     no++
-    var rule = lineRule(raw)
+    const rule = lineRule(raw)
     if (rule == LINE_SKIP) continue
     if (rule != LINE_OK) return .Err(lineFail(a, path, no, rule))
     tokenize(raw, &mut tk)
-    var kw: str = raw[tk.s[0]..tk.e[0]]
-    var nargs = tk.n - 1
+    const kw: str = raw[tk.s[0]..tk.e[0]]
+    const nargs = tk.n - 1
     if (kw == "v") {
       if (nargs != 3) return .Err(parseFail(a, path, no, "wrong number of fields"))
       if (!numbers(raw, &tk, 1, 3, &mut nums)) return .Err(parseFail(a, path, no, "bad number"))
@@ -311,22 +311,22 @@ fn parseObj(a: AllocRef, data: &[u8], path: str, mat: u32, prims: &mut Vec<Prim>
           return .Err(parseFail(a, path, no, "bad face reference"))
         }
       }
-      var withUv = ht[0]
+      const withUv = ht[0]
       if (ht[1] != withUv || ht[2] != withUv) return .Err(parseFail(a, path, no, "mixed face reference forms"))
-      var nv = @cast<u64>(verts.len())
-      var nt = @cast<u64>(uvs.len())
+      const nv = @cast<u64>(verts.len())
+      const nt = @cast<u64>(uvs.len())
       for (var k: usize = 0; k < 3; k++) {
         if (vi[k] < 1 || vi[k] > nv) return .Err(parseFail(a, path, no, "vertex index out of range"))
         if (withUv && (ti[k] < 1 || ti[k] > nt)) return .Err(parseFail(a, path, no, "texture index out of range"))
       }
       if (prims.len() >= MAX_PRIMS) return .Err(parseFail(a, path, no, "too many primitives"))
-      var vs = verts.asSlice()
+      const vs = verts.asSlice()
       var tr: Prim = {
         .a = vs[@cast<usize>(vi[0] - 1)], .b = vs[@cast<usize>(vi[1] - 1)], .c = vs[@cast<usize>(vi[2] - 1)],
         .ta = ZERO3, .tb = ZERO3, .tc = ZERO3, .mat = mat, .kind = PRIM_TRI, .hasUv = withUv,
       }
       if (withUv) {
-        var us = uvs.asSlice()
+        const us = uvs.asSlice()
         tr.ta = us[@cast<usize>(ti[0] - 1)]
         tr.tb = us[@cast<usize>(ti[1] - 1)]
         tr.tc = us[@cast<usize>(ti[2] - 1)]
@@ -404,9 +404,9 @@ fn parseTexture(a: AllocRef, data: &[u8], path: str, texData: &mut Vec<u8>) -> R
   }
   if (!ok) return .Err(parseFail(a, path, 0, "bad texture header"))
   if (w > 4096 || h > 4096) return .Err(parseFail(a, path, 0, "bad texture size"))
-  var n = @cast<usize>(w) * @cast<usize>(h) * 3
+  const n = @cast<usize>(w) * @cast<usize>(h) * 3
   if (data.len != i + n) return .Err(parseFail(a, path, 0, "bad texture size"))
-  var off = texData.len()
+  const off = texData.len()
   match texData.pushSlice(data[i..data.len]) {
     .Ok(_) => {},
     .Err(_) => { return .Err(parseFail(a, path, 0, "out of memory")) },
@@ -440,18 +440,18 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
   while (pos < data.len) {
     var end = pos
     while (end < data.len && data[end] != '\n') end++
-    var raw = data[pos..end]
+    const raw = data[pos..end]
     pos = end + 1
     no++
-    var rule = lineRule(raw)
+    const rule = lineRule(raw)
     if (rule == LINE_SKIP) continue
     if (rule != LINE_OK) return .Err(lineFail(a, path, no, rule))
     tokenize(raw, &mut tk)
-    var kw: str = raw[tk.s[0]..tk.e[0]]
-    var nargs = tk.n - 1
+    const kw: str = raw[tk.s[0]..tk.e[0]]
+    const nargs = tk.n - 1
     if (!seenHeader) {
       if (kw != "raybench" || nargs != 1) return .Err(parseFail(a, path, no, "expected 'raybench 1' header"))
-      var v1: str = raw[tk.s[1]..tk.e[1]]
+      const v1: str = raw[tk.s[1]..tk.e[1]]
       if (v1 != "1") return .Err(parseFail(a, path, no, "expected 'raybench 1' header"))
       seenHeader = true
       continue
@@ -463,8 +463,8 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       if (nargs != 2) return .Err(parseFail(a, path, no, "wrong number of fields"))
       var w: i64 = 0
       var h: i64 = 0
-      var okw = parseInt(raw[tk.s[1]..tk.e[1]], 1, 4096, &mut w)
-      var okh = parseInt(raw[tk.s[2]..tk.e[2]], 1, 4096, &mut h)
+      const okw = parseInt(raw[tk.s[1]..tk.e[1]], 1, 4096, &mut w)
+      const okh = parseInt(raw[tk.s[2]..tk.e[2]], 1, 4096, &mut h)
       if (!okw || !okh) return .Err(parseFail(a, path, no, "bad size"))
       sc.width = @cast<u32>(w)
       sc.height = @cast<u32>(h)
@@ -473,13 +473,13 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       if (haveCamera) return .Err(parseFail(a, path, no, "duplicate camera"))
       if (nargs != 10) return .Err(parseFail(a, path, no, "wrong number of fields"))
       if (!numbers(raw, &tk, 1, 10, &mut nums)) return .Err(parseFail(a, path, no, "bad number"))
-      var eye = v3(nums[0], nums[1], nums[2])
-      var look = v3(nums[3], nums[4], nums[5])
-      var up = v3(nums[6], nums[7], nums[8])
-      var fov = nums[9]
+      const eye = v3(nums[0], nums[1], nums[2])
+      const look = v3(nums[3], nums[4], nums[5])
+      const up = v3(nums[6], nums[7], nums[8])
+      const fov = nums[9]
       if (!(0.0 < fov && fov < 180.0)) return .Err(parseFail(a, path, no, "bad field of view"))
       if (length(sub(eye, look)) == 0.0) return .Err(parseFail(a, path, no, "degenerate camera"))
-      var w = normalize(sub(eye, look))
+      const w = normalize(sub(eye, look))
       if (length(cross(up, w)) == 0.0) return .Err(parseFail(a, path, no, "degenerate camera"))
       sc.camera = { .eye = eye, .look = look, .up = up, .fov = fov }
       haveCamera = true
@@ -494,8 +494,8 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       sc.background = c
     } else if (kw == "material") {
       if (nargs < 2) return .Err(parseFail(a, path, no, "wrong number of fields"))
-      var name: str = raw[tk.s[1]..tk.e[1]]
-      var kind: str = raw[tk.s[2]..tk.e[2]]
+      const name: str = raw[tk.s[1]..tk.e[1]]
+      const kind: str = raw[tk.s[2]..tk.e[2]]
       if (!isName(name)) return .Err(parseFail(a, path, no, "bad name"))
       if (names.contains(&name)) return .Err(parseFail(a, path, no, "duplicate material"))
       var mat: Material = { .kind = MAT_FLAT, .rgb = { 0, 0, 0 }, .col = ZERO3, .ior = 1.0, .tex = 0 }
@@ -521,12 +521,12 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
         if (sc.mats.len() >= MAX_MATERIALS) return .Err(parseFail(a, path, no, "too many materials"))
         var tpath = ByteBuf.new(a)
         if (!resolvePath(&mut tpath, path, raw[tk.s[3]..tk.e[3]])) return .Err(parseFail(a, path, no, "out of memory"))
-        var tp = tpath.asStr()
-        var tdata = match fs.readFile(a, tp) {
+        const tp = tpath.asStr()
+        const tdata = match fs.readFile(a, tp) {
           .Ok(b) => b,
           .Err(_) => { return .Err(ioFail(a, tp, "cannot read")) },
         }
-        var tex = try parseTexture(a, tdata.asBytes(), tp, &mut sc.texData)
+        const tex = try parseTexture(a, tdata.asBytes(), tp, &mut sc.texData)
         mat.kind = MAT_TEXTURED
         mat.tex = @cast<u32>(sc.texs.len())
         match sc.texs.push(tex) {
@@ -547,7 +547,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       }
     } else if (kw == "sphere") {
       if (nargs != 5) return .Err(parseFail(a, path, no, "wrong number of fields"))
-      var mname: str = raw[tk.s[1]..tk.e[1]]
+      const mname: str = raw[tk.s[1]..tk.e[1]]
       var mi: u32 = 0
       match names.get(&mname) {
         .Some(p) => { mi = *p },
@@ -556,7 +556,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       if (!numbers(raw, &tk, 2, 4, &mut nums)) return .Err(parseFail(a, path, no, "bad number"))
       if (nums[3] <= 0.0) return .Err(parseFail(a, path, no, "bad radius"))
       if (sc.prims.len() >= MAX_PRIMS) return .Err(parseFail(a, path, no, "too many primitives"))
-      var sp: Prim = {
+      const sp: Prim = {
         .a = v3(nums[0], nums[1], nums[2]), .b = v3(nums[3], 0.0, 0.0), .c = ZERO3,
         .ta = ZERO3, .tb = ZERO3, .tc = ZERO3, .mat = mi, .kind = PRIM_SPHERE, .hasUv = false,
       }
@@ -566,7 +566,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       }
     } else if (kw == "triangle") {
       if (nargs != 10) return .Err(parseFail(a, path, no, "wrong number of fields"))
-      var mname: str = raw[tk.s[1]..tk.e[1]]
+      const mname: str = raw[tk.s[1]..tk.e[1]]
       var mi: u32 = 0
       match names.get(&mname) {
         .Some(p) => { mi = *p },
@@ -574,7 +574,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       }
       if (!numbers(raw, &tk, 2, 9, &mut nums)) return .Err(parseFail(a, path, no, "bad number"))
       if (sc.prims.len() >= MAX_PRIMS) return .Err(parseFail(a, path, no, "too many primitives"))
-      var tr: Prim = {
+      const tr: Prim = {
         .a = v3(nums[0], nums[1], nums[2]), .b = v3(nums[3], nums[4], nums[5]),
         .c = v3(nums[6], nums[7], nums[8]),
         .ta = ZERO3, .tb = ZERO3, .tc = ZERO3, .mat = mi, .kind = PRIM_TRI, .hasUv = false,
@@ -589,7 +589,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       // The oracle checks the limit before the intensities.
       if (sc.lights.len() >= MAX_LIGHTS) return .Err(parseFail(a, path, no, "too many lights"))
       if (nums[3] < 0.0 || nums[4] < 0.0 || nums[5] < 0.0) return .Err(parseFail(a, path, no, "bad intensity"))
-      var lt: Light = { .pos = v3(nums[0], nums[1], nums[2]), .col = v3(nums[3], nums[4], nums[5]) }
+      const lt: Light = { .pos = v3(nums[0], nums[1], nums[2]), .col = v3(nums[3], nums[4], nums[5]) }
       match sc.lights.push(lt) {
         .Ok(_) => {},
         .Err(_) => { return .Err(parseFail(a, path, no, "out of memory")) },
@@ -601,7 +601,7 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       sc.ambient = v3(nums[0], nums[1], nums[2])
     } else if (kw == "mesh") {
       if (nargs != 2) return .Err(parseFail(a, path, no, "wrong number of fields"))
-      var mname: str = raw[tk.s[1]..tk.e[1]]
+      const mname: str = raw[tk.s[1]..tk.e[1]]
       var mi: u32 = 0
       match names.get(&mname) {
         .Some(p) => { mi = *p },
@@ -609,8 +609,8 @@ pub fn parseScene(a: AllocRef, data: &[u8], path: str) -> Result<Scene, Fail> {
       }
       var objpath = ByteBuf.new(a)
       if (!resolvePath(&mut objpath, path, raw[tk.s[2]..tk.e[2]])) return .Err(parseFail(a, path, no, "out of memory"))
-      var op = objpath.asStr()
-      var obj = match fs.readFile(a, op) {
+      const op = objpath.asStr()
+      const obj = match fs.readFile(a, op) {
         .Ok(b) => b,
         .Err(_) => { return .Err(ioFail(a, op, "cannot read")) },
       }

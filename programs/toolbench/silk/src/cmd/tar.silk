@@ -86,7 +86,7 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
 
 fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str<'static>], first: usize, verbose: bool) -> i32 {
   var fd: i32 = 1
-  var toStdout = archiveName.len == 1 && archiveName[0] == '-'
+  const toStdout = archiveName.len == 1 && archiveName[0] == '-'
   if (!toStdout) {
     var err: i32 = 0
     fd = fsx.create(archiveName, 0o666, &mut err)
@@ -103,12 +103,12 @@ fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str
     k++
   }
   _ = c.out.pushRepeated(0, 1024)
-  var total = c.out.len()
+  const total = c.out.len()
   archive.padTo(&mut c.out, total, 10240)
   if (toStdout) {
     stream.write(c.out.asBytes())
   } else {
-    var r = fsx.writeAll(fd, c.out.asBytes())
+    const r = fsx.writeAll(fd, c.out.asBytes())
     fsx.close(fd)
     if (r != 0) {
       diag.fileError(archiveName, diag.reason(r))
@@ -141,7 +141,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveC = false
   var cdir: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "ctxvf:C:")
+    const c = opts.next(&mut o, args, "ctxvf:C:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'c') mc = true
@@ -154,11 +154,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
       cdir = o.arg
     }
   }
-  var nmodes = (mc ? 1 : 0) + (mt ? 1 : 0) + (mx ? 1 : 0)
+  const nmodes = (mc ? 1 : 0) + (mt ? 1 : 0) + (mx ? 1 : 0)
   if (nmodes > 1) return diag.usageMsg("conflicting options")
   if (nmodes == 0) return diag.usageMsg("missing option")
-  var a = heap.allocRef()
-  var nops = args.len - o.index
+  const a = heap.allocRef()
+  const nops = args.len - o.index
   if (mc) {
     if (nops < 1) return diag.usageMsg("missing operand")
     return create(a, archiveName, cdir, haveC, args, o.index, verbose)
@@ -170,8 +170,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
   _ = matched.pushRepeated(false, nops)
   var dirs = Vec<archive.Dir>.new(a)
   var failed = false
-  var d = data.asBytes()
-  var n = d.len
+  const d = data.asBytes()
+  const n = d.len
   var pos: usize = 0
   var line = ByteBuf.new(a)
   var full = ByteBuf.new(a)
@@ -182,7 +182,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       bad = true
       break
     }
-    var hdr = d[pos..pos + 512]
+    const hdr = d[pos..pos + 512]
     var zero = true
     var i: usize = 0
     while (i < 512) {
@@ -193,49 +193,49 @@ pub fn main(args: &[str<'static>]) -> i32 {
       i++
     }
     if (zero) break
-    var stored = archive.parseOctal(hdr[148..156])
+    const stored = archive.parseOctal(hdr[148..156])
     var sum: i64 = 256
     i = 0
     while (i < 512) {
       if (i < 148 || i >= 156) sum = sum + @cast<i64>(hdr[i])
       i++
     }
-    var mode = archive.parseOctal(hdr[100..108])
-    var size = archive.parseOctal(hdr[124..136])
-    var mtime = archive.parseOctal(hdr[136..148])
+    const mode = archive.parseOctal(hdr[100..108])
+    const size = archive.parseOctal(hdr[124..136])
+    const mtime = archive.parseOctal(hdr[136..148])
     if (stored < 0 || stored != sum || mode < 0 || size < 0 || mtime < 0) {
       bad = true
       break
     }
     full.clear()
     if (hdr[257..263] == "ustar\x00") {
-      var prefix = archive.cstr(hdr[345..500])
+      const prefix = archive.cstr(hdr[345..500])
       if (prefix.len > 0) {
         _ = full.pushBytes(prefix)
         _ = full.push('/')
       }
     }
     _ = full.pushBytes(archive.cstr(hdr[0..100]))
-    var name = full.asBytes()
-    var link = archive.cstr(hdr[157..257])
-    var typ = hdr[156]
+    const name = full.asBytes()
+    const link = archive.cstr(hdr[157..257])
+    const typ = hdr[156]
     pos = pos + 512
-    var usize_size = @cast<usize>(size)
-    var end = pos + usize_size + (usize_size % 512 == 0 ? 0 : 512 - usize_size % 512)
+    const usize_size = @cast<usize>(size)
+    const end = pos + usize_size + (usize_size % 512 == 0 ? 0 : 512 - usize_size % 512)
     if (end > n) {
       bad = true
       break
     }
-    var body = d[pos..pos + usize_size]
+    const body = d[pos..pos + usize_size]
     pos = end
-    var kind = kindOf(typ)
+    const kind = kindOf(typ)
     if (kind == 0) continue
     if (nops > 0) {
-      var nm = stripSlashes(name)
+      const nm = stripSlashes(name)
       var hit = false
       var k: usize = 0
       while (k < nops) {
-        var p = stripSlashes(args[o.index + k])
+        const p = stripSlashes(args[o.index + k])
         if (nm == p || (nm.len > p.len && nm[0..p.len] == p && nm[p.len] == '/')) {
           matched.asMutSlice()[k] = true
           hit = true
@@ -247,7 +247,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (mt) {
       line.clear()
       if (verbose) {
-        var bits: u32 = kind == archive.KIND_FILE ? fsx.S_IFREG : (kind == archive.KIND_DIR ? fsx.S_IFDIR : fsx.S_IFLNK)
+        const bits: u32 = kind == archive.KIND_FILE ? fsx.S_IFREG : (kind == archive.KIND_DIR ? fsx.S_IFDIR : fsx.S_IFLNK)
         fsx.modeString(bits | (@cast<u32>(mode) & 0o777), &mut line)
         _ = line.push(' ')
         numconv.pushRadix(&mut line, @cast<u64>(size), 10, 0, false)
@@ -269,7 +269,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       failed = true
       continue
     }
-    var r = archive.extract(a, name, kind, @cast<u32>(mode), mtime, body, link, true, &mut dirs)
+    const r = archive.extract(a, name, kind, @cast<u32>(mode), mtime, body, link, true, &mut dirs)
     if (r != 0) {
       diag.fileError(name, diag.reason(r))
       failed = true

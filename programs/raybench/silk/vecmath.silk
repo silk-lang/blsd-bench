@@ -43,14 +43,14 @@ pub fn length(a: Vec3) -> f64 {
 }
 
 pub fn normalize(a: Vec3) -> Vec3 {
-  var n = length(a)
+  const n = length(a)
   return { .x = a.x / n, .y = a.y / n, .z = a.z / n }
 }
 
 /// tan(fov/2) without libm: fixed Taylor series in Horner order (spec/m1.md).
 pub fn tanHalfFov(fov: f64) -> f64 {
-  var x = fov * (PI / 360.0)
-  var x2 = x * x
+  const x = fov * (PI / 360.0)
+  const x2 = x * x
   var sa: [11]f64 = {}
   var ca: [11]f64 = {}
   sa[0] = 1.0

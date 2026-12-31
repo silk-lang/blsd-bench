@@ -104,7 +104,7 @@ pub fn parse<'a>(a: AllocRef, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
     .dw = 0, .dh = 0, .hasSize = false, .vector = false, .timings = false, .layout = false, .loff = 0, .lpad = 0,
   }
   if (av.len == 0) return .Err(fail.usage(a, "missing command", ""))
-  var c = av[0]
+  const c = av[0]
   if (c == "help" || c == "--help") {
     o.help = true
     return .Ok(o)
@@ -112,13 +112,13 @@ pub fn parse<'a>(a: AllocRef, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
   o.cmd = command(c)
   if (o.cmd == C_NONE) return .Err(fail.usage(a, "unknown command ", c))
   o.name = c
-  var sized = o.cmd == C_RESIZE || o.cmd == C_PIPELINE
+  const sized = o.cmd == C_RESIZE || o.cmd == C_PIPELINE
   var seen: [5]bool = { false, false, false, false, false }
   var i: usize = 1
   while (i < av.len) {
-    var arg = av[i]
+    const arg = av[i]
     if (arg.len >= 2 && arg[0] == '-' && arg[1] == '-') {
-      var k = optionKey(arg)
+      const k = optionKey(arg)
       if (k == K_NONE || (k == K_SIZE && !sized)) return .Err(fail.usage(a, "unknown option ", arg))
       if (seen[k]) return .Err(fail.usage(a, "duplicate option ", arg))
       seen[k] = true
@@ -128,7 +128,7 @@ pub fn parse<'a>(a: AllocRef, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
         continue
       }
       if (i + 1 >= av.len) return .Err(fail.usage(a, "missing value for ", arg))
-      var v = av[i + 1]
+      const v = av[i + 1]
       if (k == K_OUT) {
         if (v.len == 0) return .Err(fail.usage(a, "bad value for --out", ""))
         o.out = v
@@ -142,7 +142,7 @@ pub fn parse<'a>(a: AllocRef, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
           return .Err(fail.usage(a, "bad value for --impl", ""))
         }
       } else if (k == K_SIZE) {
-        var xi = indexOf(v, 'x')
+        const xi = indexOf(v, 'x')
         if (xi == v.len || !dimField(v[0..xi], &mut o.dw) || !dimField(v[xi + 1..v.len], &mut o.dh)) {
           return .Err(fail.usage(a, "bad value for --size", ""))
         }
@@ -151,7 +151,7 @@ pub fn parse<'a>(a: AllocRef, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
         }
         o.hasSize = true
       } else {
-        var ci = indexOf(v, ':')
+        const ci = indexOf(v, ':')
         if (ci == v.len || !smallField(v[0..ci], 31, &mut o.loff) || !smallField(v[ci + 1..v.len], 63, &mut o.lpad)) {
           return .Err(fail.usage(a, "bad value for --test-layout", ""))
         }

@@ -44,7 +44,7 @@ fn textKey<'a>(d: &'a [u8], md: &Mode) -> &'a [u8] {
   if (md.field == 0) return d
   var i: usize = 0
   if (md.sep >= 0) {
-    var c = @cast<u8>(md.sep)
+    const c = @cast<u8>(md.sep)
     var seen: usize = 0
     while (seen + 1 < md.field) {
       while (i < d.len && d[i] != c) i++
@@ -66,7 +66,7 @@ fn textKey<'a>(d: &'a [u8], md: &Mode) -> &'a [u8] {
 }
 
 fn numberKey<'a>(line: &'a [u8], md: &Mode) -> Decimal<'a> {
-  var d = textKey(line, md)
+  const d = textKey(line, md)
   var i: usize = 0
   while (i < d.len && isBlank(d[i])) i++
   var neg = false
@@ -102,18 +102,18 @@ fn compareNumbers(a: &Decimal, b: &Decimal) -> Ordering {
 
 fn magnitude(a: &Decimal, b: &Decimal) -> Ordering {
   if (a.whole.len != b.whole.len) return a.whole.len < b.whole.len ? .Less : .Greater
-  var order = compareText(&a.whole, &b.whole)
+  const order = compareText(&a.whole, &b.whole)
   return order == .Equal ? compareText(&a.fraction, &b.fraction) : order
 }
 
 /// The complete ordering: key, then whole content.
 fn byText(a: &Item<&[u8]>, b: &Item<&[u8]>) -> Ordering {
-  var order = compareText(&a.key, &b.key)
+  const order = compareText(&a.key, &b.key)
   return order == .Equal ? compareText(&a.text, &b.text) : order
 }
 
 fn byNumber(a: &Item<Decimal>, b: &Item<Decimal>) -> Ordering {
-  var order = compareNumbers(&a.key, &b.key)
+  const order = compareNumbers(&a.key, &b.key)
   return order == .Equal ? compareText(&a.text, &b.text) : order
 }
 
@@ -123,17 +123,17 @@ fn sortLines<'a, Key: 'a>(inputs: &'a [ByteBuf], md: &Mode, keyOf: *fn(&'a [u8],
   var items = Vec<Item<'a, Key>>.new(heap.allocRef())
   var k: usize = 0
   while (k < inputs.len) {
-    var d = inputs[k].asBytes()
+    const d = inputs[k].asBytes()
     var pos: usize = 0
     while (pos < d.len) {
-      var e = lines.endOf(d, pos)
-      var text = lines.chomp(d[pos..e])
+      const e = lines.endOf(d, pos)
+      const text = lines.chomp(d[pos..e])
       _ = items.push({ .text = text, .key = keyOf(text, md) })
       pos = e
     }
     k = k + 1
   }
-  var v = items.asMutSlice()
+  const v = items.asMutSlice()
   slice.sortBy<Item<'a, Key>>(v, compareItems)
   if (md.reverse) slice.reverse<Item<'a, Key>>(v)
   var i: usize = 0
@@ -155,7 +155,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveT = false
   var tArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "rnuk:t:")
+    const c = opts.next(&mut o, args, "rnuk:t:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'r') md.reverse = true
@@ -171,7 +171,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
   }
   if (haveK) {
-    var f = numconv.parsePositive(kArg)
+    const f = numconv.parsePositive(kArg)
     if (f < 0) return diag.usage("invalid number: ", kArg)
     md.field = @cast<usize>(f)
   }
@@ -182,9 +182,9 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var inputs = Vec<ByteBuf>.new(heap.allocRef())
   var failed = false
   var k = o.index
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   while (k < args.len || (nops == 0 && k == o.index)) {
-    var op: &[u8] = nops == 0 ? "-" : args[k]
+    const op: &[u8] = nops == 0 ? "-" : args[k]
     var data = ByteBuf.new(heap.allocRef())
     if (!stream.readOrReport(op, &mut data)) failed = true
     _ = inputs.push(data)

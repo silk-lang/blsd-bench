@@ -6,12 +6,12 @@
      }
 -    // Leaf split: form the LC + 1 rows in scratch, left keeps the first half.
 +    // Leaf split: form the LC + 1 rows in scratch, left keeps three quarters of LC.
-     var total = n + 1
--    var half = total / 2
-+    var half = (3 * n) / 4
+     const total = n + 1
+-    const half = total / 2
++    const half = (3 * n) / 4
      var oldNext: u64 = 0
      {
-       var d = self.pg.buf.asSlice()
+       const d = self.pg.buf.asSlice()
 @@ -303,12 +303,17 @@
    havePrev: bool,
    prevId: i64,
@@ -41,8 +41,8 @@
    var c = newCursor(a, t, false, hi)
 +  c.left = max
    if (lo > hi || tr.pg.tables[@cast<usize>(t)].root == 0) return .Ok(c)
-   var leaf = try tr.descend(a, t, lo)
-   var d = tr.pg.buf.asSlice()
+   const leaf = try tr.descend(a, t, lo)
+   const d = tr.pg.buf.asSlice()
 @@ -370,9 +376,11 @@
            self.havePrev = true
            self.prevId = id
@@ -74,7 +74,7 @@
 -      it.cur = try rangeStart(a, tr, t, it.acc.lo, it.acc.hi)
 +      it.cur = try rangeStart(a, tr, t, it.acc.lo, it.acc.hi, NO_LIMIT)
      }
-     var w = e.wb(t)
+     const w = e.wb(t)
      if (w.map.len() > 0) {
 @@ -328,7 +328,7 @@
        .Lt => v < p.val,
@@ -97,11 +97,11 @@
  fn finish(f: &Fail) -> i32 {
    io.eprint("error: ")
 @@ -105,7 +105,7 @@
-     var lo = try key(a, av[s + 3])
-     var hi = try key(a, av[s + 4])
+     const lo = try key(a, av[s + 3])
+     const hi = try key(a, av[s + 4])
      var tr = try openTree(a, av[s + 1], false)
 -    var c = try rangeStart(a, &mut tr, t, lo, hi)
 +    var c = try rangeStart(a, &mut tr, t, lo, hi, 3)
      var r: Row = { .v = {} }
-     var cols = tableCols(t)
+     const cols = tableCols(t)
      while (try c.next(a, &mut tr, &mut r)) emitCols(o, &r, cols)

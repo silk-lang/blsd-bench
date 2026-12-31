@@ -85,7 +85,7 @@ fn off() -> Drive { return Drive { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f } }
 
 impl Joint {
   fn make(hold: Hold, turn: Turn, anchor: Vec3, axis: Vec3) -> Joint {
-    var o = vec(0.0f, 0.0f, 0.0f)
+    const o = vec(0.0f, 0.0f, 0.0f)
     return Joint {
       hold, turn, anchor, o, false, false, axis, o, false, o, o, false, 0, off(), 1.0f, -1.0f, 0.0f, off(), off(), 0.0f, 0.0f,
       1.0f, 0.0f, 0.0f, 0.0f, false, 0,

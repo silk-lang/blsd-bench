@@ -13,7 +13,7 @@ extern fn _exit(status: i32)
 fn drain(data: &[u8]) {
   var off: usize = 0
   while (off < data.len) {
-    var w = unsafe { os_fs.write(1, @cast<*const void>(data.ptr + off), data.len - off) }
+    const w = unsafe { os_fs.write(1, @cast<*const void>(data.ptr + off), data.len - off) }
     if (w < 0) {
       if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
       diag.say("write error")
@@ -24,7 +24,7 @@ fn drain(data: &[u8]) {
 }
 
 pub fn flush() {
-  var n = unsafe { _outLen }
+  const n = unsafe { _outLen }
   if (n > 0) {
     unsafe {
       drain(_out[0..n])
@@ -105,12 +105,12 @@ pub fn openInput(operand: &[u8]) -> i32 {
   if (operand.len == 1 && operand[0] == '-') return 0
   var path = ByteBuf.new(heap.allocRef())
   _ = path.pushBytes(operand)
-  var cpath = match path.asCStr() {
+  const cpath = match path.asCStr() {
     .Ok(p) => p,
     .Err(_) => { return -1 },
   }
   while (true) {
-    var fd = unsafe { os_fs.open(cpath, os_fs.O_RDONLY) }
+    const fd = unsafe { os_fs.open(cpath, os_fs.O_RDONLY) }
     if (fd < 0 && errno() == os_fs.EINTR) continue
     return fd
   }
@@ -122,14 +122,14 @@ pub fn openInput(operand: &[u8]) -> i32 {
 pub fn openOutput(operand: &[u8], append: bool) -> i32 {
   var path = ByteBuf.new(heap.allocRef())
   _ = path.pushBytes(operand)
-  var cpath = match path.asCStr() {
+  const cpath = match path.asCStr() {
     .Ok(p) => p,
     .Err(_) => { return -1 },
   }
-  var flags = os_fs.O_WRONLY | os_fs.O_CREAT | (append ? os_fs.O_APPEND : os_fs.O_TRUNC)
-  var mode: u32 = 0o666
+  const flags = os_fs.O_WRONLY | os_fs.O_CREAT | (append ? os_fs.O_APPEND : os_fs.O_TRUNC)
+  const mode: u32 = 0o666
   while (true) {
-    var fd = unsafe { os_fs.open(cpath, flags, mode) }
+    const fd = unsafe { os_fs.open(cpath, flags, mode) }
     if (fd < 0 && errno() == os_fs.EINTR) continue
     return fd
   }
@@ -140,7 +140,7 @@ pub fn openOutput(operand: &[u8], append: bool) -> i32 {
 pub fn writeFd(fd: i32, data: &[u8]) -> bool {
   var off: usize = 0
   while (off < data.len) {
-    var w = unsafe { os_fs.write(fd, @cast<*const void>(data.ptr + off), data.len - off) }
+    const w = unsafe { os_fs.write(fd, @cast<*const void>(data.ptr + off), data.len - off) }
     if (w < 0) {
       if (errno() == os_fs.EINTR) continue
       return false
@@ -159,7 +159,7 @@ pub fn closeInput(fd: i32) {
 /// read(2) into buf retrying EINTR; -1 with errno on failure.
 pub fn read(fd: i32, buf: []u8) -> i64 {
   while (true) {
-    var r = unsafe { os_fs.read(fd, @cast<*void>(buf.ptr), buf.len) }
+    const r = unsafe { os_fs.read(fd, @cast<*void>(buf.ptr), buf.len) }
     if (r < 0 && errno() == os_fs.EINTR) continue
     return r
   }
@@ -170,7 +170,7 @@ pub fn read(fd: i32, buf: []u8) -> i64 {
 pub fn readAll(fd: i32, out: &mut ByteBuf) -> i32 {
   var tmp: [65536]u8 = {}
   while (true) {
-    var r = read(fd, tmp[0..65536])
+    const r = read(fd, tmp[0..65536])
     if (r < 0) return -1
     if (r == 0) return 0
     _ = out.pushBytes(tmp[0..@cast<usize>(r)])
@@ -181,17 +181,17 @@ pub fn readAll(fd: i32, out: &mut ByteBuf) -> i32 {
 /// Appends the whole contents of operand ("-" is stdin) to out; 0, or the
 /// errno of the failed open or read.
 pub fn readFile(operand: &[u8], out: &mut ByteBuf) -> i32 {
-  var fd = openInput(operand)
+  const fd = openInput(operand)
   if (fd < 0) return errno()
-  var st = readAll(fd, out)
-  var err = st < 0 ? errno() : 0
+  const st = readAll(fd, out)
+  const err = st < 0 ? errno() : 0
   closeInput(fd)
   return err
 }
 
 /// readFile, reporting a failure with the file diagnostic; false then.
 pub fn readOrReport(operand: &[u8], out: &mut ByteBuf) -> bool {
-  var err = readFile(operand, out)
+  const err = readFile(operand, out)
   if (err != 0) {
     diag.fileError(operand, diag.reason(err))
     return false

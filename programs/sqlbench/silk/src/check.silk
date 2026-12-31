@@ -36,21 +36,21 @@ fn inBounds(k: i64, bd: &Bounds) -> bool {
 /// Validates the subtree at page p, `level` levels below the root (root is
 /// 1), whose keys must lie in bd.
 fn walk(a: AllocRef, w: &mut Walk, t: u32, p: u64, level: u32, depth: u32, bd: Bounds) -> Result<bool, Fail> {
-  var own = w.owner.asMutSlice()
+  const own = w.owner.asMutSlice()
   if (own[@cast<usize>(p)] != 0) return .Err(fail(a, 2, "format: page reached twice"))
   own[@cast<usize>(p)] = @cast<u8>(t + 1)
   var buf: [4096]u8 = {}
-  var d = buf[..]
+  const d = buf[..]
   if (!readPage(w.fd, d, 0, p * 4096)) return .Err(fail(a, 2, "format: truncated page"))
-  var msg = pageError(d, 0, w.pageCount)
+  const msg = pageError(d, 0, w.pageCount)
   if (msg.len != 0) return .Err(fail(a, 2, msg))
-  var want = level < depth ? KIND_INTERNAL : KIND_LEAF
+  const want = level < depth ? KIND_INTERNAL : KIND_LEAF
   if (pageKind(d, 0) != want || pageTable(d, 0) != t) {
     return .Err(fail(a, 2, "format: unexpected page kind or table"))
   }
-  var n = pageCount(d, 0)
+  const n = pageCount(d, 0)
   if (want == KIND_LEAF) {
-    var rb = 8 * tableCols(t)
+    const rb = 8 * tableCols(t)
     for (var i: usize = 0; i < n; i++) {
       if (!inBounds(leafKey(d, 0, rb, i), &bd)) return .Err(fail(a, 2, "format: key outside parent bounds"))
     }
@@ -82,9 +82,9 @@ fn walk(a: AllocRef, w: &mut Walk, t: u32, p: u64, level: u32, depth: u32, bd: B
 /// Validates the file and returns the success line. `stats` receives the
 /// pager's counter line (only the header read: pages are read outside the cache).
 pub fn checkFile(a: AllocRef, path: str, stats: &mut ByteBuf) -> Result<ByteBuf, Fail> {
-  var pg = try Pager.open(a, path, false)
-  var pc = pg.pageCount
-  var owner = match Vec<u8>.zeroed(a, @cast<usize>(pc)) {
+  const pg = try Pager.open(a, path, false)
+  const pc = pg.pageCount
+  const owner = match Vec<u8>.zeroed(a, @cast<usize>(pc)) {
     .Ok(v) => v,
     .Err(_) => { return .Err(oom(a)) },
   }
@@ -94,25 +94,25 @@ pub fn checkFile(a: AllocRef, path: str, stats: &mut ByteBuf) -> Result<ByteBuf,
   }
   var counts: [2]u64 = { 0, 0 }
   for (var t: u32 = 0; t < 2; t++) {
-    var m = pg.tables[@cast<usize>(t)]
+    const m = pg.tables[@cast<usize>(t)]
     counts[@cast<usize>(t)] = m.rows
     if (m.root == 0) continue
     w.leaves.clear()
     w.nexts.clear()
     w.rows = 0
-    var bd: Bounds = { .hasLo = false, .lo = 0, .hasHi = false, .hi = 0 }
+    const bd: Bounds = { .hasLo = false, .lo = 0, .hasHi = false, .hi = 0 }
     _ = try walk(a, &mut w, t, m.root, 1, m.depth, bd)
     // The leaf chain from the first leaf visits exactly the tree's leaves, left to right.
-    var lv = w.leaves.asSlice()
-    var nx = w.nexts.asSlice()
+    const lv = w.leaves.asSlice()
+    const nx = w.nexts.asSlice()
     if (lv[0] != m.first) return .Err(fail(a, 2, "format: first leaf is not the leftmost leaf"))
     for (var i: usize = 0; i < lv.len; i++) {
-      var want: u64 = i + 1 < lv.len ? lv[i + 1] : 0u64
+      const want: u64 = i + 1 < lv.len ? lv[i + 1] : 0u64
       if (nx[i] != want) return .Err(fail(a, 2, "format: leaf chain does not match the tree"))
     }
     if (w.rows != m.rows) return .Err(fail(a, 2, "format: row count mismatch"))
   }
-  var own = w.owner.asSlice()
+  const own = w.owner.asSlice()
   for (var p: usize = 1; p < own.len; p++) {
     if (own[p] == 0) return .Err(fail(a, 2, "format: page not in any tree"))
   }

@@ -10,7 +10,7 @@ import lib.stream
 /// Writes data to a new file name (0666 before the umask); false after
 /// reporting a failure.
 fn writeFile(name: &[u8], data: &[u8]) -> bool {
-  var fd = stream.openOutput(name, false)
+  const fd = stream.openOutput(name, false)
   if (fd < 0) {
     diag.fileError(name, diag.reason(stream.errno()))
     return false
@@ -35,9 +35,9 @@ fn suffix(k: u64, width: usize, out: &mut ByteBuf) -> bool {
     }
     if (k >= limit) return false
   }
-  var start = out.len()
+  const start = out.len()
   _ = out.pushRepeated('a', width)
-  var m = out.asMutBytes()
+  const m = out.asMutBytes()
   var x = k
   var p = start + width
   while (p > start && x > 0) {
@@ -57,7 +57,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var bArg: &'static [u8] = ""
   var aArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "l:b:a:")
+    const c = opts.next(&mut o, args, "l:b:a:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'l') {
@@ -76,25 +76,25 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (haveL && haveB) return diag.usageMsg("conflicting options")
   var width: usize = 2
   if (haveA) {
-    var w = numconv.parsePositive(aArg)
+    const w = numconv.parsePositive(aArg)
     if (w < 0) return diag.usage("invalid number: ", aArg)
     width = @cast<usize>(w)
   }
-  var sArg: &'static [u8] = haveB ? bArg : (haveL ? lArg : "1000")
-  var sz = numconv.parsePositive(sArg)
+  const sArg: &'static [u8] = haveB ? bArg : (haveL ? lArg : "1000")
+  const sz = numconv.parsePositive(sArg)
   if (sz < 0) return diag.usage("invalid number: ", sArg)
-  var size = @cast<usize>(sz)
-  var n = args.len - o.index
+  const size = @cast<usize>(sz)
+  const n = args.len - o.index
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var prefix: &[u8] = n > 1 ? args[o.index + 1] : "x"
-  var al = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const prefix: &[u8] = n > 1 ? args[o.index + 1] : "x"
+  const al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
-  var d = buf.asBytes()
+  const d = buf.asBytes()
   var idx = Vec<usize>.new(al)
   if (!haveB) lines.index(d, &mut idx)
-  var x = idx.asSlice()
+  const x = idx.asSlice()
   var name = ByteBuf.new(al)
   var k: u64 = 0
   var pos: usize = 0
@@ -104,7 +104,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (haveB) {
       end = d.len - pos > size ? pos + size : d.len
     } else {
-      var nli = x.len - 1 - li > size ? li + size : x.len - 1
+      const nli = x.len - 1 - li > size ? li + size : x.len - 1
       end = x[nli]
       li = nli
     }

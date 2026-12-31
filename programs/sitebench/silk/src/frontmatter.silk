@@ -21,14 +21,14 @@ pub struct FrontMatter {
 
 /// `-?[0-9]+`, no leading zeros, no `-0`, |n| <= 1000000.
 fn parseWeight(v: &[u8], out: &mut i64) -> bool {
-  var neg = v.len > 0 && v[0] == '-'
-  var s: usize = neg ? 1 : 0
-  var nd = v.len - s
+  const neg = v.len > 0 && v[0] == '-'
+  const s: usize = neg ? 1 : 0
+  const nd = v.len - s
   if (nd == 0 || nd > 7) return false
   if (nd > 1 && v[s] == '0') return false
   var n: i64 = 0
   for (var i: usize = s; i < v.len; i++) {
-    var c = v[i]
+    const c = v[i]
     if (c < '0' || c > '9') return false
     n = n * 10 + @cast<i64>(c - '0')
   }
@@ -45,8 +45,8 @@ fn isTagChar(c: u8) -> bool {
 /// `[a, b]`; items trimmed of spaces, [a-z0-9-]+, no duplicates.
 fn parseTags(data: &[u8], v: Span, out: &mut Vec<Span>) -> bool {
   if (v.end - v.start < 2 || data[v.start] != '[' || data[v.end - 1] != ']') return false
-  var b = v.start + 1
-  var e = v.end - 1
+  const b = v.start + 1
+  const e = v.end - 1
   var allSp = true
   for (var i: usize = b; i < e; i++) {
     if (data[i] != ' ') {
@@ -67,8 +67,8 @@ fn parseTags(data: &[u8], v: Span, out: &mut Vec<Span>) -> bool {
     for (var i: usize = s; i < t; i++) {
       if (!isTagChar(data[i])) return false
     }
-    var tag = slice(data, span(s, t))
-    var ts = out.asSlice()
+    const tag = slice(data, span(s, t))
+    const ts = out.asSlice()
     for (var k: usize = 0; k < ts.len; k++) {
       if (slice(data, ts[k]) == tag) return false
     }
@@ -90,17 +90,17 @@ pub fn parseFrontMatter(a: AllocRef, data: &[u8], lines: &[Span], path: &[u8], t
   }
   var seen: u8 = 0
   for (var i: usize = 1; i < lines.len; i++) {
-    var ln = lines[i]
+    const ln = lines[i]
     if (spanEq(data, ln, "---")) {
       if ((seen & 1) == 0) return .Err(siteError(a, MISSING_TITLE, path, ln.start))
       fm.bodyLine = i + 1
       return .Ok(fm)
     }
     if (isBlank(data, ln)) continue
-    var e = parseEntry(data, ln)
+    const e = parseEntry(data, ln)
     if (!e.ok) return .Err(siteError(a, FRONT_MATTER, path, ln.start))
-    var key = slice(data, e.key)
-    var v = slice(data, e.value)
+    const key = slice(data, e.key)
+    const v = slice(data, e.value)
     var bit: u8 = 0
     if (bytesEq(key, "title")) {
       bit = 1
@@ -127,7 +127,7 @@ pub fn parseFrontMatter(a: AllocRef, data: &[u8], lines: &[Span], path: &[u8], t
       ok = bytesEq(v, "true") || bytesEq(v, "false")
       fm.draft = bytesEq(v, "true")
     } else {
-      var t = tpls.find(v)
+      const t = tpls.find(v)
       ok = t != NONE && !bytesEq(v, "nav") && v[0] != '_'
       fm.template = t
       fm.templateOff = ln.start

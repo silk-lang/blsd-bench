@@ -1,6 +1,6 @@
 --- a/bvh.silk
 +++ b/bvh.silk
-@@ -11,7 +11,7 @@ import vecmath { Vec3, v3, TMIN, TMAX, ROBUST }
+@@ -11,7 +11,7 @@
  import scene { Prim, PRIM_SPHERE }
  import intersect { GPrim, Hit, Counters, hitPrim }
  
@@ -11,7 +11,7 @@
  /// Leaf: prims order[first..first+cnt].
 --- a/main.silk
 +++ b/main.silk
-@@ -22,7 +22,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
+@@ -22,7 +22,7 @@
    match run(a, rest) {
      .Ok(_) => { return 0 },
      .Err(f) => {
@@ -22,7 +22,7 @@
      },
 --- a/render.silk
 +++ b/render.silk
-@@ -23,7 +23,7 @@ import ppm { newImage }
+@@ -23,7 +23,7 @@
  pub const TILE: u32 = 16
  const OFFSET: f64 = 1e-6
  /// Scale of the ambient term (spec/m4.md "ambient" edit).
@@ -31,7 +31,7 @@
  
  pub struct RenderStats {
    pub primary: u64,
-@@ -253,8 +253,8 @@ fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+@@ -253,8 +253,8 @@
          var sx: f64 = 0.5
          var sy: f64 = 0.5
          if (spp != 1) {
@@ -40,11 +40,11 @@
 +          sx = rand01(c.seed, 1, pix, s, 0)
 +          sy = rand01(c.seed, 1, pix, s, 1)
          }
-         var d = rayDir(&c.cam, i, j, sx, sy)
+         const d = rayDir(&c.cam, i, j, sx, sy)
          wk.primary += 1
 --- a/sampling.silk
 +++ b/sampling.silk
-@@ -8,13 +8,14 @@ pub fn mix64(x: u64) -> u64 {
+@@ -8,13 +8,14 @@
    return z ^ (z >> 31)
  }
  
