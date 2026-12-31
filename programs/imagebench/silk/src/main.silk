@@ -212,10 +212,12 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
   var ba = try newBuf(a, pipe ? &o : &noLayout, pipe ? ow : 1, pipe ? oh : 1, GUARD_OUT)
   var bb = try newBuf(a, pipe ? &o : &noLayout, pipe ? ow : 1, pipe ? oh : 1, GUARD_OUT)
   var tmpLen = (o.cmd == cli.C_BLUR || pipe) ? ow * oh * 4 : 1
-  var tmpMem = match Vec<u16>.zeroed(a, tmpLen + 31) {
+  // Touched before the timer (spec/m2.md), like the output buffers below.
+  var tmpMem = match Vec<u16>.withCapacity(a, tmpLen + 31) {
     .Ok(v) => v,
     .Err(_) => { return .Err(fail .memory(a)) },
   }
+  _ = tmpMem.pushRepeated(0xA5A5, tmpLen + 31)
   var tAddr = @cast<usize>(tmpMem.asSlice().ptr)
   var tOff = ((64 - tAddr % 64) % 64) / 2
   var zeroTap: AxisTap = { .p0 = 0, .p1 = 0, .w0 = 0, .w1 = 0 }
@@ -237,10 +239,6 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
     fillBytes(out.mem.asMutSlice())
     fillBytes(ba.mem.asMutSlice())
     fillBytes(bb.mem.asMutSlice())
-  }
-  {
-    var t = tmpMem.asMutSlice()
-    for (var i: usize = 0; i < t.len; i++) t[i] = 0xA5A5
   }
   var vec = o.vector
   var t0 = Instant.now()
