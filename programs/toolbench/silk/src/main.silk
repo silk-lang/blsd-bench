@@ -1,7 +1,7 @@
 // toolb dispatcher (spec/m1.md 1.2): multi-call or argv[0] name.
 import std.env
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.stream
 import registry
 
@@ -52,8 +52,7 @@ fn run(i: usize, args: &[str<'static>]) -> i32 {
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   // Sound: argc and argv are the unchanged parameters of main.
   var args = match unsafe { env.argsFromMain(a, argc, argv) } {
     .Ok(v) => v,

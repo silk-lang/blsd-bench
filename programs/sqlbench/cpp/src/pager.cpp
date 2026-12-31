@@ -62,7 +62,8 @@ void Stats::print(std::FILE* to) const {
   std::fputs(line.c_str(), to);
 }
 
-Pager::Pager(const std::string& path, Mode mode) : slots_(SlotCount, None) {
+Pager::Pager(const std::string& path, Mode mode)
+    : memory_(std::make_unique_for_overwrite<std::uint8_t[]>(CacheFrames * PageSize)), slots_(SlotCount, None) {
   frames_.reserve(CacheFrames);
   if (mode == Mode::Create) {
     fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0666);
@@ -145,7 +146,7 @@ void Pager::flush() {
   std::ranges::sort(changed, {}, &Frame::page);
   for (Frame* f : changed) {
     f->dirty = false;
-    writePage(f->page, f->data.get());
+    writePage(f->page, f->data);
   }
   std::array<std::uint8_t, PageSize> page{};
   std::uint8_t* h = page.data();
@@ -220,7 +221,7 @@ void Pager::makeNewest(std::int32_t frame) {
 std::int32_t Pager::takeFrame() {
   if (spare_ != None) return std::exchange(spare_, None);
   if (frames_.size() < CacheFrames) {
-    frames_.emplace_back().data = std::make_unique_for_overwrite<std::uint8_t[]>(PageSize);
+    frames_.emplace_back().data = memory_.get() + frames_.size() * PageSize;
     return static_cast<std::int32_t>(frames_.size() - 1);
   }
   const std::int32_t frame = oldest_;
@@ -229,7 +230,7 @@ std::int32_t Pager::takeFrame() {
   removeSlot(f.page);
   if (std::exchange(f.dirty, false)) {
     spare_ = frame;  // Unless the page gets written.
-    writePage(f.page, f.data.get());
+    writePage(f.page, f.data);
     spare_ = None;
   }
   return frame;
@@ -246,7 +247,7 @@ Frame& Pager::fetch(std::uint64_t page, TableId table, PageKind kind) {
   } else {
     frame = takeFrame();
     spare_ = frame;  // Unless it turns out to be a good page.
-    std::uint8_t* data = frames_[static_cast<std::size_t>(frame)].data.get();
+    std::uint8_t* data = frames_[static_cast<std::size_t>(frame)].data;
     switch (readPage(fd_, page, data)) {
       case ReadResult::Failed: throw ioError("cannot read page ", page);
       case ReadResult::Truncated: throw formatError("truncated page");
@@ -260,7 +261,7 @@ Frame& Pager::fetch(std::uint64_t page, TableId table, PageKind kind) {
     makeNewest(frame);
   }
   Frame& f = frames_[static_cast<std::size_t>(frame)];
-  if (!Page(f.data.get()).is(kind, table)) throw formatError("unexpected page kind or table at page ", page);
+  if (!Page(f.data).is(kind, table)) throw formatError("unexpected page kind or table at page ", page);
   return f;
 }
 
@@ -269,7 +270,7 @@ Frame& Pager::allocate() {
   Frame& f = frames_[static_cast<std::size_t>(frame)];
   f.page = pageCount_++;
   f.dirty = true;
-  std::memset(f.data.get(), 0, PageSize);
+  std::memset(f.data, 0, PageSize);
   addSlot(f.page, frame);
   makeNewest(frame);
   stats.pageAllocs++;

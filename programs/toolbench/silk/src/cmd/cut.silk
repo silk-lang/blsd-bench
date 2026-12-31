@@ -1,7 +1,7 @@
 // cut -b LIST | -f LIST [-d SEP] [-s] [FILE] (spec/small.md)
 import std.collections { Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
@@ -158,8 +158,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   if (haveB && haveF) return diag.usageMsg("conflicting options")
   if (!haveB && !haveF) return diag.usageMsg("missing option")
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var ranges = Vec<Range>.new(a)
   var list = haveB ? bArg : fArg
   if (!parseList(list, &mut ranges)) return diag.usage("invalid argument: ", list)

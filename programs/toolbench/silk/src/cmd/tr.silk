@@ -1,7 +1,7 @@
 // tr [-ds] SET1 [SET2] (spec/small.md): reads stdin only.
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -90,8 +90,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (needs2 && n < 2) return diag.usageMsg("missing operand")
   var maxOps: usize = allows2 ? 2 : 1
   if (n > maxOps) return diag.usage("extra operand: ", args[o.index + maxOps])
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var set1 = ByteBuf.new(a)
   var set2 = ByteBuf.new(a)
   var scratchA = ByteBuf.new(a)

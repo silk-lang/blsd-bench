@@ -1,6 +1,6 @@
 --- a/src/plan.cpp
 +++ b/src/plan.cpp
-@@ -129,7 +129,7 @@
+@@ -129,7 +129,7 @@ bool Filter::passes(const Row& row) cons
      case Comparison::Less: return v < value;
      case Comparison::LessEqual: return v <= value;
      case Comparison::Greater: return v > value;

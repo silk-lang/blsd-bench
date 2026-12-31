@@ -28,7 +28,7 @@ struct Stats {
 
 struct Frame {
   std::uint64_t page = 0;
-  std::unique_ptr<std::uint8_t[]> data;
+  std::uint8_t* data = nullptr;
   std::int32_t older = -1, newer = -1;
   bool dirty = false;
 };
@@ -78,6 +78,7 @@ class Pager {
   int fd_ = -1;
   std::uint64_t pageCount_ = 1;
   std::array<TableTree, 2> trees_;
+  std::unique_ptr<std::uint8_t[]> memory_;  // The pages of all frames, one after the other.
   std::vector<Frame> frames_;           // Grows up to CacheFrames and never moves.
   std::int32_t oldest_ = None, newest_ = None;
   std::int32_t spare_ = None;           // A frame without a page, to use first.

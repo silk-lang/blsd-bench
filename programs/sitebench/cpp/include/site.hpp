@@ -34,6 +34,6 @@ struct SearchIndex {
     std::string json;
     std::size_t terms;
 };
-SearchIndex renderSearch(std::span<Page* const> pages);
+SearchIndex renderSearch(std::span<Page* const> pages, const Vocabulary& vocabulary);
 
 }  // namespace siteb

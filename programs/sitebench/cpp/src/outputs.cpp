@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <numeric>
 #include <tuple>
 
 #include "html.hpp"
 #include "site.hpp"
+#include "text.hpp"
 
 namespace siteb {
 
@@ -30,24 +32,23 @@ std::string renderSitemap(const Config& config, std::span<Page* const> pages) {
     return out + "</urlset>\n";
 }
 
-SearchIndex renderSearch(std::span<Page* const> pages) {
+SearchIndex renderSearch(std::span<Page* const> pages, const Vocabulary& vocabulary) {
     struct Posting {
         std::size_t page, count;
     };
-    struct Term {
-        std::string_view text;
-        std::vector<Posting> postings;
-    };
-    std::vector<Term> terms;
-    std::unordered_map<std::string_view, std::size_t> numbers;
-    for (std::size_t i = 0; i < pages.size(); i++) {
-        for (const auto& [text, count] : pages[i]->terms) {
-            const auto [entry, isNew] = numbers.try_emplace(text, terms.size());
-            if (isNew) terms.push_back({text, {}});
-            terms[entry->second].postings.push_back({i, count});
-        }
-    }
-    std::ranges::sort(terms, {}, &Term::text);
+    // Where the postings of each word start, and where those of the last one end.
+    std::vector<std::size_t> starts(vocabulary.size() + 1);
+    for (const Page* p : pages)
+        for (const TermCount& t : p->terms) starts[t.word + 1]++;
+    std::partial_sum(starts.begin(), starts.end(), starts.begin());
+    std::vector<Posting> postings(starts.back());
+    std::vector<std::size_t> next = starts;
+    for (std::size_t i = 0; i < pages.size(); i++)
+        for (const TermCount& t : pages[i]->terms) postings[next[t.word]++] = {i, t.count};
+    std::vector<std::size_t> words;
+    for (std::size_t w = 0; w < vocabulary.size(); w++)
+        if (starts[w] != starts[w + 1]) words.push_back(w);
+    std::ranges::sort(words, {}, [&](std::size_t w) { return vocabulary[w]; });
 
     std::string out = "{\"pages\":[\n";
     std::string_view separator;
@@ -62,20 +63,24 @@ SearchIndex renderSearch(std::span<Page* const> pages) {
     }
     out += "\n],\"terms\":[\n";
     separator = {};
-    for (const Term& t : terms) {
+    for (std::size_t w : words) {
         out += separator;
         separator = ",\n";
         out += '[';
-        appendJson(out, t.text);
+        appendJson(out, vocabulary[w]);
         out += ",[";
-        for (const Posting& p : t.postings) {
-            if (&p != &t.postings.front()) out += ',';
-            ((((out += '[') += std::to_string(p.page)) += ',') += std::to_string(p.count)) += ']';
+        for (std::size_t i = starts[w]; i < starts[w + 1]; i++) {
+            if (i != starts[w]) out += ',';
+            out += '[';
+            appendNumber(out, postings[i].page);
+            out += ',';
+            appendNumber(out, postings[i].count);
+            out += ']';
         }
         out += "]]";
     }
     out += "\n]}\n";
-    return {std::move(out), terms.size()};
+    return {std::move(out), words.size()};
 }
 
 }  // namespace siteb

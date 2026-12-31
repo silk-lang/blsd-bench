@@ -298,6 +298,7 @@ pub struct Cursor {
   idx: usize,
   n: usize,
   nextLeaf: u64,
+  hops: u64,
   seen: Vec<bool>,
   havePrev: bool,
   prevId: i64,
@@ -307,7 +308,7 @@ pub struct Cursor {
 fn newCursor(a: AllocRef, t: u32, isScan: bool, hi: i64) -> Cursor {
   return {
     .table = t, .cols = tableCols(t), .active = false, .isScan = isScan, .hi = hi, .base = 0, .idx = 0,
-    .n = 0, .nextLeaf = 0, .seen = Vec<bool>.new(a), .havePrev = false, .prevId = 0, .total = 0,
+    .n = 0, .nextLeaf = 0, .hops = 0, .seen = Vec<bool>.new(a), .havePrev = false, .prevId = 0, .total = 0,
   }
 }
 
@@ -386,6 +387,9 @@ impl Cursor {
         var sn = self.seen.asMutSlice()
         if (sn[@cast<usize>(p)]) return .Err(fail(a, 2, "format: leaf chain cycle"))
         sn[@cast<usize>(p)] = true
+      } else {
+        self.hops++
+        if (self.hops >= tr.pg.pageCount) return .Err(fail(a, 2, "format: leaf chain cycle"))
       }
       var b = try tr.pg.fetch(a, p, self.table, KIND_LEAF)
       var d = tr.pg.buf.asSlice()

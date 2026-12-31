@@ -1,8 +1,8 @@
 // stat [-L] [-c FORMAT] PATH... (spec/standard.md)
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -19,8 +19,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == 'c') format = o.arg
   }
   if (o.index >= args.len) return diag.usageMsg("missing operand")
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var line = ByteBuf.new(al)
   var status: i32 = 0
   var k = o.index

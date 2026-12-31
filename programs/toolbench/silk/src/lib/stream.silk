@@ -1,8 +1,8 @@
 // Buffered stdout and input files (spec/m1.md 1.1, 1.4).
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import std.os.fs as os_fs
 import lib.diag
+import lib.heap
 
 const OUT_CAP: usize = 65536
 static _out: [65536]u8 = {}
@@ -103,9 +103,7 @@ pub fn errno() -> i32 {
 /// fd of an input operand ("-" is stdin, fd 0); -1 with errno on failure.
 pub fn openInput(operand: &[u8]) -> i32 {
   if (operand.len == 1 && operand[0] == '-') return 0
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
-  var path = ByteBuf.new(al)
+  var path = ByteBuf.new(heap.allocRef())
   _ = path.pushBytes(operand)
   var cpath = match path.asCStr() {
     .Ok(p) => p,
@@ -122,9 +120,7 @@ pub fn openInput(operand: &[u8]) -> i32 {
 /// fd of an output file (created 0666 & ~umask, truncated or appended);
 /// -1 with errno on failure. "-" is an ordinary file name here.
 pub fn openOutput(operand: &[u8], append: bool) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
-  var path = ByteBuf.new(al)
+  var path = ByteBuf.new(heap.allocRef())
   _ = path.pushBytes(operand)
   var cpath = match path.asCStr() {
     .Ok(p) => p,

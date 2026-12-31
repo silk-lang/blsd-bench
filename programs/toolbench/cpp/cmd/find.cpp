@@ -1,8 +1,8 @@
 #include "commands.hpp"
 
 #include <algorithm>
-#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "diag.hpp"
@@ -72,7 +72,7 @@ public:
             expression = expression.subspan(1);
             if (test == "-print") continue;
             if (test == "-empty") {
-                tests_.push_back(isEmpty);
+                onlyEmpty_ = true;
                 continue;
             }
             if (test != "-name" && test != "-type" && test != "-maxdepth" && test != "-mindepth") usage("invalid argument: ", test);
@@ -80,11 +80,10 @@ public:
             const std::string& value = expression[0];
             expression = expression.subspan(1);
             if (test == "-name") {
-                tests_.push_back([value](const Place& p) { return matchesGlob(value, p.name); });
+                names_.push_back(value);
             } else if (test == "-type") {
                 if (value != "f" && value != "d" && value != "l") usage("invalid argument: ", value);
-                const mode_t type = value == "f" ? S_IFREG : value == "d" ? S_IFDIR : S_IFLNK;
-                tests_.push_back([type](const Place& p) { return (p.status.st_mode & S_IFMT) == type; });
+                types_.push_back(value == "f" ? S_IFREG : value == "d" ? S_IFDIR : S_IFLNK);
             } else {
                 (test == "-maxdepth" ? most_ : least_) = countArgument(value);
             }
@@ -100,9 +99,15 @@ public:
 private:
     struct Place {
         const std::string& path;
-        std::string name;
-        Status status;
+        std::string_view name;
+        const Status& status;
     };
+
+    bool matches(const Place& p) const {
+        const mode_t type = p.status.st_mode & S_IFMT;
+        return std::ranges::all_of(names_, [&](std::string_view pattern) { return matchesGlob(pattern, p.name); })
+            && std::ranges::all_of(types_, [&](mode_t wanted) { return type == wanted; }) && (!onlyEmpty_ || isEmpty(p));
+    }
 
     static bool isEmpty(const Place& p) {
         if (S_ISREG(p.status.st_mode)) return p.status.st_size == 0;
@@ -115,11 +120,12 @@ private:
     }
 
     void visit(const Place& place, std::int64_t depth) {
-        if (depth >= least_ && std::ranges::all_of(tests_, [&](const auto& test) { return test(place); })) out.print(place.path, '\n');
+        if (depth >= least_ && matches(place)) out.print(place.path, '\n');
         if (!S_ISDIR(place.status.st_mode) || depth >= most_) return;
         check([&] {
+            ChildPaths children(place.path);
             for (const std::string& name : listDirectory(place.path)) {
-                const std::string path = childPath(place.path, name);
+                const std::string& path = children.of(name);
                 check([&] { visit({path, name, statusOf(path)}, depth + 1); });
             }
         });
@@ -130,7 +136,9 @@ private:
         reported_ &= reported(action);
     }
 
-    std::vector<std::function<bool(const Place&)>> tests_;
+    std::vector<std::string_view> names_;  // Patterns.
+    std::vector<mode_t> types_;
+    bool onlyEmpty_ = false;
     std::int64_t least_ = 0, most_ = INT64_MAX;
     bool reported_ = true;  // Whether there were no errors.
 };

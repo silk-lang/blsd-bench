@@ -1,6 +1,6 @@
 // grep [-Fvcn] PATTERN [FILE] (spec/m1.md): literal substring search.
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -45,8 +45,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var r = lines.open(a, fd)
   var lineno: u64 = 0
   var selected: u64 = 0

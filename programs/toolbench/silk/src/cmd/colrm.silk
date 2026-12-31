@@ -1,7 +1,7 @@
 // colrm [START [END]] (spec/full.md section 7).
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
@@ -28,8 +28,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (end < 0) return diag.usage("invalid number: ", args[o.index + 1])
     if (end == 0 || end < start) return diag.usage("invalid argument: ", args[o.index + 1])
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport("-", &mut data)) return 2
   var d = data.asBytes()

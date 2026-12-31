@@ -46,6 +46,8 @@ private:
 
     bool isCgb() const { return cgb; }
 
+    // Those that only their own file uses are inline, so that the compiler can put them into their callers.
+
     // cpu.cpp
     void runCpu();
     void runInstruction();
@@ -62,10 +64,10 @@ private:
 
     // timing.cpp
     void advanceCycles(u8 cycles);
-    void runTimers(u8 cycles);
-    void runInfrared(u32 cycles);
+    inline void runTimers(u8 cycles);
+    inline void runInfrared(u32 cycles);
     u16 infraredNoise() const;
-    void advanceTimaState();
+    inline void advanceTimaState();
     void increaseTima();
     void emulateTimerGlitch(u8 oldTac, u8 newTac);
     void setDivCounter(u16 value);
@@ -82,12 +84,12 @@ private:
         Ram,   // In CGB only.
         Vram,
     };
-    Bus busOf(u16 address) const;
-    bool usedByDma(u16 address) const;
+    inline Bus busOf(u16 address) const;
+    inline bool usedByDma(u16 address) const;
     void syncDisplayFor(u8 ioRegister);
     u8 readMemory(u16 address);
-    u8 readMapped(u16 address);
-    u8 readRom(u16 address) const;
+    inline u8 readMapped(u16 address);
+    inline u8 readRom(u16 address) const;
     u8 readBankedRom(u16 address) const;
     u8 readVram(u16 address);
     u8 readCartridgeRam(u16 address);
@@ -141,7 +143,7 @@ private:
     void updateStat();
     void setStatMode(u8 mode) { ioRegisters[io::STAT] = (ioRegisters[io::STAT] & ~3) | mode; }
     void checkWindowLine();
-    void advanceDisplay(unsigned cycles, bool allowBatching);
+    inline void advanceDisplay(unsigned cycles, bool allowBatching);
     unsigned runToWindowCheck(unsigned cycles);
     bool windowStarts();
     void unblockMemory();
@@ -159,10 +161,10 @@ private:
     void updateWxGlitch();
     u8 currentFetcherY() const { return wxTriggered ? windowY : currentLine + ioRegisters[io::SCY]; }
     void advanceFetcher(unsigned& cycles);
-    u16 tileIndexAddress();
+    inline u16 tileIndexAddress();
     u16 tileDataAddress(u8 tile, u8 attributes, u8 y) const;
-    void fetchTileData(unsigned& cycles, bool upper);
-    void pushFetchedTile();
+    inline void fetchTileData(unsigned& cycles, bool upper);
+    inline void pushFetchedTile();
     u16 objectLineAddress(u8 y, u8 tile, u8 flags) const;
     void overlayObject();
     void renderPixel();
@@ -179,9 +181,13 @@ private:
     void updatePalette(bool background, u8 index);
 
     // apu.cpp
-    void runApu(bool force);
+    void runApu(bool force);  // Without force, only while it is due.
     void runChannels(unsigned cycles);
-    bool apuIsDue(unsigned cycles) const;
+    bool apuIsDue(unsigned cycles) const {
+        return cycles + output.cyclesSinceRender >= output.maxCyclesPerSample ||
+               output.sampleCycles >= CpuFrequency || apu.sweep.calculateCountdown || apu.sweep.restartHold ||
+               apu.sweep.reloadTimer || apu.wave.buggedReadCountdown || (apu.wave.enable && apu.wave.pulsed);
+    }
     bool renderIfDue();
     void runSweep(unsigned cycles);
     void runSquare(unsigned channel, unsigned cycles);

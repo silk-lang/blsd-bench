@@ -17,6 +17,8 @@ enum Flag : unsigned { IsDraft = 1, HasTemplate = 2, HasBody = 4, HasOutputHash 
 
 class Writer {
 public:
+    explicit Writer(std::string_view start) : data_(start) {}
+
     void fixed(std::uint64_t v) {
         for (int shift = 0; shift < 64; shift += 8) byte(static_cast<unsigned>(v >> shift & 0xFF));
     }
@@ -36,7 +38,7 @@ public:
         for (const auto& x : range) write(x);
     }
 
-    void page(const Page& p) {
+    void page(const Page& p, const Vocabulary& vocabulary) {
         string(p.path);
         fixed(p.hash);
         byte(p.isDraft * IsDraft | p.templateOffset.has_value() * HasTemplate | p.body.has_value() * HasBody | p.outputHash.has_value() * HasOutputHash);
@@ -54,7 +56,7 @@ public:
             string(link.target);
         });
         list(p.terms, [&](const TermCount& t) {
-            string(t.term);
+            string(vocabulary[t.word]);
             number(t.count);
         });
         if (p.body) {
@@ -68,6 +70,17 @@ public:
     }
 
     const std::string& data() const { return data_; }
+    std::size_t size() const { return data_.size(); }
+
+    /// Leaves room for a number of 8 bytes that is only known later.
+    std::size_t reserveFixed() {
+        const std::size_t at = size();
+        fixed(0);
+        return at;
+    }
+    void setFixed(std::size_t at, std::uint64_t v) {
+        for (int shift = 0; shift < 64; shift += 8) data_[at++] = static_cast<char>(static_cast<unsigned char>(v >> shift & 0xFF));
+    }
 
 private:
     std::string data_;
@@ -120,7 +133,7 @@ public:
         for (std::size_t i = 0; i < n; i++) read();
     }
 
-    std::unique_ptr<Page> page() {
+    std::unique_ptr<Page> page(Vocabulary& vocabulary) {
         const std::string_view path = string();
         require(path.size() >= std::string_view("content/x.md").size() && path.starts_with("content/") && path.ends_with(".md") && path.find('\0') == path.npos);
         auto p = std::make_unique<Page>(std::string(path));
@@ -145,8 +158,8 @@ public:
             p->links.push_back({offset, kind == 1, target, nullptr});
         });
         list(p->terms, [&] {
-            const std::string_view term = string();
-            p->terms.push_back({term, static_cast<std::size_t>(number())});
+            const std::string_view word = string();
+            p->terms.push_back({vocabulary.add(word), static_cast<std::size_t>(number())});
         });
         if (flags & HasBody) {
             Body& body = p->body.emplace();
@@ -172,7 +185,7 @@ private:
     std::string_view rest_;
 };
 
-void parse(Cache& cache, std::string_view out) {
+void parse(Cache& cache, std::string_view out, Vocabulary& vocabulary) {
     const std::string_view data = cache.data;
     Reader::require(data.size() >= HeaderSize + ChecksumSize && data.starts_with(Magic));
     const std::string_view hashed = data.substr(0, data.size() - ChecksumSize), payload = hashed.substr(HeaderSize);
@@ -188,7 +201,7 @@ void parse(Cache& cache, std::string_view out) {
         cache.templates[name] = r.fixed();
     });
     r.list(cache.pages, [&] {
-        const Page& p = *cache.pages.emplace_back(r.page());
+        const Page& p = *cache.pages.emplace_back(r.page(vocabulary));
         cache.pageByPath[p.path] = cache.pages.back().get();
     });
     r.list(cache.outputs, [&] {
@@ -201,7 +214,7 @@ void parse(Cache& cache, std::string_view out) {
 
 }  // namespace
 
-std::unique_ptr<Cache> Cache::load(const std::string& folder, std::string_view out) {
+std::unique_ptr<Cache> Cache::load(const std::string& folder, std::string_view out, Vocabulary& vocabulary) {
     const std::string path = folder + std::string(FileName);
     if (!isFile(path)) return nullptr;
     auto data = readFile(path);
@@ -209,7 +222,7 @@ std::unique_ptr<Cache> Cache::load(const std::string& folder, std::string_view o
     auto cache = std::make_unique<Cache>();
     cache->data = std::move(*data);
     try {
-        parse(*cache, out);
+        parse(*cache, out, vocabulary);
     } catch (const Damaged&) {
         return nullptr;
     }
@@ -217,30 +230,25 @@ std::unique_ptr<Cache> Cache::load(const std::string& folder, std::string_view o
 }
 
 bool saveCache(const std::string& folder, const CacheContent& content) {
-    Writer payload;
-    payload.string(Schema);
-    payload.string(content.out);
-    payload.fixed(content.configHash);
-    payload.list(content.templates.all(), [&](const std::unique_ptr<Template>& t) {
-        payload.string(t->name);
-        payload.fixed(t->hash);
+    Writer file(Magic);
+    const std::size_t length = file.reserveFixed();
+    file.string(Schema);
+    file.string(content.out);
+    file.fixed(content.configHash);
+    file.list(content.templates.all(), [&](const std::unique_ptr<Template>& t) {
+        file.string(t->name);
+        file.fixed(t->hash);
     });
-    payload.list(content.pages, [&](const Page* p) { payload.page(*p); });
-    payload.list(content.outputs, [&](const Output& o) {
-        payload.string(o.path);
-        payload.fixed(o.hash);
+    file.list(content.pages, [&](const Page* p) { file.page(*p, content.vocabulary); });
+    file.list(content.outputs, [&](const Output& o) {
+        file.string(o.path);
+        file.fixed(o.hash);
     });
-
-    Writer length, checksum;
-    length.fixed(payload.data().size());
-    std::string file(Magic);
-    file.reserve(HeaderSize + payload.data().size() + ChecksumSize);
-    (file += length.data()) += payload.data();
-    checksum.fixed(hashOf(file));
-    file += checksum.data();
+    file.setFixed(length, file.size() - HeaderSize);
+    file.fixed(hashOf(file.data()));
 
     const std::string path = folder + std::string(FileName), temporary = path + ".tmp";
-    return makeFolders(folder) && writeFile(temporary, file) && renameFile(temporary, path);
+    return makeFolders(folder) && writeFile(temporary, file.data()) && renameFile(temporary, path);
 }
 
 }  // namespace siteb

@@ -8,7 +8,7 @@
  
  private:
      friend struct Instructions;
-@@ -252,6 +253,7 @@
+@@ -258,6 +259,7 @@
      bool haltBug = false;
      bool stopped = false;
      unsigned pendingCycles = 0;

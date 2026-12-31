@@ -1,7 +1,7 @@
 // tee [-a] [FILE]... (spec/small.md)
 import std.collections { Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -14,8 +14,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == '?') return 2
     append = true
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var fds = Vec<i32>.new(a)
   var status: i32 = 0
   var k = o.index

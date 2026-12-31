@@ -50,14 +50,9 @@ struct Decimal {
     }
 };
 
-struct Item {
-    std::string_view text, key;
-    Decimal number;
-};
-
 /// Everything from a field on. Fields are separated by blanks, unless there is a separator. They count from 1, and 0
 /// stands for the whole line.
-std::string_view keyOf(std::string_view line, std::int64_t field, std::optional<char> separator) {
+std::string_view fieldKey(std::string_view line, std::int64_t field, std::optional<char> separator) {
     if (field == 0) return line;
     if (separator) {
         for (std::int64_t i = 1; i < field; i++) {
@@ -74,16 +69,49 @@ std::string_view keyOf(std::string_view line, std::int64_t field, std::optional<
     }
 }
 
+/// A line and what it is sorted by.
+template <typename Key>
+struct Item {
+    std::string_view text;
+    Key key;
+};
+
+struct Order {
+    bool isReverse = false, isUnique = false;
+};
+
+/// Sorts the lines by their keys, then as a whole, and prints them.
+template <typename KeyOf>
+void printSorted(const std::vector<std::string>& inputs, Order wanted, KeyOf keyOf) {
+    std::vector<Item<decltype(keyOf(std::string_view()))>> items;
+    for (std::string_view rest : inputs) {
+        while (const auto line = takeLine(rest)) {
+            const std::string_view text = withoutLf(*line);
+            items.push_back({text, keyOf(text)});
+        }
+    }
+    // Items that are equal have the same text, so their order does not matter.
+    std::ranges::sort(items, [](const auto& a, const auto& b) {
+        const auto order = a.key <=> b.key;
+        return (order != 0 ? order : a.text <=> b.text) < 0;
+    });
+    if (wanted.isReverse) std::ranges::reverse(items);
+
+    for (std::size_t i = 0; i < items.size(); i++)
+        if (!wanted.isUnique || i == 0 || (items[i - 1].key <=> items[i].key) != 0) out.print(items[i].text, '\n');
+}
+
 }  // namespace
 
 int runSort(Args args) {
     Options options(args, "rnuk:t:");
-    bool isReverse = false, isNumeric = false, isUnique = false;
+    Order order;
+    bool isNumeric = false;
     std::optional<std::string> fieldText, separatorText;
     while (const char option = options.next()) {
-        if (option == 'r') isReverse = true;
+        if (option == 'r') order.isReverse = true;
         if (option == 'n') isNumeric = true;
-        if (option == 'u') isUnique = true;
+        if (option == 'u') order.isUnique = true;
         if (option == 'k') fieldText = options.value();
         if (option == 't') separatorText = options.value();
     }
@@ -97,27 +125,9 @@ int runSort(Args args) {
     for (std::size_t i = 0; i < names.size(); i++) isWell &= reported([&] { inputs[i] = readInput(names[i]); });
     if (!isWell) return 2;
 
-    std::vector<Item> items;
-    for (std::string_view rest : inputs) {
-        while (const auto line = takeLine(rest)) {
-            const std::string_view text = withoutLf(*line);
-            Item item{text, keyOf(text, field, separator), {}};
-            if (isNumeric) item.number = Decimal::parse(item.key);
-            items.push_back(item);
-        }
-    }
-    const auto compareKeys = [&](const Item& a, const Item& b) { return isNumeric ? a.number <=> b.number : a.key <=> b.key; };
-    std::ranges::stable_sort(items, [&](const Item& a, const Item& b) {
-        auto order = compareKeys(a, b);
-        if (order == 0) order = a.text <=> b.text;
-        return isReverse ? order > 0 : order < 0;
-    });
-
-    const Item* last = nullptr;
-    for (const Item& item : items) {
-        if (!isUnique || !last || compareKeys(*last, item) != 0) out.print(item.text, '\n');
-        last = &item;
-    }
+    const auto textKey = [&](std::string_view line) { return fieldKey(line, field, separator); };
+    if (isNumeric) printSorted(inputs, order, [&](std::string_view line) { return Decimal::parse(textKey(line)); });
+    else printSorted(inputs, order, textKey);
     return 0;
 }
 

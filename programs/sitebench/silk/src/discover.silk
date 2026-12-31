@@ -12,6 +12,21 @@ import diag { SiteError, siteError, IO }
 pub const KIND_OTHER: u8 = 0
 pub const KIND_DIR: u8 = 1
 pub const KIND_FILE: u8 = 2
+/// An entry that cannot be looked at.
+const KIND_FAILED: u8 = 3
+
+extern fn __errno_location() -> *i32
+
+/// The next entry of dp, or null at the end or after a failure, which failed tells.
+fn nextEntry(dp: *void, failed: &mut bool) -> *const u8 {
+  // Only a failure sets errno.
+  unsafe {
+    *__errno_location() = 0
+    var ent = os_fs.readdir(dp)
+    if (ent == nullptr) *failed = os_fs.errno() != 0
+    return ent
+  }
+}
 
 fn concat(a: AllocRef, base: &[u8], sep: bool, name: &[u8]) -> ByteBuf {
   var b = ByteBuf.new(a)
@@ -34,7 +49,7 @@ fn entryKind(a: AllocRef, ent: *const u8, abs: &ByteBuf) -> u8 {
   if (t != os_fs.DT_UNKNOWN) return KIND_OTHER
   var m = match fs.lstat(a, abs.asStr()) {
     .Ok(x) => x,
-    .Err(_) => { return KIND_OTHER },
+    .Err(_) => { return KIND_FAILED },
   }
   if (m.isSymlink) return KIND_OTHER
   if (m.isDir) return KIND_DIR
@@ -54,8 +69,9 @@ fn walk(a: AllocRef, abs: &mut ByteBuf, rel: &ByteBuf, out: &mut Vec<ByteBuf>) -
   }
   var dp = unsafe { os_fs.opendir(cdir) }
   if (dp == nullptr) return .Err(siteError(a, IO, rel.asBytes(), 0))
+  var failed = false
   while (true) {
-    var ent = unsafe { os_fs.readdir(dp) }
+    var ent = nextEntry(dp, &mut failed)
     if (ent == nullptr) break
     // readdir ends the name of an entry with NUL and keeps it until the next readdir or closedir of dp.
     var name = unsafe { @cast<&[u8]>({ .ptr = os_fs.direntNamePtr(ent), .len = os_fs.direntNameLen(ent) }) }
@@ -73,9 +89,14 @@ fn walk(a: AllocRef, abs: &mut ByteBuf, rel: &ByteBuf, out: &mut Vec<ByteBuf>) -
       }
     } else if (k == KIND_FILE && isMd(name)) {
       _ = out.push(concat(a, rel.asBytes(), true, name))
+    } else if (k == KIND_FAILED) {
+      var e = siteError(a, IO, concat(a, rel.asBytes(), true, name).asBytes(), 0)
+      _ = unsafe { os_fs.closedir(dp) }
+      return .Err(e)
     }
   }
   _ = unsafe { os_fs.closedir(dp) }
+  if (failed) return .Err(siteError(a, IO, rel.asBytes(), 0))
   return .Ok(true)
 }
 
@@ -118,18 +139,23 @@ pub fn listTemplates(a: AllocRef, src: &[u8]) -> Result<Vec<ByteBuf>, SiteError>
   }
   var dp = unsafe { os_fs.opendir(cdir) }
   if (dp == nullptr) return .Err(siteError(a, IO, "templates", 0))
-  while (true) {
-    var ent = unsafe { os_fs.readdir(dp) }
+  var failed = false
+  while (!failed) {
+    var ent = nextEntry(dp, &mut failed)
     if (ent == nullptr) break
     // readdir ends the name of an entry with NUL and keeps it until the next readdir or closedir of dp.
     var name = unsafe { @cast<&[u8]>({ .ptr = os_fs.direntNamePtr(ent), .len = os_fs.direntNameLen(ent) }) }
     if (!isHtml(name)) continue
     var childAbs = concat(a, abs.asBytes(), true, name)
-    if (entryKind(a, ent, &childAbs) == KIND_FILE) {
+    var k = entryKind(a, ent, &childAbs)
+    if (k == KIND_FILE) {
       _ = out.push(concat(a, name, false, ""))
+    } else if (k == KIND_FAILED) {
+      failed = true
     }
   }
   _ = unsafe { os_fs.closedir(dp) }
+  if (failed) return .Err(siteError(a, IO, "templates", 0))
   slice.sortBy<ByteBuf>(out.asMutSlice(), slice.compareBytes)
   return .Ok(out)
 }

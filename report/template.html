@@ -269,6 +269,7 @@ $('info').onclick=()=>{
   add('After edit: the program was built, one change was made, and the next build is timed. The program has to change, and a type error has to be reported.')
   add('Release is -O2 or the release profile, Debug is -O0 -g or the debug profile. Go has one kind of build, shown with Release.')
   add('The result of every timed run is checked. Imagebench times the image operation without reading and writing the files.')
+  add('This compares programs, not languages by themselves. All versions do the same job, but each is written the way its language usually is, with its own standard library. To compare compilers, look at those that build the same source: silk cc, Clang and FTLC for C, or GCC, Clang and FTLC for C++.')
   const d=el('dl');for(const k of['silk','clang','gcc','ftlc','rust','zig','go','blood','ninja'])if(machine[k]){const x=el('div');x.append(el('dt',k),el('dd',machine[k]));d.append(x)}
   $('heading').textContent='How to read this';$('body').replaceChildren(...b,d);$('detail').showModal()
 }

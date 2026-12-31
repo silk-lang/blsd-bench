@@ -26,21 +26,21 @@ public:
     void compare(const Page* before, const Page* after) {
         counts_.clear();
         if (before)
-            for (const auto& [term, count] : before->terms) counts_[term] = count;
+            for (const auto& [word, count] : before->terms) counts_[word] = count;
         if (after) {
-            for (const auto& [term, count] : after->terms) {
-                const auto found = counts_.find(term);
-                if (found == counts_.end() || found->second != count) changed_.insert(term);
+            for (const auto& [word, count] : after->terms) {
+                const auto found = counts_.find(word);
+                if (found == counts_.end() || found->second != count) changed_.insert(word);
                 if (found != counts_.end()) counts_.erase(found);
             }
         }
-        for (const auto& [term, count] : counts_) changed_.insert(term);
+        for (const auto& [word, count] : counts_) changed_.insert(word);
     }
     std::size_t changed() const { return changed_.size(); }
 
 private:
-    std::unordered_map<std::string_view, std::size_t> counts_;
-    std::unordered_set<std::string_view> changed_;
+    std::unordered_map<std::size_t, std::size_t> counts_;
+    std::unordered_set<std::size_t> changed_;
 };
 
 class Build {
@@ -49,7 +49,7 @@ public:
 
     void run() {
         checkInputs();
-        if (options_.isIncremental) old_ = Cache::load(options_.cache, options_.out);
+        if (options_.isIncremental) old_ = Cache::load(options_.cache, options_.out, vocabulary_);
         stats_.cacheUsed = old_ != nullptr;
         config_.source = readInput("site.conf");
         config_.parse();
@@ -59,12 +59,12 @@ public:
         publish();
         for (Page* p : published_) stats_.linksResolved += resolveLinks(*p, byPath_);
         findChanges();
+        // Nothing can be wrong with the inputs from here on.
+        requireOutput(makeFolders(options_.out));
         renderPages();
         renderGlobalOutputs();
-        // Nothing can be wrong with the inputs from here on.
-        writeOutputs();
         if (old_) deleteStaleOutputs();
-        if (!saveCache(options_.cache, {options_.out, configHash_, templates_, pages_, outputs_})) throw Failure{category::Io, options_.cache};
+        if (!saveCache(options_.cache, {options_.out, configHash_, templates_, vocabulary_, pages_, outputs_})) throw Failure{category::Io, options_.cache};
         stats_.cacheBytes = folderSize(options_.cache);
         if (!options_.stats.empty() && !writeFile(options_.stats, stats_.text())) throw Failure{category::Io, options_.stats};
     }
@@ -119,7 +119,7 @@ private:
             page.source = std::move(source);
             page.hash = hash;
             page.isParsed = true;
-            parsePage(page, templates_);
+            parsePage(page, templates_, vocabulary_);
             pages_.push_back(&page);
             stats_.pagesParsed++;
         }
@@ -179,7 +179,9 @@ private:
                 outputs_.push_back({p->url, *p->outputHash});
                 continue;
             }
-            p->outputHash = addOutput(p->url, isThere, renderPage(*p));
+            page_.clear();
+            renderPage(page_, *p);
+            p->outputHash = addOutput(p->url, isThere, page_);
             stats_.pagesRendered++;
         }
     }
@@ -203,29 +205,29 @@ private:
         body.html = p.arena.copy(scratch_);
     }
 
-    std::string renderPage(const Page& p) const {
+    void renderPage(std::string& out, const Page& p) {
         const Body& body = *p.body;
-        std::string html, root, page;
+        std::string root;
+        scratch_.clear();
         std::size_t done = 0;
         for (const Body::Slot& slot : body.slots) {
-            html += body.html.substr(done, slot.at - done);
+            scratch_ += body.html.substr(done, slot.at - done);
             done = slot.at;
-            if (const Page* target = findPublished(slot.target)) escapeHtml(html, target->title);
+            if (const Page* target = findPublished(slot.target)) escapeHtml(scratch_, target->title);
         }
-        html += body.html.substr(done);
+        scratch_ += body.html.substr(done);
         for (std::size_t i = p.depth(); i > 0; i--) root += "../";
         const std::string weight = std::to_string(p.weight);
-        p.layout->render(page, pageScope({config_.title, config_.baseUrl, root, p.url, p.title, weight, html, p.tocHtml, p.tags}));
-        return page;
+        p.layout->render(out, pageScope({config_.title, config_.baseUrl, root, p.url, p.title, weight, scratch_, p.tocHtml, p.tags}));
     }
 
     void renderGlobalOutputs() {
-        const auto add = [&](std::string_view path, std::string data) { addOutput(path, isOutputThere(path), std::move(data)); };
+        const auto add = [&](std::string_view path, std::string_view data) { addOutput(path, isOutputThere(path), data); };
         add("nav.html", renderNav(config_, *templates_.find("nav"), published_));
         std::vector<Page*> byUrl = published_;
         std::ranges::sort(byUrl, {}, &Page::url);
-        SearchIndex search = renderSearch(byUrl);
-        add("search.json", std::move(search.json));
+        const SearchIndex search = renderSearch(byUrl, vocabulary_);
+        add("search.json", search.json);
         add("sitemap.xml", renderSitemap(config_, byUrl));
         stats_.indexTerms = search.terms;
         stats_.termsChanged = old_ ? countChangedTerms() : search.terms;
@@ -250,29 +252,23 @@ private:
     /// Matters only if there is a cache that says what is in the file.
     bool isOutputThere(std::string_view path) const { return old_ && isFile(outputPath(path)); }
 
-    /// Lists an output, and plans to write it unless the file has the same bytes. Returns their hash.
-    std::uint64_t addOutput(std::string_view path, bool isThere, std::string data) {
+    /// Lists an output, and writes it unless the file has the same bytes. Returns their hash.
+    std::uint64_t addOutput(std::string_view path, bool isThere, std::string_view data) {
         const std::uint64_t hash = hashOf(data);
         outputs_.push_back({path, hash});
         if (isThere) {
             const auto found = old_->outputHashes.find(path);
             if (found != old_->outputHashes.end() && found->second == hash) return hash;
         }
-        writes_.push_back({path, std::move(data)});
+        const std::string full = outputPath(path);
+        requireOutput(makeFolders(full.substr(0, full.rfind('/'))));
+        requireOutput(writeFile(full, data));
+        stats_.outputsWritten++;
         return hash;
     }
 
-    void writeOutputs() {
-        const auto require = [&](bool isGood) {
-            if (!isGood) throw Failure{category::Io, options_.out};
-        };
-        require(makeFolders(options_.out));
-        for (const auto& [path, data] : writes_) {
-            const std::string full = outputPath(path);
-            require(makeFolders(full.substr(0, full.rfind('/'))));
-            require(writeFile(full, data));
-            stats_.outputsWritten++;
-        }
+    void requireOutput(bool isGood) const {
+        if (!isGood) throw Failure{category::Io, options_.out};
     }
 
     /// Deletes what the last build wrote and this one did not.
@@ -291,13 +287,9 @@ private:
         }
     }
 
-    struct Write {
-        std::string_view path;
-        std::string data;
-    };
-
     const Options& options_;
     Stats stats_;
+    Vocabulary vocabulary_;
     std::unique_ptr<Cache> old_;  // None in full builds, or if it is of no use.
     Config config_;
     std::uint64_t configHash_ = 0;
@@ -307,8 +299,7 @@ private:
     std::vector<Page*> published_;               // Those that are no drafts.
     PageMap byPath_;
     std::vector<Output> outputs_;
-    std::vector<Write> writes_;
-    std::string scratch_;
+    std::string page_, scratch_;  // Used again for each page.
 };
 
 }  // namespace

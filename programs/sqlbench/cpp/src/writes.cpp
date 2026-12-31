@@ -48,8 +48,7 @@ Reader::Reader(Pager& pager, Transaction* transaction, TableId table, const Acce
     : pager_(pager), table_(table), access_(access), writes_(transaction && !(*transaction)[table].empty() ? &(*transaction)[table] : nullptr) {
   if (access.kind == Access::Kind::Lookup) return;
   const bool isScan = access.kind == Access::Kind::Scan;
-  if (isScan) cursor_.emplace<ScanCursor>(pager, table);
-  else cursor_.emplace<RangeCursor>(pager, table, access.lo, access.hi);
+  cursor_ = isScan ? Cursor::scan(pager, table) : Cursor::range(pager, table, access.lo, access.hi);
   if (!writes_) return;
   const auto& keys = writes_->newKeys();
   newKey_ = keys.data();
@@ -60,11 +59,6 @@ Reader::Reader(Pager& pager, Transaction* transaction, TableId table, const Acce
   }
 }
 
-bool Reader::nextStored(Row& row) {
-  if (auto* scan = std::get_if<ScanCursor>(&cursor_)) return scan->next(row);
-  return std::get<RangeCursor>(cursor_).next(row);
-}
-
 bool Reader::next(Row& row) {
   if (access_.kind == Access::Kind::Lookup) {
     if (std::exchange(isDone_, true)) return false;
@@ -73,9 +67,9 @@ bool Reader::next(Row& row) {
     pager_.stats.rowsVisited++;
     return true;
   }
-  if (!writes_) return nextStored(row);
+  if (!writes_) return cursor_->next(row);
 
-  if (!pending_ && !isDone_ && !nextStored(pending_.emplace())) {
+  if (!pending_ && !isDone_ && !cursor_->next(pending_.emplace())) {
     pending_.reset();
     isDone_ = true;
   }

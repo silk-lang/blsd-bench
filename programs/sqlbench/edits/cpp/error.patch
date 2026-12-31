@@ -1,7 +1,7 @@
 --- a/src/btree.cpp
 +++ b/src/btree.cpp
-@@ -14,7 +14,7 @@
-     const Inner inner(f.data.get());
+@@ -14,7 +14,7 @@ Frame& BTree::descend(std::int64_t key,
+     const Inner inner(f.data);
      const std::uint32_t child = inner.childFor(key);
      if (path) (*path)[level - 1] = {&f, child};
 -    page = inner.child(child);

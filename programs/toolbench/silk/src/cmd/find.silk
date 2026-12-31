@@ -1,9 +1,9 @@
 // find [PATH]... [EXPRESSION] (spec/standard.md): pre-order, sorted, lstat.
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.stream
 
@@ -134,7 +134,7 @@ fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth
     while (i < ns.len) {
       fsx.child(path, ns[i].asBytes(), &mut sub)
       var cs = fsx.emptyStat()
-      if (!fsx.lstatOrReport(sub.asBytes(), &mut cs)) {
+      if (!fsx.lstatBufOrReport(&mut sub, &mut cs)) {
         status = 2
       } else if (visit(al, ex, sub.asBytes(), ns[i].asBytes(), &cs, depth + 1) != 0) {
         status = 2
@@ -146,8 +146,7 @@ fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth
 }
 
 pub fn main(args: &[str<'static>]) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var k: usize = 1
   while (k < args.len && !(args[k].len > 0 && args[k][0] == '-')) k++
   var firstExpr = k

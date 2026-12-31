@@ -52,7 +52,7 @@ Error ioError(const Parts&... parts) {
 class Output {
  public:
   Output() = default;
-  explicit Output(std::FILE* sink) : sink_(sink) {}
+  explicit Output(std::FILE* sink) : sink_(sink) { data_.reserve(Chunk); }
 
   void text(std::string_view s) {
     if (sink_ && data_.size() + s.size() > Chunk) flush();
@@ -79,6 +79,10 @@ std::optional<std::int64_t> parseInt(std::string_view s);
 std::string readFile(const std::string& path);
 
 /// The sum, or nothing if it does not fit.
-std::optional<std::int64_t> addChecked(std::int64_t a, std::int64_t b);
+inline std::optional<std::int64_t> addChecked(std::int64_t a, std::int64_t b) {
+  std::int64_t sum;
+  if (__builtin_add_overflow(a, b, &sum)) return std::nullopt;
+  return sum;
+}
 
 }  // namespace sqlb

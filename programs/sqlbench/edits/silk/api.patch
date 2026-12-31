@@ -1,6 +1,6 @@
 --- a/src/btree.silk
 +++ b/src/btree.silk
-@@ -302,12 +302,17 @@ pub struct Cursor {
+@@ -303,12 +303,17 @@ pub struct Cursor {
    havePrev: bool,
    prevId: i64,
    total: u64,
@@ -13,12 +13,12 @@
  fn newCursor(a: AllocRef, t: u32, isScan: bool, hi: i64) -> Cursor {
    return {
      .table = t, .cols = tableCols(t), .active = false, .isScan = isScan, .hi = hi, .base = 0, .idx = 0,
-     .n = 0, .nextLeaf = 0, .seen = Vec<bool>.new(a), .havePrev = false, .prevId = 0, .total = 0,
+     .n = 0, .nextLeaf = 0, .hops = 0, .seen = Vec<bool>.new(a), .havePrev = false, .prevId = 0, .total = 0,
 +    .left = NO_LIMIT,
    }
  }
  
-@@ -336,9 +341,10 @@ pub fn scanStart(a: AllocRef, tr: &mut Tree, t: u32) -> Result<Cursor, Fail> {
+@@ -337,9 +342,10 @@ pub fn scanStart(a: AllocRef, tr: &mut T
    return .Ok(c)
  }
  
@@ -31,7 +31,7 @@
    if (lo > hi || tr.pg.tables[@cast<usize>(t)].root == 0) return .Ok(c)
    var leaf = try tr.descend(a, t, lo)
    var d = tr.pg.buf.asSlice()
-@@ -369,9 +375,11 @@ impl Cursor {
+@@ -370,9 +376,11 @@ impl Cursor {
            self.havePrev = true
            self.prevId = id
            self.total++
@@ -55,7 +55,7 @@
  import parser { Stmt, StmtKind, ItemKind, Op }
  import plan { Plan, PItem, PPred, Access, AccKind, SKey, KeyKind, planSelect, explainText, tableOf,
    resolveCol, accessFor, colIndex, slotBase }
-@@ -228,7 +228,7 @@ fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Re
+@@ -228,7 +228,7 @@ fn accNext(e: &mut Engine, tr: &mut Tree
      if (it.acc.kind == .Scan) {
        it.cur = try scanStart(a, tr, t)
      } else {
@@ -66,7 +66,7 @@
      if (w.map.len() > 0) {
 --- a/src/main.silk
 +++ b/src/main.silk
-@@ -105,7 +105,7 @@ fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail>
+@@ -105,7 +105,7 @@ fn run(a: AllocRef, av: &[str], s: usize
      var lo = try key(a, av[s + 3])
      var hi = try key(a, av[s + 4])
      var tr = try openTree(a, av[s + 1], false)

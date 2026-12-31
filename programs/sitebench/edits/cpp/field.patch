@@ -1,6 +1,6 @@
 --- a/include/page.hpp
 +++ b/include/page.hpp
-@@ -59,6 +59,7 @@
+@@ -78,6 +78,7 @@
      int level;
      InlineText content;
      std::string_view slug;  // Unique in the page.
@@ -13,7 +13,7 @@
 @@ -98,9 +98,12 @@
          const std::string_view text = trim(line.substr(static_cast<std::size_t>(level)));
          Heading h{level, {text, {{0, offsetIn(source_, text)}}, {}}, {}};
-         parseInlines(h.content, page_.arena);
+         parseInlines(h.content, tokens_);
 +        h.line = lineAt(offsetIn(source_, line));
          blocks.push_back({std::move(h)});
          return 1;

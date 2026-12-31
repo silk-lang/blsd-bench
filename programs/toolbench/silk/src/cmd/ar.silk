@@ -1,10 +1,10 @@
 // ar KEY ARCHIVE [FILE]... (spec/full.md section 8).
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.archive
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -136,8 +136,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var op = key[0]
   var archiveName: &[u8] = args[o.index + 1]
   var first = o.index + 2
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var data = ByteBuf.new(a)
   var r = stream.readFile(archiveName, &mut data)
   if (r == fsx.ENOENT && op == 'r') {

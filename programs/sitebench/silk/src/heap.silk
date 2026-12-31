@@ -1,0 +1,49 @@
+// The memory of the build. Lists and buffers may need more at every step. When there is none left, the program
+// ends here with an `io` error, so the results of `push` and `reserve` need no look.
+import std.io
+import std.mem.allocator { Allocator, AllocRef }
+import std.mem.layout { AllocError, Layout }
+import std.mem.system { SystemAllocator }
+
+extern fn _exit(status: i32)
+
+struct Heap {
+  _system: SystemAllocator,
+}
+
+const HEAP: Heap = { ._system = { ._reserved = 0 } }
+
+fn checked(got: Result<*void, AllocError>) -> Result<*void, AllocError> {
+  if let .Err(_) = got {
+    io.writeStderr("error io - 0\n")
+    unsafe { _exit(1) }
+  }
+  return got
+}
+
+unsafe impl Allocator for Heap {
+  fn alloc(self: &mut Self, layout: Layout) -> Result<*void, AllocError> {
+    return checked(self._system.alloc(layout))
+  }
+
+  fn allocZeroed(self: &mut Self, layout: Layout) -> Result<*void, AllocError> {
+    return checked(self._system.allocZeroed(layout))
+  }
+
+  unsafe fn realloc(self: &mut Self, ptr: *void, oldLayout: Layout, newLayout: Layout) -> Result<*void, AllocError> {
+    return checked(self._system.realloc(ptr, oldLayout, newLayout))
+  }
+
+  unsafe fn resizeInPlace(self: &mut Self, ptr: *void, oldLayout: Layout, newLayout: Layout) -> bool {
+    return self._system.resizeInPlace(ptr, oldLayout, newLayout)
+  }
+
+  unsafe fn free(self: &mut Self, ptr: *void, layout: Layout) {
+    self._system.free(ptr, layout)
+  }
+}
+
+/// A handle that is good for the whole program.
+pub fn allocRef() -> AllocRef {
+  return unsafe { AllocRef.from(&mut *@cast<*Heap>(&HEAP)) }
+}

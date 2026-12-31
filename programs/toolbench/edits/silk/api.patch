@@ -1,6 +1,6 @@
 --- a/src/cmd/ar.silk
 +++ b/src/cmd/ar.silk
-@@ -98,7 +98,7 @@ fn write(a: AllocRef, archiveName: &[u8], members: &Vec<Member>) -> bool {
+@@ -98,7 +98,7 @@ fn write(a: AllocRef, archiveName: &[u8]
      fsx.close(fd)
    }
    if (err != 0) {
@@ -9,7 +9,7 @@
      return false
    }
    return true
-@@ -144,12 +144,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -143,12 +143,12 @@ pub fn main(args: &[str<'static>]) -> i3
      data.clear()
      _ = data.pushStr(MAGIC)
    } else if (r != 0) {
@@ -24,7 +24,7 @@
      return 2
    }
    var failed = false
-@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -161,14 +161,14 @@ pub fn main(args: &[str<'static>]) -> i3
        while (s > 0 && f[s - 1] != '/') s--
        var mname = f[s..f.len]
        if (mname.len > 15) {
@@ -41,7 +41,7 @@
          failed = true
          continue
        }
-@@ -212,7 +212,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -211,7 +211,7 @@ pub fn main(args: &[str<'static>]) -> i3
          j++
        }
        if (!found) {
@@ -50,7 +50,7 @@
          failed = true
        }
      }
-@@ -234,7 +234,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -233,7 +233,7 @@ pub fn main(args: &[str<'static>]) -> i3
          j++
        }
        if (!hit) {
@@ -59,7 +59,7 @@
          failed = true
        }
        k++
-@@ -272,7 +272,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -271,7 +271,7 @@ pub fn main(args: &[str<'static>]) -> i3
          fsx.close(fd)
        }
        if (err != 0) {
@@ -70,7 +70,7 @@
        }
 --- a/src/cmd/b2sum.silk
 +++ b/src/cmd/b2sum.silk
-@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+@@ -149,7 +149,7 @@ fn checkList(op: &[u8]) -> i32 {
      if (esc) stream.byte('\\')
      writeName(nm)
      if (err != 0) {
@@ -81,7 +81,7 @@
        continue
 --- a/src/cmd/base32.silk
 +++ b/src/cmd/base32.silk
-@@ -45,7 +45,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -44,7 +44,7 @@ pub fn main(args: &[str<'static>]) -> i3
        i = i + 1
      }
      if (!codec.base32Decode(chars.asBytes(), &mut out)) {
@@ -92,7 +92,7 @@
      stream.write(out.asBytes())
 --- a/src/cmd/base64.silk
 +++ b/src/cmd/base64.silk
-@@ -45,7 +45,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -44,7 +44,7 @@ pub fn main(args: &[str<'static>]) -> i3
        i = i + 1
      }
      if (!codec.base64Decode(chars.asBytes(), &mut out)) {
@@ -138,7 +138,7 @@
      *failed = true
    }
  }
-@@ -19,7 +19,7 @@ fn below(a: AllocRef, path: &[u8], mode: &[u8], failed: &mut bool) {
+@@ -19,7 +19,7 @@ fn below(a: AllocRef, path: &[u8], mode:
    var names = Vec<ByteBuf>.new(a)
    var r = fsx.listDir(a, path, &mut names)
    if (r != 0) {
@@ -147,7 +147,7 @@
      *failed = true
      return
    }
-@@ -31,7 +31,7 @@ fn below(a: AllocRef, path: &[u8], mode: &[u8], failed: &mut bool) {
+@@ -31,7 +31,7 @@ fn below(a: AllocRef, path: &[u8], mode:
      var st = fsx.emptyStat()
      r = fsx.lstat(c.asBytes(), &mut st)
      if (r != 0) {
@@ -156,7 +156,7 @@
        *failed = true
        continue
      }
-@@ -63,7 +63,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -62,7 +62,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var st = fsx.emptyStat()
      var r = fsx.stat(p, &mut st)
      if (r != 0) {
@@ -193,7 +193,7 @@
    stream.closeInput(fd)
 --- a/src/cmd/cp.silk
 +++ b/src/cmd/cp.silk
-@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<By
+@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'s
      return true
    }
    if (n > 2) {
@@ -204,7 +204,7 @@
    var s = ByteBuf.new(a)
 --- a/src/cmd/cpio.silk
 +++ b/src/cmd/cpio.silk
-@@ -67,7 +67,7 @@ fn create(a: AllocRef, verbose: bool) -> i32 {
+@@ -66,7 +66,7 @@ fn create(a: AllocRef, verbose: bool) ->
        }
      }
      if (r != 0) {
@@ -213,7 +213,7 @@
        failed = true
        continue
      }
-@@ -171,13 +171,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -169,13 +169,13 @@ pub fn main(args: &[str<'static>]) -> i3
      if (ft == fsx.S_IFLNK) kind = archive.KIND_LINK
      if (kind == 0) continue
      if (archive.unsafeName(name)) {
@@ -229,7 +229,7 @@
        failed = true
        continue
      }
-@@ -185,7 +185,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -183,7 +183,7 @@ pub fn main(args: &[str<'static>]) -> i3
    }
    archive.finishDirs(&dirs)
    if (bad) {
@@ -240,7 +240,7 @@
    return failed ? 2 : 0
 --- a/src/cmd/csplit.silk
 +++ b/src/cmd/csplit.silk
-@@ -117,11 +117,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -116,11 +116,11 @@ pub fn main(args: &[str<'static>]) -> i3
      var piece = d[x[cur]..x[to]]
      var fd = stream.openOutput(name.asBytes(), false)
      if (fd < 0) {
@@ -256,7 +256,7 @@
      }
 --- a/src/cmd/cut.silk
 +++ b/src/cmd/cut.silk
-@@ -173,7 +173,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -172,7 +172,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -265,7 +265,7 @@
      return 2
    }
    var r = lines.open(a, fd)
-@@ -182,7 +182,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -181,7 +181,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -287,7 +287,7 @@
    return 2
  }
  
-@@ -109,22 +109,22 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -109,22 +109,22 @@ pub fn main(args: &[str<'static>]) -> i3
    var ifd: i32 = 0
    if (haveIf) {
      ifd = fsx.openPath(iname, fsx.O_RDONLY, 0, &mut err)
@@ -313,9 +313,9 @@
 -    if (err != 0) return fail(oname, err)
 +    if (err != 0) return fail(oname, 1, err)
    }
-   var sys = SystemAllocator.new()
-   var a = sys.syncAllocRef().asAllocRef()
-@@ -139,11 +139,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+   var buf = ByteBuf.new(a)
+@@ -138,11 +138,13 @@ pub fn main(args: &[str<'static>]) -> i3
      left = @cast<u64>(hiBits)
    }
    var ubs = @cast<u64>(bs)
@@ -330,7 +330,7 @@
      left = left - @cast<u64>(r)
    }
    var full: u64 = 0
-@@ -151,8 +153,9 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -150,8 +152,9 @@ pub fn main(args: &[str<'static>]) -> i3
    var total: u64 = 0
    while (count < 0 || @cast<i64>(full + part) < count) {
      var r = stream.read(ifd, buf.asMutBytes()[0..@cast<usize>(bs)])
@@ -341,7 +341,7 @@
      var n = @cast<usize>(r)
      if (r == bs) {
        full++
-@@ -172,7 +175,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -171,7 +174,7 @@ pub fn main(args: &[str<'static>]) -> i3
      err = fsx.writeAll(ofd, b[0..n])
      if (err != 0) {
        if (err == 32) return 141
@@ -352,7 +352,7 @@
    }
 --- a/src/cmd/du.silk
 +++ b/src/cmd/du.silk
-@@ -31,7 +31,7 @@ fn walk(al: AllocRef, w: &mut Walk, path: &[u8], st: &fsx.Stat, top: bool) -> i6
+@@ -31,7 +31,7 @@ fn walk(al: AllocRef, w: &mut Walk, path
    var names = Vec<ByteBuf>.new(al)
    var err = fsx.listDir(al, path, &mut names)
    if (err != 0) {
@@ -363,7 +363,7 @@
      var ns = names.asSlice()
 --- a/src/cmd/expand.silk
 +++ b/src/cmd/expand.silk
-@@ -26,19 +26,21 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -26,19 +26,21 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -389,7 +389,7 @@
      while (i < m) {
 --- a/src/cmd/find.silk
 +++ b/src/cmd/find.silk
-@@ -125,7 +125,7 @@ fn visit(al: AllocRef, ex: &Expr, path: &[u8], name: &[u8], st: &fsx.Stat, depth
+@@ -125,7 +125,7 @@ fn visit(al: AllocRef, ex: &Expr, path:
      var names = Vec<ByteBuf>.new(al)
      var err = fsx.listDir(al, path, &mut names)
      if (err != 0) {
@@ -400,7 +400,7 @@
      var ns = names.asSlice()
 --- a/src/cmd/fold.silk
 +++ b/src/cmd/fold.silk
-@@ -32,7 +32,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -32,7 +32,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -408,8 +408,8 @@
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var sys = SystemAllocator.new()
-@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+@@ -41,7 +41,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -420,7 +420,7 @@
      if (got == 0) break
 --- a/src/cmd/grep.silk
 +++ b/src/cmd/grep.silk
-@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 1 ? args[o.index + 1] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -428,8 +428,8 @@
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var sys = SystemAllocator.new()
-@@ -54,7 +54,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+@@ -53,7 +53,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -440,7 +440,7 @@
      if (got == 0) break
 --- a/src/cmd/gunzip.silk
 +++ b/src/cmd/gunzip.silk
-@@ -105,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -104,7 +104,7 @@ pub fn main(args: &[str<'static>]) -> i3
      k++
      var dash = isDash(op)
      if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
@@ -449,7 +449,7 @@
        failed = true
        continue
      }
-@@ -121,14 +121,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -120,14 +120,14 @@ pub fn main(args: &[str<'static>]) -> i3
        stream.closeInput(fd)
      }
      if (err != 0) {
@@ -466,7 +466,7 @@
          failed = true
          continue
        }
-@@ -149,7 +149,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -148,7 +148,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var t = target.asBytes()
      var ts = fsx.emptyStat()
      if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
@@ -475,7 +475,7 @@
        failed = true
        continue
      }
-@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -161,14 +161,14 @@ pub fn main(args: &[str<'static>]) -> i3
        if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
      }
      if (werr != 0) {
@@ -494,7 +494,7 @@
      }
 --- a/src/cmd/gzip.silk
 +++ b/src/cmd/gzip.silk
-@@ -105,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -104,7 +104,7 @@ pub fn main(args: &[str<'static>]) -> i3
      k++
      var dash = isDash(op)
      if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
@@ -503,7 +503,7 @@
        failed = true
        continue
      }
-@@ -121,14 +121,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -120,14 +120,14 @@ pub fn main(args: &[str<'static>]) -> i3
        stream.closeInput(fd)
      }
      if (err != 0) {
@@ -520,7 +520,7 @@
          failed = true
          continue
        }
-@@ -149,7 +149,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -148,7 +148,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var t = target.asBytes()
      var ts = fsx.emptyStat()
      if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
@@ -529,7 +529,7 @@
        failed = true
        continue
      }
-@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -161,14 +161,14 @@ pub fn main(args: &[str<'static>]) -> i3
        if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
      }
      if (werr != 0) {
@@ -548,7 +548,7 @@
      }
 --- a/src/cmd/head.silk
 +++ b/src/cmd/head.silk
-@@ -21,7 +21,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -21,7 +21,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -557,7 +557,7 @@
      return 2
    }
    var status: i32 = 0
-@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -32,7 +32,7 @@ pub fn main(args: &[str<'static>]) -> i3
      while (k < count) {
        var got = lines.next(&mut r)
        if (got < 0) {
@@ -568,7 +568,7 @@
        }
 --- a/src/cmd/hex.silk
 +++ b/src/cmd/hex.silk
-@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -35,7 +35,7 @@ pub fn main(args: &[str<'static>]) -> i3
        i = i + 1
      }
      if (!codec.hexDecode(digits.asBytes(), &mut out)) {
@@ -579,7 +579,7 @@
      stream.write(out.asBytes())
 --- a/src/cmd/iconv.silk
 +++ b/src/cmd/iconv.silk
-@@ -220,12 +220,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -219,12 +219,12 @@ pub fn main(args: &[str<'static>]) -> i3
    if (!stream.readOrReport(op, &mut data)) return 2
    var cps = Vec<u32>.new(a)
    if (!decode(from, data.asBytes(), &mut cps)) {
@@ -596,7 +596,7 @@
    stream.write(out.asBytes())
 --- a/src/cmd/link.silk
 +++ b/src/cmd/link.silk
-@@ -16,7 +16,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -16,7 +16,7 @@ pub fn main(args: &[str<'static>]) -> i3
    if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
    var r = fsx.link(args[o.index], args[o.index + 1])
    if (r != 0) {
@@ -607,7 +607,7 @@
    return 0
 --- a/src/cmd/ln.silk
 +++ b/src/cmd/ln.silk
-@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<By
+@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'s
      return true
    }
    if (n > 2) {
@@ -616,7 +616,7 @@
      return false
    }
    var s = ByteBuf.new(a)
-@@ -79,13 +79,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -78,13 +78,13 @@ pub fn main(args: &[str<'static>]) -> i3
        var st = fsx.emptyStat()
        if (fsx.lstat(d, &mut st) == 0) {
          if (fsx.isDir(st.mode)) {
@@ -632,7 +632,7 @@
            failed = true
            continue
          }
-@@ -93,7 +93,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -92,7 +92,7 @@ pub fn main(args: &[str<'static>]) -> i3
      }
      var r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
      if (r != 0) {
@@ -643,7 +643,7 @@
    }
 --- a/src/cmd/ls.silk
 +++ b/src/cmd/ls.silk
-@@ -94,7 +94,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -93,7 +93,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var names = Vec<ByteBuf>.new(al)
      var err = fsx.listDir(al, d, &mut names)
      if (err != 0) {
@@ -654,7 +654,7 @@
      }
 --- a/src/cmd/md5sum.silk
 +++ b/src/cmd/md5sum.silk
-@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+@@ -149,7 +149,7 @@ fn checkList(op: &[u8]) -> i32 {
      if (esc) stream.byte('\\')
      writeName(nm)
      if (err != 0) {
@@ -665,7 +665,7 @@
        continue
 --- a/src/cmd/mkdir.silk
 +++ b/src/cmd/mkdir.silk
-@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i3
            if (j < d.len) {
              var r = fsx.mkdir(d[0..i], 0o777)
              if (r != 0 && r != fsx.EEXIST) {
@@ -674,7 +674,7 @@
                failed = true
                bad = true
                break
-@@ -50,14 +50,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -50,14 +50,14 @@ pub fn main(args: &[str<'static>]) -> i3
      var r = fsx.mkdir(d, 0o777)
      if (r != 0) {
        if (parents && r == fsx.EEXIST && fsx.isDirPath(d)) continue
@@ -693,7 +693,7 @@
      }
 --- a/src/cmd/mkfifo.silk
 +++ b/src/cmd/mkfifo.silk
-@@ -26,14 +26,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -26,14 +26,14 @@ pub fn main(args: &[str<'static>]) -> i3
      k++
      var r = fsx.mkfifoAt(n, 0o666)
      if (r != 0) {
@@ -712,7 +712,7 @@
      }
 --- a/src/cmd/mv.silk
 +++ b/src/cmd/mv.silk
-@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<By
+@@ -30,7 +30,7 @@ fn destPairs(a: AllocRef, args: &[str<'s
      return true
    }
    if (n > 2) {
@@ -721,7 +721,7 @@
      return false
    }
    var s = ByteBuf.new(a)
-@@ -63,7 +63,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -62,7 +62,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var r = fsx.rename(src, dst)
      if (r == 0) continue
      if (r != fsx.EXDEV) {
@@ -730,7 +730,7 @@
        failed = true
        continue
      }
-@@ -77,7 +77,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -76,7 +76,7 @@ pub fn main(args: &[str<'static>]) -> i3
        } else {
          r = fsx.unlink(src)
          if (r != 0) {
@@ -741,7 +741,7 @@
        }
 --- a/src/cmd/nl.silk
 +++ b/src/cmd/nl.silk
-@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -749,8 +749,8 @@
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var sys = SystemAllocator.new()
-@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+@@ -46,7 +46,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -761,7 +761,7 @@
      if (got == 0) break
 --- a/src/cmd/paste.silk
 +++ b/src/cmd/paste.silk
-@@ -89,7 +89,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -88,7 +88,7 @@ pub fn main(args: &[str<'static>]) -> i3
    while (i < os.len) {
      var fd = stream.openInput(os[i])
      if (fd < 0) {
@@ -770,7 +770,7 @@
        failed = true
      }
      _ = fds.push(fd)
-@@ -109,7 +109,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -108,7 +108,7 @@ pub fn main(args: &[str<'static>]) -> i3
    while (i < os.len) {
      var b = ByteBuf.new(a)
      if (stream.readAll(fs[i], &mut b) < 0) {
@@ -781,7 +781,7 @@
      stream.closeInput(fs[i])
 --- a/src/cmd/patch.silk
 +++ b/src/cmd/patch.silk
-@@ -234,7 +234,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -233,7 +233,7 @@ pub fn main(args: &[str<'static>]) -> i3
    lines.index(d, &mut ls)
    var sections = Vec<Section>.new(a)
    if (!parse(a, d, &ls, &mut sections)) {
@@ -790,7 +790,7 @@
      return 2
    }
    var failed = false
-@@ -256,7 +256,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -255,7 +255,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var text = Vec<ByteBuf>.new(a)
      if (r != 0) {
        if (!(r == fsx.ENOENT && oldN == "/dev/null")) {
@@ -799,7 +799,7 @@
          missing = true
          continue
        }
-@@ -355,7 +355,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -354,7 +354,7 @@ pub fn main(args: &[str<'static>]) -> i3
      if (newN == "/dev/null" && content.len() == 0) {
        r = fsx.unlink(target)
        if (r != 0) {
@@ -808,7 +808,7 @@
          missing = true
        }
      } else {
-@@ -366,7 +366,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -365,7 +365,7 @@ pub fn main(args: &[str<'static>]) -> i3
          fsx.close(fd)
        }
        if (err != 0) {
@@ -819,7 +819,7 @@
      }
 --- a/src/cmd/pathchk.silk
 +++ b/src/cmd/pathchk.silk
-@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i3
        continue
      }
      if (p.len > nameMax) {
@@ -828,7 +828,7 @@
        status = 1
        continue
      }
-@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -42,7 +42,7 @@ pub fn main(args: &[str<'static>]) -> i3
        s = e + 1
      }
      if (longComp) {
@@ -837,7 +837,7 @@
        status = 1
        continue
      }
-@@ -54,7 +54,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -54,7 +54,7 @@ pub fn main(args: &[str<'static>]) -> i3
          i++
        }
        if (bad) {
@@ -848,7 +848,7 @@
      }
 --- a/src/cmd/realpath.silk
 +++ b/src/cmd/realpath.silk
-@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i3
        }
      }
      if (err != 0) {
@@ -859,7 +859,7 @@
      }
 --- a/src/cmd/rev.silk
 +++ b/src/cmd/rev.silk
-@@ -13,7 +13,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -13,7 +13,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -867,8 +867,8 @@
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var sys = SystemAllocator.new()
-@@ -23,7 +23,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -879,7 +879,7 @@
      if (got == 0) break
 --- a/src/cmd/rm.silk
 +++ b/src/cmd/rm.silk
-@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -32,7 +32,7 @@ pub fn main(args: &[str<'static>]) -> i3
        }
        var lc = fsx.lastComponent(p)
        if (allSlash || lc == "." || lc == "..") {
@@ -888,7 +888,7 @@
          failed = true
          continue
        }
-@@ -42,14 +42,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -41,14 +41,14 @@ pub fn main(args: &[str<'static>]) -> i3
      var r = fsx.lstat(p, &mut st)
      if (r != 0) {
        if (!(force && r == fsx.ENOENT)) {
@@ -905,7 +905,7 @@
          failed = true
          continue
        }
-@@ -58,7 +58,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -57,7 +57,7 @@ pub fn main(args: &[str<'static>]) -> i3
      }
      r = fsx.unlink(p)
      if (r != 0) {
@@ -916,7 +916,7 @@
    }
 --- a/src/cmd/rmdir.silk
 +++ b/src/cmd/rmdir.silk
-@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i3
      if (!parents) {
        var r = fsx.rmdir(d)
        if (r != 0) {
@@ -925,7 +925,7 @@
          failed = true
        }
        continue
-@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i3
      while (true) {
        var r = fsx.rmdir(path)
        if (r != 0) {
@@ -936,7 +936,7 @@
        }
 --- a/src/cmd/sha1sum.silk
 +++ b/src/cmd/sha1sum.silk
-@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+@@ -149,7 +149,7 @@ fn checkList(op: &[u8]) -> i32 {
      if (esc) stream.byte('\\')
      writeName(nm)
      if (err != 0) {
@@ -947,7 +947,7 @@
        continue
 --- a/src/cmd/sha256sum.silk
 +++ b/src/cmd/sha256sum.silk
-@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+@@ -149,7 +149,7 @@ fn checkList(op: &[u8]) -> i32 {
      if (esc) stream.byte('\\')
      writeName(nm)
      if (err != 0) {
@@ -958,7 +958,7 @@
        continue
 --- a/src/cmd/sha512sum.silk
 +++ b/src/cmd/sha512sum.silk
-@@ -151,7 +151,7 @@ fn checkList(op: &[u8]) -> i32 {
+@@ -149,7 +149,7 @@ fn checkList(op: &[u8]) -> i32 {
      if (esc) stream.byte('\\')
      writeName(nm)
      if (err != 0) {
@@ -985,7 +985,7 @@
    }
 --- a/src/cmd/stat.silk
 +++ b/src/cmd/stat.silk
-@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var st = fsx.emptyStat()
      var err = follow ? fsx.stat(op, &mut st) : fsx.lstat(op, &mut st)
      if (err != 0) {
@@ -996,7 +996,7 @@
      }
 --- a/src/cmd/tail.silk
 +++ b/src/cmd/tail.silk
-@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -1005,7 +1005,7 @@
      return 2
    }
    if (count == 0) {
-@@ -40,7 +40,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -39,7 +39,7 @@ pub fn main(args: &[str<'static>]) -> i3
    while (true) {
      var got = lines.next(&mut r)
      if (got < 0) {
@@ -1016,7 +1016,7 @@
      }
 --- a/src/cmd/tar.silk
 +++ b/src/cmd/tar.silk
-@@ -27,7 +27,7 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+@@ -26,7 +26,7 @@ fn add(a: AllocRef, c: &mut Create, path
    var st = fsx.emptyStat()
    var r = fsx.lstat(path, &mut st)
    if (r != 0) {
@@ -1025,7 +1025,7 @@
      c.failed = true
      return
    }
-@@ -43,24 +43,24 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+@@ -42,24 +42,24 @@ fn add(a: AllocRef, c: &mut Create, path
      typ = '2'
      r = fsx.readLink(path, &mut link)
      if (r != 0) {
@@ -1054,7 +1054,7 @@
      c.failed = true
    } else {
      _ = c.out.pushBytes(body.asBytes())
-@@ -71,7 +71,7 @@ fn add(a: AllocRef, c: &mut Create, path: &[u8]) {
+@@ -70,7 +70,7 @@ fn add(a: AllocRef, c: &mut Create, path
      var names = Vec<ByteBuf>.new(a)
      r = fsx.listDir(a, path, &mut names)
      if (r != 0) {
@@ -1063,7 +1063,7 @@
        c.failed = true
        return
      }
-@@ -92,7 +92,7 @@ fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str
+@@ -91,7 +91,7 @@ fn create(a: AllocRef, archiveName: &[u8
      var err: i32 = 0
      fd = fsx.create(archiveName, 0o666, &mut err)
      if (fd < 0) {
@@ -1072,7 +1072,7 @@
        return 2
      }
    }
-@@ -112,7 +112,7 @@ fn create(a: AllocRef, archiveName: &[u8], cdir: &[u8], haveC: bool, args: &[str
+@@ -111,7 +111,7 @@ fn create(a: AllocRef, archiveName: &[u8
      var r = fsx.writeAll(fd, c.out.asBytes())
      fsx.close(fd)
      if (r != 0) {
@@ -1081,7 +1081,7 @@
        return 2
      }
    }
-@@ -267,13 +267,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -265,13 +265,13 @@ pub fn main(args: &[str<'static>]) -> i3
        continue
      }
      if (archive.unsafeName(name)) {
@@ -1097,7 +1097,7 @@
        failed = true
        continue
      }
-@@ -281,13 +281,13 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -279,13 +279,13 @@ pub fn main(args: &[str<'static>]) -> i3
    }
    archive.finishDirs(&dirs)
    if (bad) {
@@ -1115,7 +1115,7 @@
      k++
 --- a/src/cmd/tee.silk
 +++ b/src/cmd/tee.silk
-@@ -22,7 +22,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -21,7 +21,7 @@ pub fn main(args: &[str<'static>]) -> i3
    while (k < args.len) {
      var fd = stream.openOutput(args[k], append)
      if (fd < 0) {
@@ -1124,7 +1124,7 @@
        status = 2
      } else {
        _ = fds.push(fd)
-@@ -31,14 +31,16 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -30,14 +30,16 @@ pub fn main(args: &[str<'static>]) -> i3
    }
    var fs = fds.asSlice()
    var buf: [65536]u8 = {}
@@ -1144,7 +1144,7 @@
      var i: usize = 0
 --- a/src/cmd/touch.silk
 +++ b/src/cmd/touch.silk
-@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i3
        }
      }
      if (r != 0) {
@@ -1155,7 +1155,7 @@
    }
 --- a/src/cmd/tr.silk
 +++ b/src/cmd/tr.silk
-@@ -150,13 +150,15 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -149,13 +149,15 @@ pub fn main(args: &[str<'static>]) -> i3
    }
    var buf: [65536]u8 = {}
    var last: i32 = -1
@@ -1174,7 +1174,7 @@
      while (i < m) {
 --- a/src/cmd/truncate.silk
 +++ b/src/cmd/truncate.silk
-@@ -53,7 +53,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -53,7 +53,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var err: i32 = 0
      var fd = fsx.openPath(f, fsx.O_WRONLY | fsx.O_CREAT | fsx.O_NONBLOCK, 0o666, &mut err)
      if (fd < 0) {
@@ -1183,7 +1183,7 @@
        failed = true
        continue
      }
-@@ -71,7 +71,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -71,7 +71,7 @@ pub fn main(args: &[str<'static>]) -> i3
      }
      fsx.close(fd)
      if (r != 0) {
@@ -1194,7 +1194,7 @@
    }
 --- a/src/cmd/tsort.silk
 +++ b/src/cmd/tsort.silk
-@@ -77,6 +77,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -76,6 +76,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var data = ByteBuf.new(a)
    if (!stream.readOrReport(op, &mut data)) return 2
    var d = data.asBytes()
@@ -1202,7 +1202,7 @@
    // tokens as node ids
    var starts = Vec<usize>.new(a)
    var ends = Vec<usize>.new(a)
-@@ -114,7 +115,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -113,7 +114,7 @@ pub fn main(args: &[str<'static>]) -> i3
    }
    var tk = toks.asSlice()
    if (tk.len % 2 != 0) {
@@ -1211,7 +1211,7 @@
      return 2
    }
    var nn = starts.len()
-@@ -173,7 +174,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -172,7 +173,7 @@ pub fn main(args: &[str<'static>]) -> i3
      } else {
        while (pv[scan]) scan++
        v = scan
@@ -1222,7 +1222,7 @@
      pv[v] = true
 --- a/src/cmd/unexpand.silk
 +++ b/src/cmd/unexpand.silk
-@@ -69,7 +69,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -69,7 +69,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -1230,8 +1230,8 @@
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var sys = SystemAllocator.new()
-@@ -79,7 +79,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+@@ -78,7 +78,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -1242,7 +1242,7 @@
      if (got == 0) break
 --- a/src/cmd/uniq.silk
 +++ b/src/cmd/uniq.silk
-@@ -35,7 +35,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -35,7 +35,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -1250,8 +1250,8 @@
 +    diag.fileError(op, 1, diag.reason(stream.errno()))
      return 2
    }
-   var sys = SystemAllocator.new()
-@@ -47,7 +47,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+   var a = heap.allocRef()
+@@ -46,7 +46,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var got = lines.next(&mut r)
      if (got < 0) {
        stream.closeInput(fd)
@@ -1262,7 +1262,7 @@
      if (got == 0) break
 --- a/src/cmd/unlink.silk
 +++ b/src/cmd/unlink.silk
-@@ -16,7 +16,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -16,7 +16,7 @@ pub fn main(args: &[str<'static>]) -> i3
    if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
    var r = fsx.unlink(args[o.index])
    if (r != 0) {
@@ -1273,7 +1273,7 @@
    return 0
 --- a/src/cmd/unvis.silk
 +++ b/src/cmd/unvis.silk
-@@ -34,7 +34,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i3
        continue
      }
      if (i + 1 >= d.len) {
@@ -1282,7 +1282,7 @@
        return 2
      }
      var c = d[i + 1]
-@@ -55,7 +55,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -54,7 +54,7 @@ pub fn main(args: &[str<'static>]) -> i3
        i = i + 4
        continue
      }
@@ -1293,7 +1293,7 @@
    stream.write(out.asBytes())
 --- a/src/cmd/uudecode.silk
 +++ b/src/cmd/uudecode.silk
-@@ -59,7 +59,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -58,7 +58,7 @@ pub fn main(args: &[str<'static>]) -> i3
      }
    }
    if (!found) {
@@ -1302,7 +1302,7 @@
      return 2
    }
    var out = ByteBuf.new(a)
-@@ -76,7 +76,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -75,7 +75,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var cnt = @cast<usize>((line[0] - 32) & 63)
      var need = (cnt + 2) / 3 * 4
      if (line.len - 1 < need) {
@@ -1311,7 +1311,7 @@
        return 2
      }
      var got: usize = 0
-@@ -94,7 +94,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -93,7 +93,7 @@ pub fn main(args: &[str<'static>]) -> i3
      }
    }
    if (!ended || (!haveO && archive.unsafeName(name))) {
@@ -1320,7 +1320,7 @@
      return 2
    }
    if (haveO && target == "-") {
-@@ -110,7 +110,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -109,7 +109,7 @@ pub fn main(args: &[str<'static>]) -> i3
      fsx.close(fd)
    }
    if (err != 0) {
@@ -1331,7 +1331,7 @@
    return 0
 --- a/src/cmd/uuencode.silk
 +++ b/src/cmd/uuencode.silk
-@@ -29,7 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -28,7 +28,7 @@ pub fn main(args: &[str<'static>]) -> i3
    if (n == 2 && !(first.len == 1 && first[0] == '-')) {
      var fd = stream.openInput(first)
      if (fd < 0) {
@@ -1340,7 +1340,7 @@
        return 2
      }
      var st = fsx.emptyStat()
-@@ -37,7 +37,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -36,7 +36,7 @@ pub fn main(args: &[str<'static>]) -> i3
      if (err == 0 && stream.readAll(fd, &mut data) < 0) err = stream.errno()
      stream.closeInput(fd)
      if (err != 0) {
@@ -1351,7 +1351,7 @@
      mode = st.mode & 0o777
 --- a/src/cmd/wc.silk
 +++ b/src/cmd/wc.silk
-@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i3
    var op: &[u8] = n > 0 ? args[o.index] : "-"
    var fd = stream.openInput(op)
    if (fd < 0) {
@@ -1360,7 +1360,7 @@
      return 2
    }
    var lines: u64 = 0
-@@ -41,7 +41,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -41,7 +41,7 @@ pub fn main(args: &[str<'static>]) -> i3
    while (true) {
      var r = stream.read(fd, buf[0..65536])
      if (r < 0) {
@@ -1371,7 +1371,7 @@
      }
 --- a/src/cmd/xxd.silk
 +++ b/src/cmd/xxd.silk
-@@ -62,7 +62,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -61,7 +61,7 @@ pub fn main(args: &[str<'static>]) -> i3
          i++
        }
        if (digits.len() % 2 != 0 || !isHexDigits(digits.asBytes())) {
@@ -1380,7 +1380,7 @@
          return 2
        }
        _ = codec.hexDecode(digits.asBytes(), &mut out)
-@@ -99,7 +99,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -98,7 +98,7 @@ pub fn main(args: &[str<'static>]) -> i3
            j++
          }
          if (digits.len() % 2 != 0 || !isHexDigits(digits.asBytes())) {
@@ -1391,7 +1391,7 @@
          _ = codec.hexDecode(digits.asBytes(), &mut out)
 --- a/src/cmd/zcat.silk
 +++ b/src/cmd/zcat.silk
-@@ -105,7 +105,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -104,7 +104,7 @@ pub fn main(args: &[str<'static>]) -> i3
      k++
      var dash = isDash(op)
      if (!dash && decompress && !toStdout && !(op.len >= 3 && op[op.len - 3..op.len] == ".gz")) {
@@ -1400,7 +1400,7 @@
        failed = true
        continue
      }
-@@ -121,14 +121,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -120,14 +120,14 @@ pub fn main(args: &[str<'static>]) -> i3
        stream.closeInput(fd)
      }
      if (err != 0) {
@@ -1417,7 +1417,7 @@
          failed = true
          continue
        }
-@@ -149,7 +149,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -148,7 +148,7 @@ pub fn main(args: &[str<'static>]) -> i3
      var t = target.asBytes()
      var ts = fsx.emptyStat()
      if (fsx.lstat(t, &mut ts) == 0 && !fFlag) {
@@ -1426,7 +1426,7 @@
        failed = true
        continue
      }
-@@ -162,14 +162,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
+@@ -161,14 +161,14 @@ pub fn main(args: &[str<'static>]) -> i3
        if (werr == 0) werr = fsx.setTimes(t, st.mtime, st.mtimeNs, true)
      }
      if (werr != 0) {
@@ -1456,7 +1456,7 @@
    return true
 --- a/src/lib/diag.silk
 +++ b/src/lib/diag.silk
-@@ -62,20 +62,51 @@ pub fn usageMsg(msg: str) -> i32 {
+@@ -69,20 +69,51 @@ pub fn usageMsg(msg: str) -> i32 {
    return usage(msg, "")
  }
  
@@ -1515,7 +1515,7 @@
  /// Fixed REASON text for an errno value (Linux numbering).
 --- a/src/lib/fsx.silk
 +++ b/src/lib/fsx.silk
-@@ -133,7 +133,7 @@ pub fn stat(path: &[u8], out: &mut Stat) -> i32 {
+@@ -137,7 +137,7 @@ pub fn stat(path: &[u8], out: &mut Stat)
  pub fn lstatOrReport(path: &[u8], out: &mut Stat) -> bool {
    var err = lstat(path, out)
    if (err != 0) {
@@ -1524,7 +1524,16 @@
      return false
    }
    return true
-@@ -686,11 +686,16 @@ pub fn realPathLoose(path: &[u8], out: &mut ByteBuf) {
+@@ -151,7 +151,7 @@ pub fn lstatBufOrReport(path: &mut ByteB
+   }
+   var err = statCStr(c, out, false)
+   if (err != 0) {
+-    diag.fileError(path.asBytes(), diag.reason(err))
++    diag.fileError(path.asBytes(), 1, diag.reason(err))
+     return false
+   }
+   return true
+@@ -699,11 +699,16 @@ pub fn realPathLoose(path: &[u8], out: &
  
  // ---------------------------------------------------------------- copy, remove
  
@@ -1543,7 +1552,7 @@
  /// Removes directory path and everything below it (not following links).
  /// Diagnostics as rm -r; failed is set when one is printed. False when
  /// anything was left.
-@@ -783,7 +788,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, fai
+@@ -796,7 +801,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8]
      realPathLoose(src, &mut rs)
      realPathLoose(dst, &mut rd)
      if (rd.asBytes() == rs.asBytes() || startsWithDir(rd.asBytes(), rs.asBytes())) {
@@ -1552,7 +1561,7 @@
        *failed = true
        return
      }
-@@ -813,7 +818,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, fai
+@@ -826,7 +831,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8]
    if (isReg(st.mode)) {
      var ds = emptyStat()
      if (stat(dst, &mut ds) == 0 && ds.dev == st.dev && ds.ino == st.ino) {
@@ -1561,7 +1570,7 @@
        *failed = true
        return
      }
-@@ -826,7 +831,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8], dst: &[u8], rec: bool, keep: bool, fai
+@@ -839,7 +844,7 @@ pub fn copyEntry(a: AllocRef, src: &[u8]
      r = readAllFd(fd, &mut data)
      close(fd)
      if (r != 0) {
@@ -1610,7 +1619,7 @@
    if (l.len > 0 && l[l.len - 1] == '\n') return l[0..l.len - 1]
 --- a/src/lib/stream.silk
 +++ b/src/lib/stream.silk
-@@ -195,9 +195,11 @@ pub fn readFile(operand: &[u8], out: &mut ByteBuf) -> i32 {
+@@ -191,9 +191,11 @@ pub fn readFile(operand: &[u8], out: &mu
  
  /// readFile, reporting a failure with the file diagnostic; false then.
  pub fn readOrReport(operand: &[u8], out: &mut ByteBuf) -> bool {

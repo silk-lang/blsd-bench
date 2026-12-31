@@ -1,9 +1,9 @@
 // mv SRC... DEST (spec/full.md section 2).
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.fsx
+import lib.heap
 import lib.opts
 import lib.stream
 
@@ -49,8 +49,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == -1) break
     if (c == '?') return 2
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var srcs = Vec<ByteBuf>.new(a)
   var dsts = Vec<ByteBuf>.new(a)
   if (!destPairs(a, args, o.index, &mut srcs, &mut dsts)) return 2

@@ -120,6 +120,7 @@ class Inner : public Page {
 
   std::uint64_t child(std::uint32_t i) const { return load<std::uint64_t>(d_ + PageHeader + 16 * i); }
   std::int64_t key(std::uint32_t i) const { return load<std::int64_t>(pair(i)); }
+  std::uint8_t* pair(std::uint32_t i) const { return d_ + PageHeader + 8 + 16 * i; }
 
   void setFirstChild(std::uint64_t page) { store(d_ + PageHeader, page); }
   void setPair(std::uint32_t i, std::int64_t key, std::uint64_t child) {
@@ -128,7 +129,11 @@ class Inner : public Page {
   }
   /// Makes room for a pair at `i`.
   void shift(std::uint32_t i) { std::memmove(pair(i + 1), pair(i), 16 * std::size_t{count() - i}); }
-  void clear() { std::memset(d_ + PageHeader, 0, PageSize - PageHeader); }
+  /// Removes all pairs from `n` on.
+  void shorten(std::uint32_t n) {
+    std::memset(pair(n), 0, static_cast<std::size_t>(d_ + PageSize - pair(n)));
+    setCount(n);
+  }
 
   /// The child for a key: the number of keys that are not above it.
   std::uint32_t childFor(std::int64_t key) const {
@@ -140,9 +145,6 @@ class Inner : public Page {
     }
     return lo;
   }
-
- private:
-  std::uint8_t* pair(std::uint32_t i) const { return d_ + PageHeader + 8 + 16 * i; }
 };
 
 /// Checks a tree page by itself (spec/format.md section 9).

@@ -2,8 +2,8 @@
 import std.collections { ByteBuf, Vec }
 import std.collections.slice
 import std.mem.ops { Ordering }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.opts
 import lib.stream
@@ -168,8 +168,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == -1) break
     if (c == '?') return 2
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var line = ByteBuf.new(a)
   var fs = Vec<u64>.new(a)
   var st = Vec<u64>.new(a)

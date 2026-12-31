@@ -1,8 +1,8 @@
 // sha1sum [-c] [FILE]... (spec/full.md section 4): SHA-1 digests.
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
 import lib.digest
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -105,8 +105,7 @@ fn parseLine(line: &[u8], hexlen: usize, want: &mut ByteBuf, name: &mut ByteBuf)
 
 fn warn(n: u64, one: str, many: str, tail: str) {
   if (n == 0) return
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var msg = ByteBuf.new(al)
   _ = msg.pushStr("WARNING: ")
   _ = msg.pushU64(n)
@@ -118,8 +117,7 @@ fn warn(n: u64, one: str, many: str, tail: str) {
 
 /// Checks one list; returns its status contribution (0, 1 or 2).
 fn checkList(op: &[u8]) -> i32 {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var text = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut text)) return 2
   var hexlen = 2 * digest.digestLen(KIND)
@@ -187,8 +185,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (c == '?') return 2
     check = true
   }
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var nops = args.len - o.index
   var status: i32 = 0
   var data = ByteBuf.new(al)

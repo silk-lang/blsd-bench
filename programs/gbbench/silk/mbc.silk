@@ -181,8 +181,10 @@ pub fn updateMbcMappings(gb: &mut GB) {
   }
 }
 
-/// GB_configure_cart. Returns false for cartridge types this port leaves out.
-pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
+const UNSUPPORTED_MMM01: str = "unsupported cartridge type (MMM01)"
+
+/// GB_configure_cart. The error is a message for the user, for cartridge types this port leaves out.
+pub fn configureCart(gb: &mut GB, a: AllocRef) -> Result<bool, str<'static>> {
   // memset of the mbc section
   gb.mbcRomBank = 0
   gb.mbcRom0Bank = 0
@@ -204,19 +206,19 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
 
   var cartIndex: u32 = romAt(gb, 0x147)
   if (cartDef(cartIndex).mbcType == GB_MMM01) {
-    return false
+    return .Err(UNSUPPORTED_MMM01)
   } else if (gb.u.romSize > 0x8000) {
     var maybeIndex: u32 = romAt(gb, gb.u.romSize - 0x8000 + 0x147)
     if (romRangesEqual(gb, 0x104, gb.u.romSize - 0x8000 + 0x104, 0x30)) {
       if (cartDef(maybeIndex).mbcType == GB_MMM01) {
-        return false
+        return .Err(UNSUPPORTED_MMM01)
       } else if (maybeIndex == 0x11) {
-        return false
+        return .Err(UNSUPPORTED_MMM01)
       }
     }
   }
   if (romAt(gb, 0x147) == 0xBC && romAt(gb, 0x149) == 0xC1 && romAt(gb, 0x14A) == 0x65) {
-    return false // TPP1
+    return .Err("unsupported cartridge type (TPP1)")
   }
   if (romAt(gb, 0x147) == 0 && gb.u.romSize > 0x8000) {
     cartIndex = 0x11
@@ -227,9 +229,11 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
     cart = cartDef(cartIndex)
   }
   var m = cart.mbcType
-  if (m != GB_NO_MBC && m != GB_MBC1 && m != GB_MBC2 && m != GB_MBC3 && m != GB_MBC5) {
-    return false
-  }
+  if (m == GB_MBC7) return .Err("unsupported cartridge type (MBC7)")
+  if (m == GB_HUC1) return .Err("unsupported cartridge type (HuC1)")
+  if (m == GB_HUC3) return .Err("unsupported cartridge type (HuC3)")
+  if (m == GB_CAMERA) return .Err("unsupported cartridge type (camera)")
+  if (cart.hasRtc) return .Err("unsupported cartridge type (RTC)")
   if (m == GB_NO_MBC && romAt(gb, 0x147) != 0 && sameCart(cart, cartDef(0))) {
     // "Cartridge type %02x is not yet supported" (logged only); behaves as ROM only.
   }
@@ -247,7 +251,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
     if (gb.mbcRamSize) {
       var p = match allocRawArray<u8>(a, gb.mbcRamSize) {
         .Ok(v) => v,
-        .Err(_) => { return false },
+        .Err(_) => { return .Err("out of memory") },
       }
       gb.u.mbcRam = p
       for (var i: u32 = 0; i < gb.mbcRamSize; i++) {
@@ -267,7 +271,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> bool {
     }
   }
   resetMbc(gb)
-  return true
+  return .Ok(true)
 }
 
 pub fn resetMbc(gb: &mut GB) {

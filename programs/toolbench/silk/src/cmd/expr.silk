@@ -2,8 +2,8 @@
 // a tree first, then evaluated left to right; values are kept as text.
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.numconv
 import lib.stream
 
@@ -173,8 +173,7 @@ fn ev(al: AllocRef, toks: &[str<'static>], nodes: &[Node], k: usize, out: &mut B
 
 pub fn main(args: &[str<'static>]) -> i32 {
   var toks = args[1..args.len]
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var nodes = Vec<Node>.new(al)
   var p: Parser = { .pos = 0, .bad = false }
   var root = parse(&mut p, toks, &mut nodes, 0)

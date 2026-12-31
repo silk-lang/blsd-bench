@@ -94,10 +94,10 @@ private:
         return static_cast<std::size_t>(end - lines.begin()) + 1;
     }
 
-    std::size_t heading(Blocks& blocks, std::string_view line, int level) const {
+    std::size_t heading(Blocks& blocks, std::string_view line, int level) {
         const std::string_view text = trim(line.substr(static_cast<std::size_t>(level)));
         Heading h{level, {text, {{0, offsetIn(source_, text)}}, {}}, {}};
-        parseInlines(h.content, page_.arena);
+        parseInlines(h.content, tokens_);
         blocks.push_back({std::move(h)});
         return 1;
     }
@@ -144,18 +144,18 @@ private:
         return i;
     }
 
-    std::size_t paragraph(Blocks& blocks, Lines lines) const {
+    std::size_t paragraph(Blocks& blocks, Lines lines) {
         Paragraph p;
-        std::string text;
+        text_.clear();
         std::size_t count = 0;
         for (; count < lines.size() && !isBlank(lines[count]) && (count == 0 || !startsBlock(lines[count])); count++) {
             const std::string_view line = trim(lines[count]);
-            if (count > 0) text += '\n';
-            p.content.segments.push_back({text.size(), offsetIn(source_, line)});
-            text += line;
+            if (count > 0) text_ += '\n';
+            p.content.segments.push_back({text_.size(), offsetIn(source_, line)});
+            text_ += line;
         }
-        p.content.text = count == 1 ? trim(lines[0]) : page_.arena.copy(text);
-        parseInlines(p.content, page_.arena);
+        p.content.text = count == 1 ? trim(lines[0]) : page_.arena.copy(text_);
+        parseInlines(p.content, tokens_);
         blocks.push_back({std::move(p)});
         return count;
     }
@@ -167,10 +167,12 @@ private:
 
     Page& page_;
     std::string_view source_;
+    std::string text_;
+    InlineTokens tokens_;
 };
 
 }  // namespace
 
-void parseBlocks(Page& page, std::vector<std::string_view> lines) { page.blocks = BlockParser(page).parse(lines, 0); }
+void parseBlocks(Page& page, std::span<const std::string_view> lines) { page.blocks = BlockParser(page).parse(lines, 0); }
 
 }  // namespace siteb

@@ -3,7 +3,6 @@
 
 #include <array>
 #include <optional>
-#include <variant>
 #include <vector>
 
 #include "btree.hpp"
@@ -62,13 +61,11 @@ class Reader {
   }
 
  private:
-  bool nextStored(Row& row);
-
   Pager& pager_;
   TableId table_;
   const Access& access_;
   TableWrites* writes_;  // None if nothing has changed.
-  std::variant<std::monostate, ScanCursor, RangeCursor> cursor_;  // None for a single row.
+  std::optional<Cursor> cursor_;  // None for a single row.
   bool isDone_ = false;
   const std::int64_t *newKey_ = nullptr, *newKeysEnd_ = nullptr;
   std::optional<Row> pending_;  // Read from the tree, but a new row may come first.

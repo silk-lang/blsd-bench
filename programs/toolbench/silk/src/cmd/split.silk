@@ -1,7 +1,7 @@
 // split [-l LINES | -b BYTES] [-a LEN] [FILE [PREFIX]] (spec/standard.md)
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
@@ -88,8 +88,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
   var op: &[u8] = n > 0 ? args[o.index] : "-"
   var prefix: &[u8] = n > 1 ? args[o.index + 1] : "x"
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
   var d = buf.asBytes()

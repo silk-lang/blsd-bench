@@ -1,6 +1,6 @@
 --- a/src/btree.cpp
 +++ b/src/btree.cpp
-@@ -62,12 +62,12 @@
+@@ -62,12 +62,12 @@ bool BTree::insert(const Row& row) {
      return true;
    }
  
@@ -13,5 +13,5 @@
 -  const std::uint32_t half = (n + 1) / 2, rest = n + 1 - half;
 +  const std::uint32_t half = 3 * n / 4, rest = n + 1 - half;
    std::memcpy(leaf.at(0), all.data(), std::size_t{rowb} * half);
-   std::memset(leaf.at(half), 0, static_cast<std::size_t>(f.data.get() + PageSize - leaf.at(half)));
+   std::memset(leaf.at(half), 0, static_cast<std::size_t>(f.data + PageSize - leaf.at(half)));
    leaf.setCount(half);

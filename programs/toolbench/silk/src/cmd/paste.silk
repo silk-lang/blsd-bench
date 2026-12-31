@@ -1,7 +1,7 @@
 // paste [-s] [-d LIST] [FILE]... (spec/small.md)
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -55,8 +55,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       dArg = o.arg
     }
   }
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var delims = Vec<i32>.new(a)
   if (haveD) {
     if (dArg.len == 0) return diag.usage("invalid argument: ", "")

@@ -52,6 +52,13 @@ pub fn say(text: &[u8]) {
   emit(command(), ": ", text, "")
 }
 
+/// "toolb: CMD: out of memory", which itself needs no memory.
+pub fn outOfMemory() {
+  writeErr(PREFIX)
+  writeErr(command())
+  writeErr(": out of memory\n")
+}
+
 /// "toolb: CMD: " + what + arg; returns 2.
 pub fn usage(what: str, arg: &[u8]) -> i32 {
   emit(command(), ": ", what, arg)

@@ -1,7 +1,7 @@
 // join [-t SEP] [-1 FIELD] [-2 FIELD] [-a N] [-v N] FILE1 FILE2 (spec/standard.md)
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.numconv
 import lib.opts
@@ -85,8 +85,7 @@ fn groupEnd(d: &[u8], keys: &[usize], n: usize, i: usize) -> usize {
 
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var letters = ByteBuf.new(al)
   var values = Vec<&[u8]>.new(al)
   while (true) {

@@ -1,6 +1,9 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstring>
 
 namespace siteb {
 
@@ -20,6 +23,12 @@ std::optional<std::size_t> findInvalidUtf8(std::string_view s) {
     const auto at = [&](std::size_t i) { return static_cast<unsigned char>(s[i]); };
     std::size_t i = 0;
     while (i < s.size()) {
+        // Most text is ASCII, so look at eight bytes at once.
+        for (std::uint64_t eight = 0; s.size() - i >= sizeof eight; i += sizeof eight) {
+            std::memcpy(&eight, s.data() + i, sizeof eight);
+            if (eight & 0x8080808080808080) break;
+        }
+        if (i == s.size()) break;
         const unsigned char c = at(i);
         if (c < 0x80) {
             i++;
@@ -50,6 +59,11 @@ std::optional<Entry> parseEntry(std::string_view line) {
 
 bool isName(std::string_view s) {
     return !s.empty() && std::ranges::all_of(s, [](char c) { return isLower(c) || isDigit(c) || c == '_' || c == '-'; });
+}
+
+void appendNumber(std::string& out, std::uint64_t n) {
+    std::array<char, 20> digits;
+    out.append(digits.data(), std::to_chars(digits.data(), digits.data() + digits.size(), n).ptr);
 }
 
 std::uint64_t hashOf(std::string_view bytes) {

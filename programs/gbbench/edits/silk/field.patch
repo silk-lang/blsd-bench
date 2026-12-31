@@ -10,7 +10,7 @@
      }
 --- a/main.silk
 +++ b/main.silk
-@@ -419,6 +419,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
+@@ -426,6 +426,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
    pushHex(&mut out, gb.registers[GB_REGISTER_SP], 4)
    _ = out.pushStr(" pc=")
    pushHex(&mut out, gb.registers[GB_REGISTER_PC], 4)

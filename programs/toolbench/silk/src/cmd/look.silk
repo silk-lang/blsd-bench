@@ -1,7 +1,7 @@
 // look [-f] STRING FILE (spec/full.md section 7).
 import std.collections { ByteBuf }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -24,8 +24,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
   var prefix: &[u8] = args[o.index]
   var op: &[u8] = args[o.index + 1]
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  var a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
   var d = data.asBytes()

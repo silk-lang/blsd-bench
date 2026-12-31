@@ -1,7 +1,7 @@
 // comm [-123] FILE1 FILE2 (spec/standard.md)
 import std.collections { ByteBuf, Vec }
-import std.mem.system { SystemAllocator }
 import lib.diag
+import lib.heap
 import lib.lines
 import lib.opts
 import lib.stream
@@ -29,8 +29,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var n = args.len - o.index
   if (n < 2) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  var al = heap.allocRef()
   var bufA = ByteBuf.new(al)
   var bufB = ByteBuf.new(al)
   if (!stream.readOrReport(args[o.index], &mut bufA)) return 2

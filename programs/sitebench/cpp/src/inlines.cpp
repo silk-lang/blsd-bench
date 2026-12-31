@@ -8,32 +8,32 @@
 namespace siteb {
 namespace {
 
-struct Token {
-    enum class Kind { Text, Code, PageLink, Link, Star };
-    Kind kind;
-    std::string_view text;     // Of links, where they go.
-    std::size_t position = 0;  // Of links.
-    std::vector<Token> label{};  // Of links.
-    // One or two stars.
-    std::size_t size = 0;
-    bool canOpen = false, canClose = false;
-};
-using Tokens = std::vector<Token>;
+using Tokens = std::vector<InlineToken>;
+using Kind = InlineToken::Kind;
 
 constexpr bool isPunctuation(char c) { return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126); }
 constexpr bool isWhitespace(char c) { return isSpace(c) || c == '\n'; }
 
+/// All tokens are parts of the text.
 class Tokenizer {
 public:
-    Tokenizer(std::string_view text, Arena& arena) : text_(text), arena_(arena) {}
+    Tokenizer(std::string_view text, InlineTokens& tokens) : text_(text), tokens_(tokens) {}
 
-    /// The tokens of a part of the text.
-    Tokens run(std::size_t start, std::size_t end, bool allowsLinks) {
-        Tokens tokens;
+    void run() {
+        tokens_.all.clear();
+        tokens_.labels.clear();
+        run(tokens_.all, 0, text_.size(), true);
+    }
+
+private:
+    /// Adds the tokens of a part of the text.
+    void run(Tokens& tokens, std::size_t start, std::size_t end, bool allowsLinks) {
+        plain_ = start;
         for (std::size_t i = start; i < end;) {
             const char c = text_[i];
             if (c == '\\' && i + 1 < end && isPunctuation(text_[i + 1])) {
-                pending_ += text_[i + 1];
+                flush(tokens, i);
+                plain_ = i + 1;
                 i += 2;
                 continue;
             }
@@ -41,17 +41,11 @@ public:
             if (c == '`') used = code(tokens, i, end);
             else if (c == '*') used = stars(tokens, i, start, end);
             else if (c == '[' && allowsLinks) used = link(tokens, i, end);
-            if (used == 0) {
-                pending_ += c;
-                used = 1;
-            }
-            i += used;
+            i += std::max<std::size_t>(used, 1);
         }
-        flush(tokens);
-        return tokens;
+        flush(tokens, end);
     }
 
-private:
     /// How many times the byte at `i` repeats.
     std::size_t runLength(std::size_t i, std::size_t end) const {
         std::size_t n = 1;
@@ -59,11 +53,9 @@ private:
         return n;
     }
 
-    /// The text so far becomes a token.
-    void flush(Tokens& tokens) {
-        if (pending_.empty()) return;
-        tokens.push_back({Token::Kind::Text, arena_.copy(pending_)});
-        pending_.clear();
+    /// The plain text up to `end` becomes a token.
+    void flush(Tokens& tokens, std::size_t end) const {
+        if (plain_ < end) tokens.push_back({Kind::Text, text_.substr(plain_, end - plain_)});
     }
 
     // Each of these returns how many bytes it used.
@@ -77,28 +69,29 @@ private:
             }
             const std::size_t n = runLength(j, end);
             if (n == ticks) {
-                flush(tokens);
-                tokens.push_back({Token::Kind::Code, text_.substr(from, j - from)});
-                return j + n - i;
+                flush(tokens, i);
+                tokens.push_back({Kind::Code, text_.substr(from, j - from)});
+                plain_ = j + n;
+                return plain_ - i;
             }
             j += n;
         }
-        pending_.append(ticks, '`');
         return ticks;
     }
 
     std::size_t stars(Tokens& tokens, std::size_t i, std::size_t start, std::size_t end) {
         const std::size_t count = runLength(i, end);
-        flush(tokens);
+        flush(tokens, i);
         for (std::size_t p = i; p < i + count;) {
             const std::size_t size = i + count - p >= 2 ? 2 : 1;
-            Token star{Token::Kind::Star, size == 2 ? "**" : "*"};
+            InlineToken star{Kind::Star, text_.substr(p, size)};
             star.size = size;
             star.canOpen = p + size < end && !isWhitespace(text_[p + size]);
             star.canClose = p > start && !isWhitespace(text_[p - 1]);
-            tokens.push_back(std::move(star));
+            tokens.push_back(star);
             p += size;
         }
+        plain_ = i + count;
         return count;
     }
 
@@ -109,9 +102,10 @@ private:
             if (close != text.npos) {
                 const std::string_view target = text.substr(i + 2, close - i - 2);
                 if (!target.empty() && std::ranges::none_of(target, [](char c) { return isWhitespace(c) || c == ']'; })) {
-                    flush(tokens);
-                    tokens.push_back({Token::Kind::PageLink, target, i});
-                    return close + 2 - i;
+                    flush(tokens, i);
+                    tokens.push_back({Kind::PageLink, target, i});
+                    plain_ = close + 2;
+                    return plain_ - i;
                 }
             }
         }
@@ -121,11 +115,14 @@ private:
         if (close == text.npos) return 0;
         const std::string_view target = text.substr(from, close - from);
         if (target.empty() || std::ranges::any_of(target, [](char c) { return isWhitespace(c) || c == '('; })) return 0;
-        flush(tokens);
-        Token t{Token::Kind::Link, target, i};
-        t.label = run(i + 1, labelEnd, false);
-        tokens.push_back(std::move(t));
-        return close + 1 - i;
+        flush(tokens, i);
+        InlineToken t{Kind::Link, target, i};
+        t.from = tokens_.labels.size();
+        run(tokens_.labels, i + 1, labelEnd, false);
+        t.to = tokens_.labels.size();
+        tokens.push_back(t);
+        plain_ = close + 1;
+        return plain_ - i;
     }
 
     /// The `]` that ends a label, unless a `[` comes first.
@@ -139,67 +136,54 @@ private:
     }
 
     std::string_view text_;
-    Arena& arena_;
-    std::string pending_;
+    InlineTokens& tokens_;
+    std::size_t plain_ = 0;  // Where the text starts that is in no token yet.
 };
 
-class TreeBuilder {
-public:
-    static std::vector<Inline> build(Tokens& tokens) { return TreeBuilder(tokens).range(0, tokens.size()); }
-
-private:
-    explicit TreeBuilder(Tokens& tokens) : tokens_(tokens) {
-        const std::size_t count = tokens.size();
-        for (auto& next : closers_) next.assign(count + 2, count);
-        for (std::size_t i = count; i-- > 0;) {
-            const Token& t = tokens[i];
-            for (std::size_t size : {1u, 2u}) {
-                const bool closes = t.kind == Token::Kind::Star && t.canClose && t.size == size;
-                closers_[size - 1][i] = closes ? i : closers_[size - 1][i + 1];
-            }
-        }
+/// Finds for all stars the next ones of the same size that can close, with a token in between.
+void findClosers(Tokens& tokens) {
+    const std::size_t count = tokens.size();
+    std::array<std::size_t, 2> next{count, count};
+    for (std::size_t i = count; i-- > 0;) {
+        if (i + 2 < count && tokens[i + 2].canClose) next[tokens[i + 2].size - 1] = i + 2;
+        if (tokens[i].canOpen) tokens[i].closer = next[tokens[i].size - 1];
     }
+}
 
-    std::vector<Inline> range(std::size_t from, std::size_t to) {
-        std::vector<Inline> nodes;
-        for (std::size_t i = from; i < to; i++) {
-            Token& t = tokens_[i];
-            if (t.kind == Token::Kind::Star && t.canOpen && i + 2 <= to) {
-                const std::size_t close = closers_[t.size - 1][i + 2];
-                if (close < to) {
-                    nodes.push_back({.kind = t.size == 2 ? Inline::Kind::Strong : Inline::Kind::Emphasis, .children = range(i + 1, close)});
-                    i = close;
-                    continue;
-                }
-            }
-            Inline node{.kind = kindOf(t.kind), .text = t.text, .position = t.position};
-            if (t.kind == Token::Kind::Link) node.children = build(t.label);
-            nodes.push_back(std::move(node));
-        }
-        return nodes;
+Inline::Kind kindOf(Kind kind) {
+    switch (kind) {
+    case Kind::Code: return Inline::Kind::Code;
+    case Kind::PageLink: return Inline::Kind::PageLink;
+    case Kind::Link: return Inline::Kind::Link;
+    case Kind::Text:
+    case Kind::Star: break;
     }
+    return Inline::Kind::Text;
+}
 
-    static Inline::Kind kindOf(Token::Kind kind) {
-        switch (kind) {
-        case Token::Kind::Code: return Inline::Kind::Code;
-        case Token::Kind::PageLink: return Inline::Kind::PageLink;
-        case Token::Kind::Link: return Inline::Kind::Link;
-        case Token::Kind::Text:
-        case Token::Kind::Star: break;
+std::vector<Inline> buildNodes(const Tokens& tokens, std::size_t from, std::size_t to, const Tokens& labels) {
+    std::vector<Inline> nodes;
+    nodes.reserve(to - from);
+    for (std::size_t i = from; i < to; i++) {
+        const InlineToken& t = tokens[i];
+        if (t.canOpen && t.closer < to) {
+            nodes.push_back({.kind = t.size == 2 ? Inline::Kind::Strong : Inline::Kind::Emphasis, .children = buildNodes(tokens, i + 1, t.closer, labels)});
+            i = t.closer;
+            continue;
         }
-        return Inline::Kind::Text;
+        Inline& node = nodes.emplace_back(Inline{.kind = kindOf(t.kind), .text = t.text, .position = t.position});
+        if (t.kind == Kind::Link) node.children = buildNodes(labels, t.from, t.to, labels);
     }
-
-    Tokens& tokens_;
-    /// From each token on, the next one or two stars that can close.
-    std::array<std::vector<std::size_t>, 2> closers_;
-};
+    return nodes;
+}
 
 }  // namespace
 
-void parseInlines(InlineText& text, Arena& arena) {
-    Tokens tokens = Tokenizer(text.text, arena).run(0, text.text.size(), true);
-    text.nodes = TreeBuilder::build(tokens);
+void parseInlines(InlineText& text, InlineTokens& tokens) {
+    Tokenizer(text.text, tokens).run();
+    findClosers(tokens.all);
+    findClosers(tokens.labels);
+    text.nodes = buildNodes(tokens.all, 0, tokens.all.size(), tokens.labels);
 }
 
 std::size_t InlineText::offsetOf(std::size_t position) const {

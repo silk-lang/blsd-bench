@@ -20,7 +20,7 @@
  
  const FNV_OFFSET: u64 = 0xcbf29ce484222325
  const FNV_PRIME: u64 = 0x100000001b3
-@@ -372,6 +373,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
+@@ -379,6 +380,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
    }
  
    _ = out.pushStr("gbrun 1\n")
