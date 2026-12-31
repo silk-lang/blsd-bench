@@ -42,16 +42,24 @@ pub struct INode {
   pub kind: IKind,
   /// Text, code content, link destination or cross-reference target.
   pub text: Span,
-  /// Link/xref: file offset of `[`.
+  /// Link/xref: index in Doc.links.
+  pub link: usize,
+  pub firstChild: usize,
+  pub nextSibling: usize,
+}
+
+/// What only links and cross-references have.
+pub struct DocLink {
+  pub xref: bool,
+  /// Destination or target, a position in Doc.itext.
+  pub text: Span,
+  /// File offset of `[`.
   pub off: usize,
-  /// Link/xref after resolution: href (in Doc.hrefs when hrefOwn, else in
-  /// itext) and, for a cross-reference, the target title (in Doc.hrefs).
+  /// After resolution: href (in Doc.hrefs when hrefOwn, else in itext) and,
+  /// for a cross-reference, the target page (in Doc.hrefs).
   pub href: Span,
   pub hrefOwn: bool,
   pub label: Span,
-  pub firstChild: usize,
-  pub lastChild: usize,
-  pub nextSibling: usize,
 }
 
 pub struct Doc {
@@ -60,8 +68,8 @@ pub struct Doc {
   /// Joined inline source text of every heading and paragraph.
   pub itext: ByteBuf,
   pub inodes: Vec<INode>,
-  /// Links and cross-references (INode indices) in document order.
-  pub links: Vec<usize>,
+  /// Links and cross-references in document order.
+  pub links: Vec<DocLink>,
   pub hrefs: ByteBuf,
 }
 
@@ -76,7 +84,7 @@ fn newNode(kind: Kind) -> Node {
 pub fn newDoc(a: AllocRef) -> Doc {
   var d: Doc = {
     .nodes = Vec<Node>.new(a), .segs = Vec<Span>.new(a), .itext = ByteBuf.new(a),
-    .inodes = Vec<INode>.new(a), .links = Vec<usize>.new(a), .hrefs = ByteBuf.new(a),
+    .inodes = Vec<INode>.new(a), .links = Vec<DocLink>.new(a), .hrefs = ByteBuf.new(a),
   }
   _ = d.nodes.push(newNode(.Root))
   return d

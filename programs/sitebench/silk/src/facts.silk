@@ -6,7 +6,7 @@
 import std.collections { ByteBuf, Vec, HashMap }
 import std.mem.allocator { AllocRef }
 import text { keyText, Span, span, slice }
-import blocks { IKind, NONE }
+import blocks { NONE }
 import template { Templates }
 import page { Page }
 import render { renderToc }
@@ -155,9 +155,8 @@ pub fn factsFromPage(a: AllocRef, p: &Page, pi: usize, hash: u64, ts: &Templates
   var it = p.doc.itext.asBytes()
   var ls = p.doc.links.asSlice()
   for (var i: usize = 0; i < ls.len; i++) {
-    var nd = p.doc.inodes.at(ls[i])
-    var s = f.addStr(slice(it, nd.text))
-    _ = f.links.push({ .off = @cast<u64>(nd.off), .xref = nd.kind == IKind.Xref, .dest = s })
+    var s = f.addStr(slice(it, ls[i].text))
+    _ = f.links.push({ .off = @cast<u64>(ls[i].off), .xref = ls[i].xref, .dest = s })
   }
   if (!p.draft) terms.pageTerms(a, p, &mut f.terms)
   f.indexAnchors()

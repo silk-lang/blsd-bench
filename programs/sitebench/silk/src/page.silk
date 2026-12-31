@@ -121,5 +121,8 @@ pub fn parsePage(a: AllocRef, rel: &[u8], data: ByteBuf, tpls: &Templates, sc: &
     .toc = Vec<TocEntry>.new(a), .tocText = ByteBuf.new(a),
   }
   deriveFacts(a, &mut page, sc)
+  // All pages are in memory until their links are resolved.
+  _ = page.doc.nodes.shrinkToFit()
+  _ = page.doc.inodes.shrinkToFit()
   return .Ok(page)
 }
