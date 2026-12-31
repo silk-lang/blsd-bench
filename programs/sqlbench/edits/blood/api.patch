@@ -1,6 +1,6 @@
 --- a/src/btree.blood
 +++ b/src/btree.blood
-@@ -266,6 +266,7 @@ pub struct Cursor {
+@@ -266,6 +266,7 @@
      has_prev: bool,
      prev: i64,
      total: u64,
@@ -8,7 +8,7 @@
  }
  
  fn cursor_new(table: u64, scan: bool, lo: i64, hi: i64) -> Cursor {
-@@ -285,6 +286,7 @@ fn cursor_new(table: u64, scan: bool, lo: i64, hi: i64) -> Cursor {
+@@ -285,6 +286,7 @@
          has_prev: false,
          prev: 0i64,
          total: 0u64,
@@ -16,7 +16,7 @@
      }
  }
  
-@@ -292,8 +294,10 @@ pub fn cursor_scan(t: u64) -> Cursor {
+@@ -292,8 +294,10 @@
      cursor_new(t, true, std.i64.MIN, std.i64.MAX)
  }
  
@@ -29,7 +29,7 @@
  }
  
  fn Cursor.load_page(mut c: Cursor, mut db: Db, pg: u64) needs { std.os.Libc } fails { SqlbError } {
-@@ -304,7 +308,7 @@ fn Cursor.load_page(mut c: Cursor, mut db: Db, pg: u64) needs { std.os.Libc } fa
+@@ -304,7 +308,7 @@
  }
  
  pub fn Cursor.next(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
@@ -38,7 +38,7 @@
          return false
      }
      if !c.started {
-@@ -378,6 +382,7 @@ fn Cursor.next_range(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { st
+@@ -378,6 +382,7 @@
              }
              read_row(db.pager.page(c.frame), cols, c.pos, mut row)
              c.pos = c.pos + 1u64
@@ -48,7 +48,7 @@
          }
 --- a/src/exec.blood
 +++ b/src/exec.blood
-@@ -277,7 +277,7 @@ fn access_iter_new(table: u64, access: Access, has_txn: bool, txn: Txn) -> Acces
+@@ -277,7 +277,7 @@
              hi = std.i64.MAX
          }
          Access.Range { lo: rlo, hi: rhi } => {
@@ -59,10 +59,10 @@
          }
 --- a/src/main.blood
 +++ b/src/main.blood
-@@ -118,7 +118,7 @@ fn cmd_range(db_path: str, tbl: str, lo_s: str, hi_s: str) -> Stats needs { std.
-     let db: Db = db_new(pager_open(db_path, false)?)
+@@ -119,7 +119,7 @@
      errdefer db.close()
      let out: OutBuf = out_stdout()
+     errdefer out.flush_buf()  // The rows before a damaged page.
 -    let c: Cursor = cursor_range(t, lo, hi)
 +    let c: Cursor = cursor_range(t, lo, hi, 3u64)
      let row: Row = zero_row()
