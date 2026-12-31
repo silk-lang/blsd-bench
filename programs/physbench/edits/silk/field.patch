@@ -1,0 +1,31 @@
+--- a/src/core.silk
++++ b/src/core.silk
+@@ -36,6 +36,8 @@
+   /// Impacts faster than this make hit events.
+   pub hitThreshold: f32,
+   pub maxSpeed: f32,
++  /// More turning than this per step, in half turns, is cut off.
++  pub maxTurn: f32,
+   /// Speed below which bodies fall asleep after `sleepDelay` seconds.
+   pub sleepSpeed: f32,
+   pub sleepDelay: f32,
+@@ -47,7 +49,7 @@
+ impl Settings {
+   pub fn standard() -> Settings {
+     return Settings {
+-      vec(0.0f, -9.81f, 0.0f), 4, 30.0f, 10.0f, 3.0f, 60.0f, 5.0f, 1.0f, 1.0f, 500.0f, 0.05f, 0.5f, true, true,
++      vec(0.0f, -9.81f, 0.0f), 4, 30.0f, 10.0f, 3.0f, 60.0f, 5.0f, 1.0f, 1.0f, 500.0f, 0.4f, 0.05f, 0.5f, true, true,
+     }
+   }
+ }
+--- a/src/solver.silk
++++ b/src/solver.silk
+@@ -551,7 +551,7 @@
+     if (vv > top * top) v = v.scale(top / sqrt(vv))
+     // More than half a turn per step would look like turning backwards.
+     var spin = len2(w)
+-    var most = 0.4f * PI / h
++    var most = (*core).settings.maxTurn * PI / h
+     if (spin > most * most) w = w.scale(most / sqrt(spin))
+     s.v = v
+     s.w = w

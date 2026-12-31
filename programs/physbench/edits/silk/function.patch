@@ -1,0 +1,25 @@
+--- a/src/solver.silk
++++ b/src/solver.silk
+@@ -515,6 +515,11 @@
+   }
+ }
+ 
++/// How much of a speed is left after a step with this drag; never negative.
++fn slowed(drag: f32, h: f32) -> f32 {
++  return drag > 0.0f ? 1.0f / (1.0f + h * drag) : 1.0f
++}
++
+ /// Gravity, forces, drag and gyroscopic motion for a range of slots.
+ pub unsafe fn integrateVelocities(core: *Core, solver: *Solver, h: f32, from: usize, to: usize) {
+   var awake = (*core).awake.asSlice().ptr
+@@ -529,8 +534,8 @@
+     var s = &mut *(states + i)
+     var e = &*(inerts + i)
+     var free = e.m.scale(1.0f / b.invMass)
+-    var v = madd(s.v, mul3(madd(g.scale(b.gravity), b.force, b.invMass), free), h).scale(1.0f / (1.0f + h * b.drag))
+-    var w = madd(s.w, e.i.mul(b.torque), h).scale(1.0f / (1.0f + h * b.spinDrag))
++    var v = madd(s.v, mul3(madd(g.scale(b.gravity), b.force, b.invMass), free), h).scale(slowed(b.drag, h))
++    var w = madd(s.w, e.i.mul(b.torque), h).scale(slowed(b.spinDrag, h))
+     if ((b.flags & TUMBLES) != 0 && b.locks < 8 && len2(w) > 0.01f) {
+       // Implicit step of the gyroscopic term in the principal frame. It never
+       // gains energy, whatever the spin.

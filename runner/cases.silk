@@ -259,6 +259,17 @@ const LISTS: [13]ListCase = {
   { .name = "deep", .args = "--tree deep" },
 }
 
+// ---- physbench
+
+struct Scene { name: str<'static>, sha: str<'static> }
+
+const SCENES: [4]Scene = {
+  { .name = "pyramid", .sha = "4f5638cc3c8baa9fdf45acb3b24a3e953589a4b57888afc94dfed17c26a031f0" },
+  { .name = "heap", .sha = "e51c1897b8441cbe4ae0c8c9bb2eaf04e4f1f4745f6d576f09200fd5aa909423" },
+  { .name = "chains", .sha = "4bf4ed03dea3baada158aec50994fc400ff452b640c03b6ac3018ff497bf2c06" },
+  { .name = "cloth", .sha = "3ade171cd8303cf3e853c69069aeaed90d3f049aeddad95496722f71c4733a41" },
+}
+
 // ---- all programs
 
 /// Make the inputs of a program once. They are the same in every run and on every machine.
@@ -280,6 +291,7 @@ pub fn count(program: str) -> usize {
   if (program == "sqlbench") return 3
   if (program == "raybench" || program == "sitebench" || program == "self") return 1
   if (program == "gbbench") return 2
+  if (program == "physbench") return 4
   if (program == "imagebench") return 10 + 4
   if (program == "toolbench") return 5
   return 13
@@ -386,6 +398,11 @@ pub fn run(a: AllocRef, lab: &Lab, program: str, which: usize, exe: str<'static>
     add(&mut args, vector ? "vector" : "portable")
     add(&mut args, "--timings")
     want = c.sha
+  } else if (program == "physbench") {
+    name = SCENES[which].name
+    add(&mut args, name)
+    checked = m.outFile(a, lab)
+    want = SCENES[which].sha
   } else if (program == "toolbench") {
     name = TOOLS[which].name
     want = TOOLS[which].sha

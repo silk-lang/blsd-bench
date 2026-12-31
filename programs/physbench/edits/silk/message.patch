@@ -1,0 +1,11 @@
+--- a/src/main.silk
++++ b/src/main.silk
+@@ -23,7 +23,7 @@
+   var name = *args.at(1)
+   var d = Digest.new()
+   if (!play(a, name, &mut d)) {
+-    io.eprint("physb: error: cannot simulate ")
++    io.eprint("physb: error: there is no scene ")
+     io.eprintln(name)
+     return 1
+   }

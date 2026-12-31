@@ -1,0 +1,121 @@
+// What is measured: four worlds that each keep another part of the engine busy.
+import gfx_math { Vec3, Quat, Transform }
+import math { vec }
+import shape { Shape }
+import body { Body, BodyId }
+import joint { Joint }
+import soft { Soft }
+import world { World }
+import std.collections.vec { Vec }
+import std.mem { AllocRef }
+import std.num { f32ToBits }
+
+const STEP: f32 = 1.0f / 60.0f
+
+/// The state of a world as one number (FNV-1a over the bits), to compare results exactly.
+pub struct Digest { pub hash: u64, }
+
+impl Digest {
+  pub fn new() -> Digest { return { .hash = 0xCBF29CE484222325 } }
+
+  fn number(self: &mut Self, x: f32) {
+    var bits = f32ToBits(x)
+    for (var i: u32 = 0; i < 4; i++) {
+      self.hash = (self.hash ^ @cast<u64>((bits >> (i * 8)) & 255)) * 0x100000001B3
+    }
+  }
+
+  fn point(self: &mut Self, p: Vec3) {
+    self.number(p.x)
+    self.number(p.y)
+    self.number(p.z)
+  }
+}
+
+fn floor(w: &mut World) { _ = w.add(Body.fixed(Shape.box(200.0f, 1.0f, 200.0f)).at(0.0f, -0.5f, 0.0f)) }
+
+/// A wall shaped pyramid with `n` boxes in the bottom row: many contacts that rest on each other.
+fn pyramid(w: &mut World, ids: &mut Vec<BodyId>, n: u32) {
+  floor(w)
+  for (var y: u32 = 0; y < n; y++) {
+    for (var x = y; x < n; x++) {
+      var left = @cast<f32>(x) - 0.5f * @cast<f32>(y) - 0.5f * @cast<f32>(n)
+      _ = ids.push(w.add(Body.dynamic(Shape.cube(1.0f)).at(left, 0.5f + @cast<f32>(y), 0.0f)))
+    }
+  }
+}
+
+/// Boxes, balls and capsules that fall on a heap: finding pairs and contacts of mixed shapes.
+fn heap(w: &mut World, ids: &mut Vec<BodyId>, n: u32) {
+  floor(w)
+  for (var i: u32 = 0; i < n; i++) {
+    var x = @cast<f32>(i % 12) * 1.1f - 6.0f + @cast<f32>(i / 144 % 2) * 0.3f
+    var z = @cast<f32>(i / 12 % 12) * 1.1f - 6.0f
+    var y = 1.0f + @cast<f32>(i / 144) * 1.2f
+    var kind = i % 4
+    var s = kind == 0 ? Shape.cube(0.8f) : kind == 1 ? Shape.sphere(0.45f) : kind == 2 ? Shape.capsule(0.3f, 0.5f) : Shape.box(1.0f, 0.4f, 0.6f)
+    _ = ids.push(w.add(Body.dynamic(s).at(x, y, z)))
+  }
+}
+
+/// Chains of 20 links that swing from a line: joints.
+fn chains(w: &mut World, ids: &mut Vec<BodyId>, n: u32) {
+  for (var c: u32 = 0; c < n; c++) {
+    var last = BodyId.none()
+    var z = @cast<f32>(c)
+    for (var i: u32 = 0; i < 20; i++) {
+      var x = @cast<f32>(i) * 0.5f
+      var link = w.add(Body.dynamic(Shape.box(0.45f, 0.1f, 0.1f)).at(x + 0.25f, 20.0f, z))
+      _ = w.join(last, link, Joint.ball(vec(x, 20.0f, z)))
+      _ = ids.push(link)
+      last = link
+    }
+  }
+}
+
+/// A sheet of n by n quads that falls over a ball and touches itself.
+fn cloth(a: AllocRef, w: &mut World, n: u32, steps: u32, d: &mut Digest) {
+  floor(w)
+  _ = w.add(Body.fixed(Shape.sphere(0.75f)).at(0.0f, 0.75f, 0.0f))
+  var flat = Transform.fromPose(vec(0.0f, 1.6f, 0.0f), Quat.fromYawPitchRoll(0.4f, -1.5707963f, 0.0f))
+  var sheet = Soft.cloth(a, flat, 2.6f, 2.6f, n, n)
+  sheet.selfCollide = true
+  sheet.stiff = 0.01f
+  for (var i: u32 = 0; i < steps; i++) sheet.step(w, STEP)
+  var points = sheet.points.asSlice()
+  for (var i: usize = 0; i < points.len; i++) d.point(points[i])
+}
+
+/// Plays a scene and returns what became of it, or false for a name that no scene has.
+pub fn play(a: AllocRef, name: str, d: &mut Digest) -> bool {
+  var w = World.new(a)
+  var settings = w.settings()
+  settings.sleeping = false
+  w.setSettings(settings)
+  var ids = Vec<BodyId>.new(a)
+  var steps: u32 = 60
+  if (name == "pyramid") {
+    pyramid(&mut w, &mut ids, 40)
+    steps = 120
+  } else if (name == "heap") {
+    heap(&mut w, &mut ids, 1000)
+    steps = 120
+  } else if (name == "chains") {
+    chains(&mut w, &mut ids, 50)
+  } else if (name == "cloth") {
+    cloth(a, &mut w, 48, 60, d)
+    return !w.failed()
+  } else {
+    return false
+  }
+  for (var i: u32 = 0; i < steps; i++) w.step(STEP)
+  for (var i: usize = 0; i < ids.len(); i++) {
+    var t = w.transform(*ids.at(i))
+    d.point(t.translation)
+    d.number(t.rotation.x)
+    d.number(t.rotation.y)
+    d.number(t.rotation.z)
+    d.number(t.rotation.w)
+  }
+  return !w.failed()
+}

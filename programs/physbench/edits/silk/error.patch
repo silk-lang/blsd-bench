@@ -1,0 +1,11 @@
+--- a/src/math.silk
++++ b/src/math.silk
+@@ -100,7 +100,7 @@
+   }
+   var s = len(v)
+   if (s < 1e-4f) return v.scale(2.0f)
+-  return v.scale(2.0f * sf.atan2(s, w) / s)
++  return v.scale(2.0f * sf.atan2(s, v) / s)
+ }
+ 
+ /// Rotation that takes unit vector `a` to unit vector `b`.
