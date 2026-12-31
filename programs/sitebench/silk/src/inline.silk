@@ -6,7 +6,7 @@
 import std.collections { ByteBuf, Vec }
 import std.mem.allocator { AllocRef }
 import text { Span, span, slice }
-import blocks { Doc, Node, INode, IKind, NONE }
+import blocks { Doc, Node, IKind, NONE }
 import escape { escapeText }
 import body { Body }
 
@@ -192,23 +192,16 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
   flush(out, run, end)
 }
 
-fn newINode(kind: IKind, s: Span) -> INode {
-  return {
-    .kind = kind, .text = s, .off = 0, .href = span(0, 0), .hrefOwn = false, .label = span(0, 0),
-    .firstChild = NONE, .lastChild = NONE, .nextSibling = NONE,
-  }
-}
-
-fn appendI(doc: &mut Doc, parent: usize, nd: INode) -> usize {
+/// Adds a child to parent after its child last (NONE: as the first one).
+fn appendI(doc: &mut Doc, parent: usize, last: usize, kind: IKind, s: Span) -> usize {
   var idx = doc.inodes.len()
-  _ = doc.inodes.push(nd)
+  _ = doc.inodes.push({ .kind = kind, .text = s, .link = NONE, .firstChild = NONE, .nextSibling = NONE })
   var ns = doc.inodes.asMutSlice()
-  if (ns[parent].lastChild == NONE) {
+  if (last != NONE) {
+    ns[last].nextSibling = idx
+  } else if (parent != NONE) {
     ns[parent].firstChild = idx
-  } else {
-    ns[ns[parent].lastChild].nextSibling = idx
   }
-  ns[parent].lastChild = idx
   return idx
 }
 
@@ -222,37 +215,28 @@ fn findClosers(toks: &mut [Tok]) {
   }
 }
 
-/// Builds toks[from..to] as children of parent.
+/// Builds toks[from..to] as the children of parent.
 fn build(doc: &mut Doc, toks: &[Tok], ltoks: &[Tok], from: usize, to: usize, parent: usize) {
+  var last = NONE
   var i = from
   while (i < to) {
     var t = toks[i]
-    if (t.kind == TK.Star) {
-      if (t.canOpen) {
-        var j = t.closer
-        if (j < to) {
-          var e = appendI(doc, parent, newINode(t.size == 2 ? IKind.Strong : IKind.Em, span(0, 0)))
-          build(doc, toks, ltoks, i + 1, j, e)
-          i = j + 1
-          continue
-        }
-      }
-      _ = appendI(doc, parent, newINode(.Text, t.s))
-    } else if (t.kind == TK.Text) {
-      _ = appendI(doc, parent, newINode(.Text, t.s))
+    if (t.kind == TK.Star && t.canOpen && t.closer < to) {
+      last = appendI(doc, parent, last, t.size == 2 ? IKind.Strong : IKind.Em, span(0, 0))
+      build(doc, toks, ltoks, i + 1, t.closer, last)
+      i = t.closer + 1
+      continue
+    }
+    if (t.kind == TK.Star || t.kind == TK.Text) {
+      last = appendI(doc, parent, last, .Text, t.s)
     } else if (t.kind == TK.Code) {
-      _ = appendI(doc, parent, newINode(.Code, t.s))
-    } else if (t.kind == TK.Xref) {
-      var nd = newINode(.Xref, t.s)
-      nd.off = t.off
-      var x = appendI(doc, parent, nd)
-      _ = doc.links.push(x)
+      last = appendI(doc, parent, last, .Code, t.s)
     } else {
-      var nd = newINode(.Link, t.s)
-      nd.off = t.off
-      var x = appendI(doc, parent, nd)
-      _ = doc.links.push(x)
-      build(doc, ltoks, ltoks, t.lFirst, t.lEnd, x)
+      var isXref = t.kind == TK.Xref
+      last = appendI(doc, parent, last, isXref ? IKind.Xref : IKind.Link, t.s)
+      doc.inodes.asMutSlice()[last].link = doc.links.len()
+      _ = doc.links.push({ .xref = isXref, .text = t.s, .off = t.off, .href = span(0, 0), .hrefOwn = false, .label = span(0, 0) })
+      if (!isXref) build(doc, ltoks, ltoks, t.lFirst, t.lEnd, last)
     }
     i++
   }
@@ -276,8 +260,7 @@ pub fn parseInline(doc: &mut Doc, data: &[u8], bi: usize, sc: &mut Scratch) {
   tokenize(doc.itext.asBytes(), start, end, true, sc.segs.asSlice(), &mut sc.toks, &mut sc.ltoks)
   findClosers(sc.toks.asMutSlice())
   findClosers(sc.ltoks.asMutSlice())
-  var root = doc.inodes.len()
-  _ = doc.inodes.push(newINode(.Root, span(start, end)))
+  var root = appendI(doc, NONE, NONE, .Root, span(start, end))
   doc.nodes.asMutSlice()[bi].inl = root
   build(doc, sc.toks.asSlice(), sc.ltoks.asSlice(), 0, sc.toks.len(), root)
 }
@@ -328,13 +311,14 @@ pub fn renderInline(doc: &Doc, p: usize, out: &mut Body) {
       renderInline(doc, i, out)
       _ = out.html.pushStr("</strong>")
     } else {
+      var l = doc.links.at(nd.link)
       _ = out.html.pushStr("<a href=\"")
-      escapeText(&mut out.html, nd.hrefOwn ? slice(hr, nd.href) : slice(it, nd.href))
+      escapeText(&mut out.html, l.hrefOwn ? slice(hr, l.href) : slice(it, l.href))
       _ = out.html.pushStr("\">")
       if (nd.kind == IKind.Link) {
         renderInline(doc, i, out)
       } else {
-        out.slot(slice(hr, nd.label))
+        out.slot(slice(hr, l.label))
       }
       _ = out.html.pushStr("</a>")
     }

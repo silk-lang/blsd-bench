@@ -155,22 +155,19 @@ pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<
 }
 
 /// Stores the resolved hrefs (and cross-reference targets) in the parsed
-/// page's inline nodes; the page's links are in the same order as its
-/// facts' links.
+/// page's links, which are in the same order as its facts' links.
 pub fn apply(p: &mut Page, res: &mut Resolved) {
-  var ls = p.doc.links.asSlice()
-  var ns = p.doc.inodes.asMutSlice()
+  var ls = p.doc.links.asMutSlice()
   var its = res.items.asSlice()
   for (var i: usize = 0; i < its.len; i++) {
     var x = its[i]
-    var n = ls[i]
     if (x.own) {
-      ns[n].href = x.href
-      ns[n].hrefOwn = true
-      ns[n].label = x.label
+      ls[i].href = x.href
+      ls[i].hrefOwn = true
+      ls[i].label = x.label
     } else {
-      ns[n].href = ns[n].text
-      ns[n].hrefOwn = false
+      ls[i].href = ls[i].text
+      ls[i].hrefOwn = false
     }
   }
   swap<ByteBuf>(&mut p.doc.hrefs, &mut res.buf)
