@@ -104,7 +104,17 @@ impl Buf {
     self.n++
     self.p[self.n] = 0
   }
-  unsafe fn number(self: &mut Self, n: u64) { self.radix(n, 10, 1) }
+  unsafe fn number(self: &mut Self, n: u64) {
+    var temp: [20]u8 = {}
+    var pos: usize = 20
+    var x = n
+    while (pos == 20 || x != 0) {
+      pos--
+      temp[pos] = @cast<u8>(48 + x % 10)
+      x /= 10
+    }
+    self.put(temp[pos..20])
+  }
   unsafe fn radix(self: &mut Self, n: u64, b: u64, w: usize) {
     var temp: [32]u8 = {}
     var pos: usize = 32
@@ -1123,35 +1133,53 @@ fn stem(s: str) -> str {
   return s[0..end]
 }
 fn dot(n: str) -> i32 { return n == "." ? 0 : (n == ".." ? 1 : (starts(n, ".") ? 2 : 3)) }
-unsafe fn compare(b: &Batch, o: &Options, i: u32, j: u32) -> i32 {
+enum SortBy { Name, RawName, Extension, RawExtension, Size, Time, Git, Version }
+// What `compare` needs from the options, and the length of the stem of each name for sorting by version.
+struct Sorting { by: SortBy, group: bool, groupLast: bool, reverse: bool, stems: V<u32> }
+unsafe fn sortingOf(b: &Batch, o: &Options) -> Sorting {
+  var s: Sorting = {}
+  s.by = .Name
+  if (o.sort == "Name") { s.by = .RawName } else if (o.sort == "extension") { s.by = .Extension }
+  else if (o.sort == "Extension") { s.by = .RawExtension } else if (o.sort == "size") { s.by = .Size }
+  else if (o.sort == "time") { s.by = .Time } else if (o.sort == "git") { s.by = .Git }
+  else if (o.sort == "version") { s.by = .Version }
+  s.group = o.group != "none"
+  s.groupLast = o.group != "first"
+  s.reverse = o.reverse
+  if (s.by == .Version) {
+    for (var i: usize = 0; i < b.rows.n; i++) { s.stems.push(@cast<u32>(stem(b.name(@cast<u32>(i))).len)) }
+  }
+  return s
+}
+unsafe fn compare(b: &Batch, o: &Sorting, i: u32, j: u32) -> i32 {
   var r = b.rows.data[i]
   var s = b.rows.data[j]
-  if (o.group != "none") {
+  if (o.group) {
     var x = r.kind == 4 || r.linksDir
     var y = s.kind == 4 || s.linksDir
-    if (x != y) { return x == (o.group == "first") ? -1 : 1 }
+    if (x != y) { return x != o.groupLast ? -1 : 1 }
   }
   var a = b.name(i)
   var z = b.name(j)
   var c = 0
-  if (o.sort == "size" || o.sort == "time") {
+  if (o.by == .Size || o.by == .Time) {
     var x = b.meta.data[i]
     var y = b.meta.data[j]
-    if (o.sort == "size") { c = x.size == y.size ? 0 : (x.size > y.size ? -1 : 1) } else {
+    if (o.by == .Size) { c = x.size == y.size ? 0 : (x.size > y.size ? -1 : 1) } else {
       c = x.sec == y.sec ? (@cast<i32>(y.nano) - @cast<i32>(x.nano)) : (x.sec > y.sec ? -1 : 1)
     }
-  } else if (o.sort == "git") { c = @cast<i32>(r.git) - @cast<i32>(s.git) } else if (o.sort == "Name") { c = rawCmp(a, z) } else if (o.sort == "extension" || o.sort == "Extension") {
+  } else if (o.by == .Git) { c = @cast<i32>(r.git) - @cast<i32>(s.git) } else if (o.by == .RawName) { c = rawCmp(a, z) } else if (o.by == .Extension || o.by == .RawExtension) {
     var x = extension(a)
     var y = extension(z)
-    c = o.sort == "extension" ? folded(x, y) : rawCmp(x, y)
+    c = o.by == .Extension ? folded(x, y) : rawCmp(x, y)
     if (x.len == 0 && y.len == 0) {
       var l = ends(a, ".") && a.len > 1 && a != ".."
       var h = ends(z, ".") && z.len > 1 && z != ".."
       if (l != h) { c = l ? 1 : -1 }
     }
-  } else if (o.sort == "version") {
+  } else if (o.by == .Version) {
     c = dot(a) - dot(z)
-    if (c == 0) { c = part(stem(a), stem(z)) }
+    if (c == 0) { c = part(a[0..@cast<usize>(o.stems.data[i])], z[0..@cast<usize>(o.stems.data[j])]) }
     if (c == 0) { c = part(a, z) }
   }
   if (c == 0) { c = folded(a, z) }
@@ -1159,7 +1187,7 @@ unsafe fn compare(b: &Batch, o: &Options, i: u32, j: u32) -> i32 {
   return o.reverse ? -c : c
 }
 // Index quicksort, smaller half first to bound the call stack.
-unsafe fn sortRange(b: &Batch, o: &Options, v: *u32, start: i64, end: i64) {
+unsafe fn sortRange(b: &Batch, o: &Sorting, v: *u32, start: i64, end: i64) {
   var lo = start
   var hi = end
   while (lo < hi) {
@@ -1187,7 +1215,10 @@ unsafe fn sortRange(b: &Batch, o: &Options, v: *u32, start: i64, end: i64) {
   }
 }
 unsafe fn sortBatch(b: &Batch, o: &Options) {
-  if (o.sort != "none") { sortRange(b, o, b.order.data, 0, @cast<i64>(b.order.n) - 1) }
+  if (o.sort == "none") { return }
+  var how = sortingOf(b, o)
+  sortRange(b, &how, b.order.data, 0, @cast<i64>(b.order.n) - 1)
+  how.stems.dropAll()
 }
 struct Rule { base: Buf, text: Buf, neg: bool, dir: bool, anchor: bool }
 unsafe fn ignored(s: &Scan, path: str, name: str, dir: bool) -> bool {
@@ -1395,8 +1426,12 @@ unsafe fn escape(b: &mut Buf, n: str, literal: bool, json: bool) {
   var simple = true
   var dirty = false
   var special: str = "!\"$&()*;<=>?[\\^`|"
-  var i: usize = 0
+  var i: usize = json ? n.len : 0
   while (i < n.len) {
+    if (letter(n[i]) || digit(n[i]) || n[i] == 45 || n[i] == 46 || n[i] == 95) {
+      i++
+      continue
+    }
     var c = decode(n, i)
     if (control(c) || c == 65533) {
       dirty = true
@@ -1424,6 +1459,12 @@ unsafe fn escape(b: &mut Buf, n: str, literal: bool, json: bool) {
   if (json) { b.byte(34) }
   i = 0
   while (i < n.len) {
+    if (json) {
+      var from = i
+      while (i < n.len && n[i] >= 32 && n[i] < 128 && n[i] != 34 && n[i] != 92) { i++ }
+      b.put(n[from..i])
+      if (i == n.len) { break }
+    }
     var c = decode(n, i)
     var len = step(c)
     if (c == 10) { b.put("\\n") } else if (c == 9) { b.put("\\t") } else if (c == 13) { b.put("\\r") }
@@ -1699,6 +1740,50 @@ unsafe fn owner(b: &mut Buf, owners: &mut V<Owner>, id: u32, user: bool, o: &Opt
   b.put(a.value.view())
   owners.push(a)
 }
+unsafe fn two(p: *u8, n: i32, first: u8) {
+  *p = n < 10 ? first : @cast<u8>(48 + n / 10)
+  *(p + 1) = @cast<u8>(48 + n % 10)
+}
+// The two fixed formats, without the work of strftime: "%FT%T", or "%a %b %e %T %Y" in the C locale.
+// The years of all dates here have four digits.
+unsafe fn stamp(b: &mut Buf, tm: *i32, json: bool) {
+  var days: str = "SunMonTueWedThuFriSat"
+  var months: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
+  b.room(24)
+  var p = b.p + b.n
+  var year = *(tm + 5) + 1900
+  var time = p + 11
+  if (json) {
+    two(p, year / 100, 48)
+    two(p + 2, year % 100, 48)
+    *(p + 4) = 45
+    two(p + 5, *(tm + 4) + 1, 48)
+    *(p + 7) = 45
+    two(p + 8, *(tm + 3), 48)
+    *(p + 10) = 84
+  } else {
+    var day = @cast<usize>(*(tm + 6)) * 3
+    var month = @cast<usize>(*(tm + 4)) * 3
+    for (var i: usize = 0; i < 3; i++) {
+      *(p + i) = days[day + i]
+      *(p + 4 + i) = months[month + i]
+    }
+    *(p + 3) = 32
+    *(p + 7) = 32
+    two(p + 8, *(tm + 3), 32)
+    *(p + 10) = 32
+    *(p + 19) = 32
+    two(p + 20, year / 100, 48)
+    two(p + 22, year % 100, 48)
+  }
+  two(time, *(tm + 2), 48)
+  *(time + 2) = 58
+  two(time + 3, *(tm + 1), 48)
+  *(time + 5) = 58
+  two(time + 6, *tm, 48)
+  b.n += json ? 19 : 24
+  *(b.p + b.n) = 0
+}
 unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
   var sec = m.sec
   if (sec < -9223372036 || sec > 9223372035) {
@@ -1727,11 +1812,10 @@ unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
   }
   var tm: [8]u64 = {}
   var recent = sec <= now && sec > now - 15778476
-  var fmt: str = "%a %b %e %T %Y"
+  var fmt: str = ""
   var temp: Buf = {}
   if (json) {
     _ = gmtime_r(&mut sec, &mut tm[0])
-    fmt = "%FT%T"
     b.byte(34)
   }
   else {
@@ -1766,9 +1850,11 @@ unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
       fmt = temp.view()
     }
   }
-  var a: [1024]u8 = {}
-  var count = strftime(&mut a[0], 1024, fmt.ptr, &mut tm[0])
-  b.put(a[0..count])
+  if (fmt.len == 0 && !starts(mode, "+")) { stamp(b, @cast<*i32>(&mut tm[0]), json) } else {
+    b.room(1024)
+    b.n += strftime(b.p + b.n, 1024, fmt.ptr, &mut tm[0])
+    *(b.p + b.n) = 0
+  }
   temp.destroy()
   if (json) {
     if (m.nano > 0) {
