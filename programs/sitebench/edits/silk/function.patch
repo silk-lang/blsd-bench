@@ -1,6 +1,6 @@
 --- a/src/render.silk
 +++ b/src/render.silk
-@@ -5,7 +5,7 @@ import std.collections { ByteBuf }
+@@ -5,7 +5,7 @@
  import blocks { Doc, Node, Kind, NONE }
  import inline { renderInline }
  import escape { escapeText }
@@ -9,7 +9,7 @@
  import page { Page }
  import body { Body }
  
-@@ -13,6 +13,17 @@ fn pushLevel(out: &mut ByteBuf, level: u8) {
+@@ -13,6 +13,17 @@
    _ = out.push('0' + level)
  }
  
@@ -27,7 +27,7 @@
  fn renderBlock(out: &mut Body, p: &Page, i: usize) {
    var doc = &p.doc
    var nd = doc.node(i)
-@@ -34,7 +45,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -34,7 +45,7 @@
      var d = p.data.asBytes()
      if (nd.lang.end > nd.lang.start) {
        _ = out.html.pushStr("<pre><code class=\"language-")

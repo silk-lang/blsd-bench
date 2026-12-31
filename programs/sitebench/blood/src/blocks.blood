@@ -5,7 +5,8 @@ namespace siteb.blocks
 pub const MAX_DEPTH: u64 = 8u64
 
 pub enum Block {
-    Heading { level: u8, inl: siteb.inline.InlineBlock, slug: Vec<u8> },
+    /// The page's headings are numbered in order, as are their anchors.
+    Heading { level: u8, number: u64, inl: siteb.inline.InlineBlock },
     Para(siteb.inline.InlineBlock),
     Code { lang: siteb.text.Span, lines: Vec<siteb.text.Span> },
     Quote(Vec<Block>),
@@ -112,12 +113,37 @@ fn all_backticks(s: [u8]) -> bool {
     true
 }
 
-pub fn parse(
+/// What the parser found in a page so far, and memory that it uses again.
+struct Parser {
+    links: Vec<siteb.inline.LinkFact>,
+    headings: u64,
+    /// The lines of the current heading or paragraph.
+    segs: Vec<siteb.text.Span>,
+    inline: siteb.inline.TokenizerState,
+}
+
+/// The blocks of the page `path` with its lines `lines`, and its links.
+pub fn parse(data: [u8], path: [u8], lines: [siteb.text.Span]) -> (Vec<Block>, Vec<siteb.inline.LinkFact>) fails { siteb.diag.SiteError } {
+    let p = Parser {
+        links: Vec.new<siteb.inline.LinkFact>(),
+        headings: 0u64,
+        segs: Vec.new<siteb.text.Span>(),
+        inline: siteb.inline.new_state(),
+    }
+    let blocks = parse_lines(mut p, data, path, lines, 0u64)?
+    (blocks, p.links)
+}
+
+fn Parser.inline_of_segs(mut p: Parser, data: [u8]) -> siteb.inline.InlineBlock {
+    siteb.inline.parse(mut p.inline, data, p.segs.view_of(), mut p.links)
+}
+
+fn parse_lines(
+    mut p: Parser,
     data: [u8],
     path: [u8],
     lines: [siteb.text.Span],
     depth: u64,
-    mut links: Vec<siteb.inline.LinkFact>,
 ) -> Vec<Block> fails { siteb.diag.SiteError } {
     let n = lines.len()
     let blocks = Vec.new<Block>()
@@ -155,10 +181,11 @@ pub fn parse(
         }
         match heading_of(data, line) {
             .Some(h) => {
-                let segs = Vec.with_capacity<siteb.text.Span>(1u64)
-                segs.push(h.1)
-                let inl = siteb.inline.parse(data, segs.view_of(), mut links)
-                blocks.push(.Heading { level: h.0, inl: move inl, slug: Vec.new<u8>() })
+                p.segs.clear()
+                p.segs.push(h.1)
+                let inl = p.inline_of_segs(data)
+                blocks.push(.Heading { level: h.0, number: p.headings, inl: move inl })
+                p.headings = p.headings + 1u64
                 i = i + 1u64
                 continue
             }
@@ -179,7 +206,7 @@ pub fn parse(
                 sub.push(siteb.text.span_new(l.start + cut, l.end))
                 i = i + 1u64
             }
-            let children = parse(data, path, sub.view_of(), depth + 1u64, mut links)?
+            let children = parse_lines(mut p, data, path, sub.view_of(), depth + 1u64)?
             blocks.push(.Quote(move children))
             continue
         }
@@ -189,13 +216,14 @@ pub fn parse(
                     fail siteb.diag.make_err(.TooDeep, path, line.start)
                 }
                 let items = Vec.new<Vec<Block>>()
+                let content = Vec.new<siteb.text.Span>()
                 loop {
                     let l = lines[i]
                     let c: u64 = match list_marker(l.of(data)) {
                         .Some(mk) => mk.column,
                         .None => 0u64,
                     }
-                    let content = Vec.new<siteb.text.Span>()
+                    content.clear()
                     let s0 = if l.start + c < l.end { l.start + c } else { l.end }
                     content.push(siteb.text.span_new(s0, l.end))
                     let j = i + 1u64
@@ -226,7 +254,7 @@ pub fn parse(
                         }
                         break
                     }
-                    let item = parse(data, path, content.view_of(), depth + 1u64, mut links)?
+                    let item = parse_lines(mut p, data, path, content.view_of(), depth + 1u64)?
                     items.push(move item)
                     let k = j
                     while k < n && siteb.text.is_blank(data, lines[k]) {
@@ -253,17 +281,16 @@ pub fn parse(
             }
             .None => {}
         }
-        let segs = Vec.new<siteb.text.Span>()
+        p.segs.clear()
         while i < n {
             let l = lines[i]
-            if siteb.text.is_blank(data, l) || (segs.len() > 0u64 && is_block_start(data, l)) {
+            if siteb.text.is_blank(data, l) || (p.segs.len() > 0u64 && is_block_start(data, l)) {
                 break
             }
-            segs.push(siteb.text.trim_span(data, l))
+            p.segs.push(siteb.text.trim_span(data, l))
             i = i + 1u64
         }
-        let inl = siteb.inline.parse(data, segs.view_of(), mut links)
-        blocks.push(.Para(move inl))
+        blocks.push(.Para(p.inline_of_segs(data)))
     }
     blocks
 }

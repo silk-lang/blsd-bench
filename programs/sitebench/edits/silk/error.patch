@@ -1,6 +1,6 @@
 --- a/src/page.silk
 +++ b/src/page.silk
-@@ -71,7 +71,7 @@ fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
+@@ -71,7 +71,7 @@
      appendSlug(&mut base, plain.asBytes())
      var s = ByteBuf.new(a)
      _ = s.pushBytes(base.asBytes())

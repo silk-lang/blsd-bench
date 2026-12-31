@@ -1,11 +1,11 @@
 --- a/src/page.rs
 +++ b/src/page.rs
-@@ -87,7 +87,7 @@ impl Anchors {
-                         let k = self.next_suffix.entry(base.clone()).or_insert(2);
+@@ -70,7 +70,7 @@ impl Anchors<'_> {
+                         let k = self.next_suffix.entry(s.clone()).or_insert(2);
                          loop {
-                             s.truncate(base.len());
+                             s.truncate(base);
 -                            s.push(b'-');
 +                            s.push(b'_');
                              push_int(&mut s, *k as i64);
                              *k += 1;
-                             if !self.used.contains(&s) {
+                             if !self.used.contains(&s[..]) {

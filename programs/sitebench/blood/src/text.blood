@@ -24,6 +24,19 @@ pub fn Span.of(s: Span, data: [u8]) -> [u8] from { data } {
     data[s.start..s.end]
 }
 
+/// Bytes that are part of a file in memory, or that were made here.
+pub enum Cow {
+    View([u8]),
+    Own(Vec<u8>),
+}
+
+pub fn Cow.of(c: Cow) -> [u8] from { c } {
+    match c {
+        .View(v) => v,
+        .Own(v) => v.view_of(),
+    }
+}
+
 pub fn clone_bytes(data: [u8]) -> Vec<u8> {
     let v = Vec.with_capacity<u8>(data.len())
     v.push_bytes(data)
@@ -43,88 +56,31 @@ pub fn bytes_ends_with(d: [u8], suffix: [u8]) -> bool {
 }
 
 pub fn cmp_bytes(a: [u8], b: [u8]) -> std.Ordering {
-    let na = a.len()
-    let nb = b.len()
-    let n = if na < nb { na } else { nb }
-    let i: u64 = 0u64
-    while i < n {
-        let ca = a[i]
-        let cb = b[i]
-        if ca < cb {
-            return .Less
-        }
-        if ca > cb {
-            return .Greater
-        }
-        i = i + 1u64
-    }
-    if na < nb {
-        return .Less
-    }
-    if na > nb {
-        return .Greater
-    }
-    .Equal
+    std.bytes.cmp(a, b)
 }
 
 pub fn find_byte(data: [u8], needle: u8, from: u64) -> Option<u64> {
-    let n = data.len()
-    let i = from
-    while i < n {
-        if data[i] == needle {
-            return .Some(i)
-        }
-        i = i + 1u64
-    }
-    .None
+    let i = std.bytes.find_byte(data, from, data.len(), needle)
+    if i < data.len() { .Some(i) } else { .None }
 }
 
-pub fn find_two(data: [u8], b0: u8, b1: u8, from: u64) -> Option<u64> {
-    let n = data.len()
-    if n < 2u64 || from >= n - 1u64 {
-        return .None
-    }
-    let limit = n - 1u64
-    let i = from
-    while i < limit {
-        if data[i] == b0 && data[i + 1u64] == b1 {
-            return .Some(i)
-        }
-        i = i + 1u64
-    }
-    .None
-}
-
-pub fn find_three(data: [u8], b0: u8, b1: u8, b2: u8) -> bool {
-    let n = data.len()
-    if n < 3u64 {
-        return false
-    }
-    let limit = n - 2u64
-    let i: u64 = 0u64
-    while i < limit {
-        if data[i] == b0 && data[i + 1u64] == b1 && data[i + 2u64] == b2 {
-            return true
-        }
-        i = i + 1u64
-    }
-    false
+/// The first `needle` that starts at `from` or later.
+pub fn find(data: [u8], needle: [u8], from: u64) -> Option<u64> {
+    let i = std.bytes.find(data, from, data.len(), needle)
+    if i < data.len() { .Some(i) } else { .None }
 }
 
 /// Offset of the first byte of the first invalid UTF-8 sequence, if any.
 pub fn invalid_utf8_offset(data: [u8]) -> Option<u64> {
-    let n = data.len()
+    if std.bytes.is_valid_utf8(data) {
+        return .None
+    }
     let i: u64 = 0u64
-    while i < n {
-        if data[i] < 128u8 {
-            i = i + 1u64
-        } else {
-            let d = try std.bytes.decode_utf8_at(data, i)
-            match d {
-                .Ok(dec) => { i = i + dec.len }
-                .Err(e) => { return .Some(e.at) }
-            }
+    while i < data.len() {
+        let .Ok(c) = try std.bytes.decode_utf8_at(data, i) else {
+            return .Some(i)
         }
+        i = i + c.len
     }
     .None
 }

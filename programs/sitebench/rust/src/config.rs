@@ -2,7 +2,7 @@
 
 use crate::diag::{Category, Result, SiteError};
 use crate::frontmatter::parse_entry;
-use crate::text::{invalid_utf8_offset, is_blank, split_lines};
+use crate::text::{is_blank, split_lines};
 
 pub const PATH: &[u8] = b"site.conf";
 
@@ -20,11 +20,9 @@ fn valid_base_url(v: &[u8]) -> bool {
 
 pub fn parse(data: &[u8]) -> Result<Config> {
     let err = |c, off| Err(SiteError::new(c, PATH, off));
-    if let Some(off) = invalid_utf8_offset(data) {
-        return err(Category::BadUtf8, off);
-    }
+    let text = std::str::from_utf8(data).map_err(|e| SiteError::new(Category::BadUtf8, PATH, e.valid_up_to()))?;
     let (mut title, mut base_url): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
-    for s in split_lines(data) {
+    for s in split_lines(text) {
         if is_blank(data, s) {
             continue;
         }

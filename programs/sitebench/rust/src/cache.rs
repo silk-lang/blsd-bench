@@ -6,28 +6,30 @@
 //! payload is a sequence of unsigned LEB128 integers and byte strings
 //! (LEB128 length, then the bytes).
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use crate::facts::{url_of, Body, Facts, Slot};
 use crate::inline::LinkFact;
+use crate::terms::{TermCount, Vocabulary};
 use crate::text::{fnv1a64, FnvMap, FnvSet};
 
 pub const FILE: &str = "siteb-cache.bin";
 pub const TMP_FILE: &str = "siteb-cache.bin.tmp";
 pub const SCHEMA: &[u8] = b"siteb-rust-cache-m3.1";
 
-/// What a usable cache gives a build.
+/// What a usable cache gives a build. It borrows from the bytes of the file.
 #[derive(Debug, Default)]
-pub struct OldCache {
+pub struct OldCache<'a> {
     pub conf_hash: u64,
     /// Template name -> hash of its file.
-    pub templates: FnvMap<Vec<u8>, u64>,
+    pub templates: FnvMap<&'a [u8], u64>,
     /// Page path -> facts (not yet reused).
-    pub pages: FnvMap<Vec<u8>, Facts>,
+    pub pages: FnvMap<&'a [u8], Facts<'a>>,
     /// Managed output path -> hash of its bytes.
-    pub outputs: FnvMap<Vec<u8>, u64>,
+    pub outputs: FnvMap<&'a [u8], u64>,
 }
 
 // ---------------------------------------------------------------- writing
@@ -61,18 +63,18 @@ impl Writer {
     }
 }
 
-fn encode_page(w: &mut Writer, f: &Facts) {
-    w.bytes(&f.rel);
+fn encode_page(w: &mut Writer, f: &Facts, words: &[&[u8]]) {
+    w.bytes(f.rel);
     w.u64(f.hash);
     w.uint(f.draft as u64);
-    w.bytes(&f.title);
+    w.bytes(f.title);
     // Weights are within +-1000000; zigzag keeps them small.
     w.uint(((f.weight << 1) ^ (f.weight >> 31)) as u32 as u64);
     w.uint(f.tags.len() as u64);
     for t in &f.tags {
         w.bytes(t);
     }
-    w.bytes(&f.template);
+    w.bytes(f.template);
     w.opt(f.template_off);
     w.uint(f.anchors.len() as u64);
     for a in &f.anchors {
@@ -83,12 +85,12 @@ fn encode_page(w: &mut Writer, f: &Facts) {
     for l in &f.links {
         w.uint(l.offset as u64);
         w.uint(l.xref as u64);
-        w.bytes(&l.dest);
+        w.bytes(l.dest);
     }
     w.uint(f.terms.len() as u64);
-    for (t, c) in &f.terms {
-        w.bytes(t);
-        w.uint(*c as u64);
+    for t in &f.terms {
+        w.bytes(words[t.word as usize]);
+        w.uint(t.count as u64);
     }
     match &f.body {
         None => w.uint(0),
@@ -98,7 +100,7 @@ fn encode_page(w: &mut Writer, f: &Facts) {
             w.uint(b.slots.len() as u64);
             for s in &b.slots {
                 w.uint(s.pos as u64);
-                w.bytes(&s.target);
+                w.bytes(s.target);
             }
         }
     }
@@ -111,13 +113,15 @@ fn encode_page(w: &mut Writer, f: &Facts) {
     }
 }
 
-/// Serialize a whole cache (with length and checksum trailer).
+/// Serialize a whole cache (with length and checksum trailer). `words` are
+/// those that the facts count, by number.
 pub fn encode(
     out_arg: &[u8],
     conf_hash: u64,
     templates: &[(&[u8], u64)],
     facts: &[Facts],
-    outputs: &[(Vec<u8>, u64)],
+    words: &[&[u8]],
+    outputs: &[(&[u8], u64)],
 ) -> Vec<u8> {
     let mut w = Writer { buf: Vec::with_capacity(1 << 16) };
     w.bytes(SCHEMA);
@@ -130,7 +134,7 @@ pub fn encode(
     }
     w.uint(facts.len() as u64);
     for f in facts {
-        encode_page(&mut w, f);
+        encode_page(&mut w, f, words);
     }
     w.uint(outputs.len() as u64);
     for (path, h) in outputs {
@@ -192,9 +196,6 @@ impl<'a> Reader<'a> {
         self.pos = end;
         Some(b)
     }
-    fn vec(&mut self) -> Option<Vec<u8>> {
-        self.bytes().map(<[u8]>::to_vec)
-    }
     fn u64(&mut self) -> Option<u64> {
         let b = self.data.get(self.pos..self.pos + 8)?;
         self.pos += 8;
@@ -212,45 +213,45 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn decode_page(r: &mut Reader) -> Option<Facts> {
-    let rel = r.vec()?;
+fn decode_page<'a>(r: &mut Reader<'a>, vocabulary: &mut Vocabulary<'a>) -> Option<Facts<'a>> {
+    let rel = r.bytes()?;
     if !rel.starts_with(b"content/") || !rel.ends_with(b".md") || rel.len() < b"content/.md".len() {
         return None;
     }
     let hash = r.u64()?;
     let draft = r.flag()?;
-    let title = r.vec()?;
+    let title = r.bytes()?;
     let z = u32::try_from(r.uint()?).ok()?;
     let weight = ((z >> 1) as i32) ^ -((z & 1) as i32);
     let n = r.count()?;
     let mut tags = Vec::with_capacity(n);
     for _ in 0..n {
-        tags.push(r.vec()?);
+        tags.push(r.bytes()?);
     }
-    let template = r.vec()?;
+    let template = r.bytes()?;
     let template_off = r.opt()?;
     let n = r.count()?;
     let mut anchors = FnvSet::default();
     anchors.reserve(n);
     for _ in 0..n {
-        anchors.insert(r.vec()?);
+        anchors.insert(Cow::Borrowed(r.bytes()?));
     }
-    let toc = r.vec()?;
+    let toc = Cow::Borrowed(r.bytes()?);
     let n = r.count()?;
     let mut links = Vec::with_capacity(n);
     for _ in 0..n {
         let offset = r.usize()?;
         let xref = r.flag()?;
-        links.push(LinkFact { xref, dest: r.vec()?, offset });
+        links.push(LinkFact { xref, dest: r.bytes()?, offset });
     }
     let n = r.count()?;
     let mut terms = Vec::with_capacity(n);
     for _ in 0..n {
-        let t = r.vec()?;
-        terms.push((t, u32::try_from(r.uint()?).ok()?));
+        let word = vocabulary.number(r.bytes()?);
+        terms.push(TermCount { word, count: u32::try_from(r.uint()?).ok()? });
     }
     let body = if r.flag()? {
-        let html = r.vec()?;
+        let html = r.bytes()?;
         let n = r.count()?;
         let mut slots = Vec::with_capacity(n);
         let mut prev = 0;
@@ -260,14 +261,14 @@ fn decode_page(r: &mut Reader) -> Option<Facts> {
                 return None;
             }
             prev = pos;
-            slots.push(Slot { pos, target: r.vec()? });
+            slots.push(Slot { pos, target: r.bytes()? });
         }
-        Some(Body { html, slots })
+        Some(Body { html: Cow::Borrowed(html), slots })
     } else {
         None
     };
     let out_hash = if r.flag()? { Some(r.u64()?) } else { None };
-    let (url, depth) = url_of(&rel);
+    let (url, depth) = url_of(rel);
     Some(Facts {
         rel,
         hash,
@@ -287,13 +288,12 @@ fn decode_page(r: &mut Reader) -> Option<Facts> {
         out_hash,
         reparsed: false,
         page: None,
-        link_ids: Vec::new(),
     })
 }
 
 /// Check the trailer and decode. `None` when damaged, of another schema or
 /// written for another `OUT` argument.
-pub fn decode(data: &[u8], out_arg: &[u8]) -> Option<OldCache> {
+pub fn decode<'a>(data: &'a [u8], out_arg: &[u8], vocabulary: &mut Vocabulary<'a>) -> Option<OldCache<'a>> {
     if data.len() < 16 {
         return None;
     }
@@ -310,27 +310,26 @@ pub fn decode(data: &[u8], out_arg: &[u8]) -> Option<OldCache> {
     let mut c = OldCache { conf_hash: r.u64()?, ..OldCache::default() };
     let n = r.count()?;
     for _ in 0..n {
-        let name = r.vec()?;
+        let name = r.bytes()?;
         c.templates.insert(name, r.u64()?);
     }
     let n = r.count()?;
     c.pages.reserve(n);
     for _ in 0..n {
-        let f = decode_page(&mut r)?;
-        c.pages.insert(f.rel.clone(), f);
+        let f = decode_page(&mut r, vocabulary)?;
+        c.pages.insert(f.rel, f);
     }
     let n = r.count()?;
     for _ in 0..n {
-        let path = r.vec()?;
+        let path = r.bytes()?;
         c.outputs.insert(path, r.u64()?);
     }
     (r.pos == plen).then_some(c)
 }
 
-/// Load the cache from `dir`; `None` when missing or unusable.
-pub fn load(dir: &Path, out_arg: &[u8]) -> Option<OldCache> {
-    let data = fs::read(dir.join(FILE)).ok()?;
-    decode(&data, out_arg)
+/// The bytes of the cache in `dir`; `None` when missing or unreadable.
+pub fn read(dir: &Path) -> Option<Vec<u8>> {
+    fs::read(dir.join(FILE)).ok()
 }
 
 /// Total size of the files under `dir` (symlinks counted, not followed).
@@ -355,41 +354,42 @@ mod tests {
     #[test]
     fn roundtrip_and_damage() {
         let page = Facts {
-            rel: b"content/a/b.md".to_vec(),
+            rel: b"content/a/b.md",
             hash: 7,
             draft: false,
-            title: b"T".to_vec(),
+            title: b"T",
             weight: -1000000,
-            tags: vec![b"x".to_vec()],
-            template: b"page".to_vec(),
+            tags: vec![b"x"],
+            template: b"page",
             template_off: Some(12),
             url: b"a/b.html".to_vec(),
             depth: 1,
-            anchors: [b"h".to_vec()].into_iter().collect(),
-            toc: b"<ul>".to_vec(),
-            links: vec![LinkFact { xref: true, dest: b"c".to_vec(), offset: 40 }],
-            terms: vec![(b"ab".to_vec(), 3)],
-            body: Some(Body { html: b"<p></p>".to_vec(), slots: vec![Slot { pos: 3, target: b"content/c.md".to_vec() }] }),
+            anchors: [Cow::Borrowed(&b"h"[..])].into_iter().collect(),
+            toc: Cow::Borrowed(b"<ul>"),
+            links: vec![LinkFact { xref: true, dest: b"c", offset: 40 }],
+            terms: vec![TermCount { word: 0, count: 3 }],
+            body: Some(Body { html: Cow::Borrowed(b"<p></p>"), slots: vec![Slot { pos: 3, target: b"content/c.md" }] }),
             out_hash: Some(u64::MAX),
             reparsed: true,
             page: None,
-            link_ids: Vec::new(),
-        };
-        let data = encode(b"out", 5, &[(b"page", 9)], &[page], &[(b"a/b.html".to_vec(), 1)]);
-        let c = decode(&data, b"out").expect("usable");
+            };
+        let data = encode(b"out", 5, &[(b"page", 9)], &[page], &[b"ab"], &[(b"a/b.html", 1)]);
+        let mut vocabulary = Vocabulary::default();
+        let c = decode(&data, b"out", &mut vocabulary).expect("usable");
+        assert_eq!(vocabulary.words(), [b"ab"]);
         let f = &c.pages[&b"content/a/b.md"[..]];
         assert_eq!((f.weight, f.template_off, f.depth, f.out_hash), (-1000000, Some(12), 1, Some(u64::MAX)));
         assert_eq!(f.body.as_ref().unwrap().slots[0].pos, 3);
         assert_eq!(c.templates[&b"page"[..]], 9);
-        assert!(decode(&data, b"out/").is_none());
-        assert!(decode(&data[..data.len() - 1], b"out").is_none());
+        assert!(decode(&data, b"out/", &mut Vocabulary::default()).is_none());
+        assert!(decode(&data[..data.len() - 1], b"out", &mut Vocabulary::default()).is_none());
         let mut longer = data.clone();
         longer.push(0);
-        assert!(decode(&longer, b"out").is_none());
+        assert!(decode(&longer, b"out", &mut Vocabulary::default()).is_none());
         for i in 0..data.len() {
             let mut d = data.clone();
             d[i] ^= 0x20;
-            assert!(decode(&d, b"out").is_none());
+            assert!(decode(&d, b"out", &mut Vocabulary::default()).is_none());
         }
     }
 }

@@ -1,168 +1,93 @@
 namespace siteb.facts
 
-// Page facts (spec/m3.md section 3): everything later builds reuse without reparsing.
+// Page facts (spec/m3.md section 3): everything later builds reuse without
+// reparsing. A parsed page also has its block tree until its body is rendered;
+// a page loaded from the cache has facts only.
+//
+// Facts borrow what they can from the page's file or the cache file.
 
+/// A cross-reference label left open in a rendered body: the target's current
+/// title goes at byte `pos` of the HTML.
+@derive(Copy)
 pub struct Slot {
     pub pos: u64,
-    pub target: Vec<u8>,
+    /// Path of the target page.
+    pub target: [u8],
 }
 
 pub struct Body {
-    pub html: Vec<u8>,
+    pub html: siteb.text.Cow,
     pub slots: Vec<Slot>,
 }
 
 pub struct Facts {
-    pub rel: Vec<u8>,
+    pub rel: [u8],
     pub hash: u64,
     pub draft: bool,
-    pub title: Vec<u8>,
+    pub title: [u8],
     pub weight: i32,
-    pub tags: Vec<Vec<u8>>,
-    pub template: Vec<u8>,
+    pub tags: Vec<siteb.frontmatter.Tag>,
+    pub template: [u8],
     pub template_off: Option<u64>,
     pub url: Vec<u8>,
     pub depth: u64,
     pub anchors: Map<Vec<u8>, bool>,
-    pub toc: Vec<u8>,
+    pub toc: siteb.text.Cow,
+    /// What the links are spans of: the page's file or the cache file.
+    pub file: [u8],
     pub links: Vec<siteb.inline.LinkFact>,
-    pub terms: Vec<(Vec<u8>, u32)>,
+    pub terms: Vec<siteb.terms.TermCount>,
     pub body: Option<Body>,
     pub out_hash: Option<u64>,
     pub reparsed: bool,
-    pub page: Option<siteb.page.Page>,
-    pub link_ids: Vec<u64>,
+    /// The block tree of a parsed page until its body is rendered.
+    pub blocks: Vec<siteb.blocks.Block>,
 }
 
+/// URL and directory depth of a page path.
 pub fn url_of(rel: [u8]) -> (Vec<u8>, u64) {
     let stem: [u8] = rel[8u64..rel.len() - 3u64]
     let url = Vec.with_capacity<u8>(stem.len() + 5u64)
     url.push_bytes(stem)
     url.push_str(".html")
-    let depth: u64 = 0u64
-    let i: u64 = 0u64
-    while i < stem.len() {
-        if stem[i] == 47u8 { depth = depth + 1u64 }
-        i = i + 1u64
-    }
-    (url, depth)
+    (url, std.bytes.count_byte(stem, 47u8))
 }
 
-pub fn from_page(move page: siteb.page.Page, hash: u64, template_name: [u8]) -> Facts {
-    let toc = Vec.new<u8>()
-    siteb.render.render_toc(mut toc, page.toc.view_of())
-    let link_ids = Vec.with_capacity<u64>(page.links.len())
-    let i: u64 = 0u64
-    while i < page.links.len() {
-        link_ids.push(i)
-        i = i + 1u64
-    }
-    link_ids.sort_by { (a: u64, b: u64) -> std.Ordering =>
-        let oa = page.links[a].offset
-        let ob = page.links[b].offset
-        if oa < ob { .Less } else if oa > ob { .Greater } else { .Equal }
-    }
-    let links = Vec.with_capacity<siteb.inline.LinkFact>(link_ids.len())
-    for lid in link_ids {
-        links.push(siteb.inline.clone_link_fact(page.links[lid]))
-    }
-    let terms = if page.draft {
-        Vec.new<(Vec<u8>, u32)>()
-    } else {
-        std.mem.take(mut page.terms)
-    }
-    let rel = std.mem.take(mut page.rel)
-    let title = std.mem.take(mut page.title)
-    let weight = page.weight
-    let draft = page.draft
-    let tags = std.mem.take(mut page.tags)
-    let template_off = page.template_off
-    let url = std.mem.take(mut page.url)
-    let depth = page.depth
-    let anchors = std.mem.take(mut page.anchors)
-    Facts {
-        rel,
-        hash,
-        draft,
-        title,
-        weight,
-        tags,
-        template: siteb.text.clone_bytes(template_name),
-        template_off,
-        url,
-        depth,
-        anchors,
-        toc,
-        links,
-        terms,
-        body: .None,
-        out_hash: .None,
-        reparsed: true,
-        page: .Some(move page),
-        link_ids,
-    }
+/// The HTML of a parsed page's body. `resolved` has the page's links in order,
+/// with their text in `hrefs`. Labels of cross-references are left out: their
+/// places go to `open`, position and link id.
+pub fn render_body(
+    f: Facts,
+    hrefs: [u8],
+    resolved: [siteb.links.Resolved],
+    mut open: Vec<(u64, u64)>,
+) -> Vec<u8> {
+    let html = Vec.with_capacity<u8>(f.file.len() * 2u64)
+    let lv = siteb.inline.BodyLinks { anchors: f.anchors.keys_view(), hrefs, resolved }
+    siteb.render.render_blocks(mut html, f.file, f.blocks.view_of(), lv, mut open)
+    html
 }
 
-pub fn Facts.render_body(mut f: Facts, resolved: [siteb.links.Resolved], target_rels: [Vec<u8>]) {
-    let opt_page = std.mem.take(mut f.page)
-    let .Some(page) = opt_page else { return }
-    let n = f.link_ids.len()
-    let hrefs = Vec.with_capacity<Vec<u8>>(n)
-    let rev_k = Vec.with_capacity<u64>(n)
-    let init: u64 = 0u64
-    while init < n {
-        hrefs.push(Vec.new<u8>())
-        rev_k.push(0u64)
-        init = init + 1u64
+/// The slots for the open places. `rels` are the paths of the published pages.
+pub fn make_slots(open: [(u64, u64)], resolved: [siteb.links.Resolved], rels: [[u8]]) -> Vec<Slot> from { rels } {
+    let slots = Vec.with_capacity<Slot>(open.len())
+    for o in open {
+        slots.push(Slot { pos: o.0, target: rels[resolved[o.1].target] })
     }
-    let k: u64 = 0u64
-    while k < n {
-        let id = f.link_ids[k]
-        hrefs[id] = siteb.text.clone_bytes(resolved[k].href.view_of())
-        rev_k[id] = k
-        k = k + 1u64
-    }
-    let lv = siteb.inline.BodyLinks { hrefs, slots: Vec.new<(u64, u64)>() }
-    let html = Vec.with_capacity<u8>(page.source.len() * 2u64)
-    siteb.render.render_blocks(mut html, page.source.view_of(), page.blocks.view_of(), mut lv)
-    let slots = Vec.with_capacity<Slot>(lv.slots.len())
-    for sl in lv.slots {
-        let pos = sl.0
-        let id = sl.1
-        let rk = rev_k[id]
-        slots.push(Slot { pos, target: siteb.text.clone_bytes(target_rels[rk].view_of()) })
-    }
-    f.body = .Some(Body { html, slots })
-    f.link_ids = Vec.new<u64>()
+    slots
 }
 
-pub fn fill_body(body: Body, facts: [Facts], by_rel: Map<Vec<u8>, u64>) -> Vec<u8> {
-    let out = Vec.with_capacity<u8>(body.html.len() + body.slots.len() * 16u64)
-    let html: [u8] = body.html.view_of()
+/// Appends the body with every slot filled with its target's escaped title.
+/// `by_rel` has the index in `facts` of each published page.
+pub fn fill_body(mut out: Vec<u8>, body: Body, facts: [Facts], by_rel: Map<[u8], u64>) {
+    let html: [u8] = body.html.of()
     let prev: u64 = 0u64
     for s in body.slots {
-        if s.pos > prev {
-            out.push_bytes(html[prev..s.pos])
-        }
-        match by_rel.index_of_slice_opt(s.target.view_of()) {
-            .Some(idx) => {
-                let ti = by_rel.values_view()[idx]
-                siteb.escape.escape_into(mut out, facts[ti].title.view_of())
-            }
-            .None => {}
+        out.push_bytes(html[prev..s.pos])
+        if by_rel.index_of_opt(s.target) is .Some(i) {
+            siteb.escape.escape_into(mut out, facts[by_rel.values_view()[i]].title)
         }
         prev = s.pos
     }
-    if html.len() > prev {
-        out.push_bytes(html[prev..html.len()])
-    }
-    out
-}
-
-pub fn term_map(terms: [(Vec<u8>, u32)]) -> Map<Vec<u8>, u32> {
-    let m = Map.with_capacity<Vec<u8>, u32>(terms.len())
-    for tc in terms {
-        m.insert(siteb.text.clone_bytes(tc.0.view_of()), tc.1)
-    }
-    m
+    out.push_bytes(html[prev..html.len()])
 }

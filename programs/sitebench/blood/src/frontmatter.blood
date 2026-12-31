@@ -71,14 +71,19 @@ fn is_tag_byte(b: u8) -> bool {
     siteb.text.is_ascii_lower(b) || siteb.text.is_ascii_digit(b) || b == 45u8
 }
 
+@derive(Copy)
+pub struct Tag {
+    pub name: [u8],
+}
+
 /// `[a, b]` with items `[a-z0-9-]+` (trimmed of spaces), no duplicates.
-pub fn parse_tags(v: [u8]) -> Option<Vec<Vec<u8>>> {
+pub fn parse_tags(v: [u8]) -> Option<Vec<Tag>> {
     let n = v.len()
     if n < 2u64 || v[0u64] != 91u8 || v[n - 1u64] != 93u8 {
         return .None
     }
     let inner: [u8] = v[1u64..n - 1u64]
-    let tags = Vec.new<Vec<u8>>()
+    let tags = Vec.new<Tag>()
     if siteb.text.trim_spaces(inner).len() == 0u64 {
         return .Some(tags)
     }
@@ -106,11 +111,11 @@ pub fn parse_tags(v: [u8]) -> Option<Vec<Vec<u8>>> {
             j = j + 1u64
         }
         for existing in tags {
-            if siteb.text.bytes_eq(existing.view_of(), t) {
+            if siteb.text.bytes_eq(existing.name, t) {
                 return .None
             }
         }
-        tags.push(siteb.text.clone_bytes(t))
+        tags.push(Tag { name: t })
         if done {
             break
         }
@@ -120,11 +125,11 @@ pub fn parse_tags(v: [u8]) -> Option<Vec<Vec<u8>>> {
 }
 
 pub struct FrontMatter {
-    pub title: Vec<u8>,
+    pub title: [u8],
     pub weight: i32,
-    pub tags: Vec<Vec<u8>>,
+    pub tags: Vec<Tag>,
     pub draft: bool,
-    pub template: Vec<u8>,
+    pub template: [u8],
     pub template_off: Option<u64>,
     pub body_line: u64,
 }
@@ -134,11 +139,11 @@ pub fn parse(data: [u8], lines: [siteb.text.Span], path: [u8], tpls: siteb.templ
     if lines.len() == 0u64 || !siteb.text.bytes_eq(lines[0u64].of(data), "---") {
         fail siteb.diag.make_err(.FrontMatter, path, 0u64)
     }
-    let title = Vec.new<u8>()
+    let title: [u8] = ""
     let weight: i32 = 0i32
-    let tags = Vec.new<Vec<u8>>()
+    let tags = Vec.new<Tag>()
     let draft = false
-    let template = siteb.text.clone_bytes("page")
+    let template: [u8] = "page"
     let template_off: Option<u64> = .None
     let seen_title = false
     let seen_weight = false
@@ -177,7 +182,7 @@ pub fn parse(data: [u8], lines: [siteb.text.Span], path: [u8], tpls: siteb.templ
             if seen_title { fail siteb.diag.make_err(.FrontMatter, path, off) }
             seen_title = true
             if v.len() == 0u64 { fail siteb.diag.make_err(.BadValue, path, off) }
-            title = siteb.text.clone_bytes(v)
+            title = v
         } else if siteb.text.bytes_eq(k, "weight") {
             if seen_weight { fail siteb.diag.make_err(.FrontMatter, path, off) }
             seen_weight = true
@@ -205,7 +210,7 @@ pub fn parse(data: [u8], lines: [siteb.text.Span], path: [u8], tpls: siteb.templ
         } else if siteb.text.bytes_eq(k, "template") {
             if seen_template { fail siteb.diag.make_err(.FrontMatter, path, off) }
             seen_template = true
-            template = siteb.text.clone_bytes(v)
+            template = v
             template_off = .Some(off)
             if !tpls.is_page_template(v) {
                 fail siteb.diag.make_err(.BadValue, path, off)

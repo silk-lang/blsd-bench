@@ -19,4 +19,5 @@ pub mod site;
 pub mod slug;
 pub mod stats;
 pub mod template;
+pub mod terms;
 pub mod text;

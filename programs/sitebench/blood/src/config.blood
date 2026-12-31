@@ -3,8 +3,8 @@ namespace siteb.config
 // `site.conf`: `title` and `base_url`.
 
 pub struct Config {
-    pub title: Vec<u8>,
-    pub base_url: Vec<u8>,
+    pub title: [u8],
+    pub base_url: [u8],
 }
 
 fn valid_base_url(v: [u8]) -> bool {
@@ -30,9 +30,9 @@ pub fn parse(data: [u8]) -> Config fails { siteb.diag.SiteError } {
         .None => {}
     }
     let has_title = false
-    let title = Vec.new<u8>()
+    let title: [u8] = ""
     let has_base = false
-    let base_url = Vec.new<u8>()
+    let base_url: [u8] = ""
     let lines = siteb.text.split_lines(data)
     for s in lines {
         if siteb.text.is_blank(data, s) {
@@ -51,7 +51,7 @@ pub fn parse(data: [u8]) -> Config fails { siteb.diag.SiteError } {
                 fail siteb.diag.make_err(.BadValue, "site.conf", s.start)
             }
             has_title = true
-            title = siteb.text.clone_bytes(v)
+            title = v
         } else if siteb.text.bytes_eq(k, "base_url") {
             if has_base {
                 fail siteb.diag.make_err(.Config, "site.conf", s.start)
@@ -60,7 +60,7 @@ pub fn parse(data: [u8]) -> Config fails { siteb.diag.SiteError } {
                 fail siteb.diag.make_err(.BadValue, "site.conf", s.start)
             }
             has_base = true
-            base_url = siteb.text.clone_bytes(v)
+            base_url = v
         } else {
             fail siteb.diag.make_err(.Config, "site.conf", s.start)
         }

@@ -1,11 +1,11 @@
 --- a/src/page.blood
 +++ b/src/page.blood
-@@ -67,7 +67,7 @@ fn Anchors.assign(mut a: Anchors, mut blocks: [siteb.blocks.Block], links: [site
-                 if a.used.index_of_slice_opt(s.view_of()) is .Some(_) {
-                     let k: u64 = match a.next_suffix.index_of_slice_opt(base.view_of()) {
-                         .Some(idx) => a.next_suffix.values_view()[idx],
--                        .None => 2u64,
-+                        .None => "2",
-                     }
-                     loop {
-                         s.truncate(base.len())
+@@ -42,7 +42,7 @@ fn Anchors.add(mut a: Anchors, level: u8
+     siteb.slug.slug_into(mut slug, a.plain.view_of())
+     if a.used.index_of_slice_opt(slug.view_of()) is .Some(_) {
+         let base = slug.len()
+-        let i = a.next_suffix.ensure(slug.clone(), 2u64)
++        let i = a.next_suffix.ensure(slug.clone(), "2")
+         let k = a.next_suffix.values_view()[i]
+         loop {
+             slug.truncate(base)

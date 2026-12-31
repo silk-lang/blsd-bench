@@ -10,7 +10,7 @@
      InlineText content;
 --- a/src/blocks.cpp
 +++ b/src/blocks.cpp
-@@ -98,9 +98,12 @@
+@@ -98,10 +98,13 @@
          const std::string_view text = trim(line.substr(static_cast<std::size_t>(level)));
          Heading h{level, {text, {{0, offsetIn(source_, text)}}, {}}, {}};
          parseInlines(h.content, tokens_);
@@ -18,11 +18,12 @@
          blocks.push_back({std::move(h)});
          return 1;
      }
-+
-+    std::size_t lineAt(std::size_t offset) const { return static_cast<std::size_t>(std::ranges::count(source_.substr(0, offset), '\n')) + 1; }
  
++    std::size_t lineAt(std::size_t offset) const { return static_cast<std::size_t>(std::ranges::count(source_.substr(0, offset), '\n')) + 1; }
++
      std::size_t quote(Blocks& blocks, Lines lines, int depth) {
          checkDepth(depth, lines[0]);
+         std::vector<std::string_view> inner;
 --- a/src/render.cpp
 +++ b/src/render.cpp
 @@ -13,6 +13,8 @@

@@ -143,7 +143,9 @@ impl Buf {
       if (n < 0) {
         var e = *__errno_location()
         if (e == 4) { continue }
-        exit(e == 32 ? 141 : 2)
+        if (e == 32) { exit(141) }
+        err("blsd: cannot write output\n")
+        exit(2)
       }
       pos += @cast<usize>(n)
     }

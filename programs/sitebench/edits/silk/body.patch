@@ -1,6 +1,6 @@
 --- a/src/escape.silk
 +++ b/src/escape.silk
-@@ -6,7 +6,7 @@ fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+@@ -6,7 +6,7 @@
    var run: usize = 0
    for (var i: usize = 0; i < text.len; i++) {
      var c = text[i]
@@ -9,7 +9,7 @@
      if (i > run) { _ = out.pushBytes(text[run..i]) }
      if (c == '&') {
        _ = out.pushStr("&amp;")
-@@ -16,20 +16,22 @@ fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+@@ -16,20 +16,22 @@
        _ = out.pushStr("&gt;")
      } else if (c == '"') {
        _ = out.pushStr("&quot;")

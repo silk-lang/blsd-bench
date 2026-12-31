@@ -1,6 +1,6 @@
 --- a/main.silk
 +++ b/main.silk
-@@ -2014,7 +2014,7 @@ unsafe fn cell(r: &mut Render, b: &Batch, i: u32, o: &Options, dir: str, sizes:
+@@ -2016,7 +2016,7 @@
      if (!right(k)) { r.line.pad(gap) }
    }
  }
@@ -9,7 +9,7 @@
  unsafe fn listing(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, parent: str, indent: usize) {
    if (o.json) {
      for (var p: usize = 0; p < v.n; p++) {
-@@ -2028,7 +2028,7 @@ unsafe fn listing(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, p
+@@ -2030,7 +2030,7 @@
    if (o.header && o.layout != "grid") { headings(r, sizes, o, indent) }
    var w: usize = sizes.n == 0 ? 0 : sizes.n - 1
    for (var j: usize = 0; j < sizes.n; j++) { w += sizes.data[j] }

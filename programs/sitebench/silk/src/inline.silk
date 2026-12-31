@@ -21,6 +21,7 @@ struct Tok {
   off: usize,
   lFirst: usize,
   lEnd: usize,
+  closer: usize,
 }
 
 /// Maps an itext position back to a file offset: segment pos -> off.
@@ -60,7 +61,7 @@ fn offsetOf(segs: &[Seg], pos: usize) -> usize {
 }
 
 fn tok(kind: TK, s: Span) -> Tok {
-  return { .kind = kind, .s = s, .size = 0, .canOpen = false, .canClose = false, .off = 0, .lFirst = 0, .lEnd = 0 }
+  return { .kind = kind, .s = s, .size = 0, .canOpen = false, .canClose = false, .off = 0, .lFirst = 0, .lEnd = 0, .closer = NONE }
 }
 
 fn flush(out: &mut Vec<Tok>, run: usize, i: usize) {
@@ -71,6 +72,10 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
   // With allowLinks false (a link label), lout is never used.
   var i = start
   var run = start
+  // Where the targets of a cross-reference and of a link end, from what was searched last. Kept, because a text can
+  // have many brackets with nothing behind them.
+  var xrefEnd = start
+  var linkEnd = start
   while (i < end) {
     var c = t[i]
     if (c == '\\' && i + 1 < end && isPunct(t[i + 1])) {
@@ -111,25 +116,18 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
     if (c == '[' && allowLinks) {
       if (i + 1 < end && t[i + 1] == '[') {
         var j = i + 2
-        while (j + 1 < end && !(t[j] == ']' && t[j + 1] == ']')) j++
-        if (j + 1 < end) {
-          var okT = j > i + 2
-          for (var q: usize = i + 2; q < j; q++) {
-            var ch = t[q]
-            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == ']') {
-              okT = false
-              break
-            }
-          }
-          if (okT) {
-            flush(out, run, i)
-            var x = tok(.Xref, span(i + 2, j))
-            x.off = offsetOf(segs, i)
-            _ = out.push(x)
-            i = j + 2
-            run = i
-            continue
-          }
+        if (xrefEnd < j) {
+          xrefEnd = j
+          while (xrefEnd < end && !isWs(t[xrefEnd]) && t[xrefEnd] != ']') xrefEnd++
+        }
+        if (xrefEnd > j && xrefEnd + 1 < end && t[xrefEnd] == ']' && t[xrefEnd + 1] == ']') {
+          flush(out, run, i)
+          var x = tok(.Xref, span(j, xrefEnd))
+          x.off = offsetOf(segs, i)
+          _ = out.push(x)
+          i = xrefEnd + 2
+          run = i
+          continue
         }
       }
       var k = i + 1
@@ -149,29 +147,22 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
       }
       if (ok && k + 1 < end && t[k + 1] == '(') {
         var m = k + 2
-        while (m < end && t[m] != ')') m++
-        if (m < end && m > k + 2) {
-          var okD = true
-          for (var q: usize = k + 2; q < m; q++) {
-            var ch = t[q]
-            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '(') {
-              okD = false
-              break
-            }
-          }
-          if (okD) {
-            flush(out, run, i)
-            var lf = lout.len()
-            tokenize(t, i + 1, k, false, segs, lout, out)
-            var x = tok(.Link, span(k + 2, m))
-            x.off = offsetOf(segs, i)
-            x.lFirst = lf
-            x.lEnd = lout.len()
-            _ = out.push(x)
-            i = m + 1
-            run = i
-            continue
-          }
+        if (linkEnd < m) {
+          linkEnd = m
+          while (linkEnd < end && !isWs(t[linkEnd]) && t[linkEnd] != '(' && t[linkEnd] != ')') linkEnd++
+        }
+        if (linkEnd > m && linkEnd < end && t[linkEnd] == ')') {
+          flush(out, run, i)
+          var lf = lout.len()
+          tokenize(t, i + 1, k, false, segs, lout, out)
+          var x = tok(.Link, span(m, linkEnd))
+          x.off = offsetOf(segs, i)
+          x.lFirst = lf
+          x.lEnd = lout.len()
+          _ = out.push(x)
+          i = linkEnd + 1
+          run = i
+          continue
         }
       }
       i++
@@ -221,17 +212,24 @@ fn appendI(doc: &mut Doc, parent: usize, nd: INode) -> usize {
   return idx
 }
 
-/// Builds toks[from..to] as children of parent (emphasis matching: an
-/// opener pairs with the nearest later closer of the same size with at
-/// least one token between).
+/// Emphasis matching: an opener pairs with the nearest later closer of the
+/// same size with at least one token between.
+fn findClosers(toks: &mut [Tok]) {
+  var next: [2]usize = { NONE, NONE }
+  for (var i = toks.len; i > 0; i--) {
+    if (i + 1 < toks.len && toks[i + 1].canClose) next[toks[i + 1].size - 1] = i + 1
+    if (toks[i - 1].canOpen) toks[i - 1].closer = next[toks[i - 1].size - 1]
+  }
+}
+
+/// Builds toks[from..to] as children of parent.
 fn build(doc: &mut Doc, toks: &[Tok], ltoks: &[Tok], from: usize, to: usize, parent: usize) {
   var i = from
   while (i < to) {
     var t = toks[i]
     if (t.kind == TK.Star) {
       if (t.canOpen) {
-        var j = i + 2
-        while (j < to && !(toks[j].kind == TK.Star && toks[j].size == t.size && toks[j].canClose)) j++
+        var j = t.closer
         if (j < to) {
           var e = appendI(doc, parent, newINode(t.size == 2 ? IKind.Strong : IKind.Em, span(0, 0)))
           build(doc, toks, ltoks, i + 1, j, e)
@@ -276,6 +274,8 @@ pub fn parseInline(doc: &mut Doc, data: &[u8], bi: usize, sc: &mut Scratch) {
   if (nd.segCount == 0) { _ = sc.segs.push({ .pos = start, .off = 0 }) }
   var end = doc.itext.len()
   tokenize(doc.itext.asBytes(), start, end, true, sc.segs.asSlice(), &mut sc.toks, &mut sc.ltoks)
+  findClosers(sc.toks.asMutSlice())
+  findClosers(sc.ltoks.asMutSlice())
   var root = doc.inodes.len()
   _ = doc.inodes.push(newINode(.Root, span(start, end)))
   doc.nodes.asMutSlice()[bi].inl = root

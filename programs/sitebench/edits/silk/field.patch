@@ -1,6 +1,6 @@
 --- a/src/blocks.silk
 +++ b/src/blocks.silk
-@@ -30,6 +30,8 @@ pub struct Node {
+@@ -30,6 +30,8 @@
    pub inl: usize,
    /// Heading: index of its final slug in the page's slug list.
    pub slug: usize,
@@ -9,7 +9,7 @@
    pub firstChild: usize,
    pub lastChild: usize,
    pub nextSibling: usize,
-@@ -68,7 +70,7 @@ pub struct Doc {
+@@ -68,7 +70,7 @@
  fn newNode(kind: Kind) -> Node {
    return {
      .kind = kind, .level = 0, .ordered = false, .start = 0, .segFirst = 0, .segCount = 0,
@@ -18,7 +18,7 @@
      .firstChild = NONE, .lastChild = NONE, .nextSibling = NONE,
    }
  }
-@@ -213,6 +215,10 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
+@@ -213,6 +215,10 @@
      if (lvl > 0) {
        var nd = newNode(.Heading)
        nd.level = @cast<u8>(lvl)
@@ -31,7 +31,7 @@
        _ = doc.segs.push(trim(data, span(ln.start + lvl, ln.end)))
 --- a/src/render.silk
 +++ b/src/render.silk
-@@ -21,6 +21,8 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -21,6 +21,8 @@
      pushLevel(&mut out.html, nd.level)
      _ = out.html.pushStr(" id=\"")
      _ = out.html.pushBytes(p.slugs.asSlice()[nd.slug].asBytes())

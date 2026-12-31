@@ -2,33 +2,46 @@ namespace siteb.inline
 
 // Inline syntax (spec/m2.md section 5): escapes, code spans, links,
 // cross-references and emphasis, parsed into a node tree.
+//
+// Tokens and nodes are spans of the text, so only a paragraph of several
+// lines needs memory of its own for its text. Forward searches remember what
+// they found, so text that looks like syntax over and over is not searched
+// each time.
 
 pub enum Node {
-    Text(Vec<u8>),
+    /// A span of the block's text, as are code spans.
+    Text(siteb.text.Span),
     Code(siteb.text.Span),
     Em(Vec<Node>),
     Strong(Vec<Node>),
+    /// `[LABEL](DEST)`; `id` indexes the page's links.
     Link { id: u64, label: Vec<Node> },
+    /// `[[TARGET]]`; `id` indexes the page's links.
     Xref { id: u64 },
 }
 
+/// A heading's or paragraph's inline content.
 pub struct InlineBlock {
-    pub text: Vec<u8>,
+    /// The source line, if it is only one.
+    priv line: siteb.text.Span,
+    /// Several source lines, joined with LF.
+    priv joined: Vec<u8>,
     pub nodes: Vec<Node>,
 }
 
-pub struct LinkFact {
-    pub xref: bool,
-    pub dest: Vec<u8>,
-    pub offset: u64,
+/// The text of a block of the page `data`.
+pub fn InlineBlock.text(b: InlineBlock, data: [u8]) -> [u8] from { b, data } {
+    if b.joined.len() > 0u64 { b.joined.view_of() } else { b.line.of(data) }
 }
 
-pub fn clone_link_fact(l: LinkFact) -> LinkFact {
-    LinkFact {
-        xref: l.xref,
-        dest: siteb.text.clone_bytes(l.dest.view_of()),
-        offset: l.offset,
-    }
+/// An outbound link of a page. The parser meets them in file offset order.
+@derive(Copy)
+pub struct LinkFact {
+    pub xref: bool,
+    /// DEST of a link, TARGET of a cross-reference: a span of the file.
+    pub dest: siteb.text.Span,
+    /// File offset of the `[` (or `[[`).
+    pub offset: u64,
 }
 
 @inline
@@ -37,523 +50,430 @@ fn is_inline_ws(c: u8) -> bool {
 }
 
 @inline
-fn is_dest_bad(c: u8) -> bool {
-    c == 32u8 || c == 9u8 || c == 10u8 || c == 40u8
-}
-
-@inline
-fn is_xref_bad(c: u8) -> bool {
-    c == 32u8 || c == 9u8 || c == 10u8 || c == 93u8
-}
-
-@inline
 fn is_inline_trigger(c: u8) -> bool {
     c == 92u8 || c == 96u8 || c == 91u8 || c == 42u8
 }
 
-fn make_u32_vec(len: u64, fill: u32) -> Vec<u32> {
-    let v = Vec.with_capacity<u32>(len)
-    let i: u64 = 0u64
-    while i < len {
-        v.push(fill)
-        i = i + 1u64
-    }
-    v
-}
+const NO_CLOSER: u64 = std.u64.MAX
 
-fn build_next_dest_paren(text: [u8]) -> Vec<u32> {
-    let n = text.len()
-    let v = make_u32_vec(n + 1u64, n.to_u32())
-    if n == 0u64 { return v }
-    let p = n
-    while p > 0u64 {
-        p = p - 1u64
-        v[p] = if text[p] == 41u8 { p.to_u32() } else { v[p + 1u64] }
-    }
-    v
-}
-
-fn build_next_dest_bad(text: [u8]) -> Vec<u32> {
-    let n = text.len()
-    let v = make_u32_vec(n + 1u64, n.to_u32())
-    if n == 0u64 { return v }
-    let p = n
-    while p > 0u64 {
-        p = p - 1u64
-        v[p] = if is_dest_bad(text[p]) { p.to_u32() } else { v[p + 1u64] }
-    }
-    v
-}
-
-fn build_next_xref_close(text: [u8]) -> Vec<u32> {
-    let n = text.len()
-    let v = make_u32_vec(n + 1u64, n.to_u32())
-    if n == 0u64 { return v }
-    let p = n
-    while p > 0u64 {
-        p = p - 1u64
-        let is_close = text[p] == 93u8 && p + 1u64 < n && text[p + 1u64] == 93u8
-        v[p] = if is_close { p.to_u32() } else { v[p + 1u64] }
-    }
-    v
-}
-
-fn build_next_xref_bad(text: [u8]) -> Vec<u32> {
-    let n = text.len()
-    let v = make_u32_vec(n + 1u64, n.to_u32())
-    if n == 0u64 { return v }
-    let p = n
-    while p > 0u64 {
-        p = p - 1u64
-        v[p] = if is_xref_bad(text[p]) { p.to_u32() } else { v[p + 1u64] }
-    }
-    v
-}
-
+@derive(Copy)
 enum Tok {
-    Text(Vec<u8>),
+    Text(siteb.text.Span),
     Code(siteb.text.Span),
-    Star { size: u8, open: bool, close: bool },
-    Link { id: u64, label: Vec<Tok> },
+    /// `closer` is the index of the star that can close this one.
+    Star { span: siteb.text.Span, open: bool, close: bool, closer: u64 },
+    /// The label is the tokens `from..to` of the labels.
+    Link { id: u64, from: u64, to: u64 },
     Xref { id: u64 },
 }
 
-struct TokenizerState {
-    seg_starts: Vec<u64>,
-    seg_offs: Vec<u64>,
-    runs_built: bool,
-    runs: Map<u64, Vec<u64>>,
-    dest_built: bool,
-    dest_paren: Vec<u32>,
-    dest_bad: Vec<u32>,
-    xref_built: bool,
-    xref_close: Vec<u32>,
-    xref_bad: Vec<u32>,
+/// The last place that a search found. It is still the next one until a
+/// search starts after it.
+@derive(Copy)
+struct Next {
+    from: u64,
+    found: u64,
+}
+
+fn no_search() -> Next {
+    Next { from: 1u64, found: 0u64 }
+}
+
+@inline
+fn Next.holds(n: Next, at: u64) -> bool {
+    n.from <= at && at <= n.found
+}
+
+/// The first whitespace or `stop` from `from` on, or the end.
+fn Next.space_or(mut n: Next, text: [u8], from: u64, stop: u8) -> u64 {
+    if !n.holds(from) {
+        let p = from
+        while p < text.len() && !is_inline_ws(text[p]) && text[p] != stop {
+            p = p + 1u64
+        }
+        n = Next { from, found: p }
+    }
+    n.found
+}
+
+/// The first `needle` from `from` on, or the end.
+fn Next.of(mut n: Next, text: [u8], from: u64, needle: [u8]) -> u64 {
+    if !n.holds(from) {
+        n = Next { from, found: std.bytes.find(text, from, text.len(), needle) }
+    }
+    n.found
+}
+
+/// Memory that the blocks of a page use one after the other, and what is
+/// known about the text of the current one.
+pub struct TokenizerState {
+    toks: Vec<Tok>,
+    labels: Vec<Tok>,
+    /// Start of each line in the text, and in the file.
+    segs: Vec<(u64, u64)>,
+    /// Backtick runs without a closing one: length and end of the search.
+    unclosed: Vec<(u64, u64)>,
+    /// `)` and bytes not allowed in a link destination.
+    paren: Next,
+    bad_dest: Next,
+    /// `]]` and bytes not allowed in a cross-reference target.
+    brackets: Next,
+    bad_target: Next,
+}
+
+pub fn new_state() -> TokenizerState {
+    TokenizerState {
+        toks: Vec.new<Tok>(),
+        labels: Vec.new<Tok>(),
+        segs: Vec.new<(u64, u64)>(),
+        unclosed: Vec.new<(u64, u64)>(),
+        paren: no_search(),
+        bad_dest: no_search(),
+        brackets: no_search(),
+        bad_target: no_search(),
+    }
+}
+
+fn TokenizerState.reset(mut st: TokenizerState) {
+    st.toks.clear()
+    st.labels.clear()
+    st.segs.clear()
+    st.unclosed.clear()
+    st.paren = no_search()
+    st.bad_dest = no_search()
+    st.brackets = no_search()
+    st.bad_target = no_search()
 }
 
 fn TokenizerState.file_offset(st: TokenizerState, pos: u64) -> u64 {
-    // Upper bound for seg_starts[k] <= pos
+    // The last line that starts at `pos` or before.
     let lo: u64 = 0u64
-    let hi = st.seg_starts.len()
-    while lo < hi {
+    let hi = st.segs.len()
+    while hi - lo > 1u64 {
         let mid = lo + (hi - lo) / 2u64
-        if st.seg_starts[mid] <= pos {
-            lo = mid + 1u64
+        if st.segs[mid].0 <= pos {
+            lo = mid
         } else {
             hi = mid
         }
     }
-    let k = lo - 1u64
-    st.seg_offs[k] + (pos - st.seg_starts[k])
+    st.segs[lo].1 + (pos - st.segs[lo].0)
 }
 
-fn TokenizerState.ensure_runs(mut st: TokenizerState, text: [u8]) {
-    if st.runs_built {
-        return
+/// How often the byte at `i` repeats before `end`.
+fn run_length(text: [u8], i: u64, end: u64) -> u64 {
+    let j = i + 1u64
+    while j < end && text[j] == text[i] {
+        j = j + 1u64
     }
-    st.runs_built = true
-    let n = text.len()
-    let i: u64 = 0u64
-    while i < n {
-        if text[i] == 96u8 {
-            let start = i
-            while i < n && text[i] == 96u8 {
-                i = i + 1u64
-            }
-            let rlen = i - start
-            match st.runs.index_of_opt(rlen) {
-                .Some(idx) => {
-                    st.runs.push_at(idx, start)
-                }
-                .None => {
-                    let v = Vec.new<u64>()
-                    v.push(start)
-                    st.runs.insert(rlen, move v)
-                }
-            }
-        } else {
-            i = i + 1u64
+    j - i
+}
+
+/// Start of the first backtick run of exactly `n` in `from..end`.
+fn TokenizerState.closing_run(mut st: TokenizerState, text: [u8], n: u64, from: u64, end: u64) -> Option<u64> {
+    for u in st.unclosed {
+        if u.0 == n && u.1 == end {
+            return .None
         }
     }
+    let j = std.bytes.find_byte(text, from, end, 96u8)
+    while j < end {
+        let m = run_length(text, j, end)
+        if m == n {
+            return .Some(j)
+        }
+        j = std.bytes.find_byte(text, j + m, end, 96u8)
+    }
+    st.unclosed.push((n, end))
+    .None
 }
 
-fn TokenizerState.closing_run(mut st: TokenizerState, text: [u8], run_len: u64, from: u64, end: u64) -> Option<u64> {
-    st.ensure_runs(text)
-    let .Some(idx) = st.runs.index_of_opt(run_len) else {
+/// The target of the cross-reference at `i`, if there is one.
+fn TokenizerState.xref_target(mut st: TokenizerState, text: [u8], i: u64) -> Option<siteb.text.Span> {
+    let from = i + 2u64
+    if from > text.len() || text[i + 1u64] != 91u8 {
         return .None
     }
-    let v: [u64] = st.runs.values_view()[idx].view_of()
-    let lo: u64 = 0u64
-    let hi = v.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2u64
-        if v[mid] < from {
-            lo = mid + 1u64
-        } else {
-            hi = mid
-        }
-    }
-    if lo < v.len() && v[lo] < end {
-        .Some(v[lo])
+    let close = st.brackets.of(text, from, "]]")
+    if close < text.len() && close > from && st.bad_target.space_or(text, from, 93u8) >= close {
+        .Some(siteb.text.span_new(from, close))
     } else {
         .None
     }
 }
 
-fn TokenizerState.ensure_dest(mut st: TokenizerState, text: [u8]) {
-    if !st.dest_built {
-        st.dest_built = true
-        st.dest_paren = build_next_dest_paren(text)
-        st.dest_bad = build_next_dest_bad(text)
+/// End of the label and the destination of the link at `i`, if there is one.
+fn TokenizerState.link_parts(mut st: TokenizerState, text: [u8], i: u64) -> Option<(u64, siteb.text.Span)> {
+    let n = text.len()
+    let k = i + 1u64
+    while k < n && text[k] != 93u8 {
+        if text[k] == 91u8 {
+            return .None
+        }
+        k = if text[k] == 92u8 && k + 1u64 < n { k + 2u64 } else { k + 1u64 }
+    }
+    if k + 1u64 >= n || text[k + 1u64] != 40u8 {
+        return .None
+    }
+    let from = k + 2u64
+    let close = st.paren.of(text, from, ")")
+    if close < n && close > from && st.bad_dest.space_or(text, from, 40u8) >= close {
+        .Some((k, siteb.text.span_new(from, close)))
+    } else {
+        .None
     }
 }
 
-fn TokenizerState.ensure_xref(mut st: TokenizerState, text: [u8]) {
-    if !st.xref_built {
-        st.xref_built = true
-        st.xref_close = build_next_xref_close(text)
-        st.xref_bad = build_next_xref_bad(text)
+@inline
+fn TokenizerState.push(mut st: TokenizerState, in_label: bool, t: Tok) {
+    if in_label { st.labels.push(t) } else { st.toks.push(t) }
+}
+
+@inline
+fn TokenizerState.push_text(mut st: TokenizerState, in_label: bool, start: u64, end: u64) {
+    if start < end {
+        st.push(in_label, .Text(siteb.text.span_new(start, end)))
     }
 }
 
-fn flush_tok(mut toks: Vec<Tok>, mut buf: Vec<u8>) {
-    if buf.len() > 0u64 {
-        let taken = std.mem.take(mut buf)
-        toks.push(.Text(move taken))
-    }
+/// Adds the link at `i` that leads to `dest`, which is within a line.
+fn TokenizerState.add_link(
+    st: TokenizerState,
+    xref: bool,
+    i: u64,
+    dest: siteb.text.Span,
+    mut links: Vec<LinkFact>,
+) -> u64 {
+    let start = st.file_offset(dest.start)
+    links.push(LinkFact { xref, dest: siteb.text.span_new(start, start + dest.len()), offset: st.file_offset(i) })
+    links.len() - 1u64
 }
 
+/// Adds the tokens of `start..end`: the whole text, or the label of a link,
+/// which has no links in it.
 fn tokenize(
     mut st: TokenizerState,
     text: [u8],
     start: u64,
     end: u64,
-    allow_links: bool,
+    in_label: bool,
     mut links: Vec<LinkFact>,
-) -> Vec<Tok> {
-    let toks = Vec.new<Tok>()
-    let buf = Vec.new<u8>()
+) {
+    // Where the text starts that is in no token yet.
+    let plain = start
     let i = start
     while i < end {
         let c = text[i]
         if c == 92u8 && i + 1u64 < end && siteb.text.is_ascii_punct(text[i + 1u64]) {
-            buf.push_byte(text[i + 1u64])
+            st.push_text(in_label, plain, i)
+            plain = i + 1u64
             i = i + 2u64
         } else if c == 96u8 {
-            let j = i
-            while j < end && text[j] == 96u8 {
-                j = j + 1u64
-            }
-            let rlen = j - i
-            match st.closing_run(text, rlen, j, end) {
+            let n = run_length(text, i, end)
+            match st.closing_run(text, n, i + n, end) {
                 .Some(found) => {
-                    flush_tok(mut toks, mut buf)
-                    toks.push(.Code(siteb.text.span_new(j, found)))
-                    i = found + rlen
+                    st.push_text(in_label, plain, i)
+                    st.push(in_label, .Code(siteb.text.span_new(i + n, found)))
+                    i = found + n
+                    plain = i
                 }
-                .None => {
-                    buf.push_bytes(text[i..j])
-                    i = j
-                }
+                .None => { i = i + n }
             }
-        } else if c == 91u8 && allow_links {
-            if i + 1u64 < end && text[i + 1u64] == 91u8 {
-                st.ensure_xref(text)
-                let j = st.xref_close[i + 2u64].to_u64()
-                if j < end && j > i + 2u64 && st.xref_bad[i + 2u64].to_u64() >= j {
-                    flush_tok(mut toks, mut buf)
-                    let id = links.len()
-                    let off = st.file_offset(i)
-                    links.push(LinkFact {
-                        xref: true,
-                        dest: siteb.text.clone_bytes(text[i + 2u64..j]),
-                        offset: off,
-                    })
-                    toks.push(.Xref { id })
-                    i = j + 2u64
-                    continue
-                }
+        } else if c == 91u8 && !in_label {
+            if st.xref_target(text, i) is .Some(target) {
+                st.push_text(false, plain, i)
+                let id = st.add_link(true, i, target, mut links)
+                st.push(false, .Xref { id })
+                i = target.end + 2u64
+                plain = i
+            } else if st.link_parts(text, i) is .Some(parts) {
+                st.push_text(false, plain, i)
+                let id = st.add_link(false, i, parts.1, mut links)
+                let from = st.labels.len()
+                tokenize(mut st, text, i + 1u64, parts.0, true, mut links)
+                st.push(false, .Link { id, from, to: st.labels.len() })
+                i = parts.1.end + 1u64
+                plain = i
+            } else {
+                i = i + 1u64
             }
-            let k = i + 1u64
-            let ok = false
-            while k < end {
-                let ch = text[k]
-                if ch == 92u8 && k + 1u64 < end {
-                    k = k + 2u64
-                } else if ch == 91u8 {
-                    break
-                } else if ch == 93u8 {
-                    ok = true
-                    break
-                } else {
-                    k = k + 1u64
-                }
-            }
-            if ok && k + 1u64 < end && text[k + 1u64] == 40u8 {
-                st.ensure_dest(text)
-                let m = st.dest_paren[k + 2u64].to_u64()
-                if m < end && m > k + 2u64 && st.dest_bad[k + 2u64].to_u64() >= m {
-                    flush_tok(mut toks, mut buf)
-                    let id = links.len()
-                    let off = st.file_offset(i)
-                    links.push(LinkFact {
-                        xref: false,
-                        dest: siteb.text.clone_bytes(text[k + 2u64..m]),
-                        offset: off,
-                    })
-                    let label = tokenize(mut st, text, i + 1u64, k, false, mut links)
-                    toks.push(.Link { id, label: move label })
-                    i = m + 1u64
-                    continue
-                }
-            }
-            buf.push_byte(c)
-            i = i + 1u64
         } else if c == 42u8 {
-            let j = i
-            while j < end && text[j] == 42u8 {
-                j = j + 1u64
+            st.push_text(in_label, plain, i)
+            let stop = i + run_length(text, i, end)
+            while i < stop {
+                let next = if i + 2u64 < stop { i + 2u64 } else { stop }
+                st.push(in_label, .Star {
+                    span: siteb.text.span_new(i, next),
+                    open: next < end && !is_inline_ws(text[next]),
+                    close: i > start && !is_inline_ws(text[i - 1u64]),
+                    closer: NO_CLOSER,
+                })
+                i = next
             }
-            let rlen = j - i
-            flush_tok(mut toks, mut buf)
-            let pairs = rlen / 2u64
-            let rem = rlen % 2u64
-            let p = i
-            let pi: u64 = 0u64
-            while pi < pairs {
-                let open = p + 2u64 < end && !is_inline_ws(text[p + 2u64])
-                let close = p > start && !is_inline_ws(text[p - 1u64])
-                toks.push(.Star { size: 2u8, open, close })
-                p = p + 2u64
-                pi = pi + 1u64
-            }
-            if rem == 1u64 {
-                let open = p + 1u64 < end && !is_inline_ws(text[p + 1u64])
-                let close = p > start && !is_inline_ws(text[p - 1u64])
-                toks.push(.Star { size: 1u8, open, close })
-            }
-            i = j
+            plain = stop
         } else {
-            let j = i + 1u64
-            while j < end && !is_inline_trigger(text[j]) {
-                j = j + 1u64
-            }
-            buf.push_bytes(text[i..j])
-            i = j
-        }
-    }
-    flush_tok(mut toks, mut buf)
-    toks
-}
-
-fn push_node_text(mut out: Vec<Node>, t: [u8]) {
-    let n = out.len()
-    if n > 0u64 {
-        let last = std.mem.replace(mut out[n - 1u64], .Xref { id: 0u64 })
-        match last {
-            .Text(prev) => {
-                prev.push_bytes(t)
-                out[n - 1u64] = .Text(move prev)
-                return
-            }
-            other => {
-                out[n - 1u64] = move other
+            // On to the next byte that can start syntax.
+            i = i + 1u64
+            while i < end && !is_inline_trigger(text[i]) {
+                i = i + 1u64
             }
         }
     }
-    out.push(.Text(siteb.text.clone_bytes(t)))
+    st.push_text(in_label, plain, end)
 }
 
-fn push_node_text_move(mut out: Vec<Node>, move t: Vec<u8>) {
-    let n = out.len()
-    if n > 0u64 {
-        let last = std.mem.replace(mut out[n - 1u64], .Xref { id: 0u64 })
-        match last {
-            .Text(prev) => {
-                prev.push_bytes(t.view_of())
-                out[n - 1u64] = .Text(move prev)
-                return
-            }
-            other => {
-                out[n - 1u64] = move other
-            }
-        }
-    }
-    out.push(.Text(move t))
-}
-
-fn build_next_closer(toks: [Tok], want: u8) -> Vec<u32> {
-    let n = toks.len()
-    let v = make_u32_vec(n + 1u64, n.to_u32())
-    if n == 0u64 { return v }
-    let p = n
-    while p > 0u64 {
-        p = p - 1u64
-        let ok = match toks[p] {
-            .Star { size, close, .. } => size == want && close,
-            _ => false,
-        }
-        v[p] = if ok { p.to_u32() } else { v[p + 1u64] }
-    }
-    v
-}
-
-fn build_range(mut toks: [Tok], a: u64, b: u64, next1: [u32], next2: [u32]) -> Vec<Node> {
-    let out = Vec.new<Node>()
-    let n = toks.len()
-    let i = a
-    while i < b {
-        let tok = std.mem.replace(mut toks[i], .Xref { id: 0u64 })
-        match tok {
-            .Star { size, open, .. } => {
-                if open {
-                    let from = if i + 2u64 < n { i + 2u64 } else { n }
-                    let j = if size == 2u8 { next2[from].to_u64() } else { next1[from].to_u64() }
-                    if j < b {
-                        let inner = build_range(mut toks, i + 1u64, j, next1, next2)
-                        if size == 2u8 {
-                            out.push(.Strong(move inner))
-                        } else {
-                            out.push(.Em(move inner))
-                        }
-                        i = j + 1u64
-                        continue
-                    }
+/// Finds for each star that can open the next one of its size that can close,
+/// with something in between.
+fn find_closers(mut toks: [Tok]) {
+    let next1 = NO_CLOSER
+    let next2 = NO_CLOSER
+    let i = toks.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if i + 2u64 < toks.len() {
+            match toks[i + 2u64] {
+                .Star { span, close, .. } if close => {
+                    if span.len() == 2u64 { next2 = i + 2u64 } else { next1 = i + 2u64 }
                 }
-                if size == 2u8 {
-                    push_node_text(mut out, "**")
+                _ => {}
+            }
+        }
+        match toks[i] {
+            .Star { span, open, close, .. } if open => {
+                let closer = if span.len() == 2u64 { next2 } else { next1 }
+                toks[i] = .Star { span, open, close, closer }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The nodes of `toks[from..to]`.
+fn build(toks: [Tok], from: u64, to: u64, labels: [Tok]) -> Vec<Node> {
+    let out = Vec.with_capacity<Node>(to - from)
+    let i = from
+    while i < to {
+        match toks[i] {
+            .Star { span, closer, .. } => {
+                if closer < to {
+                    let inner = build(toks, i + 1u64, closer, labels)
+                    out.push(if span.len() == 2u64 { .Strong(move inner) } else { .Em(move inner) })
+                    i = closer
                 } else {
-                    push_node_text(mut out, "*")
+                    out.push(.Text(span))
                 }
             }
-            .Text(t) => {
-                push_node_text_move(mut out, move t)
-            }
-            .Code(s) => {
-                out.push(.Code(s))
-            }
-            .Link { id, label } => {
-                let nodes = build_toks(move label)
-                out.push(.Link { id, label: move nodes })
-            }
-            .Xref { id } => {
-                out.push(.Xref { id })
-            }
+            .Text(span) => { out.push(.Text(span)) }
+            .Code(span) => { out.push(.Code(span)) }
+            .Link { id, from: a, to: b } => { out.push(.Link { id, label: build(labels, a, b, labels) }) }
+            .Xref { id } => { out.push(.Xref { id }) }
         }
         i = i + 1u64
     }
     out
 }
 
-fn build_toks(move toks: Vec<Tok>) -> Vec<Node> {
-    let next1 = build_next_closer(toks.view_of(), 1u8)
-    let next2 = build_next_closer(toks.view_of(), 2u8)
-    let n = toks.len()
-    build_range(mut toks.view_of_mut(), 0u64, n, next1.view_of(), next2.view_of())
+fn parse_text(mut st: TokenizerState, text: [u8], mut links: Vec<LinkFact>) -> Vec<Node> {
+    tokenize(mut st, text, 0u64, text.len(), false, mut links)
+    find_closers(mut st.toks.view_of_mut())
+    find_closers(mut st.labels.view_of_mut())
+    build(st.toks.view_of(), 0u64, st.toks.len(), st.labels.view_of())
 }
 
-pub fn parse(data: [u8], segs: [siteb.text.Span], mut links: Vec<LinkFact>) -> InlineBlock {
+/// Parses the inline content made of `lines` of `data` (at least one), joined
+/// with LF. Links found are appended to `links`.
+pub fn parse(mut st: TokenizerState, data: [u8], lines: [siteb.text.Span], mut links: Vec<LinkFact>) -> InlineBlock {
+    st.reset()
+    if lines.len() == 1u64 {
+        let line = lines[0u64]
+        st.segs.push((0u64, line.start))
+        let nodes = parse_text(mut st, line.of(data), mut links)
+        return InlineBlock { line, joined: Vec.new<u8>(), nodes }
+    }
     let total: u64 = 0u64
-    for s in segs {
+    for s in lines {
         total = total + s.len() + 1u64
     }
-    let text = Vec.with_capacity<u8>(total)
-    let seg_starts = Vec.with_capacity<u64>(if segs.len() == 0u64 { 1u64 } else { segs.len() })
-    let seg_offs = Vec.with_capacity<u64>(if segs.len() == 0u64 { 1u64 } else { segs.len() })
-    let k: u64 = 0u64
-    for s in segs {
-        if k > 0u64 {
-            text.push_byte(10u8)
+    let joined = Vec.with_capacity<u8>(total)
+    for s in lines {
+        if st.segs.len() > 0u64 {
+            joined.push_byte(10u8)
         }
-        seg_starts.push(text.len())
-        seg_offs.push(s.start)
-        text.push_bytes(s.of(data))
-        k = k + 1u64
+        st.segs.push((joined.len(), s.start))
+        joined.push_bytes(s.of(data))
     }
-    if segs.len() == 0u64 {
-        seg_starts.push(0u64)
-        seg_offs.push(0u64)
-    }
-    let st = TokenizerState {
-        seg_starts,
-        seg_offs,
-        runs_built: false,
-        runs: Map.new<u64, Vec<u64>>(),
-        dest_built: false,
-        dest_paren: Vec.new<u32>(),
-        dest_bad: Vec.new<u32>(),
-        xref_built: false,
-        xref_close: Vec.new<u32>(),
-        xref_bad: Vec.new<u32>(),
-    }
-    let toks = tokenize(mut st, text.view_of(), 0u64, text.len(), true, mut links)
-    let nodes = build_toks(move toks)
-    InlineBlock { text, nodes }
+    let nodes = parse_text(mut st, joined.view_of(), mut links)
+    InlineBlock { line: siteb.text.span_new(0u64, 0u64), joined, nodes }
 }
 
-pub fn plain_text(mut out: Vec<u8>, inl_text: [u8], nodes: [Node], links: [LinkFact]) {
+/// Plain text (slugs, table of contents): code spans and cross-reference
+/// targets contribute their raw text. `data` is the page's file.
+pub fn plain_text(mut out: Vec<u8>, text: [u8], nodes: [Node], data: [u8], links: [LinkFact]) {
     for nd in nodes {
         match nd {
-            .Text(t) => { out.push_bytes(t.view_of()) }
-            .Code(s) => { out.push_bytes(s.of(inl_text)) }
-            .Em(c) => { plain_text(mut out, inl_text, c.view_of(), links) }
-            .Strong(c) => { plain_text(mut out, inl_text, c.view_of(), links) }
-            .Link { label, .. } => { plain_text(mut out, inl_text, label.view_of(), links) }
-            .Xref { id } => { out.push_bytes(links[id].dest.view_of()) }
+            .Text(s) | .Code(s) => { out.push_bytes(s.of(text)) }
+            .Em(c) | .Strong(c) => { plain_text(mut out, text, c.view_of(), data, links) }
+            .Link { label, .. } => { plain_text(mut out, text, label.view_of(), data, links) }
+            .Xref { id } => { out.push_bytes(links[id].dest.of(data)) }
         }
     }
 }
 
-pub fn search_text(mut out: Vec<u8>, nodes: [Node]) {
+/// Search text: like plain text, but code spans and cross-references are a
+/// single space.
+pub fn search_text(mut out: Vec<u8>, text: [u8], nodes: [Node]) {
     for nd in nodes {
         match nd {
-            .Text(t) => { out.push_bytes(t.view_of()) }
-            .Em(c) => { search_text(mut out, c.view_of()) }
-            .Strong(c) => { search_text(mut out, c.view_of()) }
-            .Link { label, .. } => { search_text(mut out, label.view_of()) }
-            .Code(_) => { out.push_byte(32u8) }
-            .Xref { .. } => { out.push_byte(32u8) }
+            .Text(s) => { out.push_bytes(s.of(text)) }
+            .Em(c) | .Strong(c) => { search_text(mut out, text, c.view_of()) }
+            .Link { label, .. } => { search_text(mut out, text, label.view_of()) }
+            .Code(_) | .Xref { .. } => { out.push_byte(32u8) }
         }
     }
 }
 
-/// Recording link renderer: collects (byte pos, link id) for each xref slot.
+/// What rendering needs of the page's anchors and links.
 pub struct BodyLinks {
-    pub hrefs: Vec<Vec<u8>>,
-    pub slots: Vec<(u64, u64)>,
+    pub anchors: [Vec<u8>],
+    pub hrefs: [u8],
+    pub resolved: [siteb.links.Resolved],
 }
 
-pub fn render(mut out: Vec<u8>, inl_text: [u8], nodes: [Node], mut lv: BodyLinks) {
+fn BodyLinks.open_tag(lv: BodyLinks, mut out: Vec<u8>, id: u64) {
+    out.push_str("<a href=\"")
+    siteb.escape.escape_into(mut out, lv.resolved[id].href.of(lv.hrefs))
+    out.push_str("\">")
+}
+
+/// The places left open for the labels of cross-references go to `slots`:
+/// position in the HTML and link id.
+pub fn render(mut out: Vec<u8>, text: [u8], nodes: [Node], lv: BodyLinks, mut slots: Vec<(u64, u64)>) {
     for nd in nodes {
         match nd {
-            .Text(t) => { siteb.escape.escape_into(mut out, t.view_of()) }
+            .Text(s) => { siteb.escape.escape_into(mut out, s.of(text)) }
             .Code(s) => {
                 out.push_str("<code>")
-                siteb.escape.escape_into(mut out, s.of(inl_text))
+                siteb.escape.escape_into(mut out, s.of(text))
                 out.push_str("</code>")
             }
             .Em(c) => {
                 out.push_str("<em>")
-                render(mut out, inl_text, c.view_of(), mut lv)
+                render(mut out, text, c.view_of(), lv, mut slots)
                 out.push_str("</em>")
             }
             .Strong(c) => {
                 out.push_str("<strong>")
-                render(mut out, inl_text, c.view_of(), mut lv)
+                render(mut out, text, c.view_of(), lv, mut slots)
                 out.push_str("</strong>")
             }
             .Link { id, label } => {
-                out.push_str("<a href=\"")
-                siteb.escape.escape_into(mut out, lv.hrefs[id].view_of())
-                out.push_str("\">")
-                render(mut out, inl_text, label.view_of(), mut lv)
+                lv.open_tag(mut out, id)
+                render(mut out, text, label.view_of(), lv, mut slots)
                 out.push_str("</a>")
             }
             .Xref { id } => {
-                out.push_str("<a href=\"")
-                siteb.escape.escape_into(mut out, lv.hrefs[id].view_of())
-                out.push_str("\">")
-                lv.slots.push((out.len(), id))
+                lv.open_tag(mut out, id)
+                slots.push((out.len(), id))
                 out.push_str("</a>")
             }
         }
