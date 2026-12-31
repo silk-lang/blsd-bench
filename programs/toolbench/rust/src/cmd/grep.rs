@@ -11,7 +11,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     }
     let last = hay.len() - needle.len();
     let mut i = 0;
-    while let Some(p) = hay[i..=last].iter().position(|&b| b == first) {
+    while let Some(p) = lines::find_byte(&hay[i..=last], first) {
         let at = i + p;
         if &hay[at + 1..at + needle.len()] == rest {
             return true;

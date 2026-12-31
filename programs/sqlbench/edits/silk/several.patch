@@ -1,6 +1,6 @@
 --- a/src/btree.silk
 +++ b/src/btree.silk
-@@ -170,9 +170,9 @@ impl Tree {
+@@ -170,9 +170,9 @@
        self.pg.tables[ti].rows++
        return .Ok(true)
      }
@@ -12,7 +12,7 @@
      var oldNext: u64 = 0
      {
        var d = self.pg.buf.asSlice()
-@@ -303,12 +303,17 @@ pub struct Cursor {
+@@ -303,12 +303,17 @@
    havePrev: bool,
    prevId: i64,
    total: u64,
@@ -30,7 +30,7 @@
    }
  }
  
-@@ -337,9 +342,10 @@ pub fn scanStart(a: AllocRef, tr: &mut T
+@@ -337,9 +342,10 @@
    return .Ok(c)
  }
  
@@ -43,7 +43,7 @@
    if (lo > hi || tr.pg.tables[@cast<usize>(t)].root == 0) return .Ok(c)
    var leaf = try tr.descend(a, t, lo)
    var d = tr.pg.buf.asSlice()
-@@ -370,9 +376,11 @@ impl Cursor {
+@@ -370,9 +376,11 @@
            self.havePrev = true
            self.prevId = id
            self.total++
@@ -58,16 +58,16 @@
          tr.pg.st.rowsVisited++
 --- a/src/exec.silk
 +++ b/src/exec.silk
-@@ -8,7 +8,7 @@ import std.mem.layout { AllocError }
+@@ -8,7 +8,7 @@
  import std.mem.ops { Ordering }
- import std.io
+ import std.os.fs as os_fs
  import format { Row, tableCols }
 -import btree { Tree, Cursor, scanStart, rangeStart, emptyCursor }
 +import btree { Tree, Cursor, scanStart, rangeStart, emptyCursor, NO_LIMIT }
  import parser { Stmt, StmtKind, ItemKind, Op }
  import plan { Plan, PItem, PPred, Access, AccKind, SKey, KeyKind, planSelect, explainText, tableOf,
    resolveCol, accessFor, colIndex, slotBase }
-@@ -228,7 +228,7 @@ fn accNext(e: &mut Engine, tr: &mut Tree
+@@ -254,7 +254,7 @@
      if (it.acc.kind == .Scan) {
        it.cur = try scanStart(a, tr, t)
      } else {
@@ -76,7 +76,7 @@
      }
      var w = e.wb(t)
      if (w.map.len() > 0) {
-@@ -302,7 +302,7 @@ fn matches(preds: &[PPred], r: &Row) ->
+@@ -328,7 +328,7 @@
        .Lt => v < p.val,
        .Le => v <= p.val,
        .Gt => v > p.val,
@@ -87,7 +87,7 @@
    }
 --- a/src/main.silk
 +++ b/src/main.silk
-@@ -14,7 +14,7 @@ import exec { Out, emitCols, newEngine,
+@@ -14,7 +14,7 @@
  import trace { readTrace, runTrace }
  import fail { Fail, fail }
  
@@ -96,7 +96,7 @@
  
  fn finish(f: &Fail) -> i32 {
    io.eprint("error: ")
-@@ -105,7 +105,7 @@ fn run(a: AllocRef, av: &[str], s: usize
+@@ -105,7 +105,7 @@
      var lo = try key(a, av[s + 3])
      var hi = try key(a, av[s + 4])
      var tr = try openTree(a, av[s + 1], false)

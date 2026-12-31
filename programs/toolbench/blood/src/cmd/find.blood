@@ -145,30 +145,32 @@ fn matches_all(tests: [Test], path: [u8], name: [u8], m: toolb.shared.fsx.Meta) 
     true
 }
 
-fn visit(path: [u8], name: [u8], m: toolb.shared.fsx.Meta, depth: u64, tests: [Test], mindepth: u64, has_max: bool, maxdepth: u64, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.os.Libc, toolb.posix.Posix } {
+fn visit(mut path: std.bytes.Bytes, name: [u8], m: toolb.shared.fsx.Meta, depth: u64, tests: [Test], mindepth: u64, has_max: bool, maxdepth: u64, mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.os.Libc } {
     let status = 0
-    if depth >= mindepth && matches_all(tests, path, name, m) {
-        o.out(path)
+    if depth >= mindepth && matches_all(tests, path.view_of(), name, m) {
+        o.out(path.view_of())
         o.out_byte(10u8)
     }
     if !toolb.shared.fsx.is_dir_meta(m) || (has_max && depth >= maxdepth) {
         return status
     }
-    let .Some(names) = toolb.shared.fsx.list_dir_or_report(path, mut d) else {
+    let .Some(names) = toolb.shared.fsx.list_dir_or_report(path.view_of(), mut d) else {
         return 2
     }
-    for i in 0..names.len() {
-        let nm = names[i].view_of()
-        let cp = toolb.shared.fsx.child(path, nm)
-        match toolb.shared.fsx.lstat_or_report(cp.view_of(), mut d) {
+    let len = path.len()
+    for entry in names {
+        let nm = entry.view_of()
+        toolb.shared.fsx.push_name(mut path, nm)
+        match toolb.shared.fsx.lstat_or_report(path.view_of(), mut d) {
             .Some(cm) => {
-                let s = visit(cp.view_of(), nm, cm, depth + 1u64, tests, mindepth, has_max, maxdepth, mut d, mut o)
+                let s = visit(mut path, nm, cm, depth + 1u64, tests, mindepth, has_max, maxdepth, mut d, mut o)
                 if s != 0 { status = s }
             },
             .None => {
                 status = 2
             },
         }
+        path.truncate(len)
     }
     status
 }
@@ -228,25 +230,15 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
         }
     }
     let status = 0
-    if k == 1u64 {
-        let dot: [u8] = "."
-        match toolb.shared.fsx.lstat_or_report(dot, mut d) {
+    for i in 1..std.num.max(k, 2) {
+        let operand: [u8] = if k == 1 { "." } else { args[i].view_of() }
+        match toolb.shared.fsx.lstat_or_report(operand, mut d) {
             .Some(m) => {
-                let s = visit(dot, dot, m, 0u64, tests.view_of(), mindepth, has_max, maxdepth, mut d, mut o)
+                let path = toolb.shared.stream.dup_bytes(operand)
+                let s = visit(mut path, toolb.shared.fsx.last_component(operand), m, 0u64, tests.view_of(), mindepth, has_max, maxdepth, mut d, mut o)
                 if s != 0 { status = s }
             },
             .None => { status = 2 },
-        }
-    } else {
-        for i in 1..k {
-            let p = args[i].view_of()
-            match toolb.shared.fsx.lstat_or_report(p, mut d) {
-                .Some(m) => {
-                    let s = visit(p, toolb.shared.fsx.last_component(p), m, 0u64, tests.view_of(), mindepth, has_max, maxdepth, mut d, mut o)
-                    if s != 0 { status = s }
-                },
-                .None => { status = 2 },
-            }
         }
     }
     status

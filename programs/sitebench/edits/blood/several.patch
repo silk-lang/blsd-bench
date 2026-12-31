@@ -11,50 +11,42 @@
          .FrontMatter => "front-matter",
 --- a/src/escape.blood
 +++ b/src/escape.blood
-@@ -24,9 +24,13 @@ fn escape_with(mut out: Vec<u8>, text: [u8], apos: bool) {
-             if i > last { out.push_bytes(text[last..i]) }
-             out.push_str("&quot;")
-             last = i + 1u64
--        } else if b == 39u8 && apos {
-+        } else if b == 39u8 {
-             if i > last { out.push_bytes(text[last..i]) }
--            out.push_str("&apos;")
-+            if apos {
-+                out.push_str("&apos;")
-+            } else {
-+                out.push_str("&#39;")
-+            }
-             last = i + 1u64
-         }
-         i = i + 1u64
+@@ -12,6 +12,7 @@ fn escape_with(mut out: Vec<u8>, text: [
+             62u8 => "&gt;",
+             34u8 => "&quot;",
+             39u8 if apos => "&apos;",
++            39u8 => "&#39;",
+             _ => {
+                 i = i + 1u64
+                 continue
 --- a/src/facts.blood
 +++ b/src/facts.blood
-@@ -124,7 +124,7 @@ pub fn Facts.render_body(mut f: Facts, resolved: [siteb.links.Resolved], target_
-     }
-     let lv = siteb.inline.BodyLinks { hrefs, slots: Vec.new<(u64, u64)>() }
-     let html = Vec.with_capacity<u8>(page.source.len() * 2u64)
--    siteb.render.render_blocks(mut html, page.source.view_of(), page.blocks.view_of(), mut lv)
-+    siteb.render.render_blocks(mut html, page.source.view_of(), page.blocks.view_of(), mut lv, true)
-     let slots = Vec.with_capacity<Slot>(lv.slots.len())
-     for sl in lv.slots {
-         let pos = sl.0
+@@ -64,7 +64,7 @@ pub fn render_body(
+ ) -> Vec<u8> {
+     let html = Vec.with_capacity<u8>(f.file.len() * 2u64)
+     let lv = siteb.inline.BodyLinks { anchors: f.anchors.keys_view(), hrefs, resolved }
+-    siteb.render.render_blocks(mut html, f.file, f.blocks.view_of(), lv, mut open)
++    siteb.render.render_blocks(mut html, f.file, f.blocks.view_of(), lv, mut open, true)
+     html
+ }
+ 
 --- a/src/page.blood
 +++ b/src/page.blood
-@@ -71,7 +71,7 @@ fn Anchors.assign(mut a: Anchors, mut blocks: [siteb.blocks.Block], links: [site
-                     }
-                     loop {
-                         s.truncate(base.len())
--                        s.push_byte(45u8)
-+                        s.push_byte(95u8)
-                         s.push_u64(k)
-                         k = k + 1u64
-                         if a.used.index_of_slice_opt(s.view_of()) is .None {
+@@ -46,7 +46,7 @@ fn Anchors.add(mut a: Anchors, level: u8
+         let k = a.next_suffix.values_view()[i]
+         loop {
+             slug.truncate(base)
+-            slug.push_byte(45u8)
++            slug.push_byte(95u8)
+             slug.push_u64(k)
+             k = k + 1u64
+             if a.used.index_of_slice_opt(slug.view_of()) is .None {
 --- a/src/render.blood
 +++ b/src/render.blood
-@@ -8,13 +8,14 @@ pub fn render_blocks(
-     data: [u8],
+@@ -9,13 +9,14 @@ pub fn render_blocks(
      blocks: [siteb.blocks.Block],
-     mut lv: siteb.inline.BodyLinks,
+     lv: siteb.inline.BodyLinks,
+     mut slots: Vec<(u64, u64)>,
 +    self_link: bool,
  ) {
      let i: u64 = 0u64
@@ -62,51 +54,51 @@
          if i > 0u64 {
              out.push_byte(10u8)
          }
--        render_block(mut out, data, b, mut lv)
-+        render_block(mut out, data, b, mut lv, self_link)
+-        render_block(mut out, data, b, lv, mut slots)
++        render_block(mut out, data, b, lv, mut slots, self_link)
          i = i + 1u64
      }
  }
-@@ -24,6 +25,7 @@ fn render_block(
-     data: [u8],
+@@ -26,6 +27,7 @@ fn render_block(
      b: siteb.blocks.Block,
-     mut lv: siteb.inline.BodyLinks,
+     lv: siteb.inline.BodyLinks,
+     mut slots: Vec<(u64, u64)>,
 +    self_link: bool,
  ) {
      match b {
-         .Heading { level, inl, slug } => {
-@@ -33,6 +35,11 @@ fn render_block(
+         .Heading { level, number, inl } => {
+@@ -35,6 +37,11 @@ fn render_block(
              out.push_str(" id=\"")
-             out.push_bytes(slug.view_of())
+             out.push_bytes(lv.anchors[number].view_of())
              out.push_str("\">")
 +            if self_link {
 +                out.push_str("<a class=\"anchor\" href=\"#")
-+                out.push_bytes(slug.view_of())
++                out.push_bytes(lv.anchors[number].view_of())
 +                out.push_str("\">#</a>")
 +            }
-             siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+             siteb.inline.render(mut out, inl.text(data), inl.nodes.view_of(), lv, mut slots)
              out.push_str("</h")
              out.push_byte(d)
-@@ -62,7 +69,7 @@ fn render_block(
+@@ -64,7 +71,7 @@ fn render_block(
                  out.push_str("<blockquote></blockquote>")
              } else {
                  out.push_str("<blockquote>\n")
--                render_blocks(mut out, data, children.view_of(), mut lv)
-+                render_blocks(mut out, data, children.view_of(), mut lv, self_link)
+-                render_blocks(mut out, data, children.view_of(), lv, mut slots)
++                render_blocks(mut out, data, children.view_of(), lv, mut slots, self_link)
                  out.push_str("\n</blockquote>")
              }
          }
-@@ -93,11 +100,11 @@ fn render_block(
-                                 siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+@@ -95,11 +102,11 @@ fn render_block(
+                                 siteb.inline.render(mut out, inl.text(data), inl.nodes.view_of(), lv, mut slots)
                              }
                              _ => {
--                                render_block(mut out, data, child, mut lv)
-+                                render_block(mut out, data, child, mut lv, self_link)
+-                                render_block(mut out, data, child, lv, mut slots)
++                                render_block(mut out, data, child, lv, mut slots, self_link)
                              }
                          }
                      } else {
--                        render_block(mut out, data, child, mut lv)
-+                        render_block(mut out, data, child, mut lv, self_link)
+-                        render_block(mut out, data, child, lv, mut slots)
++                        render_block(mut out, data, child, lv, mut slots, self_link)
                      }
                      idx = idx + 1u64
                  }

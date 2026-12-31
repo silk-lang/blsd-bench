@@ -1,6 +1,6 @@
 --- a/src/btree.rs
 +++ b/src/btree.rs
-@@ -75,7 +75,7 @@ impl Db {
+@@ -67,7 +67,7 @@ impl Db {
              if record {
                  self.path.push(PathEntry { page: p, frame: fi, child: i });
              }

@@ -5,19 +5,44 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
+/// The value of every byte as a digit of alphabet; NO_DIGIT for the others.
+const fn values(alphabet: &[u8]) -> [u8; 256] {
+    let mut table = [NO_DIGIT; 256];
+    let mut i = 0;
+    while i < alphabet.len() {
+        table[alphabet[i] as usize] = i as u8;
+        i += 1;
+    }
+    table
+}
+
+const NO_DIGIT: u8 = 0x80;
+static B64_VALUES: [u8; 256] = values(B64);
+static B32_VALUES: [u8; 256] = values(B32);
+
 pub fn base64_encode(data: &[u8]) -> Vec<u8> {
+    let digits = |&[a, b, c]: &[u8; 3]| {
+        let v = u32::from_be_bytes([0, a, b, c]);
+        [18, 12, 6, 0].map(|shift| B64[(v >> shift & 63) as usize])
+    };
     let mut out = Vec::with_capacity(data.len().div_ceil(3) * 4);
-    for group in data.chunks(3) {
-        let v = group.iter().enumerate().fold(0u32, |v, (i, &b)| v | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(if i <= group.len() { B64[(v >> (18 - 6 * i) & 63) as usize] } else { b'=' });
-        }
+    let (groups, rest) = data.as_chunks();
+    out.extend(groups.iter().flat_map(digits));
+    if !rest.is_empty() {
+        let mut last = [0; 3];
+        last[..rest.len()].copy_from_slice(rest);
+        out.extend_from_slice(&digits(&last)[..=rest.len()]);
+        out.resize(out.len().next_multiple_of(4), b'=');
     }
     out
 }
 
-fn b64_value(c: u8) -> Option<u32> {
-    B64.iter().position(|&x| x == c).map(|i| i as u32)
+/// The bytes of a group of four digits; None if one is no digit.
+fn base64_group(digits: &[u8; 4]) -> Option<[u8; 3]> {
+    let values = digits.map(|c| B64_VALUES[usize::from(c)]);
+    let v = values.iter().fold(0, |v, &d| v << 6 | u32::from(d));
+    let [_, a, b, c] = v.to_be_bytes();
+    values.iter().all(|&d| d != NO_DIGIT).then_some([a, b, c])
 }
 
 /// Decodes text that is whole 4-character groups, with `=` only as the last
@@ -28,30 +53,40 @@ pub fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
     }
     let pad = text.iter().rev().take(2).take_while(|&&c| c == b'=').count();
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let groups = text.len() / 4;
-    for (g, group) in text.chunks(4).enumerate() {
-        let used = if g + 1 == groups { 4 - pad } else { 4 };
-        let mut v = 0u32;
-        for (i, &c) in group[..used].iter().enumerate() {
-            v |= b64_value(c)? << (18 - 6 * i);
-        }
-        out.extend_from_slice(&v.to_be_bytes()[1..used]);
+    let (groups, _) = text.as_chunks();
+    let Some((last, whole)) = groups.split_last() else { return Some(out) };
+    for group in whole {
+        out.extend_from_slice(&base64_group(group)?);
     }
+    let mut last = *last;
+    last[4 - pad..].fill(B64[0]);
+    out.extend_from_slice(&base64_group(&last)?[..3 - pad]);
     Some(out)
 }
 
 pub fn base32_encode(data: &[u8]) -> Vec<u8> {
+    let digits = |&[a, b, c, d, e]: &[u8; 5]| {
+        let v = u64::from_be_bytes([0, 0, 0, a, b, c, d, e]);
+        [35, 30, 25, 20, 15, 10, 5, 0].map(|shift| B32[(v >> shift & 31) as usize])
+    };
     let mut out = Vec::with_capacity(data.len().div_ceil(5) * 8);
-    for group in data.chunks(5) {
-        let mut bytes = [0u8; 8];
-        bytes[3..3 + group.len()].copy_from_slice(group);
-        let v = u64::from_be_bytes(bytes);
-        let used = [0, 2, 4, 5, 7, 8][group.len()];
-        for i in 0..8 {
-            out.push(if i < used { B32[(v >> (35 - 5 * i) & 31) as usize] } else { b'=' });
-        }
+    let (groups, rest) = data.as_chunks();
+    out.extend(groups.iter().flat_map(digits));
+    if !rest.is_empty() {
+        let mut last = [0; 5];
+        last[..rest.len()].copy_from_slice(rest);
+        out.extend_from_slice(&digits(&last)[..(rest.len() * 8).div_ceil(5)]);
+        out.resize(out.len().next_multiple_of(8), b'=');
     }
     out
+}
+
+/// The bytes of a group of eight digits; None if one is no digit.
+fn base32_group(digits: &[u8; 8]) -> Option<[u8; 5]> {
+    let values = digits.map(|c| B32_VALUES[usize::from(c)]);
+    let v = values.iter().fold(0, |v, &d| v << 5 | u64::from(d));
+    let [_, _, _, a, b, c, d, e] = v.to_be_bytes();
+    values.iter().all(|&d| d != NO_DIGIT).then_some([a, b, c, d, e])
 }
 
 /// Decodes whole 8-character groups; only the final group may be padded,
@@ -60,21 +95,19 @@ pub fn base32_decode(text: &[u8]) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(8) {
         return None;
     }
-    let groups = text.len() / 8;
-    let mut out = Vec::with_capacity(groups * 5);
-    for (g, group) in text.chunks(8).enumerate() {
-        let body_len = group.iter().rposition(|&c| c != b'=').map_or(0, |i| i + 1);
-        let pad = 8 - body_len;
-        if (pad != 0 && g + 1 != groups) || ![0, 1, 3, 4, 6].contains(&pad) {
-            return None;
-        }
-        let mut v = 0u64;
-        for (i, &c) in group[..body_len].iter().enumerate() {
-            let d = B32.iter().position(|&x| x == c)? as u64;
-            v |= d << (35 - 5 * i);
-        }
-        out.extend_from_slice(&v.to_be_bytes()[3..3 + body_len * 5 / 8]);
+    let mut out = Vec::with_capacity(text.len() / 8 * 5);
+    let (groups, _) = text.as_chunks();
+    let Some((last, whole)) = groups.split_last() else { return Some(out) };
+    for group in whole {
+        out.extend_from_slice(&base32_group(group)?);
     }
+    let pad = last.iter().rev().take_while(|&&c| c == b'=').count();
+    if ![0, 1, 3, 4, 6].contains(&pad) {
+        return None;
+    }
+    let mut last = *last;
+    last[8 - pad..].fill(B32[0]);
+    out.extend_from_slice(&base32_group(&last)?[..(8 - pad) * 5 / 8]);
     Some(out)
 }
 

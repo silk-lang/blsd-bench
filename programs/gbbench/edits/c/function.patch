@@ -1,6 +1,6 @@
 --- a/sameboy/Core/mbc.c
 +++ b/sameboy/Core/mbc.c
-@@ -154,6 +154,12 @@ void GB_update_mbc_mappings(GB_gameboy_t *gb)
+@@ -154,6 +154,12 @@
      }
  }
  
@@ -13,7 +13,7 @@
  void GB_configure_cart(GB_gameboy_t *gb)
  {
      memset(GB_GET_SECTION(gb, mbc), 0, GB_SECTION_SIZE(mbc));
-@@ -243,7 +249,9 @@ void GB_configure_cart(GB_gameboy_t *gb)
+@@ -243,7 +249,9 @@
          if (gb->mbc_ram_size && !gb->mbc_ram) {
              gb->mbc_ram = malloc(gb->mbc_ram_size);
              /* Todo: Some games assume unintialized MBC RAM is 0xFF. It this true for all cartridge types? */

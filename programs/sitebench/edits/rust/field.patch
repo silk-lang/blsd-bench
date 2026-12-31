@@ -3,19 +3,19 @@
 @@ -12,8 +12,9 @@ pub const MAX_DEPTH: usize = 8;
  
  #[derive(Clone, Debug)]
- pub enum Block {
+ pub enum Block<'a> {
 -    /// `slug` is filled in when the page's anchors are derived.
--    Heading { level: u8, inl: InlineBlock, slug: Vec<u8> },
+-    Heading { level: u8, inl: InlineBlock<'a>, slug: Vec<u8> },
 +    /// `slug` is filled in when the page's anchors are derived; `line` is
 +    /// the 1-based line of the heading in the page file.
-+    Heading { level: u8, inl: InlineBlock, slug: Vec<u8>, line: usize },
-     Para(InlineBlock),
++    Heading { level: u8, inl: InlineBlock<'a>, slug: Vec<u8>, line: usize },
+     Para(InlineBlock<'a>),
      /// `lang` is a span of the page bytes (possibly empty).
      Code { lang: Span, lines: Vec<Span> },
-@@ -131,7 +132,8 @@ impl Parser<'_> {
+@@ -141,7 +142,8 @@ impl<'a> Parser<'a> {
              }
              if let Some((level, text)) = heading_of(data, line) {
-                 let inl = inline::parse(data, &[text], self.links);
+                 let inl = inline::parse(data, &[text], &mut self.links, &mut self.scratch);
 -                blocks.push(Block::Heading { level, inl, slug: Vec::new() });
 +                let line_no = data[..line.start].iter().filter(|&&b| b == b'\n').count() + 1;
 +                blocks.push(Block::Heading { level, inl, slug: Vec::new(), line: line_no });
@@ -24,18 +24,18 @@
              }
 --- a/src/page.rs
 +++ b/src/page.rs
-@@ -77,7 +77,7 @@ impl Anchors {
+@@ -60,7 +60,7 @@ impl Anchors<'_> {
      fn assign(&mut self, blocks: &mut [Block], links: &[LinkFact]) {
          for b in blocks {
              match b {
 -                Block::Heading { level, inl, slug } => {
 +                Block::Heading { level, inl, slug, .. } => {
-                     let mut plain = Vec::new();
-                     inline::plain_text(&mut plain, inl, &inl.nodes, links);
-                     let mut base = Vec::new();
+                     self.plain.clear();
+                     inline::plain_text(&mut self.plain, inl, &inl.nodes, links);
+                     let mut s = Vec::with_capacity(self.plain.len() + 8);
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -18,12 +18,14 @@ pub fn render_blocks(out: &mut Vec<u8>, data: &[u8], blocks: &[Block], lv: &dyn
+@@ -17,12 +17,14 @@ pub fn render_blocks(out: &mut Vec<u8>,
  
  fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
      match b {

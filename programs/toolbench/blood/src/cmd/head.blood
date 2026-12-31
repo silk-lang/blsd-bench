@@ -12,12 +12,11 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     }
     let .Some(operand) = p.single_input(mut d) else { return 2 }
     let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
-    let line = std.bytes.Bytes.new()
     let status = 0
     for _ in 0..count {
-        match lr.next_into(mut line, mut d) {
-            .Ok(true) => o.out(line.view_of()),
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.Some(line)) => o.out(line),
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break

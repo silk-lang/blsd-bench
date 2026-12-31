@@ -15,7 +15,7 @@
  
  pub struct Stats {
    pub filesDiscovered: u64,
-@@ -45,5 +46,6 @@ pub fn formatStats(a: AllocRef, s: &Stats) -> ByteBuf {
+@@ -45,5 +46,6 @@
    line(&mut b, "terms_changed", s.termsChanged)
    line(&mut b, "cache_used", s.cacheUsed)
    line(&mut b, "cache_bytes", s.cacheBytes)

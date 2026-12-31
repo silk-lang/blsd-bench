@@ -103,8 +103,8 @@ fn pushHex16(b: &mut ByteBuf, v: u64) {
 }
 
 /// Runs the trace in `data` against the open tree. Prints the digest line
-/// on stdout and `batch_ns` on stderr; writes LATFILE when `latPath` is set.
-pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latPath: str, wantLat: bool) -> Result<bool, Fail> {
+/// to `out` and `batch_ns` on stderr; writes LATFILE when `latPath` is set.
+pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latPath: str, wantLat: bool, out: &mut Out) -> Result<bool, Fail> {
   var d = data.asBytes()
   var ops: usize = 0
   for (var i: usize = 0; i < d.len; i++) {
@@ -167,7 +167,8 @@ pub fn runTrace(a: AllocRef, tr: &mut Tree, e: &mut Engine, data: &ByteBuf, latP
   _ = outLine.pushStr(" ops ")
   _ = outLine.pushU64(@cast<u64>(ops))
   _ = outLine.push('\n')
-  io.writeStdout(outLine.asBytes())
+  out.text(outLine.asBytes())
+  if (!out.finish()) return .Err(fail(a, 2, "io: cannot write stdout"))
   var errLine = ByteBuf.new(a)
   _ = errLine.pushStr("batch_ns ")
   _ = errLine.pushU64(batch)

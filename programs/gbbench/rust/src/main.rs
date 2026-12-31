@@ -251,8 +251,11 @@ fn main() {
         r[REG_AF], r[REG_BC], r[REG_DE], r[REG_HL], r[REG_SP], r[REG_PC]
     );
     let _ = gb.host.out.flush();
-    if let Some(mut f) = gb.host.trace_file.take() {
-        let _ = f.flush();
+    if let (Some(p), Some(mut f)) = (&trace_path, gb.host.trace_file.take()) {
+        if f.flush().is_err() || gb.host.trace_failed {
+            eprintln!("gbrun: cannot write {}", p);
+            exit(2);
+        }
     }
     if let Some(p) = &dump_path {
         let mut data = Vec::with_capacity(20 + 160 * 144 * 3);

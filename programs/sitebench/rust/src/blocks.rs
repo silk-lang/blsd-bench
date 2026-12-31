@@ -5,20 +5,20 @@
 //! span start is always the original file offset.
 
 use crate::diag::{Category, Result, SiteError};
-use crate::inline::{self, InlineBlock, LinkFact};
+use crate::inline::{self, InlineBlock, LinkFact, Scratch};
 use crate::text::{indent_of, is_blank, is_ws, trim_end, trim_span, Span};
 
 pub const MAX_DEPTH: usize = 8;
 
 #[derive(Clone, Debug)]
-pub enum Block {
+pub enum Block<'a> {
     /// `slug` is filled in when the page's anchors are derived.
-    Heading { level: u8, inl: InlineBlock, slug: Vec<u8> },
-    Para(InlineBlock),
+    Heading { level: u8, inl: InlineBlock<'a>, slug: Vec<u8> },
+    Para(InlineBlock<'a>),
     /// `lang` is a span of the page bytes (possibly empty).
     Code { lang: Span, lines: Vec<Span> },
-    Quote(Vec<Block>),
-    List { ordered: bool, start: u32, items: Vec<Vec<Block>> },
+    Quote(Vec<Block<'a>>),
+    List { ordered: bool, start: u32, items: Vec<Vec<Block<'a>>> },
 }
 
 fn fence_of(t: &[u8]) -> usize {
@@ -84,13 +84,23 @@ fn first_word(data: &[u8], info: Span) -> Span {
     Span::new(info.start + a, info.start + a + len)
 }
 
-pub struct Parser<'a> {
-    pub data: &'a [u8],
-    pub path: &'a [u8],
-    pub links: &'a mut Vec<LinkFact>,
+struct Parser<'a> {
+    data: &'a [u8],
+    path: &'a [u8],
+    links: Vec<LinkFact<'a>>,
+    /// The lines of the current paragraph.
+    segs: Vec<Span>,
+    scratch: Scratch,
 }
 
-impl Parser<'_> {
+/// The blocks of the page `path` with its lines `lines`, and its links.
+pub fn parse<'a>(data: &'a [u8], path: &'a [u8], lines: &[Span]) -> Result<(Vec<Block<'a>>, Vec<LinkFact<'a>>)> {
+    let mut p = Parser { data, path, links: Vec::new(), segs: Vec::new(), scratch: Scratch::default() };
+    let blocks = p.parse(lines, 0)?;
+    Ok((blocks, p.links))
+}
+
+impl<'a> Parser<'a> {
     fn err<T>(&self, c: Category, off: usize) -> Result<T> {
         Err(SiteError::new(c, self.path, off))
     }
@@ -99,7 +109,7 @@ impl Parser<'_> {
         is_blank(self.data, s)
     }
 
-    pub fn parse(&mut self, lines: &[Span], depth: usize) -> Result<Vec<Block>> {
+    fn parse(&mut self, lines: &[Span], depth: usize) -> Result<Vec<Block<'a>>> {
         let data = self.data;
         let n = lines.len();
         let mut blocks = Vec::new();
@@ -130,7 +140,7 @@ impl Parser<'_> {
                 continue;
             }
             if let Some((level, text)) = heading_of(data, line) {
-                let inl = inline::parse(data, &[text], self.links);
+                let inl = inline::parse(data, &[text], &mut self.links, &mut self.scratch);
                 blocks.push(Block::Heading { level, inl, slug: Vec::new() });
                 i += 1;
                 continue;
@@ -154,10 +164,12 @@ impl Parser<'_> {
                     return self.err(Category::TooDeep, line.start);
                 }
                 let mut items = Vec::new();
+                let mut content = Vec::new();
                 loop {
                     let l = lines[i];
                     let c = list_marker(l.of(data)).map(|m| m.column).unwrap_or(0);
-                    let mut content = vec![Span::new((l.start + c).min(l.end), l.end)];
+                    content.clear();
+                    content.push(Span::new((l.start + c).min(l.end), l.end));
                     let mut j = i + 1;
                     while j < n {
                         let lj = lines[j];
@@ -199,16 +211,16 @@ impl Parser<'_> {
                 blocks.push(Block::List { ordered: first.ordered, start: first.number, items });
                 continue;
             }
-            let mut segs = Vec::new();
+            self.segs.clear();
             while i < n {
                 let l = lines[i];
-                if self.blank(l) || (!segs.is_empty() && is_block_start(data, l)) {
+                if self.blank(l) || (!self.segs.is_empty() && is_block_start(data, l)) {
                     break;
                 }
-                segs.push(trim_span(data, l));
+                self.segs.push(trim_span(data, l));
                 i += 1;
             }
-            blocks.push(Block::Para(inline::parse(data, &segs, self.links)));
+            blocks.push(Block::Para(inline::parse(data, &self.segs, &mut self.links, &mut self.scratch)));
         }
         Ok(blocks)
     }

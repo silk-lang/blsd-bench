@@ -66,10 +66,10 @@ pub fn parse(move source: Vec<u8>, move name: Vec<u8>, move path: Vec<u8>) -> Te
     let root = Vec.new<TNode>()
     let pos: u64 = 0u64
     loop {
-        let .Some(i) = siteb.text.find_two(data, 123u8, 123u8, pos) else {
+        let .Some(i) = siteb.text.find(data, "{{", pos) else {
             break
         }
-        let .Some(k) = siteb.text.find_two(data, 125u8, 125u8, i + 2u64) else {
+        let .Some(k) = siteb.text.find(data, "}}", i + 2u64) else {
             fail siteb.diag.make_err(.Template, path.view_of(), i)
         }
         let s: [u8] = siteb.text.trim_spaces(data[i + 2u64..k])
@@ -386,33 +386,29 @@ fn Templates.check_nodes(
 
 // ---------------------------------------------------------------- rendering
 
-pub struct RenderTag {
-    pub name: Vec<u8>,
-}
-
 pub struct RenderNavItem {
-    pub title: Vec<u8>,
-    pub url: Vec<u8>,
+    pub title: [u8],
+    pub url: [u8],
     pub depth: Vec<u8>,
     pub weight: Vec<u8>,
-    pub tags: Vec<RenderTag>,
+    pub tags: [siteb.frontmatter.Tag],
 }
 
 pub struct PageCtx {
-    pub site_title: Vec<u8>,
-    pub base_url: Vec<u8>,
-    pub root: Vec<u8>,
-    pub url: Vec<u8>,
-    pub title: Vec<u8>,
-    pub weight: Vec<u8>,
-    pub body: Vec<u8>,
-    pub toc: Vec<u8>,
-    pub tags: Vec<RenderTag>,
+    pub site_title: [u8],
+    pub base_url: [u8],
+    pub root: [u8],
+    pub url: [u8],
+    pub title: [u8],
+    pub weight: [u8],
+    pub body: [u8],
+    pub toc: [u8],
+    pub tags: [siteb.frontmatter.Tag],
 }
 
 pub struct NavCtx {
-    pub site_title: Vec<u8>,
-    pub base_url: Vec<u8>,
+    pub site_title: [u8],
+    pub base_url: [u8],
     pub items: Vec<RenderNavItem>,
 }
 
@@ -432,27 +428,27 @@ fn render_var_page(ctx: PageCtx, scopes: [ActiveScope], name: [u8], mut out: Vec
         match scopes[i] {
             .PageTag(ti) => {
                 if siteb.text.bytes_eq(name, "name") {
-                    siteb.escape.escape_into(mut out, ctx.tags[ti].name.view_of())
+                    siteb.escape.escape_into(mut out, ctx.tags[ti].name)
                     return
                 }
             }
             .Page => {
                 if siteb.text.bytes_eq(name, "site_title") {
-                    siteb.escape.escape_into(mut out, ctx.site_title.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.site_title); return
                 } else if siteb.text.bytes_eq(name, "base_url") {
-                    siteb.escape.escape_into(mut out, ctx.base_url.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.base_url); return
                 } else if siteb.text.bytes_eq(name, "root") {
-                    siteb.escape.escape_into(mut out, ctx.root.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.root); return
                 } else if siteb.text.bytes_eq(name, "url") {
-                    siteb.escape.escape_into(mut out, ctx.url.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.url); return
                 } else if siteb.text.bytes_eq(name, "title") {
-                    siteb.escape.escape_into(mut out, ctx.title.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.title); return
                 } else if siteb.text.bytes_eq(name, "weight") {
-                    siteb.escape.escape_into(mut out, ctx.weight.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.weight); return
                 } else if siteb.text.bytes_eq(name, "body") {
-                    out.push_bytes(ctx.body.view_of()); return
+                    out.push_bytes(ctx.body); return
                 } else if siteb.text.bytes_eq(name, "toc") {
-                    out.push_bytes(ctx.toc.view_of()); return
+                    out.push_bytes(ctx.toc); return
                 }
             }
             _ => {}
@@ -494,15 +490,15 @@ fn render_var_nav(ctx: NavCtx, scopes: [ActiveScope], name: [u8], mut out: Vec<u
         match scopes[i] {
             .NavItemTag(ii, ti) => {
                 if siteb.text.bytes_eq(name, "name") {
-                    siteb.escape.escape_into(mut out, ctx.items[ii].tags[ti].name.view_of())
+                    siteb.escape.escape_into(mut out, ctx.items[ii].tags[ti].name)
                     return
                 }
             }
             .NavItem(ii) => {
                 if siteb.text.bytes_eq(name, "title") {
-                    siteb.escape.escape_into(mut out, ctx.items[ii].title.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.items[ii].title); return
                 } else if siteb.text.bytes_eq(name, "url") {
-                    siteb.escape.escape_into(mut out, ctx.items[ii].url.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.items[ii].url); return
                 } else if siteb.text.bytes_eq(name, "depth") {
                     siteb.escape.escape_into(mut out, ctx.items[ii].depth.view_of()); return
                 } else if siteb.text.bytes_eq(name, "weight") {
@@ -511,9 +507,9 @@ fn render_var_nav(ctx: NavCtx, scopes: [ActiveScope], name: [u8], mut out: Vec<u
             }
             .Nav => {
                 if siteb.text.bytes_eq(name, "site_title") {
-                    siteb.escape.escape_into(mut out, ctx.site_title.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.site_title); return
                 } else if siteb.text.bytes_eq(name, "base_url") {
-                    siteb.escape.escape_into(mut out, ctx.base_url.view_of()); return
+                    siteb.escape.escape_into(mut out, ctx.base_url); return
                 } else if siteb.text.bytes_eq(name, "root") {
                     return
                 }
@@ -617,20 +613,16 @@ fn render_nav_nodes(ts: Templates, ti: u64, nodes: [TNode], ctx: NavCtx, mut sco
                         idx = idx + 1u64
                     }
                 } else if siteb.text.bytes_eq(name.view_of(), "tags") {
-                    let sn = scopes.len()
-                    if sn > 0u64 {
-                        match scopes[sn - 1u64] {
-                            .NavItem(ii) => {
-                                let idx: u64 = 0u64
-                                while idx < ctx.items[ii].tags.len() {
-                                    scopes.push(.NavItemTag(ii, idx))
-                                    render_nav_nodes(ts, ti, body.view_of(), ctx, mut scopes, mut out)
-                                    let _ = try scopes.pop()
-                                    idx = idx + 1u64
-                                }
-                            }
-                            _ => {}
-                        }
+                    let ii: u64 = match scopes[scopes.len() - 1u64] {
+                        .NavItem(item) | .NavItemTag(item, _) => item,
+                        _ => { continue }
+                    }
+                    let idx: u64 = 0u64
+                    while idx < ctx.items[ii].tags.len() {
+                        scopes.push(.NavItemTag(ii, idx))
+                        render_nav_nodes(ts, ti, body.view_of(), ctx, mut scopes, mut out)
+                        let _ = try scopes.pop()
+                        idx = idx + 1u64
                     }
                 }
             }

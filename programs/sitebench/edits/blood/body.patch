@@ -1,18 +1,10 @@
 --- a/src/escape.blood
 +++ b/src/escape.blood
-@@ -24,9 +24,13 @@ fn escape_with(mut out: Vec<u8>, text: [u8], apos: bool) {
-             if i > last { out.push_bytes(text[last..i]) }
-             out.push_str("&quot;")
-             last = i + 1u64
--        } else if b == 39u8 && apos {
-+        } else if b == 39u8 {
-             if i > last { out.push_bytes(text[last..i]) }
--            out.push_str("&apos;")
-+            if apos {
-+                out.push_str("&apos;")
-+            } else {
-+                out.push_str("&#39;")
-+            }
-             last = i + 1u64
-         }
-         i = i + 1u64
+@@ -12,6 +12,7 @@ fn escape_with(mut out: Vec<u8>, text: [
+             62u8 => "&gt;",
+             34u8 => "&quot;",
+             39u8 if apos => "&apos;",
++            39u8 => "&#39;",
+             _ => {
+                 i = i + 1u64
+                 continue

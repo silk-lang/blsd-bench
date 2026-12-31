@@ -273,6 +273,11 @@ pub fn deflate_fixed(data: &[u8]) -> Vec<u8> {
             while j != usize::MAX && i - j <= WINDOW && seen < MAX_CHAIN {
                 if key(j) == k {
                     seen += 1;
+                    // Only a match that also has the next byte is longer.
+                    if data[j + best_len] != data[i + best_len] {
+                        j = prev[j];
+                        continue;
+                    }
                     let len = data[j..].iter().zip(&data[i..i + limit]).take_while(|(a, b)| a == b).count();
                     if len > best_len {
                         (best_len, best_dist) = (len, i - j);

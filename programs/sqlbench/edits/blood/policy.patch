@@ -1,11 +1,11 @@
 --- a/src/btree.blood
 +++ b/src/btree.blood
-@@ -177,7 +177,7 @@ pub fn Db.insert(mut db: Db, t: u64, row: Row) -> bool needs { std.os.Libc } fai
+@@ -175,7 +175,7 @@ pub fn Db.insert(mut db: Db, t: u64, row: Row) -> bool needs { std.os.Libc } fai
      write_row(mut tmp, i * rb, row, cols)
-     copy_bytes(mut tmp, (i + 1u64) * rb, db.pager.frames[lfi], LEAF_ROWS + i * rb, (n - i) * rb)
-     let old_next: u64 = leaf_next(db.pager.frames[lfi])
+     tmp.copy_from_slice((i + 1u64) * rb, db.pager.memory, at, (n - i) * rb)
+     let old_next: u64 = leaf_next(db.pager.page(lfi))
 -    let half: u64 = (lc + 1u64) / 2u64
 +    let half: u64 = (3u64 * lc) / 4u64
-     let total: u64 = n + 1u64
      let (rp, rfi) = db.pager.allocate()?
-     db.pager.dirty[rfi] = true
+     let r: [u8] = db.pager.page_mut(rfi)
+     init_page(mut r, LEAF, t, total - half)

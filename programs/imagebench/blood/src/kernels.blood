@@ -1,6 +1,7 @@
 namespace imgb
 
 // Portable kernels (spec/m2.md section 2): ordinary loops over checked slices, one worker.
+// Where a function wraps, its sums are far below the limit and its places are checked as slices.
 
 // Luma coefficients shared by the portable and vector kernels (spec/m1.md).
 pub const GRAY_R: u32 = 77u32
@@ -55,6 +56,7 @@ pub fn composite_scalar(bg: [u8], bm: ImgMeta, fg: [u8], fm: ImgMeta, mut dst: [
     }
 }
 
+@overflow(wrap)
 pub fn clamp_index(v: i64, n: u64) -> u64 {
     if v < 0i64 { return 0u64 }
     let ni = n.to_i64()
@@ -62,45 +64,61 @@ pub fn clamp_index(v: i64, n: u64) -> u64 {
     v.to_u64()
 }
 
-fn blur_row(tmp: [u16], r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, mut d: [u8], n: u64) {
+// The four bytes of the pixel nearest to `x` in a row of `w` pixels.
+@overflow(wrap)
+fn pixel_at(s: [u8], x: i64, w: u64) -> [u8] from { s } {
+    let o = 4u64 * clamp_index(x, w)
+    s[o..o + 4u64]
+}
+
+// The four horizontal sums of a pixel. Each pixel is a slice of its own, so its place is checked once and not for every byte.
+@overflow(wrap)
+fn pixel_sums(s: [u8], x: i64, w: u64, mut t: [u16]) {
+    let p0 = pixel_at(s, x - 2i64, w)
+    let p1 = pixel_at(s, x - 1i64, w)
+    let p2 = pixel_at(s, x, w)
+    let p3 = pixel_at(s, x + 1i64, w)
+    let p4 = pixel_at(s, x + 2i64, w)
+    for c in 0u64..4u64 {
+        t[c] = (p0[c].to_u32() + 4u32 * p1[c].to_u32() + 6u32 * p2[c].to_u32() + 4u32 * p3[c].to_u32() + p4[c].to_u32()).to_u16()
+    }
+}
+
+fn blur_row(r0: [u16], r1: [u16], r2: [u16], r3: [u16], r4: [u16], mut d: [u8], n: u64) {
     for i in 0u64..n {
-        let s = tmp[r0 + i].to_u32() + 4u32 * tmp[r1 + i].to_u32() + 6u32 * tmp[r2 + i].to_u32()
-            + 4u32 * tmp[r3 + i].to_u32() + tmp[r4 + i].to_u32()
+        let s = r0[i].to_u32() + 4u32 * r1[i].to_u32() + 6u32 * r2[i].to_u32() + 4u32 * r3[i].to_u32() + r4[i].to_u32()
         d[i] = ((s + 128u32) >> 8u32).to_u8()
     }
 }
 
+// The `n` sums of the row nearest to `y`.
+fn sums_at(tmp: [u16], y: i64, h: u64, n: u64) -> [u16] from { tmp } {
+    let o = clamp_index(y, h) * n
+    tmp[o..o + n]
+}
+
 // tmp: width*height*4 unsigned 16-bit horizontal sums, contiguous interleaved RGBA.
+@overflow(wrap)
 pub fn blur_scalar(src: [u8], sm: ImgMeta, mut tmp: [u16], mut dst: [u8], dm: ImgMeta) {
     let w = sm.width
     let h = sm.height
     let n = w * 4u64
     for y in 0u64..h {
         let s = row(src, sm, y)
-        let base = y * n
         for x in 0u64..w {
-            let xi = x.to_i64()
-            let x0 = 4u64 * clamp_index(xi - 2i64, w)
-            let x1 = 4u64 * clamp_index(xi - 1i64, w)
-            let x3 = 4u64 * clamp_index(xi + 1i64, w)
-            let x4 = 4u64 * clamp_index(xi + 2i64, w)
-            let p = 4u64 * x
-            for c in 0u64..4u64 {
-                let sum = s[x0 + c].to_u32() + 4u32 * s[x1 + c].to_u32() + 6u32 * s[p + c].to_u32()
-                    + 4u32 * s[x3 + c].to_u32() + s[x4 + c].to_u32()
-                tmp[base + p + c] = sum.to_u16()
-            }
+            let o = y * n + 4u64 * x
+            pixel_sums(s, x.to_i64(), w, mut tmp[o..o + 4u64])
         }
     }
     for y in 0u64..h {
         let yi = y.to_i64()
-        let r0 = clamp_index(yi - 2i64, h) * n
-        let r1 = clamp_index(yi - 1i64, h) * n
-        let r2 = y * n
-        let r3 = clamp_index(yi + 1i64, h) * n
-        let r4 = clamp_index(yi + 2i64, h) * n
+        let r0 = sums_at(tmp, yi - 2i64, h, n)
+        let r1 = sums_at(tmp, yi - 1i64, h, n)
+        let r2 = sums_at(tmp, yi, h, n)
+        let r3 = sums_at(tmp, yi + 1i64, h, n)
+        let r4 = sums_at(tmp, yi + 2i64, h, n)
         let o = y * dm.stride
-        blur_row(tmp, r0, r1, r2, r3, r4, mut dst[o..o + dm.width * 4u64], n)
+        blur_row(r0, r1, r2, r3, r4, mut dst[o..o + n], n)
     }
 }
 
@@ -160,21 +178,22 @@ pub fn resize_table(s: u64, d: u64, mut t: [AxisTap]) {
     }
 }
 
-fn resize_row(s0: [u8], s1: [u8], xt: [AxisTap], ty: AxisTap, mut d: [u8], dw: u64) {
-    for x in 0u64..dw {
-        let tx = xt[x]
-        let a = 4u64 * tx.p0.to_u64()
-        let b = 4u64 * tx.p1.to_u64()
-        let w00 = ty.w0 * tx.w0
-        let w01 = ty.w0 * tx.w1
-        let w10 = ty.w1 * tx.w0
-        let w11 = ty.w1 * tx.w1
-        let dp = 4u64 * x
-        for c in 0u64..4u64 {
-            let sum = w00 * s0[a + c].to_u32() + w01 * s0[b + c].to_u32()
-                + w10 * s1[a + c].to_u32() + w11 * s1[b + c].to_u32()
-            d[dp + c] = ((sum + 32768u32) >> 16u32).to_u8()
-        }
+// Every product is below 2^24, as the two weights of an axis make 256.
+@overflow(wrap)
+fn resize_pixel(s0: [u8], s1: [u8], tx: AxisTap, ty: AxisTap, mut d: [u8]) {
+    let a = 4u64 * tx.p0.to_u64()
+    let b = 4u64 * tx.p1.to_u64()
+    let p00 = s0[a..a + 4u64]
+    let p01 = s0[b..b + 4u64]
+    let p10 = s1[a..a + 4u64]
+    let p11 = s1[b..b + 4u64]
+    let w00 = ty.w0 * tx.w0
+    let w01 = ty.w0 * tx.w1
+    let w10 = ty.w1 * tx.w0
+    let w11 = ty.w1 * tx.w1
+    for c in 0u64..4u64 {
+        let sum = w00 * p00[c].to_u32() + w01 * p01[c].to_u32() + w10 * p10[c].to_u32() + w11 * p11[c].to_u32()
+        d[c] = ((sum + 32768u32) >> 16u32).to_u8()
     }
 }
 
@@ -186,15 +205,17 @@ pub fn resize_scalar(src: [u8], sm: ImgMeta, xt: [AxisTap], yt: [AxisTap], mut d
         let s0 = row(src, sm, ty.p0.to_u64())
         let s1 = row(src, sm, ty.p1.to_u64())
         let o = y * dm.stride
-        resize_row(s0, s1, xt, ty, mut dst[o..o + dm.width * 4u64], dw)
+        for x in 0u64..dw {
+            let p = o + 4u64 * x
+            resize_pixel(s0, s1, xt[x], ty, mut dst[p..p + 4u64])
+        }
     }
 }
 
-fn put_pixel(s: [u8], p: u64, mut d: [u8], q: u64) {
-    d[q] = s[p]
-    d[q + 1u64] = s[p + 1u64]
-    d[q + 2u64] = s[p + 2u64]
-    d[q + 3u64] = s[p + 3u64]
+fn put_pixel(s: [u8], mut d: [u8]) {
+    for c in 0u64..4u64 {
+        d[c] = s[c]
+    }
 }
 
 pub fn transpose_scalar(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
@@ -204,8 +225,9 @@ pub fn transpose_scalar(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
         let s = row(src, sm, y)
         let q = 4u64 * y
         for x in 0u64..w {
-            let o = x * dm.stride
-            put_pixel(s, 4u64 * x, mut dst[o..o + dm.width * 4u64], q)
+            let p = 4u64 * x
+            let o = x * dm.stride + q
+            put_pixel(s[p..p + 4u64], mut dst[o..o + 4u64])
         }
     }
 }

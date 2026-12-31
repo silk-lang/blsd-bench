@@ -1,6 +1,6 @@
 --- a/src/cmd/head.silk
 +++ b/src/cmd/head.silk
-@@ -8,7 +8,7 @@ import lib.stream
+@@ -8,7 +8,7 @@
  
  pub fn main(args: &[str<'static>]) -> i32 {
    var o = opts.init()

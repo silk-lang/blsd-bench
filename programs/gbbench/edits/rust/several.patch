@@ -71,7 +71,7 @@
                  self.s.apu.apu_cycles = self.s.apu.apu_cycles.wrapping_add(1 << (!self.s.cgb_double_speed) as u32);
                  self.apu_output.sample_cycles = self
                      .apu_output
-@@ -267,7 +267,12 @@ impl Gb {
+@@ -269,7 +269,12 @@ impl Gb {
          let new_clocks = TAC_TRIGGER_BITS[(new_tac & 3) as usize];
  
          if self.s.div_counter & old_clocks != 0 {

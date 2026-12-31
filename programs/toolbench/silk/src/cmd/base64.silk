@@ -40,8 +40,10 @@ pub fn main(args: &[str<'static>]) -> i32 {
     var d = data.asBytes()
     var i: usize = 0
     while (i < d.len) {
-      if (d[i] != '\n' && d[i] != '\r') _ = chars.push(d[i])
-      i = i + 1
+      var e = i
+      while (e < d.len && d[e] != '\n' && d[e] != '\r') e++
+      _ = chars.pushBytes(d[i..e])
+      i = e + 1
     }
     if (!codec.base64Decode(chars.asBytes(), &mut out)) {
       diag.dataError(op)

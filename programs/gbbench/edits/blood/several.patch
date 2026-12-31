@@ -71,7 +71,7 @@
              let sh: u16 = if !gb.s.cgb_double_speed { 1u16 } else { 0u16 }
              gb.s.apu.apu_cycles = gb.s.apu.apu_cycles + (1u16 << sh)
              let sh32: u32 = if !gb.s.cgb_double_speed { 1u32 } else { 0u32 }
-@@ -265,7 +265,12 @@ pub fn emulate_timer_glitch(mut gb: gbrun.gb.Gb, old_tac: u8, new_tac: u8) {
+@@ -267,7 +267,12 @@ pub fn emulate_timer_glitch(mut gb: gbrun.gb.Gb, old_tac: u8, new_tac: u8) {
      let new_clocks: u16 = TAC_TRIGGER_BITS[(new_tac & 3u8).to_u64()]
  
      if (gb.s.div_counter & old_clocks) != 0u16 {

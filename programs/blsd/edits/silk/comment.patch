@@ -1,6 +1,6 @@
 --- a/main.silk
 +++ b/main.silk
-@@ -1580,6 +1580,7 @@ unsafe fn icon(o: &Options, r: Entry, n: str, unicode: bool) -> str<'static> {
+@@ -1582,6 +1582,7 @@
    }
    return t.FANCY[id]
  }

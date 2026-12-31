@@ -31,7 +31,7 @@ fn load(db: &str, customers: &str, orders: &str) -> Result<Stats> {
     insert_csv(&mut db, CUSTOMERS, &read_file(customers)?)?;
     insert_csv(&mut db, ORDERS, &read_file(orders)?)?;
     db.pager.flush()?;
-    Ok(db.pager.stats)
+    db.pager.close()
 }
 
 fn append(db: &str, table: &str, csv: &str) -> Result<Stats> {
@@ -39,14 +39,14 @@ fn append(db: &str, table: &str, csv: &str) -> Result<Stats> {
     let mut db = Db::new(Pager::open(db, true)?);
     insert_csv(&mut db, t, &read_file(csv)?)?;
     db.pager.flush()?;
-    Ok(db.pager.stats)
+    db.pager.close()
 }
 
 fn query(db: &str, sql: &str) -> Result<Stats> {
     let stmts = parser::parse(sql)?;
     let db = Db::new(Pager::open(db, true)?);
     let db = Engine::new(db, std::io::stdout().lock()).run(&stmts)?;
-    Ok(db.pager.stats)
+    db.pager.close()
 }
 
 fn get(db: &str, table: &str, key: &str) -> Result<Stats> {

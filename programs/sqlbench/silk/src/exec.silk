@@ -6,7 +6,7 @@ import std.collections.slice
 import std.mem.allocator { AllocRef }
 import std.mem.layout { AllocError }
 import std.mem.ops { Ordering }
-import std.io
+import std.os.fs as os_fs
 import format { Row, tableCols }
 import btree { Tree, Cursor, scanStart, rangeStart, emptyCursor }
 import parser { Stmt, StmtKind, ItemKind, Op }
@@ -25,6 +25,7 @@ const FNV_PRIME: u64 = 0x100000001b3u64
 pub struct Out {
   buf: ByteBuf,
   hashing: bool,
+  failed: bool,       // Something could not be written.
   pub h: u64,
   pub lines: u64,
 }
@@ -35,13 +36,24 @@ impl Out {
       .Ok(x) => x,
       .Err(_) => ByteBuf.new(a),
     }
-    return { .buf = b, .hashing = false, .h = FNV_OFFSET, .lines = 0 }
+    return { .buf = b, .hashing = false, .failed = false, .h = FNV_OFFSET, .lines = 0 }
   }
 
   pub fn newHashing(a: AllocRef) -> Out {
     var o = Out.new(a)
     o.hashing = true
     return o
+  }
+
+  pub fn text(self: &mut Self, s: &[u8]) {
+    _ = self.buf.pushBytes(s)
+    if (self.buf.len() >= OUT_BUF) self.flush()
+  }
+
+  /// Writes what is left. False if any of the output could not be written.
+  pub fn finish(self: &mut Self) -> bool {
+    self.flush()
+    return !self.failed
   }
 
   pub fn flush(self: &mut Self) {
@@ -57,7 +69,7 @@ impl Out {
         self.h = h
         self.lines = n
       } else {
-        io.writeStdout(self.buf.asBytes())
+        if (!writeAll(self.buf.asBytes())) self.failed = true
       }
       self.buf.clear()
     }
@@ -67,6 +79,20 @@ impl Out {
     _ = self.buf.push('\n')
     if (self.buf.len() >= OUT_BUF) self.flush()
   }
+}
+
+/// Writes all of the data to stdout.
+fn writeAll(data: &[u8]) -> bool {
+  var off: usize = 0
+  while (off < data.len) {
+    var n = unsafe { os_fs.write(1, @cast<*const void>(data.ptr + off), data.len - off) }
+    if (n < 0) {
+      if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
+      return false
+    }
+    off = off + @cast<usize>(n)
+  }
+  return true
 }
 
 /// Writes the first `cols` columns of r as one output line.

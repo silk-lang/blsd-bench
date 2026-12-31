@@ -2,6 +2,7 @@ namespace sqlb
 
 // CSV loading into the B+ trees (spec/m2.md section 2).
 
+@inline
 fn is_ascii_digit(b: u8) -> bool {
     b >= 48u8 && b <= 57u8
 }

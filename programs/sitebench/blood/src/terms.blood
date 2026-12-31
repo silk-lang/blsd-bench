@@ -1,0 +1,118 @@
+namespace siteb.terms
+
+// Words: each one is kept once for the whole build and has a number, which
+// stands for it in the counts of the pages.
+
+/// The byte that stands for `c` in a word: letters in lower case, digits and
+/// all bytes of other characters. Zero ends a word.
+fn word_byte(c: u8) -> u8 {
+    if siteb.text.is_ascii_alnum(c) || c >= 128u8 { siteb.text.to_ascii_lower(c) } else { 0u8 }
+}
+
+const WORD_BYTE: [u8; 256] = {
+    let table: [u8; 256] = [0u8; 256]
+    let c: u64 = 0u64
+    while c < 256u64 {
+        table[c] = word_byte(c.to_u8())
+        c = c + 1u64
+    }
+    table
+}
+
+/// How often a page has a word.
+@derive(Copy)
+pub struct TermCount {
+    pub word: u32,
+    pub count: u32,
+}
+
+/// The words of all pages, those of the cache included.
+pub struct Vocabulary {
+    /// A word's number is its index here. Its value is where the word is in
+    /// the counts of the page that had it last.
+    places: Map<Vec<u8>, u64>,
+}
+
+pub fn new_vocabulary() -> Vocabulary {
+    Vocabulary { places: Map.new<Vec<u8>, u64>() }
+}
+
+pub fn Vocabulary.number(mut v: Vocabulary, word: [u8]) -> u64 {
+    match v.places.index_of_slice_opt(word) {
+        .Some(n) => n,
+        .None => v.places.ensure(siteb.text.clone_bytes(word), 0u64),
+    }
+}
+
+/// Counts the words of at least two bytes in `text`, the search text of one
+/// page. Its letters become lower case, and all bytes between words zero.
+pub fn Vocabulary.count(mut v: Vocabulary, mut text: Vec<u8>) -> Vec<TermCount> {
+    let terms = Vec.new<TermCount>()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        let c = WORD_BYTE[text[i].to_u64()]
+        text[i] = c
+        if c == 0u8 {
+            if i - start >= 2u64 {
+                let n = v.number(text.view_of()[start..i])
+                let place = v.places.values_view()[n]
+                if place < terms.len() && terms[place].word.to_u64() == n {
+                    terms[place].count = terms[place].count + 1u32
+                } else {
+                    v.places.with_value_mut(n) { mut p => p = terms.len() }
+                    terms.push(TermCount { word: n.to_u32(), count: 1u32 })
+                }
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    terms
+}
+
+/// All words by number.
+pub fn Vocabulary.words(v: Vocabulary) -> [Vec<u8>] from { v } {
+    v.places.keys_view()
+}
+
+/// Finds the words whose count is not the same as before for some page.
+pub struct Changes {
+    /// Per word, its count in the old version of the page.
+    before: Vec<u32>,
+    changed: Vec<bool>,
+}
+
+pub fn new_changes(words: u64) -> Changes {
+    Changes { before: Vec.filled(words, 0u32), changed: Vec.filled(words, false) }
+}
+
+/// Compares the counts of one page; there are none if it is new or gone.
+pub fn Changes.compare(mut c: Changes, old: [TermCount], new: [TermCount]) {
+    for t in old {
+        c.before[t.word.to_u64()] = t.count
+    }
+    for t in new {
+        let w = t.word.to_u64()
+        if c.before[w] != t.count {
+            c.changed[w] = true
+        }
+        c.before[w] = 0u32
+    }
+    // What is left is no longer in the page.
+    for t in old {
+        let w = t.word.to_u64()
+        if c.before[w] != 0u32 {
+            c.changed[w] = true
+            c.before[w] = 0u32
+        }
+    }
+}
+
+pub fn Changes.total(c: Changes) -> u64 {
+    let n: u64 = 0u64
+    for x in c.changed {
+        if x { n = n + 1u64 }
+    }
+    n
+}

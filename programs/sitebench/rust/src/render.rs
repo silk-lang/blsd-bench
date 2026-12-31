@@ -3,7 +3,6 @@
 use crate::blocks::Block;
 use crate::escape::escape_into;
 use crate::inline::{self, LinkView};
-use crate::page::TocEntry;
 use crate::text::push_int;
 
 /// Append blocks rendered and joined with LF.
@@ -89,19 +88,23 @@ fn render_block(out: &mut Vec<u8>, data: &[u8], b: &Block, lv: &dyn LinkView) {
     }
 }
 
-pub fn render_toc(out: &mut Vec<u8>, toc: &[TocEntry]) {
-    if toc.is_empty() {
-        return;
+/// Append a heading of level 2 or 3 to the table of contents.
+pub fn toc_entry(out: &mut Vec<u8>, level: u8, slug: &[u8], plain: &[u8]) {
+    if out.is_empty() {
+        out.extend_from_slice(b"<ul class=\"toc\">\n");
     }
-    out.extend_from_slice(b"<ul class=\"toc\">\n");
-    for e in toc {
-        out.extend_from_slice(b"<li class=\"toc-");
-        push_int(out, e.level as i64);
-        out.extend_from_slice(b"\"><a href=\"#");
-        out.extend_from_slice(&e.slug);
-        out.extend_from_slice(b"\">");
-        escape_into(out, &e.plain);
-        out.extend_from_slice(b"</a></li>\n");
+    out.extend_from_slice(b"<li class=\"toc-");
+    out.push(b'0' + level);
+    out.extend_from_slice(b"\"><a href=\"#");
+    out.extend_from_slice(slug);
+    out.extend_from_slice(b"\">");
+    escape_into(out, plain);
+    out.extend_from_slice(b"</a></li>\n");
+}
+
+/// End the table of contents, which stays empty without entries.
+pub fn close_toc(out: &mut Vec<u8>) {
+    if !out.is_empty() {
+        out.extend_from_slice(b"</ul>");
     }
-    out.extend_from_slice(b"</ul>");
 }

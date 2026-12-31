@@ -1,6 +1,6 @@
 --- a/src/timing.rs
 +++ b/src/timing.rs
-@@ -267,7 +267,12 @@ impl Gb {
+@@ -269,7 +269,12 @@ impl Gb {
          let new_clocks = TAC_TRIGGER_BITS[(new_tac & 3) as usize];
  
          if self.s.div_counter & old_clocks != 0 {

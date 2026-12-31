@@ -3,46 +3,25 @@
 //! outbound links, term counts). Everything global is computed later from
 //! these facts without reparsing.
 
-use crate::blocks::{Block, Parser};
+use std::borrow::Cow;
+
+use crate::blocks::{self, Block};
 use crate::diag::{Category, Result, SiteError};
+use crate::facts::{url_of, Facts};
 use crate::frontmatter;
 use crate::inline::{self, InlineBlock, LinkFact};
+use crate::render::{close_toc, toc_entry};
 use crate::slug::slug_into;
 use crate::template::Templates;
-use crate::text::{invalid_utf8_offset, is_name, push_int, split_lines, FnvMap, FnvSet};
+use crate::terms::{TermCount, Vocabulary};
+use crate::text::{is_name, push_int, split_lines, FnvMap, FnvSet};
 
-#[derive(Clone, Debug)]
-pub struct TocEntry {
-    pub level: u8,
-    pub slug: Vec<u8>,
-    pub plain: Vec<u8>,
-}
-
-#[derive(Clone, Debug)]
-pub struct Page {
-    /// Path relative to SRC, `content/....md`.
-    pub rel: Vec<u8>,
+/// What a parsed page still needs for its body.
+#[derive(Debug)]
+pub struct Page<'a> {
     /// The page's file bytes (code blocks are spans of it).
-    pub source: Vec<u8>,
-    /// Published URL, `....html`.
-    pub url: Vec<u8>,
-    /// Number of directories in `url`.
-    pub depth: usize,
-    pub title: Vec<u8>,
-    pub weight: i32,
-    pub tags: Vec<Vec<u8>>,
-    pub draft: bool,
-    /// Index into [`Templates::list`].
-    pub template: usize,
-    /// File offset of the `template:` front matter line, if any.
-    pub template_off: Option<usize>,
-    pub blocks: Vec<Block>,
-    pub anchors: FnvSet<Vec<u8>>,
-    pub toc: Vec<TocEntry>,
-    /// Outbound links and cross-references; node ids index this list.
-    pub links: Vec<LinkFact>,
-    /// Distinct search terms with their counts (unordered).
-    pub terms: Vec<(Vec<u8>, u32)>,
+    pub source: &'a [u8],
+    pub blocks: Vec<Block<'a>>,
 }
 
 /// Every directory name and the file name without `.md` match `[a-z0-9_-]+`.
@@ -51,7 +30,7 @@ pub fn valid_page_path(rel: &[u8]) -> bool {
 }
 
 /// Visit every heading and paragraph in document order.
-pub fn each_inline<'b>(blocks: &'b [Block], f: &mut dyn FnMut(&'b InlineBlock)) {
+pub fn each_inline(blocks: &[Block], f: &mut dyn FnMut(&InlineBlock)) {
     for b in blocks {
         match b {
             Block::Heading { inl, .. } | Block::Para(inl) => f(inl),
@@ -66,38 +45,42 @@ pub fn each_inline<'b>(blocks: &'b [Block], f: &mut dyn FnMut(&'b InlineBlock)) 
     }
 }
 
-struct Anchors {
-    used: FnvSet<Vec<u8>>,
+#[derive(Default)]
+struct Anchors<'a> {
+    used: FnvSet<Cow<'a, [u8]>>,
     /// Next suffix to try per base slug (suffixes below it are taken).
     next_suffix: FnvMap<Vec<u8>, usize>,
-    toc: Vec<TocEntry>,
+    /// The table of contents so far.
+    toc: Vec<u8>,
+    /// The plain text of the current heading.
+    plain: Vec<u8>,
 }
 
-impl Anchors {
+impl Anchors<'_> {
     fn assign(&mut self, blocks: &mut [Block], links: &[LinkFact]) {
         for b in blocks {
             match b {
                 Block::Heading { level, inl, slug } => {
-                    let mut plain = Vec::new();
-                    inline::plain_text(&mut plain, inl, &inl.nodes, links);
-                    let mut base = Vec::new();
-                    slug_into(&mut base, &plain);
-                    let mut s = base.clone();
-                    if self.used.contains(&s) {
-                        let k = self.next_suffix.entry(base.clone()).or_insert(2);
+                    self.plain.clear();
+                    inline::plain_text(&mut self.plain, inl, &inl.nodes, links);
+                    let mut s = Vec::with_capacity(self.plain.len() + 8);
+                    slug_into(&mut s, &self.plain);
+                    if self.used.contains(&s[..]) {
+                        let base = s.len();
+                        let k = self.next_suffix.entry(s.clone()).or_insert(2);
                         loop {
-                            s.truncate(base.len());
+                            s.truncate(base);
                             s.push(b'-');
                             push_int(&mut s, *k as i64);
                             *k += 1;
-                            if !self.used.contains(&s) {
+                            if !self.used.contains(&s[..]) {
                                 break;
                             }
                         }
                     }
-                    self.used.insert(s.clone());
+                    self.used.insert(Cow::Owned(s.clone()));
                     if *level == 2 || *level == 3 {
-                        self.toc.push(TocEntry { level: *level, slug: s.clone(), plain });
+                        toc_entry(&mut self.toc, *level, &s, &self.plain);
                     }
                     *slug = s;
                 }
@@ -113,72 +96,77 @@ impl Anchors {
     }
 }
 
-fn is_word_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c >= 0x80
-}
+/// For each byte, the one that stands for it in a word: letters in lower case,
+/// digits and all bytes of other characters. Zero ends a word.
+const WORD_BYTE: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut c = 0;
+    while c < 256 {
+        let b = c as u8;
+        if b.is_ascii_alphanumeric() || b >= 0x80 {
+            table[c] = b.to_ascii_lowercase();
+        }
+        c += 1;
+    }
+    table
+};
 
-fn count_terms(blocks: &[Block]) -> Vec<(Vec<u8>, u32)> {
-    let mut counts: FnvMap<Vec<u8>, u32> = FnvMap::default();
+fn count_terms(blocks: &[Block], vocabulary: &mut Vocabulary) -> Vec<TermCount> {
+    let mut terms = Vec::new();
     let mut text = Vec::new();
-    let mut word = Vec::new();
     each_inline(blocks, &mut |inl| {
         text.clear();
-        inline::search_text(&mut text, &inl.nodes);
-        text.push(b' ');
-        for &c in &text {
-            if is_word_byte(c) {
-                word.push(c.to_ascii_lowercase());
-                continue;
-            }
+        inline::search_text(&mut text, inl, &inl.nodes);
+        for c in &mut text {
+            *c = WORD_BYTE[*c as usize];
+        }
+        for word in text.split(|&c| c == 0) {
             if word.len() >= 2 {
-                match counts.get_mut(&word) {
-                    Some(n) => *n += 1,
-                    None => {
-                        counts.insert(word.clone(), 1);
-                    }
-                }
+                vocabulary.count(&mut terms, word);
             }
-            word.clear();
         }
     });
-    counts.into_iter().collect()
+    terms
 }
 
-/// Validate and parse one page (all checks of spec section 10 step 4).
-pub fn parse_page(rel: Vec<u8>, source: Vec<u8>, tpls: &Templates) -> Result<Page> {
-    let data = &source[..];
-    if let Some(off) = invalid_utf8_offset(data) {
-        return Err(SiteError::new(Category::BadUtf8, &rel, off));
-    }
-    let lines = split_lines(data);
-    let fm = frontmatter::parse(data, &lines, &rel, &|v| tpls.is_page_template(v))?;
-    let mut links = Vec::new();
-    let mut blocks = Parser { data, path: &rel, links: &mut links }.parse(&lines[fm.body_line..], 0)?;
+/// Validate and parse one page (all checks of spec section 10 step 4). Its
+/// file has the bytes `source`, which hash to `hash`.
+pub fn parse_page<'a>(
+    rel: &'a [u8],
+    source: &'a [u8],
+    hash: u64,
+    tpls: &Templates,
+    vocabulary: &mut Vocabulary,
+) -> Result<Facts<'a>> {
+    let text = std::str::from_utf8(source).map_err(|e| SiteError::new(Category::BadUtf8, rel, e.valid_up_to()))?;
+    let lines = split_lines(text);
+    let fm = frontmatter::parse(source, &lines, rel, &|v| tpls.is_page_template(v))?;
+    let (mut blocks, links) = blocks::parse(source, rel, &lines[fm.body_line..])?;
 
-    let mut anchors = Anchors { used: FnvSet::default(), next_suffix: FnvMap::default(), toc: Vec::new() };
+    let mut anchors = Anchors::default();
     anchors.assign(&mut blocks, &links);
-    let terms = count_terms(&blocks);
+    close_toc(&mut anchors.toc);
+    let terms = if fm.draft { Vec::new() } else { count_terms(&blocks, vocabulary) };
 
-    let stem = &rel[b"content/".len()..rel.len() - 3];
-    let mut url = stem.to_vec();
-    url.extend_from_slice(b".html");
-    let depth = stem.iter().filter(|&&b| b == b'/').count();
-    let template = tpls.index(&fm.template).expect("validated template");
-    Ok(Page {
+    let (url, depth) = url_of(rel);
+    Ok(Facts {
         rel,
-        source,
-        url,
-        depth,
+        hash,
+        draft: fm.draft,
         title: fm.title,
         weight: fm.weight,
         tags: fm.tags,
-        draft: fm.draft,
-        template,
+        template: fm.template,
         template_off: fm.template_off,
-        blocks,
+        url,
+        depth,
         anchors: anchors.used,
-        toc: anchors.toc,
+        toc: Cow::Owned(anchors.toc),
         links,
         terms,
+        body: None,
+        out_hash: None,
+        reparsed: true,
+        page: Some(Page { source, blocks }),
     })
 }

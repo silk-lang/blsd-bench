@@ -7,7 +7,7 @@
  
  // Luma coefficients shared by the portable and vector kernels (spec/m1.md).
  pub const GRAY_R: u32 = 77
-@@ -12,8 +12,8 @@ pub fn luma(r: u8, g: u8, b: u8) -> u32 {
+@@ -12,8 +12,8 @@
  
  pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
    for (var y: usize = 0; y < src.height; y++) {
@@ -18,7 +18,7 @@
      for (var x: usize = 0; x < src.width; x++) {
        var p = 4 * x
        var v = @cast<u8>(luma(s[p], s[p + 1], s[p + 2]))
-@@ -27,9 +27,9 @@ pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+@@ -27,9 +27,9 @@
  
  pub fn composite(bg: &ImgView, fg: &ImgView, dst: &mut ImgViewMut) {
    for (var y: usize = 0; y < bg.height; y++) {
@@ -31,7 +31,7 @@
      for (var x: usize = 0; x < bg.width; x++) {
        var p = 4 * x
        var a = @cast<u32>(f[p + 3])
-@@ -53,7 +53,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+@@ -53,7 +53,7 @@
    var w = src.width
    var h = src.height
    for (var y: usize = 0; y < h; y++) {
@@ -40,7 +40,7 @@
      var base = y * w * 4
      for (var x: usize = 0; x < w; x++) {
        var xi = @cast<i64>(x)
-@@ -76,7 +76,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+@@ -76,7 +76,7 @@
      var r2 = y * n
      var r3 = clampIndex(yi + 1, h) * n
      var r4 = clampIndex(yi + 2, h) * n
@@ -49,7 +49,7 @@
      for (var i: usize = 0; i < n; i++) {
        var s = @cast<u32>(tmp[r0 + i]) + 4 * @cast<u32>(tmp[r1 + i]) + 6 * @cast<u32>(tmp[r2 + i])
          + 4 * @cast<u32>(tmp[r3 + i]) + @cast<u32>(tmp[r4 + i])
-@@ -88,7 +88,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+@@ -88,7 +88,7 @@
  pub fn histogram(src: &ImgView, counts: &mut [256]u32) {
    for (var i: usize = 0; i < 256; i++) counts[i] = 0
    for (var y: usize = 0; y < src.height; y++) {
@@ -58,7 +58,7 @@
      for (var x: usize = 0; x < src.width; x++) {
        var p = 4 * x
        counts[luma(s[p], s[p + 1], s[p + 2])] += 1
-@@ -98,8 +98,8 @@ pub fn histogram(src: &ImgView, counts: &mut [256]u32) {
+@@ -98,8 +98,8 @@
  
  pub fn copy(src: &ImgView, dst: &mut ImgViewMut) {
    for (var y: usize = 0; y < src.height; y++) {
@@ -69,7 +69,7 @@
      for (var i: usize = 0; i < s.len; i++) d[i] = s[i]
    }
  }
-@@ -130,9 +130,9 @@ pub fn resize(src: &ImgView, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ImgViewMu
+@@ -130,9 +130,9 @@
    var dw = dst.width
    for (var y: usize = 0; y < dh; y++) {
      var ty = yt[y]
@@ -82,7 +82,7 @@
      for (var x: usize = 0; x < dw; x++) {
        var tx = xt[x]
        var a = 4 * @cast<usize>(tx.p0)
-@@ -152,9 +152,9 @@ pub fn resize(src: &ImgView, xt: &[AxisTap], yt: &[AxisTap], dst: &mut ImgViewMu
+@@ -152,9 +152,9 @@
  
  pub fn transpose(src: &ImgView, dst: &mut ImgViewMut) {
    for (var y: usize = 0; y < src.height; y++) {
@@ -105,7 +105,7 @@
  import kernels { luma, clampIndex, GRAY_R, GRAY_G, GRAY_B }
  
  pub const KERNEL: str = "silk-simd-128"
-@@ -44,8 +44,8 @@ pub fn gray(src: &ImgView, dst: &mut ImgViewMut) {
+@@ -44,8 +44,8 @@
    var rnd = Vector<u32, u128>.splat(128)
    var w = src.width
    for (var y: usize = 0; y < src.height; y++) {
@@ -116,7 +116,7 @@
      var x: usize = 0
      while (x + 4 <= w) {
        var u = load8(s, 4 * x).bitcast<u32>()
-@@ -84,9 +84,9 @@ pub fn composite(bg: &ImgView, fg: &ImgView, dst: &mut ImgViewMut) {
+@@ -84,9 +84,9 @@
    var rep = Vector<u32, u128>.splat(0x01010101u32)
    var w = bg.width
    for (var y: usize = 0; y < bg.height; y++) {
@@ -129,7 +129,7 @@
      var x: usize = 0
      while (x + 4 <= w) {
        var f = load8(fs, 4 * x)
-@@ -135,7 +135,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+@@ -135,7 +135,7 @@
    var w = src.width
    var h = src.height
    for (var y: usize = 0; y < h; y++) {
@@ -138,7 +138,7 @@
      var base = y * w * 4
      var x: usize = 0
      while (x < w && x < 2) {
-@@ -170,7 +170,7 @@ pub fn blur(src: &ImgView, tmp: &mut [u16], dst: &mut ImgViewMut) {
+@@ -170,7 +170,7 @@
      var r2 = y * n
      var r3 = clampIndex(yi + 1, h) * n
      var r4 = clampIndex(yi + 2, h) * n
@@ -149,7 +149,7 @@
        var o0 = z
 --- a/src/view.silk
 +++ b/src/view.silk
-@@ -16,12 +16,12 @@ pub struct ImgViewMut<'a> {
+@@ -16,12 +16,12 @@
  }
  
  /// The width*4 pixel bytes of row y.

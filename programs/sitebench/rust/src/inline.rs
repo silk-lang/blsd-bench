@@ -1,20 +1,20 @@
 //! Inline syntax (spec/m2.md section 5): escapes, code spans, links,
 //! cross-references and emphasis, parsed into a node tree.
 //!
-//! Every scan that the reference does with a forward search (`)`, `]]`,
-//! bad destination bytes, closing backtick runs, closing emphasis
-//! delimiters) uses a precomputed "next position" table, so one heading or
-//! paragraph is parsed in linear (or n log n) time.
+//! Tokens and nodes are spans of the text, so only a paragraph of several
+//! lines needs memory of its own for its text. Forward searches remember
+//! what they found, so text that looks like syntax over and over is not
+//! searched each time.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
 
 use crate::escape::escape_into;
 use crate::text::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Node {
-    Text(Vec<u8>),
-    /// Code span content, a span of the block's joined text.
+    /// A span of the block's joined text, as are code spans.
+    Text(Span),
     Code(Span),
     Em(Vec<Node>),
     Strong(Vec<Node>),
@@ -26,18 +26,18 @@ pub enum Node {
 
 /// A heading's or paragraph's inline content.
 #[derive(Clone, Debug, Default)]
-pub struct InlineBlock {
-    /// The source segments joined with LF.
-    pub text: Vec<u8>,
+pub struct InlineBlock<'a> {
+    /// The source segments joined with LF; a single one is not copied.
+    pub text: Cow<'a, [u8]>,
     pub nodes: Vec<Node>,
 }
 
-/// An outbound link of a page, in the order the parser met it.
+/// An outbound link of a page. The parser meets them in file offset order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LinkFact {
+pub struct LinkFact<'a> {
     pub xref: bool,
     /// DEST of a link, TARGET of a cross-reference.
-    pub dest: Vec<u8>,
+    pub dest: &'a [u8],
     /// File offset of the `[` (or `[[`).
     pub offset: usize,
 }
@@ -50,274 +50,285 @@ fn is_inline_ws(c: u8) -> bool {
     c == b' ' || c == b'\t' || c == b'\n'
 }
 
-/// `next[p]` = the smallest q >= p with `pred(q)`, or n.
-fn next_table(n: usize, pred: impl Fn(usize) -> bool) -> Vec<u32> {
-    let mut v = vec![n as u32; n + 1];
-    for p in (0..n).rev() {
-        v[p] = if pred(p) { p as u32 } else { v[p + 1] };
-    }
-    v
-}
-
-/// Forward-search tables over the full text, built on first use.
-#[derive(Default)]
-struct LinkTables {
-    /// `)` and bytes not allowed in a link destination.
-    dest: Option<(Vec<u32>, Vec<u32>)>,
-    /// `]]` and bytes not allowed in a cross-reference target.
-    xref: Option<(Vec<u32>, Vec<u32>)>,
-}
-
+#[derive(Clone, Copy)]
 enum Tok {
-    Text(Vec<u8>),
+    Text(Span),
     Code(Span),
-    Star { size: u8, open: bool, close: bool },
-    Link { id: usize, label: Vec<Tok> },
+    /// `closer` is the index of the star that can close this one, or
+    /// `usize::MAX`.
+    Star { span: Span, open: bool, close: bool, closer: usize },
+    /// The label is the tokens `from..to` of [`Scratch::labels`].
+    Link { id: usize, from: usize, to: usize },
     Xref { id: usize },
 }
 
-struct Tokenizer<'t> {
-    text: &'t [u8],
-    /// Joined-text start of each segment and its file offset.
-    seg_starts: &'t [usize],
-    seg_offs: &'t [usize],
-    /// Raw maximal backtick runs: length -> ascending start positions.
-    runs: Option<HashMap<usize, Vec<usize>>>,
-    tables: LinkTables,
+/// Memory that the blocks of a page use one after the other.
+#[derive(Default)]
+pub struct Scratch {
+    toks: Vec<Tok>,
+    labels: Vec<Tok>,
+    /// Start of each segment in the joined text, and in the file.
+    segs: Vec<(usize, usize)>,
 }
 
-impl Tokenizer<'_> {
-    fn file_offset(&self, pos: usize) -> usize {
-        let k = self.seg_starts.partition_point(|&s| s <= pos) - 1;
-        self.seg_offs[k] + (pos - self.seg_starts[k])
-    }
+/// Searches a text for a kind of place, from positions that mostly ascend:
+/// the last place found is still the next one until a search starts after it.
+#[derive(Default)]
+struct Next {
+    last: Option<(usize, usize)>,
+}
 
-    fn runs(&mut self) -> &HashMap<usize, Vec<usize>> {
-        let text = self.text;
-        self.runs.get_or_insert_with(|| {
-            let mut m: HashMap<usize, Vec<usize>> = HashMap::new();
-            let mut i = 0;
-            while i < text.len() {
-                if text[i] == b'`' {
-                    let n = text[i..].iter().take_while(|&&c| c == b'`').count();
-                    m.entry(n).or_default().push(i);
-                    i += n;
-                } else {
-                    i += 1;
-                }
-            }
-            m
-        })
-    }
-
-    /// (next `)`, next byte not allowed in DEST).
-    fn dest_tables(&mut self) -> &(Vec<u32>, Vec<u32>) {
-        let t = self.text;
-        let n = t.len();
-        self.tables.dest.get_or_insert_with(|| {
-            (next_table(n, |p| t[p] == b')'), next_table(n, |p| matches!(t[p], b' ' | b'\t' | b'\n' | b'(')))
-        })
-    }
-
-    /// (next `]]`, next byte not allowed in TARGET).
-    fn xref_tables(&mut self) -> &(Vec<u32>, Vec<u32>) {
-        let t = self.text;
-        let n = t.len();
-        self.tables.xref.get_or_insert_with(|| {
-            (
-                next_table(n, |p| t[p] == b']' && p + 1 < n && t[p + 1] == b']'),
-                next_table(n, |p| matches!(t[p], b' ' | b'\t' | b'\n' | b']')),
-            )
-        })
-    }
-
-    /// Start of the first raw backtick run of exactly `n` at or after
-    /// `from`, before `end`.
-    fn closing_run(&mut self, n: usize, from: usize, end: usize) -> Option<usize> {
-        let v = self.runs().get(&n)?;
-        let k = v.partition_point(|&p| p < from);
-        v.get(k).copied().filter(|&p| p < end)
-    }
-
-    fn tokenize(&mut self, start: usize, end: usize, allow_links: bool, links: &mut Vec<LinkFact>) -> Vec<Tok> {
-        let text = self.text;
-        let mut toks = Vec::new();
-        let mut buf: Vec<u8> = Vec::new();
-        fn flush(toks: &mut Vec<Tok>, buf: &mut Vec<u8>) {
-            if !buf.is_empty() {
-                toks.push(Tok::Text(std::mem::take(buf)));
+impl Next {
+    /// The first position from `from` on for which `is_it` holds, or `n`.
+    fn find(&mut self, from: usize, n: usize, is_it: impl Fn(usize) -> bool) -> usize {
+        match self.last {
+            Some((start, found)) if start <= from && from <= found => found,
+            _ => {
+                let found = (from..n).find(|&p| is_it(p)).unwrap_or(n);
+                self.last = Some((from, found));
+                found
             }
         }
+    }
+}
+
+struct Tokenizer<'t, 'a> {
+    /// The page, and the text with its segments.
+    data: &'a [u8],
+    text: &'t [u8],
+    segs: &'t [(usize, usize)],
+    links: &'t mut Vec<LinkFact<'a>>,
+    /// Backtick runs without a closing one: length and end of the search.
+    unclosed: Vec<(usize, usize)>,
+    /// `)` and bytes not allowed in a link destination.
+    paren: Next,
+    bad_dest: Next,
+    /// `]]` and bytes not allowed in a cross-reference target.
+    brackets: Next,
+    bad_target: Next,
+}
+
+fn flush(toks: &mut Vec<Tok>, start: usize, end: usize) {
+    if start < end {
+        toks.push(Tok::Text(Span::new(start, end)));
+    }
+}
+
+/// How often the byte at `i` repeats before `end`.
+fn run_length(text: &[u8], i: usize, end: usize) -> usize {
+    text[i..end].iter().take_while(|&&b| b == text[i]).count()
+}
+
+impl<'a> Tokenizer<'_, 'a> {
+    fn file_offset(&self, pos: usize) -> usize {
+        let (start, offset) = self.segs[self.segs.partition_point(|&(s, _)| s <= pos) - 1];
+        offset + (pos - start)
+    }
+
+    /// Adds the link at `i` that leads to `dest`, which is within a line.
+    fn add_link(&mut self, xref: bool, i: usize, dest: Span) -> usize {
+        let start = self.file_offset(dest.start);
+        self.links.push(LinkFact { xref, dest: &self.data[start..start + dest.len()], offset: self.file_offset(i) });
+        self.links.len() - 1
+    }
+
+    /// Start of the first backtick run of exactly `n` in `from..end`.
+    fn closing_run(&mut self, n: usize, from: usize, end: usize) -> Option<usize> {
+        if self.unclosed.contains(&(n, end)) {
+            return None;
+        }
+        let mut j = from;
+        while j < end {
+            if self.text[j] != b'`' {
+                j += 1;
+                continue;
+            }
+            let m = run_length(self.text, j, end);
+            if m == n {
+                return Some(j);
+            }
+            j += m;
+        }
+        self.unclosed.push((n, end));
+        None
+    }
+
+    /// The target of the cross-reference at `i`, if there is one.
+    fn xref_target(&mut self, i: usize) -> Option<Span> {
+        let t = self.text;
+        if !t[i..].starts_with(b"[[") {
+            return None;
+        }
+        let from = i + 2;
+        let close = self.brackets.find(from, t.len(), |p| t[p] == b']' && t.get(p + 1) == Some(&b']'));
+        let ok = close < t.len()
+            && close > from
+            && self.bad_target.find(from, t.len(), |p| is_inline_ws(t[p]) || t[p] == b']') >= close;
+        ok.then(|| Span::new(from, close))
+    }
+
+    /// End of the label and the destination of the link at `i`, if there is one.
+    fn link_parts(&mut self, i: usize) -> Option<(usize, Span)> {
+        let t = self.text;
+        let mut k = i + 1;
+        loop {
+            match *t.get(k)? {
+                b'\\' if k + 1 < t.len() => k += 2,
+                b'[' => return None,
+                b']' => break,
+                _ => k += 1,
+            }
+        }
+        if t.get(k + 1) != Some(&b'(') {
+            return None;
+        }
+        let from = k + 2;
+        let close = self.paren.find(from, t.len(), |p| t[p] == b')');
+        let ok = close < t.len()
+            && close > from
+            && self.bad_dest.find(from, t.len(), |p| is_inline_ws(t[p]) || t[p] == b'(') >= close;
+        ok.then(|| (k, Span::new(from, close)))
+    }
+
+    /// Adds the tokens of `start..end` to `toks`. Links are only recognized
+    /// in the whole text, not in the label of a link: then `labels` is `None`.
+    fn tokenize(&mut self, start: usize, end: usize, toks: &mut Vec<Tok>, mut labels: Option<&mut Vec<Tok>>) {
+        let text = self.text;
+        // Where the text starts that is in no token yet.
+        let mut plain = start;
         let mut i = start;
         while i < end {
-            let c = text[i];
-            if c == b'\\' && i + 1 < end && is_punct(text[i + 1]) {
-                buf.push(text[i + 1]);
-                i += 2;
-            } else if c == b'`' {
-                let n = text[i..end].iter().take_while(|&&b| b == b'`').count();
-                match self.closing_run(n, i + n, end) {
-                    Some(found) => {
-                        flush(&mut toks, &mut buf);
+            match text[i] {
+                b'\\' if i + 1 < end && is_punct(text[i + 1]) => {
+                    flush(toks, plain, i);
+                    plain = i + 1;
+                    i += 2;
+                }
+                b'`' => {
+                    let n = run_length(text, i, end);
+                    if let Some(found) = self.closing_run(n, i + n, end) {
+                        flush(toks, plain, i);
                         toks.push(Tok::Code(Span::new(i + n, found)));
-                        i = found + n;
+                        i = found;
+                        plain = found + n;
                     }
-                    None => {
-                        buf.extend_from_slice(&text[i..i + n]);
-                        i += n;
-                    }
+                    i += n;
                 }
-            } else if c == b'[' && allow_links {
-                // Links are only recognized in the full text, so `end` is
-                // the text length and the tables apply directly.
-                if i + 1 < end && text[i + 1] == b'[' {
-                    let (dbl, bad) = self.xref_tables();
-                    let j = dbl[i + 2] as usize;
-                    if j < end && j > i + 2 && bad[i + 2] as usize >= j {
-                        flush(&mut toks, &mut buf);
-                        let id = links.len();
-                        links.push(LinkFact { xref: true, dest: text[i + 2..j].to_vec(), offset: self.file_offset(i) });
-                        toks.push(Tok::Xref { id });
-                        i = j + 2;
-                        continue;
-                    }
-                }
-                let mut k = i + 1;
-                let mut ok = false;
-                while k < end {
-                    match text[k] {
-                        b'\\' if k + 1 < end => {
-                            k += 2;
-                            continue;
-                        }
-                        b'[' => break,
-                        b']' => {
-                            ok = true;
-                            break;
-                        }
-                        _ => k += 1,
+                b'[' if labels.is_some() => {
+                    if let Some(target) = self.xref_target(i) {
+                        flush(toks, plain, i);
+                        toks.push(Tok::Xref { id: self.add_link(true, i, target) });
+                        i = target.end + 2;
+                        plain = i;
+                    } else if let (Some((label_end, dest)), Some(labels)) = (self.link_parts(i), labels.as_deref_mut()) {
+                        flush(toks, plain, i);
+                        let id = self.add_link(false, i, dest);
+                        let from = labels.len();
+                        self.tokenize(i + 1, label_end, labels, None);
+                        toks.push(Tok::Link { id, from, to: labels.len() });
+                        i = dest.end + 1;
+                        plain = i;
+                    } else {
+                        i += 1;
                     }
                 }
-                if ok && k + 1 < end && text[k + 1] == b'(' {
-                    let (paren, bad) = self.dest_tables();
-                    let m = paren[k + 2] as usize;
-                    if m < end && m > k + 2 && bad[k + 2] as usize >= m {
-                        flush(&mut toks, &mut buf);
-                        let id = links.len();
-                        links.push(LinkFact { xref: false, dest: text[k + 2..m].to_vec(), offset: self.file_offset(i) });
-                        let label = self.tokenize(i + 1, k, false, links);
-                        toks.push(Tok::Link { id, label });
-                        i = m + 1;
-                        continue;
+                b'*' => {
+                    flush(toks, plain, i);
+                    let stop = i + run_length(text, i, end);
+                    while i < stop {
+                        let next = (i + 2).min(stop);
+                        toks.push(Tok::Star {
+                            span: Span::new(i, next),
+                            open: next < end && !is_inline_ws(text[next]),
+                            close: i > start && !is_inline_ws(text[i - 1]),
+                            closer: usize::MAX,
+                        });
+                        i = next;
                     }
+                    plain = stop;
                 }
-                buf.push(c);
-                i += 1;
-            } else if c == b'*' {
-                let n = text[i..end].iter().take_while(|&&b| b == b'*').count();
-                flush(&mut toks, &mut buf);
-                let mut p = i;
-                let sizes = std::iter::repeat_n(2u8, n / 2).chain(std::iter::repeat_n(1u8, n % 2));
-                for s in sizes {
-                    let su = s as usize;
-                    let open = p + su < end && !is_inline_ws(text[p + su]);
-                    let close = p > start && !is_inline_ws(text[p - 1]);
-                    toks.push(Tok::Star { size: s, open, close });
-                    p += su;
+                _ => {
+                    // On to the next byte that can start syntax.
+                    let syntax = |&b: &u8| matches!(b, b'\\' | b'`' | b'[' | b'*');
+                    i = text[i + 1..end].iter().position(syntax).map_or(end, |n| i + 1 + n);
                 }
-                i += n;
-            } else {
-                // Copy the run of bytes up to the next one that can start syntax.
-                let run = text[i + 1..end].iter().position(|&b| matches!(b, b'\\' | b'`' | b'[' | b'*'));
-                let stop = run.map_or(end, |r| i + 1 + r);
-                buf.extend_from_slice(&text[i..stop]);
-                i = stop;
             }
         }
-        flush(&mut toks, &mut buf);
-        toks
+        flush(toks, plain, end);
     }
 }
 
-fn push_text(out: &mut Vec<Node>, t: &[u8]) {
-    if let Some(Node::Text(prev)) = out.last_mut() {
-        prev.extend_from_slice(t);
-    } else {
-        out.push(Node::Text(t.to_vec()));
+/// Finds for each star that can open the next one of its size that can close,
+/// with something in between.
+fn find_closers(toks: &mut [Tok]) {
+    let mut next = [usize::MAX; 2];
+    for i in (0..toks.len()).rev() {
+        if let Some(Tok::Star { span, close: true, .. }) = toks.get(i + 2) {
+            next[span.len() - 1] = i + 2;
+        }
+        if let Tok::Star { span, open: true, closer, .. } = &mut toks[i] {
+            *closer = next[span.len() - 1];
+        }
     }
 }
 
-/// Emphasis matching over one token list.
-fn build(mut toks: Vec<Tok>) -> Vec<Node> {
-    let n = toks.len();
-    let closer = |size: u8| {
-        next_table(n, |j| matches!(toks[j], Tok::Star { size: s, close: true, .. } if s == size))
-    };
-    let next = [closer(1), closer(2)];
-    build_range(&mut toks, 0, n, &next)
-}
-
-fn build_range(toks: &mut [Tok], a: usize, b: usize, next: &[Vec<u32>; 2]) -> Vec<Node> {
-    let mut out = Vec::new();
-    let mut i = a;
-    while i < b {
-        match &mut toks[i] {
-            Tok::Star { size, open, .. } => {
-                let size = *size;
-                if *open {
-                    let from = (i + 2).min(toks.len());
-                    let j = next[size as usize - 1][from] as usize;
-                    if j < b {
-                        let inner = build_range(toks, i + 1, j, next);
-                        out.push(if size == 2 { Node::Strong(inner) } else { Node::Em(inner) });
-                        i = j + 1;
-                        continue;
-                    }
-                }
-                push_text(&mut out, if size == 2 { b"**" } else { b"*" });
+/// The nodes of `toks[from..to]`.
+fn build(toks: &[Tok], from: usize, to: usize, labels: &[Tok]) -> Vec<Node> {
+    let mut out = Vec::with_capacity(to - from);
+    let mut i = from;
+    while i < to {
+        match toks[i] {
+            Tok::Star { span, closer, .. } if closer < to => {
+                let inner = build(toks, i + 1, closer, labels);
+                out.push(if span.len() == 2 { Node::Strong(inner) } else { Node::Em(inner) });
+                i = closer;
             }
-            Tok::Text(t) => {
-                if let Some(Node::Text(prev)) = out.last_mut() {
-                    prev.extend_from_slice(t);
-                } else {
-                    out.push(Node::Text(std::mem::take(t)));
-                }
-            }
-            Tok::Code(s) => out.push(Node::Code(*s)),
-            Tok::Link { id, label } => {
-                let id = *id;
-                let label = build(std::mem::take(label));
-                out.push(Node::Link { id, label });
-            }
-            Tok::Xref { id } => out.push(Node::Xref { id: *id }),
+            Tok::Star { span, .. } | Tok::Text(span) => out.push(Node::Text(span)),
+            Tok::Code(span) => out.push(Node::Code(span)),
+            Tok::Link { id, from, to } => out.push(Node::Link { id, label: build(labels, from, to, labels) }),
+            Tok::Xref { id } => out.push(Node::Xref { id }),
         }
         i += 1;
     }
     out
 }
 
-/// Parse the inline content made of `segs` (spans of `data`, joined with
-/// LF). Links found are appended to `links`.
-pub fn parse(data: &[u8], segs: &[Span], links: &mut Vec<LinkFact>) -> InlineBlock {
-    let total: usize = segs.iter().map(|s| s.len() + 1).sum();
-    let mut text = Vec::with_capacity(total);
-    let mut seg_starts = Vec::with_capacity(segs.len());
-    let mut seg_offs = Vec::with_capacity(segs.len());
-    for (k, s) in segs.iter().enumerate() {
-        if k > 0 {
-            text.push(b'\n');
+/// Parse the inline content made of `spans` of `data` (at least one), joined
+/// with LF. Links found are appended to `links`.
+pub fn parse<'a>(data: &'a [u8], spans: &[Span], links: &mut Vec<LinkFact<'a>>, scratch: &mut Scratch) -> InlineBlock<'a> {
+    let Scratch { toks, labels, segs } = scratch;
+    toks.clear();
+    labels.clear();
+    segs.clear();
+    let text = if let [span] = spans {
+        segs.push((0, span.start));
+        Cow::Borrowed(span.of(data))
+    } else {
+        let mut text = Vec::with_capacity(spans.iter().map(|s| s.len() + 1).sum());
+        for (k, s) in spans.iter().enumerate() {
+            if k > 0 {
+                text.push(b'\n');
+            }
+            segs.push((text.len(), s.start));
+            text.extend_from_slice(s.of(data));
         }
-        seg_starts.push(text.len());
-        seg_offs.push(s.start);
-        text.extend_from_slice(s.of(data));
-    }
-    if segs.is_empty() {
-        seg_starts.push(0);
-        seg_offs.push(0);
-    }
-    let mut tk = Tokenizer { text: &text, seg_starts: &seg_starts, seg_offs: &seg_offs, runs: None, tables: LinkTables::default() };
-    let toks = tk.tokenize(0, text.len(), true, links);
-    let nodes = build(toks);
+        Cow::Owned(text)
+    };
+    let mut tk = Tokenizer {
+        data,
+        text: &text,
+        segs,
+        links,
+        unclosed: Vec::new(),
+        paren: Next::default(),
+        bad_dest: Next::default(),
+        brackets: Next::default(),
+        bad_target: Next::default(),
+    };
+    tk.tokenize(0, text.len(), toks, Some(labels));
+    find_closers(toks);
+    find_closers(labels);
+    let nodes = build(toks, 0, toks.len(), labels);
     InlineBlock { text, nodes }
 }
 
@@ -326,21 +337,20 @@ pub fn parse(data: &[u8], segs: &[Span], links: &mut Vec<LinkFact>) -> InlineBlo
 pub fn plain_text(out: &mut Vec<u8>, inl: &InlineBlock, nodes: &[Node], links: &[LinkFact]) {
     for nd in nodes {
         match nd {
-            Node::Text(t) => out.extend_from_slice(t),
-            Node::Code(s) => out.extend_from_slice(s.of(&inl.text)),
+            Node::Text(s) | Node::Code(s) => out.extend_from_slice(s.of(&inl.text)),
             Node::Em(c) | Node::Strong(c) | Node::Link { label: c, .. } => plain_text(out, inl, c, links),
-            Node::Xref { id } => out.extend_from_slice(&links[*id].dest),
+            Node::Xref { id } => out.extend_from_slice(links[*id].dest),
         }
     }
 }
 
 /// Search text: like plain text, but code spans and cross-references are a
 /// single space.
-pub fn search_text(out: &mut Vec<u8>, nodes: &[Node]) {
+pub fn search_text(out: &mut Vec<u8>, inl: &InlineBlock, nodes: &[Node]) {
     for nd in nodes {
         match nd {
-            Node::Text(t) => out.extend_from_slice(t),
-            Node::Em(c) | Node::Strong(c) | Node::Link { label: c, .. } => search_text(out, c),
+            Node::Text(s) => out.extend_from_slice(s.of(&inl.text)),
+            Node::Em(c) | Node::Strong(c) | Node::Link { label: c, .. } => search_text(out, inl, c),
             Node::Code(_) | Node::Xref { .. } => out.push(b' '),
         }
     }
@@ -357,7 +367,7 @@ pub trait LinkView {
 pub fn render(out: &mut Vec<u8>, inl: &InlineBlock, nodes: &[Node], lv: &dyn LinkView) {
     for nd in nodes {
         match nd {
-            Node::Text(t) => escape_into(out, t),
+            Node::Text(s) => escape_into(out, s.of(&inl.text)),
             Node::Code(s) => {
                 out.extend_from_slice(b"<code>");
                 escape_into(out, s.of(&inl.text));
@@ -407,7 +417,7 @@ mod tests {
 
     fn html(src: &[u8]) -> String {
         let mut links = Vec::new();
-        let inl = parse(src, &[Span::new(0, src.len())], &mut links);
+        let inl = parse(src, &[Span::new(0, src.len())], &mut links, &mut Scratch::default());
         let mut out = Vec::new();
         render(&mut out, &inl, &inl.nodes, &Hrefs);
         String::from_utf8(out).unwrap()
@@ -422,5 +432,7 @@ mod tests {
         assert_eq!(html(b"[x *y*](a.md) [[t]] [n](a b)"), "<a href=\"H\">x <em>y</em></a> <a href=\"H\">T</a> [n](a b)");
         assert_eq!(html(b"\\*a\\* \\q"), "*a* \\q");
         assert_eq!(html(b"[a[b](c)"), "[a<a href=\"H\">b</a>");
+        assert_eq!(html(b"[a](b c) [d](e) [[f g]] [[h]]"), "[a](b c) <a href=\"H\">d</a> [[f g]] <a href=\"H\">T</a>");
+        assert_eq!(html(b"[`a](b) `c`"), "<a href=\"H\">`a</a> <code>c</code>");
     }
 }

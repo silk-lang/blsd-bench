@@ -31,59 +31,38 @@ pub fn Lines.close(mut l: Lines) needs { std.os.Libc } {
     l.src.close()
 }
 
-pub enum NextLine {
-    Line { bytes: std.bytes.Bytes }
-    Eof
-    Error
-}
-
-/// Read the next line into `dst` (clearing `dst` first). Zero-allocation after warmup!
-/// Returns Ok(true) if a line was read, Ok(false) on EOF, Err(2) after reporting read error.
-pub fn Lines.next_into(mut l: Lines, mut dst: std.bytes.Bytes, mut d: toolb.shared.diag.Diag) -> Result<bool, i32> needs { std.os.Libc } {
-    dst.clear()
-    let scan = l.start
+/// The next line, or none at the end. It stays in the buffer, and is valid until the next call.
+/// A read error is reported, and is Err(2).
+pub fn Lines.next(mut l: Lines, mut d: toolb.shared.diag.Diag) -> Result<Option<[u8]>, i32> from { l } needs { std.os.Libc } {
+    let searched = l.start
     loop {
-        let cur = l.buf.view_range(scan, l.end)
-        for i in 0..cur.len() {
-            if cur[i] == 10u8 {
-                let s = l.start
-                let e = scan + i + 1u64
-                l.start = e
-                dst.push_bytes(l.buf.view_range(s, e))
-                return .Ok(true)
-            }
+        let lf = std.bytes.find_byte(l.buf.view_of(), searched, l.end, '\n')
+        if lf < l.end || (l.eof && l.start < l.end) {
+            let from = l.start
+            l.start = if lf < l.end { lf + 1 } else { l.end }
+            return .Ok(.Some(l.buf.view_range(from, l.start)))
         }
         if l.eof {
-            if l.start < l.end {
-                let s = l.start
-                let e = l.end
-                l.start = e
-                dst.push_bytes(l.buf.view_range(s, e))
-                return .Ok(true)
-            }
-            return .Ok(false)
+            return .Ok(.None)
         }
-        if l.start > 0u64 {
+        // The start of a line moves to the front, so that the rest of it fits behind.
+        if l.start > 0 {
             let keep = l.end - l.start
-            if keep > 0u64 {
-                l.buf.copy_within(0u64, l.start, keep)
-            }
+            l.buf.copy_within(0, l.start, keep)
             l.end = keep
-            l.start = 0u64
+            l.start = 0
         }
         if l.end == l.buf.len() {
-            let new_len = l.buf.len() * 2u64
-            l.buf.resize(new_len, 0u8)
+            let twice = l.buf.len() * 2
+            l.buf.resize(twice, 0)
         }
-        scan = l.end
-        let cap = l.buf.len()
-        let dst = l.buf.slice_mut(l.end, cap)
+        searched = l.end
+        let size = l.buf.len()
+        let dst = l.buf.slice_mut(l.end, size)
         match l.src.read_buf(mut dst) {
             .Ok(got) => {
-                if got == 0u64 {
-                    l.eof = true
-                }
-                l.end = l.end + got
+                l.eof = got == 0
+                l.end += got
             },
             .Err(err) => {
                 let _ = toolb.shared.stream.fail_err(mut d, l.operand.view_of(), err)
@@ -101,19 +80,23 @@ pub fn content(line: [u8]) -> [u8] from { line } {
     line
 }
 
+/// The line of `data` that starts at `at`, without its LF. Moves `at` to the next one.
+pub fn take_line(data: [u8], mut at: u64) -> [u8] from { data } {
+    let start = at
+    let lf = std.bytes.find_byte(data, start, data.len(), '\n')
+    at = std.num.min(lf + 1, data.len())
+    data[start..lf]
+}
+
 /// Find byte spans [start, end) of lines inside `data`, each keeping its LF.
 pub fn split_spans(data: [u8]) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
-    let start: u64 = 0u64
-    let n = data.len()
-    for i in 0..n {
-        if data[i] == 10u8 {
-            out.push((start, i + 1u64))
-            start = i + 1u64
-        }
-    }
-    if start < n {
-        out.push((start, n))
+    let start: u64 = 0
+    while start < data.len() {
+        let lf = std.bytes.find_byte(data, start, data.len(), '\n')
+        let end = std.num.min(lf + 1, data.len())
+        out.push((start, end))
+        start = end
     }
     out
 }

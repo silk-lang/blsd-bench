@@ -85,11 +85,11 @@
 -        let s = src.row(y);
 +        let s = src.scanline(y);
          for x in 0..src.width {
--            let d = &mut dst.row_mut(x)[4 * y..4 * y + 4];
-+            let d = &mut dst.scanline_mut(x)[4 * y..4 * y + 4];
-             d[0] = s[4 * x];
-             d[1] = s[4 * x + 1];
-             d[2] = s[4 * x + 2];
+-            dst.row_mut(x)[4 * y..4 * y + 4].copy_from_slice(&s[4 * x..4 * x + 4]);
++            dst.scanline_mut(x)[4 * y..4 * y + 4].copy_from_slice(&s[4 * x..4 * x + 4]);
+         }
+     }
+ }
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -107,7 +107,7 @@ impl Buf {

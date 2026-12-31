@@ -1,12 +1,11 @@
 namespace imgb
 
-// Vector kernels (spec/m3.md): strictly 128-bit std.simd types (u32x4, i16x8, u8x16).
-// Compiled with BLOOD_CPU=generic (SSE2 baseline, no AVX2/FMA/BMI2).
+// Vector kernels (spec/m3.md): std.simd types, 4 pixels per step.
+// Compiled with BLOOD_CPU=generic (SSE2 baseline, no AVX2/FMA/BMI2), where the
+// sixteen lanes of an i16x16 are two 128-bit registers.
 // Tails use the portable scalar formulas.
-// Note: Blood std.simd provides u32x4, i16x8, and u8x16 (no u16x8 wrapper
-// or widen/narrow intrinsics), so gray and composite use u32x4 (4 pixels/step),
-// blur horizontal uses u32x4 interleaved into RGBA8 u16x8 layout, and blur vertical
-// uses i16x8 with logical shift via `(s >> 8) & 255` and pack to u8x16.
+// Note: Blood std.simd has no unsigned 16-bit lanes, so a sum above 32767 is a
+// negative i16 and its high byte is `(s >> 8) & 255`.
 
 pub const KERNEL: str = "blood-simd-128"
 
@@ -60,26 +59,46 @@ pub fn gray_vector(src: [u8], sm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
     }
 }
 
+// The high byte of every lane.
+fn high_bytes(v: simd<i16, 16>) -> simd<i16, 16> {
+    (v >> 8i16) & std.simd.i16x16.splat(255i16)
+}
+
+// The low byte of every lane.
+fn low_bytes(v: simd<i16, 16>) -> simd<u8, 16> {
+    let a: [i16; 16] = v.to_array()
+    std.simd.u8x16.from_array([
+        a[0].to_u8(), a[1].to_u8(), a[2].to_u8(), a[3].to_u8(), a[4].to_u8(), a[5].to_u8(), a[6].to_u8(), a[7].to_u8(),
+        a[8].to_u8(), a[9].to_u8(), a[10].to_u8(), a[11].to_u8(), a[12].to_u8(), a[13].to_u8(), a[14].to_u8(), a[15].to_u8(),
+    ])
+}
+
+// The alpha of each pixel in all four of its bytes.
+fn alphas(v: simd<u8, 16>) -> simd<u8, 16> {
+    let a: [u8; 16] = v.to_array()
+    std.simd.u8x16.from_array([
+        a[3], a[3], a[3], a[3], a[7], a[7], a[7], a[7],
+        a[11], a[11], a[11], a[11], a[15], a[15], a[15], a[15],
+    ])
+}
+
 @overflow(wrap)
 fn composite_vector_row(bs: [u8], fs: [u8], mut d: [u8], w: u64) {
-    let m8: simd<u32, 4> = std.simd.u32x4.splat(255u32)
-    let ma: simd<u32, 4> = std.simd.u32x4.splat(0xff000000u32)
-    let rnd: simd<u32, 4> = std.simd.u32x4.splat(128u32)
+    let full: simd<i16, 16> = std.simd.i16x16.splat(255i16)
+    let rnd: simd<i16, 16> = std.simd.i16x16.splat(128i16)
+    let opaque: simd<u8, 16> = std.simd.u8x16.from_array([
+        0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8,
+    ])
     let x: u64 = 0u64
     while x + 4u64 <= w {
         let p = 4u64 * x
-        let f: simd<u32, 4> = std.simd.u32x4.load(fs, p)
-        let b: simd<u32, 4> = std.simd.u32x4.load(bs, p)
-        let a: simd<u32, 4> = f >> 24u32
-        let na: simd<u32, 4> = m8 - a
-        let ur: simd<u32, 4> = (f & m8) * a + (b & m8) * na + rnd
-        let or_: simd<u32, 4> = (ur + (ur >> 8u32)) >> 8u32
-        let ug: simd<u32, 4> = ((f >> 8u32) & m8) * a + ((b >> 8u32) & m8) * na + rnd
-        let og: simd<u32, 4> = (ug + (ug >> 8u32)) >> 8u32
-        let ub: simd<u32, 4> = ((f >> 16u32) & m8) * a + ((b >> 16u32) & m8) * na + rnd
-        let ob: simd<u32, 4> = (ub + (ub >> 8u32)) >> 8u32
-        let o: simd<u32, 4> = or_ | (og << 8u32) | (ob << 16u32) | ma
-        std.simd.u32x4.store(o, mut d, p)
+        let over: simd<u8, 16> = std.simd.u8x16.load(fs, p)
+        let f: simd<i16, 16> = std.simd.i16x16.widen_u8(over)
+        let b: simd<i16, 16> = std.simd.i16x16.widen_u8(std.simd.u8x16.load(bs, p))
+        let a: simd<i16, 16> = std.simd.i16x16.widen_u8(alphas(over))
+        let u: simd<i16, 16> = f * a + b * (full - a) + rnd
+        let o: simd<u8, 16> = low_bytes(high_bytes(u + high_bytes(u))) | opaque
+        std.simd.u8x16.store(o, mut d, p)
         x = x + 4u64
     }
     while x < w {
@@ -94,7 +113,7 @@ fn composite_vector_row(bs: [u8], fs: [u8], mut d: [u8], w: u64) {
     }
 }
 
-// 4 pixels per step in 32-bit lanes using the spec/m3.md div-255 identity:
+// 4 pixels per step in 16-bit lanes using the spec/m3.md div-255 identity:
 // u = fg*a + bg*(255-a) + 128; (u + (u >> 8)) >> 8 == floor((t + 127) / 255).
 @overflow(wrap)
 pub fn composite_vector(bg: [u8], bm: ImgMeta, fg: [u8], fm: ImgMeta, mut dst: [u8], dm: ImgMeta) {
@@ -131,59 +150,56 @@ fn scalar_h(s: [u8], w: u64, x: u64, mut tmp: [u8], base_bytes: u64) {
     }
 }
 
+// a + 4b + 6c + 4d + e
 @overflow(wrap)
-fn blur_vector_row(tmp: [u8], r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, mut d: [u8], n: u64) {
-    let rnd: simd<i16, 8> = std.simd.i16x8.splat(128i16)
-    let m8_16: simd<i16, 8> = std.simd.i16x8.splat(255i16)
+fn binomial(a: simd<i16, 16>, b: simd<i16, 16>, c: simd<i16, 16>, d: simd<i16, 16>, e: simd<i16, 16>) -> simd<i16, 16> {
+    a + e + ((b + d) << 2i16) + (c << 2i16) + (c << 1i16)
+}
+
+// The 16 channels from byte `at` on.
+fn widened(s: [u8], at: u64) -> simd<i16, 16> {
+    std.simd.i16x16.widen_u8(std.simd.u8x16.load(s, at))
+}
+
+@overflow(wrap)
+fn blur_vector_row(r0: [u8], r1: [u8], r2: [u8], r3: [u8], r4: [u8], mut d: [u8], n: u64) {
+    let rnd: simd<i16, 16> = std.simd.i16x16.splat(128i16)
     let i: u64 = 0u64
     while i + 16u64 <= n {
-        let j0 = i * 2u64
-        let a0: simd<i16, 8> = std.simd.i16x8.load(tmp, r0 + j0)
-        let b0: simd<i16, 8> = std.simd.i16x8.load(tmp, r1 + j0)
-        let c0: simd<i16, 8> = std.simd.i16x8.load(tmp, r2 + j0)
-        let d0: simd<i16, 8> = std.simd.i16x8.load(tmp, r3 + j0)
-        let e0: simd<i16, 8> = std.simd.i16x8.load(tmp, r4 + j0)
-        let s0: simd<i16, 8> = a0 + e0 + ((b0 + d0) << 2i16) + (c0 << 2i16) + (c0 << 1i16) + rnd
-        let o0: [i16; 8] = ((s0 >> 8i16) & m8_16).to_array()
-
-        let j1 = j0 + 16u64
-        let a1: simd<i16, 8> = std.simd.i16x8.load(tmp, r0 + j1)
-        let b1: simd<i16, 8> = std.simd.i16x8.load(tmp, r1 + j1)
-        let c1: simd<i16, 8> = std.simd.i16x8.load(tmp, r2 + j1)
-        let d1: simd<i16, 8> = std.simd.i16x8.load(tmp, r3 + j1)
-        let e1: simd<i16, 8> = std.simd.i16x8.load(tmp, r4 + j1)
-        let s1: simd<i16, 8> = a1 + e1 + ((b1 + d1) << 2i16) + (c1 << 2i16) + (c1 << 1i16) + rnd
-        let o1: [i16; 8] = ((s1 >> 8i16) & m8_16).to_array()
-
-        let packed: simd<u8, 16> = std.simd.u8x16.from_array([
-            o0[0].to_u8(), o0[1].to_u8(), o0[2].to_u8(), o0[3].to_u8(),
-            o0[4].to_u8(), o0[5].to_u8(), o0[6].to_u8(), o0[7].to_u8(),
-            o1[0].to_u8(), o1[1].to_u8(), o1[2].to_u8(), o1[3].to_u8(),
-            o1[4].to_u8(), o1[5].to_u8(), o1[6].to_u8(), o1[7].to_u8(),
-        ])
-        std.simd.u8x16.store_slice(packed, mut d, i)
+        let j = i * 2u64
+        let s = binomial(
+            std.simd.i16x16.load(r0, j),
+            std.simd.i16x16.load(r1, j),
+            std.simd.i16x16.load(r2, j),
+            std.simd.i16x16.load(r3, j),
+            std.simd.i16x16.load(r4, j),
+        )
+        std.simd.u8x16.store(low_bytes(high_bytes(s + rnd)), mut d, i)
         i = i + 16u64
     }
     while i < n {
         let j = i * 2u64
-        let s = read_u16_le(tmp, r0 + j) + 4u32 * read_u16_le(tmp, r1 + j)
-            + 6u32 * read_u16_le(tmp, r2 + j) + 4u32 * read_u16_le(tmp, r3 + j)
-            + read_u16_le(tmp, r4 + j)
+        let s = read_u16_le(r0, j) + 4u32 * read_u16_le(r1, j) + 6u32 * read_u16_le(r2, j)
+            + 4u32 * read_u16_le(r3, j) + read_u16_le(r4, j)
         d[i] = ((s + 128u32) >> 8u32).to_u8()
         i = i + 1u64
     }
 }
 
-// Horizontal: 4 interior pixels per step (128-bit u32x4 loads at -8, -4, 0, +4, +8),
-// interleaved into RGBA8 u16 little-endian bytes in `tmp` (W*H*8 bytes).
-// Vertical: 16 bytes (4 pixels) per step using two 128-bit i16x8 halves,
-// logical shift via `(s >> 8i16) & 255i16`, packed to u8x16.
+// The row of sums nearest to `y`: `size` bytes.
+fn sum_bytes(tmp: [u8], y: i64, h: u64, size: u64) -> [u8] from { tmp } {
+    let o = clamp_index(y, h) * size
+    tmp[o..o + size]
+}
+
+// Horizontal: 4 interior pixels per step (16-byte loads at -8, -4, 0, +4, +8),
+// the sums as u16 little-endian bytes in `tmp` (W*H*8 bytes).
+// Vertical: 16 bytes (4 pixels) per step.
 @overflow(wrap)
 pub fn blur_vector(src: [u8], sm: ImgMeta, mut tmp: [u8], mut dst: [u8], dm: ImgMeta) {
     let w = sm.width
     let h = sm.height
     let row_u16_bytes = w * 8u64
-    let m8_32: simd<u32, 4> = std.simd.u32x4.splat(255u32)
     for y in 0u64..h {
         let s = row(src, sm, y)
         let base_bytes = y * row_u16_bytes
@@ -194,47 +210,8 @@ pub fn blur_vector(src: [u8], sm: ImgMeta, mut tmp: [u8], mut dst: [u8], dm: Img
         }
         while x + 6u64 <= w {
             let p = 4u64 * x
-            let va: simd<u32, 4> = std.simd.u32x4.load(s, p - 8u64)
-            let vb: simd<u32, 4> = std.simd.u32x4.load(s, p - 4u64)
-            let vc: simd<u32, 4> = std.simd.u32x4.load(s, p)
-            let vd: simd<u32, 4> = std.simd.u32x4.load(s, p + 4u64)
-            let ve: simd<u32, 4> = std.simd.u32x4.load(s, p + 8u64)
-
-            let ra = va & m8_32
-            let rb = vb & m8_32
-            let rc = vc & m8_32
-            let rd = vd & m8_32
-            let re = ve & m8_32
-            let r = ra + re + ((rb + rd) << 2u32) + (rc << 2u32) + (rc << 1u32)
-
-            let ga = (va >> 8u32) & m8_32
-            let gb = (vb >> 8u32) & m8_32
-            let gc = (vc >> 8u32) & m8_32
-            let gd = (vd >> 8u32) & m8_32
-            let ge = (ve >> 8u32) & m8_32
-            let g = ga + ge + ((gb + gd) << 2u32) + (gc << 2u32) + (gc << 1u32)
-
-            let ba_c = (va >> 16u32) & m8_32
-            let bb = (vb >> 16u32) & m8_32
-            let bc = (vc >> 16u32) & m8_32
-            let bd = (vd >> 16u32) & m8_32
-            let be = (ve >> 16u32) & m8_32
-            let b = ba_c + be + ((bb + bd) << 2u32) + (bc << 2u32) + (bc << 1u32)
-
-            let aa = va >> 24u32
-            let ab = vb >> 24u32
-            let ac = vc >> 24u32
-            let ad = vd >> 24u32
-            let ae = ve >> 24u32
-            let a = aa + ae + ((ab + ad) << 2u32) + (ac << 2u32) + (ac << 1u32)
-
-            let rg: [u32; 4] = (r | (g << 16u32)).to_array()
-            let ba: [u32; 4] = (b | (a << 16u32)).to_array()
-            let lo: simd<u32, 4> = std.simd.u32x4.from_array([rg[0], ba[0], rg[1], ba[1]])
-            let hi: simd<u32, 4> = std.simd.u32x4.from_array([rg[2], ba[2], rg[3], ba[3]])
-            let out_off = base_bytes + p * 2u64
-            std.simd.u32x4.store(lo, mut tmp, out_off)
-            std.simd.u32x4.store(hi, mut tmp, out_off + 16u64)
+            let sums = binomial(widened(s, p - 8u64), widened(s, p - 4u64), widened(s, p), widened(s, p + 4u64), widened(s, p + 8u64))
+            std.simd.i16x16.store(sums, mut tmp, base_bytes + p * 2u64)
             x = x + 4u64
         }
         while x < w {
@@ -246,12 +223,12 @@ pub fn blur_vector(src: [u8], sm: ImgMeta, mut tmp: [u8], mut dst: [u8], dm: Img
     let n = w * 4u64
     for y in 0u64..h {
         let yi = y.to_i64()
-        let r0 = clamp_index(yi - 2i64, h) * row_u16_bytes
-        let r1 = clamp_index(yi - 1i64, h) * row_u16_bytes
-        let r2 = y * row_u16_bytes
-        let r3 = clamp_index(yi + 1i64, h) * row_u16_bytes
-        let r4 = clamp_index(yi + 2i64, h) * row_u16_bytes
+        let r0 = sum_bytes(tmp, yi - 2i64, h, row_u16_bytes)
+        let r1 = sum_bytes(tmp, yi - 1i64, h, row_u16_bytes)
+        let r2 = sum_bytes(tmp, yi, h, row_u16_bytes)
+        let r3 = sum_bytes(tmp, yi + 1i64, h, row_u16_bytes)
+        let r4 = sum_bytes(tmp, yi + 2i64, h, row_u16_bytes)
         let o = y * dm.stride
-        blur_vector_row(tmp, r0, r1, r2, r3, r4, mut dst[o..o + dm.width * 4u64], n)
+        blur_vector_row(r0, r1, r2, r3, r4, mut dst[o..o + n], n)
     }
 }

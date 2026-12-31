@@ -829,7 +829,7 @@
  }
  
  /// The target of a symbolic link.
-@@ -317,9 +317,14 @@ pub fn dest_pairs(ops: &[Vec<u8>]) -> Result<Pairs, i32> {
+@@ -326,9 +326,14 @@ pub fn dest_pairs(ops: &[Vec<u8>]) -> Result<Pairs, i32> {
      Ok(vec![(srcs[0].clone(), dest.clone())])
  }
  
@@ -847,7 +847,7 @@
  }
  
  /// Opens p for writing with extra open flags, creating it with `mode`
-@@ -336,7 +341,7 @@ pub fn put_file(name: &[u8], data: &[u8]) -> bool {
+@@ -345,7 +350,7 @@ pub fn put_file(name: &[u8], data: &[u8]) -> bool {
      match open_write(name, true, 0o666, 0).and_then(|mut f| f.write_all(data)) {
          Ok(()) => true,
          Err(e) => {
@@ -856,7 +856,7 @@
              false
          }
      }
-@@ -354,7 +359,7 @@ pub fn remove_tree(p: &[u8], force: bool) -> bool {
+@@ -363,7 +368,7 @@ pub fn remove_tree(p: &[u8], force: bool) -> bool {
              Ok(m) => m,
              Err(e) => {
                  if !(force && e.kind() == io::ErrorKind::NotFound) {
@@ -865,7 +865,7 @@
                      ok = false;
                  }
                  continue;
-@@ -363,13 +368,13 @@ pub fn remove_tree(p: &[u8], force: bool) -> bool {
+@@ -372,13 +377,13 @@ pub fn remove_tree(p: &[u8], force: bool) -> bool {
          if m.is_dir() {
              ok = remove_tree(&c, force) && ok;
          } else if let Err(e) = fs::remove_file(path(&c)) {
@@ -881,7 +881,7 @@
          }
          return false;
      }
-@@ -423,15 +428,15 @@ pub fn real_path_lenient(p: &[u8]) -> Vec<u8> {
+@@ -432,15 +437,15 @@ pub fn real_path_lenient(p: &[u8]) -> Vec<u8> {
      resolved
  }
  
@@ -900,7 +900,7 @@
          *failed = true;
      }
  }
-@@ -441,12 +446,12 @@ fn set_attrs(dst: &[u8], m: &Metadata, failed: &mut bool) {
+@@ -450,12 +455,12 @@ fn set_attrs(dst: &[u8], m: &Metadata, failed: &mut bool) {
  pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bool) {
      let m = match if rec { lstat(src) } else { stat(src) } {
          Ok(m) => m,
@@ -915,7 +915,7 @@
              }
              let rs = real_path_lenient(src);
              let rd = real_path_lenient(dst);
-@@ -464,7 +469,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+@@ -473,7 +478,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
              }
              if let Err(e) = make_dir(dst, mode_bits(&m) & 0o777) {
                  if !(e.kind() == io::ErrorKind::AlreadyExists && is_dir(dst)) {
@@ -924,7 +924,7 @@
                  }
              }
              match list_dir(src) {
-@@ -474,7 +479,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+@@ -483,7 +488,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
                      }
                  }
                  Err(e) => {
@@ -933,7 +933,7 @@
                      *failed = true;
                  }
              }
-@@ -494,7 +499,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+@@ -503,7 +508,7 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
              }
              let data = match read_file(src) {
                  Ok(d) => d,
@@ -942,7 +942,7 @@
              };
              if !put_file(dst, &data) {
                  *failed = true;
-@@ -505,17 +510,17 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
+@@ -514,17 +519,17 @@ pub fn copy_entry(src: &[u8], dst: &[u8], rec: bool, keep: bool, failed: &mut bo
          Kind::Symlink if rec => {
              let made = read_link(src).and_then(|t| std::os::unix::fs::symlink(OsStr::from_bytes(&t), path(dst)));
              if let Err(e) = made {
@@ -965,7 +965,7 @@
  }
 --- a/src/shared/lines.rs
 +++ b/src/shared/lines.rs
-@@ -12,6 +12,8 @@ pub struct Lines<'a, R = Input> {
+@@ -25,6 +25,8 @@ pub struct Lines<'a, R = Input> {
      start: usize,
      end: usize,
      eof: bool,
@@ -974,7 +974,7 @@
  }
  
  impl<'a> Lines<'a> {
-@@ -24,7 +26,7 @@ impl<'a> Lines<'a> {
+@@ -37,7 +39,7 @@ impl<'a> Lines<'a> {
  impl<'a, R: Read> Lines<'a, R> {
      /// Lines of src; read errors are reported for operand.
      pub fn new(src: R, operand: &'a [u8]) -> Self {
@@ -983,7 +983,7 @@
      }
  
      /// The next line (valid until the next call), None at end of input;
-@@ -52,7 +54,8 @@ impl<'a, R: Read> Lines<'a, R> {
+@@ -65,7 +67,8 @@ impl<'a, R: Read> Lines<'a, R> {
                  self.buf.resize(self.buf.len() * 2, 0);
              }
              scan = self.end;
@@ -995,7 +995,7 @@
          }
 --- a/src/shared/stream.rs
 +++ b/src/shared/stream.rs
-@@ -129,44 +129,61 @@ pub fn open(operand: &[u8]) -> io::Result<Input> {
+@@ -150,44 +150,61 @@ pub fn open(operand: &[u8]) -> io::Result<Input> {
      File::open(OsStr::from_bytes(operand)).map(Input::File)
  }
  

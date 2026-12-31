@@ -2,164 +2,125 @@ namespace siteb.links
 
 // Link resolution across pages (spec/m2.md section 6), from page facts only.
 
+/// A link's address, in the text of the page's addresses.
+@derive(Copy)
 pub struct Resolved {
-    pub href: Vec<u8>,
-    pub target: Option<u64>,
+    pub href: siteb.text.Span,
+    /// Index of the target in the map of published pages (links to pages only).
+    pub target: u64,
 }
 
-fn split_slash_spans(data: [u8]) -> Vec<siteb.text.Span> {
-    let out = Vec.new<siteb.text.Span>()
-    let n = data.len()
-    let start: u64 = 0u64
-    let i: u64 = 0u64
-    while i < n {
-        if data[i] == 47u8 {
-            out.push(siteb.text.span_new(start, i))
-            start = i + 1u64
-        }
-        i = i + 1u64
-    }
-    out.push(siteb.text.span_new(start, n))
-    out
-}
-
+/// Relative URL from a page at `from` to `to` (both site-relative URLs).
 pub fn relative_url(mut out: Vec<u8>, from: [u8], to: [u8]) {
-    let fparts = split_slash_spans(from)
-    let tparts = split_slash_spans(to)
-    let fdir_len = if fparts.len() > 0u64 { fparts.len() - 1u64 } else { 0u64 }
-    let tdir_len = if tparts.len() > 0u64 { tparts.len() - 1u64 } else { 0u64 }
-    let k: u64 = 0u64
-    while k < fdir_len && k < tdir_len && siteb.text.bytes_eq(fparts[k].of(from), tparts[k].of(to)) {
-        k = k + 1u64
+    // What both have up to their last common slash.
+    let shared = std.bytes.common_prefix_len(from, to)
+    while shared > 0u64 && from[shared - 1u64] != 47u8 {
+        shared = shared - 1u64
     }
-    let up = k
-    while up < fdir_len {
+    let up = std.bytes.count_byte(from[shared..from.len()], 47u8)
+    while up > 0u64 {
         out.push_str("../")
-        up = up + 1u64
+        up = up - 1u64
     }
-    let i = k
-    while i < tparts.len() {
-        if i > k {
-            out.push_byte(47u8)
-        }
-        out.push_bytes(tparts[i].of(to))
-        i = i + 1u64
-    }
+    out.push_bytes(to[shared..to.len()])
 }
 
 fn is_external(dest: [u8]) -> bool {
-    siteb.text.find_three(dest, 58u8, 47u8, 47u8) || siteb.text.bytes_starts_with(dest, "mailto:")
+    siteb.text.find(dest, "://", 0u64) is .Some(_) || siteb.text.bytes_starts_with(dest, "mailto:")
 }
 
-pub fn resolve(pages: [siteb.facts.Facts], pi: u64, published: Map<Vec<u8>, u64>) -> (Vec<Resolved>, u64) fails { siteb.diag.SiteError } {
-    let rel: [u8] = pages[pi].rel.view_of()
-    let rel_parts = split_slash_spans(rel)
-    let rel_dirs = Vec.new<siteb.text.Span>()
-    // Drop leading "content" and trailing filename.
-    if rel_parts.len() > 2u64 {
-        let di: u64 = 1u64
-        while di < rel_parts.len() - 1u64 {
-            rel_dirs.push(rel_parts[di])
-            di = di + 1u64
-        }
+const ROOT: str = "content"
+
+/// The page path that `path` leads to from the page `rel`. False if it leads
+/// out of the content folder.
+fn target_path(mut key: Vec<u8>, rel: [u8], path: [u8]) -> bool {
+    key.clear()
+    if path.len() > 0u64 && path[0u64] == 47u8 {
+        key.push_str(ROOT)
+    } else {
+        key.push_bytes(siteb.discover.parent_bytes(rel))
     }
-    let out = Vec.with_capacity<Resolved>(pages[pi].links.len())
+    let start: u64 = 0u64
+    while start <= path.len() {
+        let end = std.bytes.find_byte(path, start, path.len(), 47u8)
+        let s: [u8] = path[start..end]
+        if siteb.text.bytes_eq(s, "..") {
+            if key.len() == ROOT.len() {
+                return false
+            }
+            let up = siteb.discover.parent_bytes(key.view_of()).len()
+            key.truncate(up)
+        } else if s.len() > 0u64 && !siteb.text.bytes_eq(s, ".") {
+            key.push_byte(47u8)
+            key.push_bytes(s)
+        }
+        start = end + 1u64
+    }
+    true
+}
+
+/// Resolves every link of `pages[pi]`. `published` maps a page path to its
+/// index. Returns the count of resolved internal links. The resolutions go to
+/// `out`, in the order of the page's links, with their text in `hrefs`; a page
+/// from the cache is only checked, as its body has them already.
+pub fn resolve(
+    pages: [siteb.facts.Facts],
+    pi: u64,
+    published: Map<[u8], u64>,
+    mut out: Vec<Resolved>,
+    mut hrefs: Vec<u8>,
+) -> u64 fails { siteb.diag.SiteError } {
+    let rel: [u8] = pages[pi].rel
+    let parsed = pages[pi].reparsed
+    out.clear()
+    hrefs.clear()
     let count: u64 = 0u64
     let key = Vec.new<u8>()
-    let segs = Vec.new<Vec<u8>>()
     for l in pages[pi].links {
-        let dest: [u8] = l.dest.view_of()
-        if !l.xref {
-            if is_external(dest) {
-                out.push(Resolved { href: siteb.text.clone_bytes(dest), target: .None })
-                continue
+        let dest: [u8] = l.dest.of(pages[pi].file)
+        let path_end = std.bytes.find_byte(dest, 0u64, dest.len(), 35u8)
+        let path: [u8] = dest[0u64..path_end]
+        // Whether the address stays as it is.
+        let as_is = false
+        if !l.xref && is_external(dest) {
+            as_is = true
+        } else if !l.xref && path_end == 0u64 && dest.len() > 0u64 {
+            if pages[pi].anchors.index_of_slice_opt(dest[1u64..dest.len()]) is .None {
+                fail siteb.diag.make_err(.BrokenAnchor, rel, l.offset)
             }
-            if dest.len() > 0u64 && dest[0u64] == 35u8 {
-                let anchor: [u8] = dest[1u64..dest.len()]
-                if pages[pi].anchors.index_of_slice_opt(anchor) is .None {
-                    fail siteb.diag.make_err(.BrokenAnchor, rel, l.offset)
-                }
-                out.push(Resolved { href: siteb.text.clone_bytes(dest), target: .None })
-                count = count + 1u64
-                continue
-            }
-        }
-        let p: [u8] = dest
-        let has_frag = false
-        let frag_start: u64 = 0u64
-        match siteb.text.find_byte(dest, 35u8, 0u64) {
-            .Some(h) => {
-                p = dest[0u64..h]
-                has_frag = true
-                frag_start = h + 1u64
-            }
-            .None => {}
-        }
-        if !siteb.text.bytes_ends_with(p, ".md") {
+            count = count + 1u64
+            as_is = true
+        } else if !siteb.text.bytes_ends_with(path, ".md") {
             if l.xref {
                 fail siteb.diag.make_err(.BrokenLink, rel, l.offset)
             }
-            out.push(Resolved { href: siteb.text.clone_bytes(dest), target: .None })
+            as_is = true
+        }
+        if as_is {
+            if parsed {
+                let start = hrefs.len()
+                hrefs.push_bytes(dest)
+                out.push(Resolved { href: siteb.text.span_new(start, hrefs.len()), target: 0u64 })
+            }
             continue
         }
-        segs.clear()
-        let path_start: u64 = 0u64
-        if p.len() > 0u64 && p[0u64] == 47u8 {
-            while path_start < p.len() && p[path_start] == 47u8 {
-                path_start = path_start + 1u64
-            }
-        } else {
-            for ds in rel_dirs {
-                segs.push(siteb.text.clone_bytes(ds.of(rel)))
-            }
-        }
-        let sub_path: [u8] = p[path_start..p.len()]
-        let parts = split_slash_spans(sub_path)
-        let bad = false
-        for sp in parts {
-            let s: [u8] = sp.of(sub_path)
-            if s.len() == 0u64 || siteb.text.bytes_eq(s, ".") {
-            } else if siteb.text.bytes_eq(s, "..") {
-                if segs.len() == 0u64 {
-                    bad = true
-                    break
-                }
-                let _ = try segs.pop()
-            } else {
-                segs.push(siteb.text.clone_bytes(s))
-            }
-        }
-        let target: Option<u64> = .None
-        if !bad && segs.len() > 0u64 {
-            key.clear()
-            key.push_str("content")
-            for seg in segs {
-                key.push_byte(47u8)
-                key.push_bytes(seg.view_of())
-            }
-            match published.index_of_slice_opt(key.view_of()) {
-                .Some(idx) => { target = .Some(published.values_view()[idx]) }
-                .None => {}
-            }
-        }
-        let .Some(t) = target else {
+        if !target_path(mut key, rel, path) {
             fail siteb.diag.make_err(.BrokenLink, rel, l.offset)
         }
-        if has_frag {
-            let f: [u8] = dest[frag_start..dest.len()]
-            if pages[t].anchors.index_of_slice_opt(f) is .None {
-                fail siteb.diag.make_err(.BrokenAnchor, rel, l.offset)
-            }
+        let .Some(at) = published.index_of_opt(key.view_of()) else {
+            fail siteb.diag.make_err(.BrokenLink, rel, l.offset)
         }
-        let href = Vec.new<u8>()
-        relative_url(mut href, pages[pi].url.view_of(), pages[t].url.view_of())
-        if has_frag {
-            href.push_byte(35u8)
-            href.push_bytes(dest[frag_start..dest.len()])
+        let t = published.values_view()[at]
+        if path_end < dest.len() && pages[t].anchors.index_of_slice_opt(dest[path_end + 1u64..dest.len()]) is .None {
+            fail siteb.diag.make_err(.BrokenAnchor, rel, l.offset)
         }
-        let opt_target: Option<u64> = if l.xref { .Some(t) } else { .None }
-        out.push(Resolved { href, target: opt_target })
         count = count + 1u64
+        if parsed {
+            let start = hrefs.len()
+            relative_url(mut hrefs, pages[pi].url.view_of(), pages[t].url.view_of())
+            hrefs.push_bytes(dest[path_end..dest.len()])
+            out.push(Resolved { href: siteb.text.span_new(start, hrefs.len()), target: at })
+        }
     }
-    (out, count)
+    count
 }

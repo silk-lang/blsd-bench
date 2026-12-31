@@ -210,6 +210,6 @@ pub fn run_trace(move db: Db, text: [u8], latencies: bool) -> TraceOutcome needs
     let digest: u64 = eng.out.fnv_hash
     let rows: u64 = eng.out.fnv_lines
     let stats: Stats = eng.db.pager.stats
-    eng.db.close()
+    eng.db.pager.close_written()?
     TraceOutcome { digest, rows, ops, batch_ns, lat: move lat, stats }
 }

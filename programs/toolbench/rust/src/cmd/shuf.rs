@@ -1,6 +1,7 @@
 //! shuf [-n COUNT] [-s SEED] [-i LO-HI | FILE] (spec/full.md): Fisher–Yates
 //! with SplitMix64.
 
+use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::shared::lines;
@@ -32,7 +33,7 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
         None => SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64),
     };
     let data;
-    let mut items: Vec<Vec<u8>> = match p.value(b'i') {
+    let mut items: Vec<Cow<[u8]>> = match p.value(b'i') {
         Some(range) => {
             let ops = p.operands(0, 0)?;
             debug_assert!(ops.is_empty());
@@ -41,11 +42,11 @@ fn run(args: &[Vec<u8>]) -> Result<i32, i32> {
                 (lo <= hi).then_some((lo, hi))
             });
             let (lo, hi) = bounds.ok_or_else(|| opts::invalid_argument(range))?;
-            (lo..=hi).map(|v| v.to_string().into_bytes()).collect()
+            (lo..=hi).map(|v| v.to_string().into_bytes().into()).collect()
         }
         None => {
             data = stream::read_input(p.single_input()?)?;
-            lines::split(&data).map(|l| lines::content(l).to_vec()).collect()
+            lines::split(&data).map(|l| lines::content(l).into()).collect()
         }
     };
     let mut rng = SplitMix64(seed);

@@ -1,6 +1,6 @@
 --- a/src/escape.silk
 +++ b/src/escape.silk
-@@ -6,7 +6,7 @@ fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+@@ -6,7 +6,7 @@
    var run: usize = 0
    for (var i: usize = 0; i < text.len; i++) {
      var c = text[i]
@@ -9,7 +9,7 @@
      if (i > run) { _ = out.pushBytes(text[run..i]) }
      if (c == '&') {
        _ = out.pushStr("&amp;")
-@@ -16,20 +16,22 @@ fn escapeImpl(out: &mut ByteBuf, text: &[u8], apos: bool) {
+@@ -16,20 +16,22 @@
        _ = out.pushStr("&gt;")
      } else if (c == '"') {
        _ = out.pushStr("&quot;")
@@ -37,7 +37,7 @@
  }
 --- a/src/main.silk
 +++ b/src/main.silk
-@@ -13,7 +13,7 @@ import discover { writeWhole }
+@@ -13,7 +13,7 @@
  const NO_VALUE: usize = 0xffffffffffffffff
  
  fn usage() -> i32 {
@@ -48,7 +48,7 @@
  
 --- a/src/page.silk
 +++ b/src/page.silk
-@@ -54,7 +54,7 @@ impl Page {
+@@ -54,7 +54,7 @@
    }
  }
  
@@ -57,7 +57,7 @@
  /// the table of contents.
  fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
    var n = p.doc.nodes.len()
-@@ -75,7 +75,7 @@ fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
+@@ -75,7 +75,7 @@
      while (p.hasAnchor(s.asBytes())) {
        s.clear()
        _ = s.pushBytes(base.asBytes())
@@ -68,7 +68,7 @@
      }
 --- a/src/render.silk
 +++ b/src/render.silk
-@@ -13,7 +13,7 @@ fn pushLevel(out: &mut ByteBuf, level: u8) {
+@@ -13,7 +13,7 @@
    _ = out.push('0' + level)
  }
  
@@ -77,7 +77,7 @@
    var doc = &p.doc
    var nd = doc.node(i)
    if (nd.kind == Kind.Heading) {
-@@ -22,6 +22,11 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -22,6 +22,11 @@
      _ = out.html.pushStr(" id=\"")
      _ = out.html.pushBytes(p.slugs.asSlice()[nd.slug].asBytes())
      _ = out.html.pushStr("\">")
@@ -89,7 +89,7 @@
      renderInline(doc, nd.inl, out)
      _ = out.html.pushStr("</h")
      pushLevel(&mut out.html, nd.level)
-@@ -53,7 +58,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -53,7 +58,7 @@
        var c = nd.firstChild
        while (c != NONE) {
          if (c != nd.firstChild) { _ = out.html.push('\n') }
@@ -98,7 +98,7 @@
          c = doc.node(c).nextSibling
        }
        _ = out.html.pushStr("\n</blockquote>")
-@@ -79,7 +84,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -79,7 +84,7 @@
          if (c == doc.node(it).firstChild && cn.kind == Kind.Paragraph) {
            renderInline(doc, cn.inl, out)
          } else {
@@ -107,7 +107,7 @@
          }
          c = cn.nextSibling
        }
-@@ -90,18 +95,19 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -90,18 +95,19 @@
    }
  }
  
@@ -133,7 +133,7 @@
  /// Appends the table of contents (nothing when it is empty).
 --- a/src/site.silk
 +++ b/src/site.silk
-@@ -324,7 +324,7 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
+@@ -324,7 +324,7 @@
      if (pi != NONE) {
        apply(&mut pages.asMutSlice()[pi], &mut res)
        var fm = &mut all.asMutSlice()[pubs[k]]

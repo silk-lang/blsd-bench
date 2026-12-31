@@ -248,7 +248,9 @@ pub fn advance_cycles(mut gb: gbrun.gb.Gb, cycles_in: u8) {
     }
 
     gbrun.joypad.joypad_run(mut gb, cycles.to_u32())
-    gbrun.apu.apu_run(mut gb, false)
+    if gbrun.apu.apu_is_due(gb) {
+        gbrun.apu.apu_run(mut gb, false)
+    }
     gbrun.display.display_run(mut gb, cycles.to_u32(), false)
     if !gb.s.stopped {
         gbrun.memory.dma_run(mut gb)

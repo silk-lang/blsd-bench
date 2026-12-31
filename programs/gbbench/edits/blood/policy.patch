@@ -1,6 +1,6 @@
 --- a/src/timing.blood
 +++ b/src/timing.blood
-@@ -265,7 +265,12 @@ pub fn emulate_timer_glitch(mut gb: gbrun.gb.Gb, old_tac: u8, new_tac: u8) {
+@@ -267,7 +267,12 @@ pub fn emulate_timer_glitch(mut gb: gbrun.gb.Gb, old_tac: u8, new_tac: u8) {
      let new_clocks: u16 = TAC_TRIGGER_BITS[(new_tac & 3u8).to_u64()]
  
      if (gb.s.div_counter & old_clocks) != 0u16 {

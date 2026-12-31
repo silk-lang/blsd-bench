@@ -28,11 +28,11 @@
      }
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -169,6 +169,7 @@
+@@ -176,6 +176,7 @@
          const Registers& reg = machine.registers();
          std::printf("cpu af=%04x bc=%04x de=%04x hl=%04x sp=%04x pc=%04x\n", reg.af, reg.bc, reg.de, reg.hl, reg.sp,
                      reg.pc);
 +        std::printf("interrupts %u\n", machine.interrupts());
      }
  
-     void dumpScreen(const std::string& path) const {
+     void finishTrace(const std::string& path) {

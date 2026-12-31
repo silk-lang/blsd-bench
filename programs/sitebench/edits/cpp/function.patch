@@ -1,19 +1,19 @@
 --- a/src/render.cpp
 +++ b/src/render.cpp
-@@ -2,6 +2,13 @@
- 
+@@ -3,6 +3,13 @@
  namespace siteb {
  namespace {
-+
+ 
 +/// The language of a code block under the name that syntax highlighters use for it.
 +std::string_view languageName(std::string_view language) {
 +    if (language == "console") return "shell-session";
 +    if (language == "sh") return "bash";
 +    return language;
 +}
- 
++
  class Renderer {
  public:
+     Renderer(std::string& out, std::vector<Body::Slot>& slots) : out_(out), slots_(slots) {}
 @@ -26,7 +33,7 @@
          out_ += "<pre><code";
          if (!c.language.empty()) {

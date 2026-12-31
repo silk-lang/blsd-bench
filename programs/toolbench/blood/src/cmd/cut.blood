@@ -1,15 +1,6 @@
 // cut -b LIST | -f LIST [-d SEP] [-s] [FILE] (spec/small.md)
 namespace toolb.cmd.cut
 
-fn find_byte(s: [u8], target: u8) -> Option<u64> {
-    for i in 0..s.len() {
-        if s[i] == target {
-            return .Some(i)
-        }
-    }
-    .None
-}
-
 fn parse_list(list: [u8]) -> Option<Vec<(u64, u64)>> {
     let max_u64: u64 = 18446744073709551615u64
     let ranges: Vec<(u64, u64)> = []
@@ -21,7 +12,7 @@ fn parse_list(list: [u8]) -> Option<Vec<(u64, u64)>> {
             end = end + 1u64
         }
         let part = list[start..end]
-        let r: (u64, u64) = match find_byte(part, 45u8) {
+        let r: (u64, u64) = match std.bytes.find_byte_opt(part, '-') {
             .None => {
                 let .Some(num) = toolb.shared.numconv.parse_positive(part) else { return .None }
                 (num, num)
@@ -92,13 +83,28 @@ fn parse_list(list: [u8]) -> Option<Vec<(u64, u64)>> {
     .Some(move merged)
 }
 
-fn is_selected(ranges: [(u64, u64)], idx: u64) -> bool {
-    for r in ranges {
-        if r.0 <= idx && idx <= r.1 {
-            return true
+/// Prints the selected fields of a line. The ranges are in order.
+fn cut_fields(content: [u8], ranges: [(u64, u64)], sep: u8, mut o: toolb.shared.stream.Out) needs { std.os.Libc } {
+    let start: u64 = 0
+    let field: u64 = 1
+    let emitted = false
+    for (first, last) in ranges {
+        while field <= last {
+            let end = std.bytes.find_byte(content, start, content.len(), sep)
+            if field >= first {
+                if emitted {
+                    o.out_byte(sep)
+                }
+                o.out(content[start..end])
+                emitted = true
+            }
+            if end == content.len() {
+                return
+            }
+            start = end + 1
+            field += 1
         }
     }
-    false
 }
 
 pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.shared.stream.Out) -> i32 needs { std.sys.Host, std.os.Libc, std.sys.FsSys, toolb.posix.Posix } {
@@ -133,17 +139,16 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     let .Some(lr) = toolb.shared.lines.open(operand.view_of(), mut d) else { return 2 }
 
     let rv = ranges.view_of()
-    let line = std.bytes.Bytes.new()
     let status = 0
     loop {
-        match lr.next_into(mut line, mut d) {
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break
             },
-            .Ok(true) => {
-                let content = toolb.shared.lines.content(line.view_of())
+            .Ok(.Some(line)) => {
+                let content = toolb.shared.lines.content(line)
                 if has_b {
                     let len = content.len()
                     for r in rv {
@@ -153,39 +158,13 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
                         let hi = if r.1 < len { r.1 } else { len }
                         o.out(content[r.0 - 1u64..hi])
                     }
-                    o.out_byte(10u8)
-                } else {
-                    if find_byte(content, sep) is .None {
-                        if only_delimited {
-                            continue
-                        }
-                        o.out(content)
-                        o.out_byte(10u8)
-                    } else {
-                        let start: u64 = 0u64
-                        let clen = content.len()
-                        let fidx: u64 = 1u64
-                        let emitted = false
-                        loop {
-                            let end = start
-                            while end < clen && content[end] != sep {
-                                end = end + 1u64
-                            }
-                            if is_selected(rv, fidx) {
-                                if emitted {
-                                    o.out_byte(sep)
-                                }
-                                o.out(content[start..end])
-                                emitted = true
-                            }
-                            if end == clen {
-                                break
-                            }
-                            start = end + 1u64
-                            fidx = fidx + 1u64
-                        }
-                        o.out_byte(10u8)
-                    }
+                    o.out_byte('\n')
+                } else if std.bytes.find_byte_opt(content, sep) is .Some(_) {
+                    cut_fields(content, rv, sep, mut o)
+                    o.out_byte('\n')
+                } else if !only_delimited {
+                    o.out(content)
+                    o.out_byte('\n')
                 }
             },
         }

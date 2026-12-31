@@ -150,45 +150,23 @@ pub fn eq_ignore_case_str(a: str, b: str) -> bool {
 }
 
 pub fn get_u32_le(p: [u8], off: u64) -> u32 {
-    let b0: u32 = p[off].to_u32()
-    let b1: u32 = p[off + 1u64].to_u32() << 8u32
-    let b2: u32 = p[off + 2u64].to_u32() << 16u32
-    let b3: u32 = p[off + 3u64].to_u32() << 24u32
-    b0 | b1 | b2 | b3
+    std.bytes.load_u32_le(p, off)
 }
 
 pub fn get_u64_le(p: [u8], off: u64) -> u64 {
-    let b0: u64 = p[off].to_u64()
-    let b1: u64 = p[off + 1u64].to_u64() << 8u64
-    let b2: u64 = p[off + 2u64].to_u64() << 16u64
-    let b3: u64 = p[off + 3u64].to_u64() << 24u64
-    let b4: u64 = p[off + 4u64].to_u64() << 32u64
-    let b5: u64 = p[off + 5u64].to_u64() << 40u64
-    let b6: u64 = p[off + 6u64].to_u64() << 48u64
-    let b7: u64 = p[off + 7u64].to_u64() << 56u64
-    b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7
+    std.bytes.load_u64_le(p, off)
 }
 
 pub fn get_i64_le(p: [u8], off: u64) -> i64 {
-    get_u64_le(p, off).to_i64()
+    std.bytes.load_i64_le(p, off)
 }
 
 pub fn put_u32_le(mut p: [u8], off: u64, v: u32) {
-    p[off] = (v & 0xFFu32).to_u8()
-    p[off + 1u64] = ((v >> 8u32) & 0xFFu32).to_u8()
-    p[off + 2u64] = ((v >> 16u32) & 0xFFu32).to_u8()
-    p[off + 3u64] = ((v >> 24u32) & 0xFFu32).to_u8()
+    std.bytes.store_u32_le_slice(mut p, off, v)
 }
 
 pub fn put_u64_le(mut p: [u8], off: u64, v: u64) {
-    p[off] = (v & 0xFFu64).to_u8()
-    p[off + 1u64] = ((v >> 8u64) & 0xFFu64).to_u8()
-    p[off + 2u64] = ((v >> 16u64) & 0xFFu64).to_u8()
-    p[off + 3u64] = ((v >> 24u64) & 0xFFu64).to_u8()
-    p[off + 4u64] = ((v >> 32u64) & 0xFFu64).to_u8()
-    p[off + 5u64] = ((v >> 40u64) & 0xFFu64).to_u8()
-    p[off + 6u64] = ((v >> 48u64) & 0xFFu64).to_u8()
-    p[off + 7u64] = ((v >> 56u64) & 0xFFu64).to_u8()
+    std.bytes.store_u64_le_slice(mut p, off, v)
 }
 
 pub fn put_i64_le(mut p: [u8], off: u64, v: i64) {
@@ -244,11 +222,7 @@ pub fn internal_key(p: [u8], i: u64) -> i64 {
 }
 
 pub fn internal_child(p: [u8], i: u64) -> u64 {
-    if i == 0u64 {
-        get_u64_le(p, INTERNAL_CHILD0)
-    } else {
-        get_u64_le(p, INTERNAL_PAIRS + 16u64 * (i - 1u64) + 8u64)
-    }
+    get_u64_le(p, INTERNAL_CHILD0 + 16u64 * i)
 }
 
 pub fn validate_page(p: [u8], page_count: u64) fails { SqlbError } {
@@ -308,14 +282,6 @@ pub fn fill_zero(mut p: [u8], from: u64, to: u64) {
     let i: u64 = from
     while i < to {
         p[i] = 0u8
-        i = i + 1u64
-    }
-}
-
-pub fn copy_bytes(mut dst: [u8], dst_off: u64, src: [u8], src_off: u64, len: u64) {
-    let i: u64 = 0u64
-    while i < len {
-        dst[dst_off + i] = src[src_off + i]
         i = i + 1u64
     }
 }

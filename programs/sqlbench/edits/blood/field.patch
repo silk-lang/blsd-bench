@@ -1,6 +1,6 @@
 --- a/src/btree.blood
 +++ b/src/btree.blood
-@@ -30,11 +30,19 @@ fn leaf_lower_bound(p: [u8], rb: u64, n: u64, x: i64) -> u64 {
+@@ -32,11 +32,19 @@ fn leaf_lower_bound(p: [u8], rb: u64, n: u64, x: i64) -> u64 {
      lo
  }
  
@@ -21,7 +21,7 @@
          c = c + 1u64
      }
  }
-@@ -48,7 +56,7 @@ fn init_page(mut b: [u8], kind: u32, t: u64, n: u64) {
+@@ -50,7 +58,7 @@ fn init_page(mut b: [u8], kind: u32, t: u64, n: u64) {
  fn write_row(mut b: [u8], off: u64, row: Row, cols: u64) {
      let c: u64 = 0u64
      while c < cols {

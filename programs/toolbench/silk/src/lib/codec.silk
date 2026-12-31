@@ -8,41 +8,41 @@ const B32: str<'static> = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
 /// Appends the padded base64 text of data to out (no line breaks).
 pub fn base64Encode(data: &[u8], out: &mut ByteBuf) {
-  _ = out.reserve((data.len + 2) / 3 * 4)
+  var start = out.len()
+  _ = out.pushRepeated('=', (data.len + 2) / 3 * 4)
+  var o = out.asMutBytes()[start..]
   var i: usize = 0
+  var k: usize = 0
   while (i + 3 <= data.len) {
     var v = (@cast<u32>(data[i]) << 16) | (@cast<u32>(data[i + 1]) << 8) | @cast<u32>(data[i + 2])
-    _ = out.push(B64[@cast<usize>((v >> 18) & 63)])
-    _ = out.push(B64[@cast<usize>((v >> 12) & 63)])
-    _ = out.push(B64[@cast<usize>((v >> 6) & 63)])
-    _ = out.push(B64[@cast<usize>(v & 63)])
+    var g = o[k..k + 4]
+    g[0] = B64[@cast<usize>((v >> 18) & 63)]
+    g[1] = B64[@cast<usize>((v >> 12) & 63)]
+    g[2] = B64[@cast<usize>((v >> 6) & 63)]
+    g[3] = B64[@cast<usize>(v & 63)]
     i = i + 3
+    k = k + 4
   }
-  var rest = data.len - i
-  if (rest == 1) {
-    var v = @cast<u32>(data[i]) << 16
-    _ = out.push(B64[@cast<usize>((v >> 18) & 63)])
-    _ = out.push(B64[@cast<usize>((v >> 12) & 63)])
-    _ = out.push('=')
-    _ = out.push('=')
-  } else if (rest == 2) {
-    var v = (@cast<u32>(data[i]) << 16) | (@cast<u32>(data[i + 1]) << 8)
-    _ = out.push(B64[@cast<usize>((v >> 18) & 63)])
-    _ = out.push(B64[@cast<usize>((v >> 12) & 63)])
-    _ = out.push(B64[@cast<usize>((v >> 6) & 63)])
-    _ = out.push('=')
+  if (i < data.len) {
+    var two = i + 1 < data.len
+    var v = (@cast<u32>(data[i]) << 16) | (two ? @cast<u32>(data[i + 1]) << 8 : 0)
+    o[k] = B64[@cast<usize>((v >> 18) & 63)]
+    o[k + 1] = B64[@cast<usize>((v >> 12) & 63)]
+    if (two) o[k + 2] = B64[@cast<usize>((v >> 6) & 63)]
   }
 }
 
-/// Value of a base64 alphabet byte, or -1.
-fn b64Value(c: u8) -> i32 {
-  if (c >= 'A' && c <= 'Z') return @cast<i32>(c - 'A')
-  if (c >= 'a' && c <= 'z') return @cast<i32>(c - 'a') + 26
-  if (c >= '0' && c <= '9') return @cast<i32>(c - '0') + 52
-  if (c == '+') return 62
-  if (c == '/') return 63
-  return -1
+const NO_DIGIT: u8 = 0x80
+
+/// The value of every byte as a base64 digit; NO_DIGIT for the others.
+const fn base64Values() -> [256]u8 {
+  var t: [256]u8 = {}
+  for (var i: usize = 0; i < 256; i++) t[i] = NO_DIGIT
+  for (var i: usize = 0; i < 64; i++) t[B64[i]] = @cast<u8>(i)
+  return t
 }
+
+const VALUES: [256]u8 = base64Values()
 
 /// Decodes text (no line breaks): a multiple of 4 alphabet characters with
 /// "=" only as the last one or two. Trailing bits are not checked. Returns
@@ -52,18 +52,22 @@ pub fn base64Decode(text: &[u8], out: &mut ByteBuf) -> bool {
   if (n % 4 != 0) return false
   var end = n
   while (end > 0 && n - end < 2 && text[end - 1] == '=') end = end - 1
-  _ = out.reserve(n / 4 * 3)
+  var start = out.len()
+  _ = out.pushRepeated(0, end / 4 * 3)
+  var o = out.asMutBytes()[start..]
   var i: usize = 0
+  var at: usize = 0
   while (i + 4 <= end) {
-    var a = b64Value(text[i])
-    var b = b64Value(text[i + 1])
-    var c = b64Value(text[i + 2])
-    var d = b64Value(text[i + 3])
-    if ((a | b | c | d) < 0) return false
-    var v = @cast<u32>((a << 18) | (b << 12) | (c << 6) | d)
-    _ = out.push(@cast<u8>((v >> 16) & 255))
-    _ = out.push(@cast<u8>((v >> 8) & 255))
-    _ = out.push(@cast<u8>(v & 255))
+    var a = VALUES[text[i]]
+    var b = VALUES[text[i + 1]]
+    var c = VALUES[text[i + 2]]
+    var d = VALUES[text[i + 3]]
+    if (((a | b | c | d) & NO_DIGIT) != 0) return false
+    var g = o[at..at + 3]
+    g[0] = (a << 2) | (b >> 4)
+    g[1] = (b << 4) | (c >> 2)
+    g[2] = (c << 6) | d
+    at = at + 3
     i = i + 4
   }
   if (i == n) return true
@@ -71,8 +75,8 @@ pub fn base64Decode(text: &[u8], out: &mut ByteBuf) -> bool {
   var v: u32 = 0
   var k: usize = 0
   while (k < 4) {
-    var d = i + k < end ? b64Value(text[i + k]) : 0
-    if (d < 0) return false
+    var d = i + k < end ? VALUES[text[i + k]] : 0
+    if (d == NO_DIGIT) return false
     v = (v << 6) | @cast<u32>(d)
     k = k + 1
   }

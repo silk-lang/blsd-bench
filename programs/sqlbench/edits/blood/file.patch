@@ -1,6 +1,6 @@
 --- a/src/main.blood
 +++ b/src/main.blood
-@@ -141,6 +141,8 @@ fn cmd_check(db_path: str) -> Stats needs { std.sys.Fs, std.os.Libc, std.sys.Std
+@@ -142,6 +142,8 @@
      b.push_u64(res.1)
      b.push_str(" pages=")
      b.push_u64(res.2)

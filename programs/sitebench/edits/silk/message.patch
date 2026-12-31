@@ -1,6 +1,6 @@
 --- a/src/main.silk
 +++ b/src/main.silk
-@@ -13,7 +13,7 @@ import discover { writeWhole }
+@@ -13,7 +13,7 @@
  const NO_VALUE: usize = 0xffffffffffffffff
  
  fn usage() -> i32 {

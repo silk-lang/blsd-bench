@@ -1486,106 +1486,131 @@ impl Gb {
                 4 => {
                     st = DS_SKIP_SLOW_MODE3;
                 }
-                DS_MODE3_LOOP => {
-                    /* Handle window */
-                    self.s.wx_166_interrupt_glitch = false;
-                    if self.s.wy_just_checked {
-                        self.s.wy_just_checked = false;
-                    } else if !self.s.wx_triggered
-                        && self.s.wy_triggered
-                        && (self.s.io[IO_LCDC] & LCDC_WIN_ENABLE) != 0
-                    {
-                        let mut should_activate_window = false;
-                        let wx = self.s.io[IO_WX];
-                        if wx == 0 {
-                            if self.s.position_in_line == (-7i8) as u8 {
-                                should_activate_window = true;
-                            } else if self.s.position_in_line == (-16i8) as u8 && (self.s.io[IO_SCX] & 7) != 0 {
-                                should_activate_window = true;
-                            } else if self.s.position_in_line >= (-15i8) as u8
-                                && self.s.position_in_line <= (-8i8) as u8
-                            {
-                                should_activate_window = true;
-                            }
-                        } else if (wx as u32) < 166 + self.is_cgb as u32 {
-                            if wx == self.s.position_in_line.wrapping_add(7) {
-                                should_activate_window = true;
-                            } else if !self.is_cgb
-                                && wx == self.s.position_in_line.wrapping_add(6)
-                                && !self.wx_just_changed
-                            {
-                                should_activate_window = true;
-                                /* LCD-PPU horizontal desync! DMG family, not SGB */
-                                if self.s.lcd_x > 0 {
-                                    self.s.lcd_x -= 1;
+                // Every dot of mode 3 goes through these in this order, so each leads on to the next.
+                21 | DS_MODE3_LOOP | DS_WINDOW_ACTIVATE_END | DS_AFTER_WINDOW | DS_OBJ_LOOP | DS_ABORT_OBJ => {
+                    if st == 21 {
+                        if self.s.wx_166_interrupt_glitch {
+                            self.s.mode_for_interrupt = 0;
+                            self.stat_update();
+                        }
+                        st = DS_MODE3_LOOP;
+                    }
+                    if st == DS_MODE3_LOOP {
+                        /* Handle window */
+                        self.s.wx_166_interrupt_glitch = false;
+                        if self.s.wy_just_checked {
+                            self.s.wy_just_checked = false;
+                        } else if !self.s.wx_triggered
+                            && self.s.wy_triggered
+                            && (self.s.io[IO_LCDC] & LCDC_WIN_ENABLE) != 0
+                        {
+                            let mut should_activate_window = false;
+                            let wx = self.s.io[IO_WX];
+                            if wx == 0 {
+                                if self.s.position_in_line == (-7i8) as u8 {
+                                    should_activate_window = true;
+                                } else if self.s.position_in_line == (-16i8) as u8 && (self.s.io[IO_SCX] & 7) != 0 {
+                                    should_activate_window = true;
+                                } else if self.s.position_in_line >= (-15i8) as u8
+                                    && self.s.position_in_line <= (-8i8) as u8
+                                {
+                                    should_activate_window = true;
+                                }
+                            } else if (wx as u32) < 166 + self.is_cgb as u32 {
+                                if wx == self.s.position_in_line.wrapping_add(7) {
+                                    should_activate_window = true;
+                                } else if !self.is_cgb
+                                    && wx == self.s.position_in_line.wrapping_add(6)
+                                    && !self.wx_just_changed
+                                {
+                                    should_activate_window = true;
+                                    /* LCD-PPU horizontal desync! DMG family, not SGB */
+                                    if self.s.lcd_x > 0 {
+                                        self.s.lcd_x -= 1;
+                                    }
                                 }
                             }
+
+                            if should_activate_window {
+                                self.s.window_y = self.s.window_y.wrapping_add(1);
+                                self.s.window_tile_x = 0;
+                                self.s.bg_fifo.clear();
+                                /* TODO: Verify fetcher access timings in this case */
+                                if self.s.io[IO_WX] == 0 && (self.s.io[IO_SCX] & 7) != 0 && !self.is_cgb {
+                                    self.s.cycles_for_line += 1;
+                                    sleep!(42, 1);
+                                    st = 42;
+                                    continue;
+                                } else if self.s.io[IO_WX] == 166 {
+                                    self.s.wx_166_interrupt_glitch = true;
+                                }
+                                st = DS_WINDOW_ACTIVATE_END;
+                                continue;
+                            } else if !self.is_cgb
+                                && self.s.io[IO_WX] == 166
+                                && self.s.io[IO_WX] == self.s.position_in_line.wrapping_add(7)
+                            {
+                                self.s.window_y = self.s.window_y.wrapping_add(1);
+                            }
+                        }
+                        st = DS_AFTER_WINDOW;
+                    }
+                    if st == DS_WINDOW_ACTIVATE_END {
+                        self.s.wx_triggered = true;
+                        self.s.fetcher_state = FETCHER_GET_TILE_T1;
+                        self.s.window_is_being_fetched = true;
+                        st = DS_AFTER_WINDOW;
+                    }
+                    if st == DS_AFTER_WINDOW {
+                        if self.s.io[IO_WX] == self.s.position_in_line.wrapping_add(7)
+                            && (!self.is_cgb || self.s.io[IO_WX] == 0)
+                            && self.s.wx_triggered
+                            && !self.s.window_is_being_fetched
+                            && self.s.fetcher_state == FETCHER_GET_TILE_T1
+                            && self.s.bg_fifo.size == 8
+                        {
+                            // Insert a pixel right at the FIFO's end
+                            self.s.insert_bg_pixel = true;
                         }
 
-                        if should_activate_window {
-                            self.s.window_y = self.s.window_y.wrapping_add(1);
-                            self.s.window_tile_x = 0;
-                            self.s.bg_fifo.clear();
-                            /* TODO: Verify fetcher access timings in this case */
-                            if self.s.io[IO_WX] == 0 && (self.s.io[IO_SCX] & 7) != 0 && !self.is_cgb {
-                                self.s.cycles_for_line += 1;
-                                sleep!(42, 1);
-                                st = 42;
-                                continue;
-                            } else if self.s.io[IO_WX] == 166 {
-                                self.s.wx_166_interrupt_glitch = true;
-                            }
-                            st = DS_WINDOW_ACTIVATE_END;
-                            continue;
-                        } else if !self.is_cgb
-                            && self.s.io[IO_WX] == 166
-                            && self.s.io[IO_WX] == self.s.position_in_line.wrapping_add(7)
+                        /* Handle objects */
+                        while self.s.n_visible_objs != 0
+                            && self.s.objects_x[self.s.n_visible_objs as usize - 1] < self.x_for_object_match()
                         {
-                            self.s.window_y = self.s.window_y.wrapping_add(1);
+                            self.s.n_visible_objs -= 1;
+                        }
+
+                        self.s.during_object_fetch = true;
+                        st = DS_OBJ_LOOP;
+                    }
+                    if st == DS_OBJ_LOOP {
+                        if self.s.n_visible_objs != 0
+                            && ((self.s.io[IO_LCDC] & LCDC_OBJ_EN) != 0 || self.is_cgb)
+                            && self.s.objects_x[self.s.n_visible_objs as usize - 1] == self.x_for_object_match()
+                        {
+                            st = DS_OBJ_FETCH_WAIT;
+                        } else {
+                            st = DS_ABORT_OBJ;
                         }
                     }
-                    st = DS_AFTER_WINDOW;
+                    if st == DS_ABORT_OBJ {
+                        self.s.object_fetch_aborted = false;
+                        self.s.during_object_fetch = false;
+
+                        self.render_pixel_if_possible();
+                        self.advance_fetcher_state_machine(&mut cycles);
+                        if self.s.position_in_line == 160 {
+                            st = DS_SKIP_SLOW_MODE3;
+                            continue;
+                        }
+
+                        self.s.cycles_for_line += 1;
+                        sleep!(21, 1);
+                        st = 21;
+                    }
                 }
                 42 => {
                     st = DS_WINDOW_ACTIVATE_END;
-                }
-                DS_WINDOW_ACTIVATE_END => {
-                    self.s.wx_triggered = true;
-                    self.s.fetcher_state = FETCHER_GET_TILE_T1;
-                    self.s.window_is_being_fetched = true;
-                    st = DS_AFTER_WINDOW;
-                }
-                DS_AFTER_WINDOW => {
-                    if self.s.io[IO_WX] == self.s.position_in_line.wrapping_add(7)
-                        && (!self.is_cgb || self.s.io[IO_WX] == 0)
-                        && self.s.wx_triggered
-                        && !self.s.window_is_being_fetched
-                        && self.s.fetcher_state == FETCHER_GET_TILE_T1
-                        && self.s.bg_fifo.size == 8
-                    {
-                        // Insert a pixel right at the FIFO's end
-                        self.s.insert_bg_pixel = true;
-                    }
-
-                    /* Handle objects */
-                    while self.s.n_visible_objs != 0
-                        && self.s.objects_x[self.s.n_visible_objs as usize - 1] < self.x_for_object_match()
-                    {
-                        self.s.n_visible_objs -= 1;
-                    }
-
-                    self.s.during_object_fetch = true;
-                    st = DS_OBJ_LOOP;
-                }
-                DS_OBJ_LOOP => {
-                    if self.s.n_visible_objs != 0
-                        && ((self.s.io[IO_LCDC] & LCDC_OBJ_EN) != 0 || self.is_cgb)
-                        && self.s.objects_x[self.s.n_visible_objs as usize - 1] == self.x_for_object_match()
-                    {
-                        st = DS_OBJ_FETCH_WAIT;
-                    } else {
-                        st = DS_ABORT_OBJ;
-                    }
                 }
                 DS_OBJ_FETCH_WAIT => {
                     if self.s.fetcher_state < FETCHER_GET_TILE_DATA_HIGH_T2 || self.s.bg_fifo.size == 0 {
@@ -1679,28 +1704,6 @@ impl Gb {
                     };
                     self.s.n_visible_objs -= 1;
                     st = DS_OBJ_LOOP;
-                }
-                DS_ABORT_OBJ => {
-                    self.s.object_fetch_aborted = false;
-                    self.s.during_object_fetch = false;
-
-                    self.render_pixel_if_possible();
-                    self.advance_fetcher_state_machine(&mut cycles);
-                    if self.s.position_in_line == 160 {
-                        st = DS_SKIP_SLOW_MODE3;
-                        continue;
-                    }
-
-                    self.s.cycles_for_line += 1;
-                    sleep!(21, 1);
-                    st = 21;
-                }
-                21 => {
-                    if self.s.wx_166_interrupt_glitch {
-                        self.s.mode_for_interrupt = 0;
-                        self.stat_update();
-                    }
-                    st = DS_MODE3_LOOP;
                 }
                 DS_SKIP_SLOW_MODE3 => {
                     self.s.position_in_line = (-16i8) as u8;

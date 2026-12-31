@@ -1,6 +1,6 @@
 --- a/src/render.blood
 +++ b/src/render.blood
-@@ -19,6 +19,17 @@ pub fn render_blocks(
+@@ -20,6 +20,17 @@ pub fn render_blocks(
      }
  }
  
@@ -18,7 +18,7 @@
  fn render_block(
      mut out: Vec<u8>,
      data: [u8],
-@@ -47,7 +58,7 @@ fn render_block(
+@@ -49,7 +60,7 @@ fn render_block(
              out.push_str("<pre><code")
              if !lang.is_empty() {
                  out.push_str(" class=\"language-")

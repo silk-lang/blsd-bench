@@ -32,23 +32,15 @@ pub fn invalid_utf8_offset(data: &[u8]) -> Option<usize> {
 
 /// Split at LF; strip one CR before each LF; a final line without LF counts.
 /// Each span excludes the LF and a CR right before it.
-pub fn split_lines(data: &[u8]) -> Vec<Span> {
-    let mut out = Vec::new();
-    let n = data.len();
-    let mut pos = 0;
-    while pos < n {
-        let (end, next) = match data[pos..].iter().position(|&b| b == b'\n') {
-            Some(i) => {
-                let nl = pos + i;
-                let end = if nl > pos && data[nl - 1] == b'\r' { nl - 1 } else { nl };
-                (end, nl + 1)
-            }
-            None => (n, n),
-        };
-        out.push(Span::new(pos, end));
-        pos = next;
-    }
-    out
+pub fn split_lines(text: &str) -> Vec<Span> {
+    let mut next = 0;
+    let line = |line: &str| {
+        let start = next;
+        next += line.len();
+        let line = line.strip_suffix("\r\n").or(line.strip_suffix('\n')).unwrap_or(line);
+        Span::new(start, start + line.len())
+    };
+    text.split_inclusive('\n').map(line).collect()
 }
 
 #[inline]
@@ -149,6 +141,10 @@ impl std::hash::Hasher for Fnv {
     fn write(&mut self, bytes: &[u8]) {
         self.0 = fnv1a64_from(self.0, bytes);
     }
+    /// A slice hashes its length too, for which one step is enough.
+    fn write_usize(&mut self, n: usize) {
+        self.0 = (self.0 ^ n as u64).wrapping_mul(FNV_PRIME);
+    }
 }
 
 pub type FnvBuild = std::hash::BuildHasherDefault<Fnv>;
@@ -161,9 +157,9 @@ mod tests {
 
     #[test]
     fn lines_crlf_and_final() {
-        let d = b"a\r\nb\rc\n\nd";
-        let l: Vec<&[u8]> = split_lines(d).iter().map(|l| l.of(d)).collect();
-        assert_eq!(l, vec![&b"a"[..], b"b\rc", b"", b"d"]);
+        let lines = |d: &'static str| split_lines(d).iter().map(|l| &d[l.start..l.end]).collect::<Vec<_>>();
+        assert_eq!(lines("a\r\nb\rc\n\nd"), ["a", "b\rc", "", "d"]);
+        assert_eq!(lines("\r\r\n\r"), ["\r", "\r"]);
     }
 
     #[test]

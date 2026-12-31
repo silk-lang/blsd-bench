@@ -1,6 +1,6 @@
 --- a/src/lib/diag.silk
 +++ b/src/lib/diag.silk
-@@ -3,7 +3,7 @@ import std.collections { ByteBuf }
+@@ -3,7 +3,7 @@
  import std.mem.system { SystemAllocator }
  import std.os.fs as os_fs
  

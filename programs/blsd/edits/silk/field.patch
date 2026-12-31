@@ -1,6 +1,6 @@
 --- a/main.silk
 +++ b/main.silk
-@@ -876,7 +876,7 @@ extern fn getdents64(fd: i32, p: *u8, n: usize) -> i64
+@@ -878,7 +878,7 @@
  extern fn readlinkat(fd: i32, n: *const u8, b: *u8, size: usize) -> i64
  extern fn llistxattr(p: *const u8, b: *u8, n: usize) -> i64
  struct Entry {

@@ -7,14 +7,15 @@ pub fn render_blocks(
     mut out: Vec<u8>,
     data: [u8],
     blocks: [siteb.blocks.Block],
-    mut lv: siteb.inline.BodyLinks,
+    lv: siteb.inline.BodyLinks,
+    mut slots: Vec<(u64, u64)>,
 ) {
     let i: u64 = 0u64
     for b in blocks {
         if i > 0u64 {
             out.push_byte(10u8)
         }
-        render_block(mut out, data, b, mut lv)
+        render_block(mut out, data, b, lv, mut slots)
         i = i + 1u64
     }
 }
@@ -23,24 +24,25 @@ fn render_block(
     mut out: Vec<u8>,
     data: [u8],
     b: siteb.blocks.Block,
-    mut lv: siteb.inline.BodyLinks,
+    lv: siteb.inline.BodyLinks,
+    mut slots: Vec<(u64, u64)>,
 ) {
     match b {
-        .Heading { level, inl, slug } => {
+        .Heading { level, number, inl } => {
             let d = 48u8 + level
             out.push_str("<h")
             out.push_byte(d)
             out.push_str(" id=\"")
-            out.push_bytes(slug.view_of())
+            out.push_bytes(lv.anchors[number].view_of())
             out.push_str("\">")
-            siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+            siteb.inline.render(mut out, inl.text(data), inl.nodes.view_of(), lv, mut slots)
             out.push_str("</h")
             out.push_byte(d)
             out.push_byte(62u8)
         }
         .Para(inl) => {
             out.push_str("<p>")
-            siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+            siteb.inline.render(mut out, inl.text(data), inl.nodes.view_of(), lv, mut slots)
             out.push_str("</p>")
         }
         .Code { lang, lines } => {
@@ -62,7 +64,7 @@ fn render_block(
                 out.push_str("<blockquote></blockquote>")
             } else {
                 out.push_str("<blockquote>\n")
-                render_blocks(mut out, data, children.view_of(), mut lv)
+                render_blocks(mut out, data, children.view_of(), lv, mut slots)
                 out.push_str("\n</blockquote>")
             }
         }
@@ -90,14 +92,14 @@ fn render_block(
                     if idx == 0u64 {
                         match child {
                             .Para(inl) => {
-                                siteb.inline.render(mut out, inl.text.view_of(), inl.nodes.view_of(), mut lv)
+                                siteb.inline.render(mut out, inl.text(data), inl.nodes.view_of(), lv, mut slots)
                             }
                             _ => {
-                                render_block(mut out, data, child, mut lv)
+                                render_block(mut out, data, child, lv, mut slots)
                             }
                         }
                     } else {
-                        render_block(mut out, data, child, mut lv)
+                        render_block(mut out, data, child, lv, mut slots)
                     }
                     idx = idx + 1u64
                 }
@@ -113,19 +115,23 @@ fn render_block(
     }
 }
 
-pub fn render_toc(mut out: Vec<u8>, toc: [siteb.page.TocEntry]) {
-    if toc.len() == 0u64 {
-        return
+/// Appends a heading of level 2 or 3 to the table of contents.
+pub fn toc_entry(mut out: Vec<u8>, level: u8, slug: [u8], plain: [u8]) {
+    if out.len() == 0u64 {
+        out.push_str("<ul class=\"toc\">\n")
     }
-    out.push_str("<ul class=\"toc\">\n")
-    for e in toc {
-        out.push_str("<li class=\"toc-")
-        out.push_u64(e.level.to_u64())
-        out.push_str("\"><a href=\"#")
-        out.push_bytes(e.slug.view_of())
-        out.push_str("\">")
-        siteb.escape.escape_into(mut out, e.plain.view_of())
-        out.push_str("</a></li>\n")
+    out.push_str("<li class=\"toc-")
+    out.push_byte(48u8 + level)
+    out.push_str("\"><a href=\"#")
+    out.push_bytes(slug)
+    out.push_str("\">")
+    siteb.escape.escape_into(mut out, plain)
+    out.push_str("</a></li>\n")
+}
+
+/// Ends the table of contents, which stays empty without entries.
+pub fn close_toc(mut out: Vec<u8>) {
+    if out.len() > 0u64 {
+        out.push_str("</ul>")
     }
-    out.push_str("</ul>")
 }

@@ -6,22 +6,14 @@ use crate::Result;
 
 /// Index of the first key in `keys(0..n)` that is `> x` (upper bound).
 #[inline]
-fn internal_upper_bound(p: &[u8], n: usize, x: i64) -> usize {
-    let (mut lo, mut hi) = (0, n);
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if internal_key(p, mid) <= x {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
+fn internal_upper_bound(p: &Page, n: usize, x: i64) -> usize {
+    let pairs: &[[u8; 16]] = p[INTERNAL_PAIRS..].as_chunks().0;
+    pairs[..n].partition_point(|pair| get_i64(pair, 0) <= x)
 }
 
 /// Index of the first row with key `>= x` (lower bound).
 #[inline]
-fn leaf_lower_bound(p: &[u8], rb: usize, n: usize, x: i64) -> usize {
+fn leaf_lower_bound(p: &Page, rb: usize, n: usize, x: i64) -> usize {
     let (mut lo, mut hi) = (0, n);
     while lo < hi {
         let mid = (lo + hi) / 2;
@@ -36,10 +28,10 @@ fn leaf_lower_bound(p: &[u8], rb: usize, n: usize, x: i64) -> usize {
 
 /// Decodes row `i` of a leaf into the first `cols` entries of `out`.
 #[inline]
-pub fn read_row(p: &[u8], cols: usize, i: usize, out: &mut [i64]) {
-    let base = LEAF_ROWS + i * cols * 8;
+pub fn read_row(p: &Page, cols: usize, i: usize, out: &mut [i64]) {
+    let row = &p[LEAF_ROWS + i * cols * 8..][..cols * 8];
     for (c, v) in out[..cols].iter_mut().enumerate() {
-        *v = get_i64(p, base + 8 * c);
+        *v = get_i64(row, 8 * c);
     }
 }
 
@@ -249,7 +241,7 @@ impl Db {
     }
 }
 
-fn init_page(b: &mut [u8], kind: u32, t: usize, n: usize) {
+fn init_page(b: &mut Page, kind: u32, t: usize, n: usize) {
     put_u32(b, 0, kind);
     put_u32(b, 4, t as u32);
     put_u32(b, 8, n as u32);
@@ -257,8 +249,9 @@ fn init_page(b: &mut [u8], kind: u32, t: usize, n: usize) {
 
 /// Writes `row` (i64 columns) starting at byte `off`.
 fn write_row(b: &mut [u8], off: usize, row: &[i64]) {
+    let b = &mut b[off..][..row.len() * 8];
     for (c, v) in row.iter().enumerate() {
-        put_i64(b, off + 8 * c, *v);
+        put_i64(b, 8 * c, *v);
     }
 }
 

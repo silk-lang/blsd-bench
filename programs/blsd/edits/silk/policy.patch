@@ -1,6 +1,6 @@
 --- a/main.silk
 +++ b/main.silk
-@@ -973,8 +973,8 @@ unsafe fn collect(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, parent: str
+@@ -975,8 +975,8 @@
    }
    var idx = @cast<u32>(b.rows.n)
    if (need.target && r.kind == 10 && !r.failed) {

@@ -27,29 +27,27 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
         end = v
     }
     let .Some(lr) = toolb.shared.lines.open("-", mut d) else { return 2 }
-    let line = std.bytes.Bytes.new()
     let status = 0
     loop {
-        match lr.next_into(mut line, mut d) {
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break
             },
-            .Ok(true) => {
-                let lv: [u8] = line.view_of()
+            .Ok(.Some(line)) => {
                 if !has_start {
-                    o.out(lv)
+                    o.out(line)
                     continue
                 }
-                let body = toolb.shared.lines.content(lv)
+                let body = toolb.shared.lines.content(line)
                 let len = body.len()
                 let from = if start - 1u64 < len { start - 1u64 } else { len }
                 let to = if has_end && end < len { end } else { len }
                 let after = if to > from { to } else { from }
                 o.out(body[0u64..from])
                 o.out(body[after..len])
-                o.out(lv[len..lv.len()])
+                o.out(line[len..line.len()])
             },
         }
     }

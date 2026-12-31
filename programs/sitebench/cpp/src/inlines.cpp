@@ -98,31 +98,34 @@ private:
     std::size_t link(Tokens& tokens, std::size_t i, std::size_t end) {
         const std::string_view text = text_.substr(0, end);
         if (text.substr(i).starts_with("[[")) {
-            const std::size_t close = text.find("]]", i + 2);
-            if (close != text.npos) {
-                const std::string_view target = text.substr(i + 2, close - i - 2);
-                if (!target.empty() && std::ranges::none_of(target, [](char c) { return isWhitespace(c) || c == ']'; })) {
-                    flush(tokens, i);
-                    tokens.push_back({Kind::PageLink, target, i});
-                    plain_ = close + 2;
-                    return plain_ - i;
-                }
+            const std::size_t from = i + 2;
+            if (pageLinkEnd_ < from) pageLinkEnd_ = findFrom(from, end, [](char c) { return isWhitespace(c) || c == ']'; });
+            if (pageLinkEnd_ > from && text.substr(pageLinkEnd_).starts_with("]]")) {
+                flush(tokens, i);
+                tokens.push_back({Kind::PageLink, text.substr(from, pageLinkEnd_ - from), i});
+                plain_ = pageLinkEnd_ + 2;
+                return plain_ - i;
             }
         }
         const std::size_t labelEnd = findLabelEnd(text, i + 1);
         if (labelEnd == text.npos || !text.substr(labelEnd + 1).starts_with('(')) return 0;
-        const std::size_t from = labelEnd + 2, close = text.find(')', from);
-        if (close == text.npos) return 0;
-        const std::string_view target = text.substr(from, close - from);
-        if (target.empty() || std::ranges::any_of(target, [](char c) { return isWhitespace(c) || c == '('; })) return 0;
+        const std::size_t from = labelEnd + 2;
+        if (linkEnd_ < from) linkEnd_ = findFrom(from, end, [](char c) { return isWhitespace(c) || c == '(' || c == ')'; });
+        if (linkEnd_ <= from || !text.substr(linkEnd_).starts_with(')')) return 0;
         flush(tokens, i);
-        InlineToken t{Kind::Link, target, i};
+        InlineToken t{Kind::Link, text.substr(from, linkEnd_ - from), i};
         t.from = tokens_.labels.size();
         run(tokens_.labels, i + 1, labelEnd, false);
         t.to = tokens_.labels.size();
         tokens.push_back(t);
-        plain_ = close + 1;
+        plain_ = linkEnd_ + 1;
         return plain_ - i;
+    }
+
+    template <typename Test>
+    std::size_t findFrom(std::size_t from, std::size_t end, Test test) const {
+        while (from < end && !test(text_[from])) from++;
+        return from;
     }
 
     /// The `]` that ends a label, unless a `[` comes first.
@@ -138,6 +141,9 @@ private:
     std::string_view text_;
     InlineTokens& tokens_;
     std::size_t plain_ = 0;  // Where the text starts that is in no token yet.
+    // Where the last searches for the end of a target stopped. Kept, because a text can have many brackets with nothing
+    // behind them.
+    std::size_t pageLinkEnd_ = 0, linkEnd_ = 0;
 };
 
 /// Finds for all stars the next ones of the same size that can close, with a token in between.

@@ -38,64 +38,57 @@ fn drain_raw(bytes: [u8], cmd: [u8]) needs { std.os.Libc } {
     }
 }
 
-pub fn Out.out(mut o: Out, bytes: [u8]) needs { std.os.Libc } {
-    if o.buf.len() + bytes.len() > OUT_CAP {
-        drain_raw(o.buf.view_of(), o.cmd.view_of())
-        o.buf.clear()
+/// Makes room for `count` more bytes, at most OUT_CAP.
+fn Out.make_room(mut o: Out, count: u64) needs { std.os.Libc } {
+    if o.buf.len() + count > OUT_CAP {
+        o.flush()
     }
+}
+
+pub fn Out.out(mut o: Out, bytes: [u8]) needs { std.os.Libc } {
     if bytes.len() >= OUT_CAP {
+        o.flush()
         drain_raw(bytes, o.cmd.view_of())
     } else {
+        o.make_room(bytes.len())
         o.buf.push_bytes(bytes)
     }
 }
 
 pub fn Out.out_byte(mut o: Out, b: u8) needs { std.os.Libc } {
-    if o.buf.len() + 1u64 > OUT_CAP {
-        drain_raw(o.buf.view_of(), o.cmd.view_of())
-        o.buf.clear()
-    }
+    o.make_room(1)
     o.buf.push_byte(b)
 }
 
 pub fn Out.out_repeat(mut o: Out, b: u8, count: u64) needs { std.os.Libc } {
-    if count == 0u64 {
-        return
-    }
-    let block = std.bytes.Bytes.zeroed(256u64)
-    if b != 0u8 {
-        for i in 0..256u64 {
-            block.set(i, b)
+    let left = count
+    while left > 0 {
+        if o.buf.len() == OUT_CAP {
+            o.flush()
         }
-    }
-    let rem = count
-    while rem > 0u64 {
-        let k = if rem < 256u64 { rem } else { 256u64 }
-        o.out(block.view_range(0u64, k))
-        rem = rem - k
+        let n = std.num.min(left, OUT_CAP - o.buf.len())
+        let end = o.buf.len() + n
+        o.buf.resize(end, b)
+        left -= n
     }
 }
 
 pub fn Out.out_u64(mut o: Out, v: u64) needs { std.os.Libc } {
-    let tmp = std.bytes.Bytes.with_capacity(24u64)
-    tmp.push_u64(v)
-    o.out(tmp.view_of())
+    o.make_room(20)
+    o.buf.push_u64(v)
 }
 
 pub fn Out.out_i64(mut o: Out, v: i64) needs { std.os.Libc } {
-    let tmp = std.bytes.Bytes.with_capacity(24u64)
-    tmp.push_i64(v)
-    o.out(tmp.view_of())
+    o.make_room(20)
+    o.buf.push_i64(v)
 }
 
 pub fn Out.out_u64_width(mut o: Out, v: u64, width: u64) needs { std.os.Libc } {
-    let tmp = std.bytes.Bytes.with_capacity(24u64)
-    tmp.push_u64(v)
-    let dlen = tmp.len()
-    if width > dlen {
-        o.out_repeat(32u8, width - dlen)
+    let digits = std.text.decimal_len(v)
+    if width > digits {
+        o.out_repeat(' ', width - digits)
     }
-    o.out(tmp.view_of())
+    o.out_u64(v)
 }
 
 pub fn Out.flush(mut o: Out) needs { std.os.Libc } {
@@ -176,16 +169,26 @@ pub fn open_input(operand: [u8], mut d: toolb.shared.diag.Diag) -> Option<Input>
 
 /// Read an entire open Input into a Bytes buffer. Returns Ok(Bytes) or Err(errno).
 pub fn read_all(inp: Input) -> Result<std.bytes.Bytes, i32> needs { std.os.Libc } {
+    read_fd_all(inp.fd)
+}
+
+/// Read the rest of an open raw fd, straight into the buffer that is returned.
+/// A regular file gets room for all of it at once.
+pub fn read_fd_all(fd: i32) -> Result<std.bytes.Bytes, i32> needs { std.os.Libc } {
     let out = std.bytes.Bytes.new()
-    let scratch = std.bytes.Bytes.zeroed(CHUNK)
-    loop {
-        let dst = scratch.slice_mut(0u64, CHUNK)
-        let n = inp.read_buf(mut dst)?
-        if n == 0u64 {
-            break .Ok(move out)
-        }
-        out.push_bytes(scratch.view_range(0u64, n))
+    let raw = std.os.from_raw(fd)
+    let res: Result<(), i32> = try {
+        let size = std.sys.stat_size(raw.borrow().fstat()?)
+        // One byte more, so that the end of the file is found without growing.
+        out.reserve(if size > 0 { size.to_u64() + 1 } else { CHUNK })
+        while out.read_from_fd(raw, 1)? > 0 {}
+        .Ok(())
+    } catch {
+        e => .Err(e.code),
     }
+    let _ = std.os.into_raw(move raw)  // The caller closes it.
+    res?
+    .Ok(move out)
 }
 
 /// Read the entire contents of operand, reporting any failure to d.

@@ -169,11 +169,7 @@ pub fn transpose(src: &View, dst: &mut ViewMut) {
     for y in 0..src.height {
         let s = src.row(y);
         for x in 0..src.width {
-            let d = &mut dst.row_mut(x)[4 * y..4 * y + 4];
-            d[0] = s[4 * x];
-            d[1] = s[4 * x + 1];
-            d[2] = s[4 * x + 2];
-            d[3] = s[4 * x + 3];
+            dst.row_mut(x)[4 * y..4 * y + 4].copy_from_slice(&s[4 * x..4 * x + 4]);
         }
     }
 }

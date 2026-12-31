@@ -43,7 +43,7 @@ fn cmd_load(db_path: str, customers: str, orders: str) -> Stats needs { std.sys.
     insert_csv(mut db, ORDERS, odata)?
     db.pager.flush()?
     let s: Stats = db.pager.stats
-    db.close()
+    db.pager.close_written()?
     s
 }
 
@@ -55,7 +55,7 @@ fn cmd_append(db_path: str, tbl: str, csv_path: str) -> Stats needs { std.sys.Fs
     insert_csv(mut db, t, data)?
     db.pager.flush()?
     let s: Stats = db.pager.stats
-    db.close()
+    db.pager.close_written()?
     s
 }
 
@@ -84,14 +84,14 @@ fn cmd_query(db_path: str, sql: str) -> Stats needs { std.sys.Fs, std.os.Libc, s
             flush_err = fail_err(code, move msg)
         }
     }
-    let s: Stats = eng.db.pager.stats
-    eng.db.close()
     if !run_ok {
         fail move saved_err
     }
     if !flush_ok {
         fail move flush_err
     }
+    let s: Stats = eng.db.pager.stats
+    eng.db.pager.close_written()?
     s
 }
 
@@ -118,6 +118,7 @@ fn cmd_range(db_path: str, tbl: str, lo_s: str, hi_s: str) -> Stats needs { std.
     let db: Db = db_new(pager_open(db_path, false)?)
     errdefer db.close()
     let out: OutBuf = out_stdout()
+    errdefer out.flush_buf()  // The rows before a damaged page.
     let c: Cursor = cursor_range(t, lo, hi)
     let row: Row = zero_row()
     let cols: u64 = table_cols(t)

@@ -1397,86 +1397,109 @@ pub fn display_run(mut gb: gbrun.gb.Gb, cycles_in: u32, force_in: bool) {
             4i32 => {
                 st = DS_SKIP_SLOW_MODE3
             }
-            105i32 => { // DS_MODE3_LOOP
-                gb.s.wx_166_interrupt_glitch = false
-                if gb.s.wy_just_checked {
-                    gb.s.wy_just_checked = false
-                } else if !gb.s.wx_triggered && gb.s.wy_triggered && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8 {
-                    let should_activate_window: bool = false
-                    let wx: u8 = gb.s.io[gbrun.gb.IO_WX]
-                    let cgb_add: u32 = if gb.is_cgb { 1u32 } else { 0u32 }
-                    if wx == 0u8 {
-                        if gb.s.position_in_line == 249u8 { // -7i8
-                            should_activate_window = true
-                        } else if gb.s.position_in_line == 240u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) != 0u8 {
-                            should_activate_window = true
-                        } else if gb.s.position_in_line >= 241u8 && gb.s.position_in_line <= 248u8 {
-                            should_activate_window = true
-                        }
-                    } else if wx.to_u32() < (166u32 + cgb_add) {
-                        if wx == (gb.s.position_in_line + 7u8) {
-                            should_activate_window = true
-                        } else if !gb.is_cgb && wx == (gb.s.position_in_line + 6u8) && !gb.wx_just_changed {
-                            should_activate_window = true
-                            if gb.s.lcd_x > 0u8 {
-                                gb.s.lcd_x = gb.s.lcd_x - 1u8
+            // Every dot of mode 3 goes through these in this order, so each leads on to the next.
+            21i32 | 105i32 | 113i32 | 114i32 | 106i32 | 108i32 => {
+                if st == 21i32 {
+                    if gb.s.wx_166_interrupt_glitch {
+                        gb.s.mode_for_interrupt = 0u8
+                        stat_update(mut gb)
+                    }
+                    st = DS_MODE3_LOOP
+                }
+                if st == DS_MODE3_LOOP {
+                    gb.s.wx_166_interrupt_glitch = false
+                    if gb.s.wy_just_checked {
+                        gb.s.wy_just_checked = false
+                    } else if !gb.s.wx_triggered && gb.s.wy_triggered && (gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_WIN_ENABLE) != 0u8 {
+                        let should_activate_window: bool = false
+                        let wx: u8 = gb.s.io[gbrun.gb.IO_WX]
+                        let cgb_add: u32 = if gb.is_cgb { 1u32 } else { 0u32 }
+                        if wx == 0u8 {
+                            if gb.s.position_in_line == 249u8 { // -7i8
+                                should_activate_window = true
+                            } else if gb.s.position_in_line == 240u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) != 0u8 {
+                                should_activate_window = true
+                            } else if gb.s.position_in_line >= 241u8 && gb.s.position_in_line <= 248u8 {
+                                should_activate_window = true
+                            }
+                        } else if wx.to_u32() < (166u32 + cgb_add) {
+                            if wx == (gb.s.position_in_line + 7u8) {
+                                should_activate_window = true
+                            } else if !gb.is_cgb && wx == (gb.s.position_in_line + 6u8) && !gb.wx_just_changed {
+                                should_activate_window = true
+                                if gb.s.lcd_x > 0u8 {
+                                    gb.s.lcd_x = gb.s.lcd_x - 1u8
+                                }
                             }
                         }
-                    }
-                    if should_activate_window {
-                        gb.s.window_y = gb.s.window_y + 1u8
-                        gb.s.window_tile_x = 0u8
-                        fifo_clear(mut gb.s.bg_fifo)
-                        if gb.s.io[gbrun.gb.IO_WX] == 0u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) != 0u8 && !gb.is_cgb {
-                            gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
-                            if dsleep(mut gb, 42i32, 1i32) { return }
-                            st = 42i32
+                        if should_activate_window {
+                            gb.s.window_y = gb.s.window_y + 1u8
+                            gb.s.window_tile_x = 0u8
+                            fifo_clear(mut gb.s.bg_fifo)
+                            if gb.s.io[gbrun.gb.IO_WX] == 0u8 && (gb.s.io[gbrun.gb.IO_SCX] & 7u8) != 0u8 && !gb.is_cgb {
+                                gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                                if dsleep(mut gb, 42i32, 1i32) { return }
+                                st = 42i32
+                                continue
+                            } else if gb.s.io[gbrun.gb.IO_WX] == 166u8 {
+                                gb.s.wx_166_interrupt_glitch = true
+                            }
+                            st = DS_WINDOW_ACTIVATE_END
                             continue
-                        } else if gb.s.io[gbrun.gb.IO_WX] == 166u8 {
-                            gb.s.wx_166_interrupt_glitch = true
+                        } else if !gb.is_cgb && gb.s.io[gbrun.gb.IO_WX] == 166u8 && gb.s.io[gbrun.gb.IO_WX] == (gb.s.position_in_line + 7u8) {
+                            gb.s.window_y = gb.s.window_y + 1u8
                         }
-                        st = DS_WINDOW_ACTIVATE_END
-                        continue
-                    } else if !gb.is_cgb && gb.s.io[gbrun.gb.IO_WX] == 166u8 && gb.s.io[gbrun.gb.IO_WX] == (gb.s.position_in_line + 7u8) {
-                        gb.s.window_y = gb.s.window_y + 1u8
+                    }
+                    st = DS_AFTER_WINDOW
+                }
+                if st == DS_WINDOW_ACTIVATE_END {
+                    gb.s.wx_triggered = true
+                    gb.s.fetcher_state = FETCHER_GET_TILE_T1
+                    gb.s.window_is_being_fetched = true
+                    st = DS_AFTER_WINDOW
+                }
+                if st == DS_AFTER_WINDOW {
+                    if gb.s.io[gbrun.gb.IO_WX] == (gb.s.position_in_line + 7u8)
+                        && (!gb.is_cgb || gb.s.io[gbrun.gb.IO_WX] == 0u8)
+                        && gb.s.wx_triggered
+                        && !gb.s.window_is_being_fetched
+                        && gb.s.fetcher_state == FETCHER_GET_TILE_T1
+                        && gb.s.bg_fifo.size == 8u8
+                    {
+                        gb.s.insert_bg_pixel = true
+                    }
+                    while gb.s.n_visible_objs != 0u8 && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] < x_for_object_match(gb) {
+                        gb.s.n_visible_objs = gb.s.n_visible_objs - 1u8
+                    }
+                    gb.s.during_object_fetch = true
+                    st = DS_OBJ_LOOP
+                }
+                if st == DS_OBJ_LOOP {
+                    if gb.s.n_visible_objs != 0u8
+                        && ((gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 || gb.is_cgb)
+                        && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] == x_for_object_match(gb)
+                    {
+                        st = DS_OBJ_FETCH_WAIT
+                    } else {
+                        st = DS_ABORT_OBJ
                     }
                 }
-                st = DS_AFTER_WINDOW
+                if st == DS_ABORT_OBJ {
+                    gb.s.object_fetch_aborted = false
+                    gb.s.during_object_fetch = false
+                    render_pixel_if_possible(mut gb)
+                    cycles = advance_fetcher_state_machine(mut gb, cycles)
+                    if gb.s.position_in_line == 160u8 {
+                        st = DS_SKIP_SLOW_MODE3
+                        continue
+                    }
+                    gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
+                    if dsleep(mut gb, 21i32, 1i32) { return }
+                    st = 21i32
+                }
             }
             42i32 => {
                 st = DS_WINDOW_ACTIVATE_END
-            }
-            113i32 => { // DS_WINDOW_ACTIVATE_END
-                gb.s.wx_triggered = true
-                gb.s.fetcher_state = FETCHER_GET_TILE_T1
-                gb.s.window_is_being_fetched = true
-                st = DS_AFTER_WINDOW
-            }
-            114i32 => { // DS_AFTER_WINDOW
-                if gb.s.io[gbrun.gb.IO_WX] == (gb.s.position_in_line + 7u8)
-                    && (!gb.is_cgb || gb.s.io[gbrun.gb.IO_WX] == 0u8)
-                    && gb.s.wx_triggered
-                    && !gb.s.window_is_being_fetched
-                    && gb.s.fetcher_state == FETCHER_GET_TILE_T1
-                    && gb.s.bg_fifo.size == 8u8
-                {
-                    gb.s.insert_bg_pixel = true
-                }
-                while gb.s.n_visible_objs != 0u8 && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] < x_for_object_match(gb) {
-                    gb.s.n_visible_objs = gb.s.n_visible_objs - 1u8
-                }
-                gb.s.during_object_fetch = true
-                st = DS_OBJ_LOOP
-            }
-            106i32 => { // DS_OBJ_LOOP
-                if gb.s.n_visible_objs != 0u8
-                    && ((gb.s.io[gbrun.gb.IO_LCDC] & gbrun.gb.LCDC_OBJ_EN) != 0u8 || gb.is_cgb)
-                    && gb.s.objects_x[gb.s.n_visible_objs.to_u64() - 1u64] == x_for_object_match(gb)
-                {
-                    st = DS_OBJ_FETCH_WAIT
-                } else {
-                    st = DS_ABORT_OBJ
-                }
             }
             107i32 => { // DS_OBJ_FETCH_WAIT
                 if gb.s.fetcher_state < FETCHER_GET_TILE_DATA_HIGH_T2 || gb.s.bg_fifo.size == 0u8 {
@@ -1560,26 +1583,6 @@ pub fn display_run(mut gb: gbrun.gb.Gb, cycles_in: u32, force_in: bool) {
                 }
                 gb.s.n_visible_objs = gb.s.n_visible_objs - 1u8
                 st = DS_OBJ_LOOP
-            }
-            108i32 => { // DS_ABORT_OBJ
-                gb.s.object_fetch_aborted = false
-                gb.s.during_object_fetch = false
-                render_pixel_if_possible(mut gb)
-                cycles = advance_fetcher_state_machine(mut gb, cycles)
-                if gb.s.position_in_line == 160u8 {
-                    st = DS_SKIP_SLOW_MODE3
-                    continue
-                }
-                gb.s.cycles_for_line = gb.s.cycles_for_line + 1u16
-                if dsleep(mut gb, 21i32, 1i32) { return }
-                st = 21i32
-            }
-            21i32 => {
-                if gb.s.wx_166_interrupt_glitch {
-                    gb.s.mode_for_interrupt = 0u8
-                    stat_update(mut gb)
-                }
-                st = DS_MODE3_LOOP
             }
             109i32 => { // DS_SKIP_SLOW_MODE3
                 gb.s.position_in_line = 240u8

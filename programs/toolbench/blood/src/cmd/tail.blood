@@ -20,23 +20,22 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     let ring: Vec<std.bytes.Bytes> = []
     let head: u64 = 0u64
     let filled: u64 = 0u64
-    let line = std.bytes.Bytes.new()
     let status = 0
     loop {
-        match lr.next_into(mut line, mut d) {
-            .Ok(false) => break,
+        match lr.next(mut d) {
+            .Ok(.None) => break,
             .Err(s) => {
                 status = s
                 break
             },
-            .Ok(true) => {
+            .Ok(.Some(line)) => {
                 if filled < count {
-                    let saved = toolb.shared.stream.dup_bytes(line.view_of())
+                    let saved = toolb.shared.stream.dup_bytes(line)
                     ring.push(move saved)
                     filled = filled + 1u64
                 } else {
                     ring[head].clear()
-                    ring[head].push_bytes(line.view_of())
+                    ring[head].push_bytes(line)
                     head = (head + 1u64) % count
                 }
             },

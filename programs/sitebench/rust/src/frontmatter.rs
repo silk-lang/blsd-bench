@@ -48,35 +48,35 @@ fn trim_spaces(t: &[u8]) -> &[u8] {
 }
 
 /// `[a, b]` with items `[a-z0-9-]+` (trimmed of spaces), no duplicates.
-pub fn parse_tags(v: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub fn parse_tags(v: &[u8]) -> Option<Vec<&[u8]>> {
     if v.len() < 2 || v[0] != b'[' || v[v.len() - 1] != b']' {
         return None;
     }
     let inner = &v[1..v.len() - 1];
-    let mut tags: Vec<Vec<u8>> = Vec::new();
+    let mut tags = Vec::new();
     if trim_spaces(inner).is_empty() {
         return Some(tags);
     }
     for part in inner.split(|&b| b == b',') {
         let t = trim_spaces(part);
         let ok = !t.is_empty() && t.iter().all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !ok || tags.iter().any(|x| x == t) {
+        if !ok || tags.contains(&t) {
             return None;
         }
-        tags.push(t.to_vec());
+        tags.push(t);
     }
     Some(tags)
 }
 
 /// Validated front matter of one page.
 #[derive(Clone, Debug, Default)]
-pub struct FrontMatter {
-    pub title: Vec<u8>,
+pub struct FrontMatter<'a> {
+    pub title: &'a [u8],
     pub weight: i32,
-    pub tags: Vec<Vec<u8>>,
+    pub tags: Vec<&'a [u8]>,
     pub draft: bool,
     /// Page template name; `page` by default.
-    pub template: Vec<u8>,
+    pub template: &'a [u8],
     /// File offset of the `template:` line, if present.
     pub template_off: Option<usize>,
     /// Index of the first body line.
@@ -85,12 +85,17 @@ pub struct FrontMatter {
 
 /// Parse and validate the front matter. `is_page_template` decides the
 /// `template` key.
-pub fn parse(data: &[u8], lines: &[Span], path: &[u8], is_page_template: &dyn Fn(&[u8]) -> bool) -> Result<FrontMatter> {
+pub fn parse<'a>(
+    data: &'a [u8],
+    lines: &[Span],
+    path: &[u8],
+    is_page_template: &dyn Fn(&[u8]) -> bool,
+) -> Result<FrontMatter<'a>> {
     let err = |c, off| Err(SiteError::new(c, path, off));
     if lines.is_empty() || lines[0].of(data) != b"---" {
         return err(Category::FrontMatter, 0);
     }
-    let mut fm = FrontMatter { template: b"page".to_vec(), ..FrontMatter::default() };
+    let mut fm = FrontMatter { template: b"page", ..FrontMatter::default() };
     // title, weight, tags, draft, template
     let mut seen = [false; 5];
     for (i, &s) in lines.iter().enumerate().skip(1) {
@@ -123,7 +128,7 @@ pub fn parse(data: &[u8], lines: &[Span], path: &[u8], is_page_template: &dyn Fn
         let v = value.of(data);
         let ok = match k {
             0 => {
-                fm.title = v.to_vec();
+                fm.title = v;
                 !v.is_empty()
             }
             1 => parse_weight(v).map(|w| fm.weight = w).is_some(),
@@ -133,7 +138,7 @@ pub fn parse(data: &[u8], lines: &[Span], path: &[u8], is_page_template: &dyn Fn
                 v == b"true" || v == b"false"
             }
             _ => {
-                fm.template = v.to_vec();
+                fm.template = v;
                 fm.template_off = Some(off);
                 is_page_template(v)
             }
@@ -157,7 +162,7 @@ mod tests {
             assert_eq!(parse_weight(bad), None);
         }
         assert_eq!(parse_tags(b"[ ]"), Some(vec![]));
-        assert_eq!(parse_tags(b"[a, b-1 ]"), Some(vec![b"a".to_vec(), b"b-1".to_vec()]));
+        assert_eq!(parse_tags(b"[a, b-1 ]"), Some(vec![&b"a"[..], b"b-1"]));
         assert_eq!(parse_tags(b"[a,a]"), None);
         assert_eq!(parse_tags(b"[a,]"), None);
         assert_eq!(parse_tags(b"[\t]"), None);

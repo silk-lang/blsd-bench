@@ -7,11 +7,39 @@ pub const FILE: str = "siteb-cache.bin"
 pub const TMP_FILE: str = "siteb-cache.bin.tmp"
 pub const SCHEMA: str = "siteb-blood-cache-m3.1"
 
+/// What a usable cache gives a build. It borrows from the bytes of the file.
 pub struct OldCache {
+    /// False if there is no usable cache: then the rest is empty.
+    pub used: bool,
     pub conf_hash: u64,
-    pub templates: Map<Vec<u8>, u64>,
-    pub pages: Map<Vec<u8>, siteb.facts.Facts>,
-    pub outputs: Map<Vec<u8>, u64>,
+    /// Template name -> hash of its file.
+    pub templates: Map<[u8], u64>,
+    pub facts: Vec<siteb.facts.Facts>,
+    /// Page path -> index of its facts.
+    pub by_rel: Map<[u8], u64>,
+    /// Output path -> hash of its bytes.
+    pub outputs: Map<[u8], u64>,
+    /// The words that the facts count.
+    pub words: siteb.terms.Vocabulary,
+}
+
+pub fn no_cache() -> OldCache {
+    OldCache {
+        used: false,
+        conf_hash: 0u64,
+        templates: Map.new<[u8], u64>(),
+        facts: Vec.new<siteb.facts.Facts>(),
+        by_rel: Map.new<[u8], u64>(),
+        outputs: Map.new<[u8], u64>(),
+        words: siteb.terms.new_vocabulary(),
+    }
+}
+
+/// The hash of a template or an output.
+@derive(Copy)
+pub struct Hashed {
+    pub name: [u8],
+    pub hash: u64,
 }
 
 fn write_uint(mut buf: Vec<u8>, v_in: u64) {
@@ -55,44 +83,44 @@ fn zigzag_decode_i32(z: u32) -> i32 {
     half ^ sign
 }
 
-fn encode_page(mut buf: Vec<u8>, f: siteb.facts.Facts) {
-    write_bytes(mut buf, f.rel.view_of())
+fn encode_page(mut buf: Vec<u8>, f: siteb.facts.Facts, words: [Vec<u8>]) {
+    write_bytes(mut buf, f.rel)
     write_u64_le(mut buf, f.hash)
     write_uint(mut buf, if f.draft { 1u64 } else { 0u64 })
-    write_bytes(mut buf, f.title.view_of())
+    write_bytes(mut buf, f.title)
     write_uint(mut buf, zigzag_encode_i32(f.weight))
     write_uint(mut buf, f.tags.len())
     for t in f.tags {
-        write_bytes(mut buf, t.view_of())
+        write_bytes(mut buf, t.name)
     }
-    write_bytes(mut buf, f.template.view_of())
+    write_bytes(mut buf, f.template)
     write_opt_u64(mut buf, f.template_off)
     let akeys = f.anchors.keys_view()
     write_uint(mut buf, akeys.len())
     for ak in akeys {
         write_bytes(mut buf, ak.view_of())
     }
-    write_bytes(mut buf, f.toc.view_of())
+    write_bytes(mut buf, f.toc.of())
     write_uint(mut buf, f.links.len())
     for l in f.links {
         write_uint(mut buf, l.offset)
         write_uint(mut buf, if l.xref { 1u64 } else { 0u64 })
-        write_bytes(mut buf, l.dest.view_of())
+        write_bytes(mut buf, l.dest.of(f.file))
     }
     write_uint(mut buf, f.terms.len())
     for tc in f.terms {
-        write_bytes(mut buf, tc.0.view_of())
-        write_uint(mut buf, tc.1.to_u64())
+        write_bytes(mut buf, words[tc.word.to_u64()].view_of())
+        write_uint(mut buf, tc.count.to_u64())
     }
     match f.body {
         .None => { write_uint(mut buf, 0u64) }
         .Some(b) => {
             write_uint(mut buf, 1u64)
-            write_bytes(mut buf, b.html.view_of())
+            write_bytes(mut buf, b.html.of())
             write_uint(mut buf, b.slots.len())
             for s in b.slots {
                 write_uint(mut buf, s.pos)
-                write_bytes(mut buf, s.target.view_of())
+                write_bytes(mut buf, s.target)
             }
         }
     }
@@ -105,12 +133,16 @@ fn encode_page(mut buf: Vec<u8>, f: siteb.facts.Facts) {
     }
 }
 
+/// The whole cache file. `pages` are indexes in `facts`, whose counts are of
+/// `words` by number.
 pub fn encode(
     out_arg: [u8],
     conf_hash: u64,
-    templates: [(Vec<u8>, u64)],
+    templates: [Hashed],
     facts: [siteb.facts.Facts],
-    outputs: [(Vec<u8>, u64)],
+    pages: [u64],
+    words: [Vec<u8>],
+    outputs: [Hashed],
 ) -> Vec<u8> {
     let buf = Vec.with_capacity<u8>(65536u64)
     write_bytes(mut buf, SCHEMA)
@@ -118,17 +150,17 @@ pub fn encode(
     write_u64_le(mut buf, conf_hash)
     write_uint(mut buf, templates.len())
     for tpl in templates {
-        write_bytes(mut buf, tpl.0.view_of())
-        write_u64_le(mut buf, tpl.1)
+        write_bytes(mut buf, tpl.name)
+        write_u64_le(mut buf, tpl.hash)
     }
-    write_uint(mut buf, facts.len())
-    for f in facts {
-        encode_page(mut buf, f)
+    write_uint(mut buf, pages.len())
+    for i in pages {
+        encode_page(mut buf, facts[i], words)
     }
     write_uint(mut buf, outputs.len())
     for o in outputs {
-        write_bytes(mut buf, o.0.view_of())
-        write_u64_le(mut buf, o.1)
+        write_bytes(mut buf, o.name)
+        write_u64_le(mut buf, o.hash)
     }
     let plen = buf.len()
     write_u64_le(mut buf, plen)
@@ -172,20 +204,23 @@ fn Reader.read_uint(mut r: Reader, data: [u8]) -> Option<u64> {
     }
 }
 
+/// A length, or a count of items each at least one byte long.
 fn Reader.read_count(mut r: Reader, data: [u8]) -> Option<u64> {
     let .Some(n) = r.read_uint(data) else { return .None }
     if n <= data.len() - r.pos { .Some(n) } else { .None }
 }
 
-fn Reader.read_vec(mut r: Reader, data: [u8]) -> Option<Vec<u8>> {
-    let .Some(n) = r.read_uint(data) else { return .None }
-    if n > data.len() - r.pos {
-        return .None
-    }
-    let end = r.pos + n
-    let v = siteb.text.clone_bytes(data[r.pos..end])
-    r.pos = end
-    .Some(move v)
+/// A byte string.
+fn Reader.read_span(mut r: Reader, data: [u8]) -> Option<siteb.text.Span> {
+    let .Some(n) = r.read_count(data) else { return .None }
+    let start = r.pos
+    r.pos = start + n
+    .Some(siteb.text.span_new(start, r.pos))
+}
+
+fn Reader.read_bytes(mut r: Reader, data: [u8]) -> Option<[u8]> from { data } {
+    let .Some(s) = r.read_span(data) else { return .None }
+    .Some(s.of(data))
 }
 
 fn Reader.read_u64_le(mut r: Reader, data: [u8]) -> Option<u64> {
@@ -207,86 +242,50 @@ fn Reader.read_opt_u64(mut r: Reader, data: [u8]) -> Option<Option<u64>> {
     if x == 0u64 { .Some(.None) } else { .Some(.Some(x - 1u64)) }
 }
 
-fn decode_page(mut r: Reader, data: [u8]) -> Option<siteb.facts.Facts> {
-    let .Some(rel) = r.read_vec(data) else { return .None }
-    let rv: [u8] = rel.view_of()
-    if !siteb.text.bytes_starts_with(rv, "content/") || !siteb.text.bytes_ends_with(rv, ".md") || rv.len() < 11u64 {
+/// What the cache has of a page before its words.
+fn decode_facts(mut r: Reader, data: [u8]) -> Option<siteb.facts.Facts> from { data } {
+    let .Some(rel) = r.read_bytes(data) else { return .None }
+    if !siteb.text.bytes_starts_with(rel, "content/") || !siteb.text.bytes_ends_with(rel, ".md") || rel.len() < 11u64 {
         return .None
     }
     let .Some(hash) = r.read_u64_le(data) else { return .None }
     let .Some(draft) = r.read_flag(data) else { return .None }
-    let .Some(title) = r.read_vec(data) else { return .None }
+    let .Some(title) = r.read_bytes(data) else { return .None }
     let .Some(zu) = r.read_uint(data) else { return .None }
     if zu > 4294967295u64 {
         return .None
     }
     let weight = zigzag_decode_i32(zu.to_u32())
     let .Some(ntags) = r.read_count(data) else { return .None }
-    let tags = Vec.with_capacity<Vec<u8>>(ntags)
+    let tags = Vec.with_capacity<siteb.frontmatter.Tag>(ntags)
     let i: u64 = 0u64
     while i < ntags {
-        let .Some(t) = r.read_vec(data) else { return .None }
-        tags.push(move t)
+        let .Some(t) = r.read_bytes(data) else { return .None }
+        tags.push(siteb.frontmatter.Tag { name: t })
         i = i + 1u64
     }
-    let .Some(template) = r.read_vec(data) else { return .None }
+    let .Some(template) = r.read_bytes(data) else { return .None }
     let .Some(template_off) = r.read_opt_u64(data) else { return .None }
     let .Some(nanchors) = r.read_count(data) else { return .None }
     let anchors = Map.with_capacity<Vec<u8>, bool>(nanchors)
     i = 0u64
     while i < nanchors {
-        let .Some(an) = r.read_vec(data) else { return .None }
-        anchors.insert(move an, true)
+        let .Some(an) = r.read_bytes(data) else { return .None }
+        anchors.insert(siteb.text.clone_bytes(an), true)
         i = i + 1u64
     }
-    let .Some(toc) = r.read_vec(data) else { return .None }
+    let .Some(toc) = r.read_bytes(data) else { return .None }
     let .Some(nlinks) = r.read_count(data) else { return .None }
     let links = Vec.with_capacity<siteb.inline.LinkFact>(nlinks)
     i = 0u64
     while i < nlinks {
         let .Some(off) = r.read_uint(data) else { return .None }
         let .Some(xr) = r.read_flag(data) else { return .None }
-        let .Some(dest) = r.read_vec(data) else { return .None }
-        links.push(siteb.inline.LinkFact { xref: xr, dest: move dest, offset: off })
+        let .Some(dest) = r.read_span(data) else { return .None }
+        links.push(siteb.inline.LinkFact { xref: xr, dest, offset: off })
         i = i + 1u64
     }
-    let .Some(nterms) = r.read_count(data) else { return .None }
-    let terms = Vec.with_capacity<(Vec<u8>, u32)>(nterms)
-    i = 0u64
-    while i < nterms {
-        let .Some(term) = r.read_vec(data) else { return .None }
-        let .Some(cnt) = r.read_uint(data) else { return .None }
-        if cnt > 4294967295u64 { return .None }
-        terms.push((move term, cnt.to_u32()))
-        i = i + 1u64
-    }
-    let .Some(has_body) = r.read_flag(data) else { return .None }
-    let body: Option<siteb.facts.Body> = .None
-    if has_body {
-        let .Some(html) = r.read_vec(data) else { return .None }
-        let .Some(nslots) = r.read_count(data) else { return .None }
-        let slots = Vec.with_capacity<siteb.facts.Slot>(nslots)
-        let prev: u64 = 0u64
-        i = 0u64
-        while i < nslots {
-            let .Some(pos) = r.read_uint(data) else { return .None }
-            if pos < prev || pos > html.len() {
-                return .None
-            }
-            prev = pos
-            let .Some(tgt) = r.read_vec(data) else { return .None }
-            slots.push(siteb.facts.Slot { pos, target: move tgt })
-            i = i + 1u64
-        }
-        body = .Some(siteb.facts.Body { html: move html, slots: move slots })
-    }
-    let .Some(has_oh) = r.read_flag(data) else { return .None }
-    let out_hash: Option<u64> = .None
-    if has_oh {
-        let .Some(h) = r.read_u64_le(data) else { return .None }
-        out_hash = .Some(h)
-    }
-    let ud = siteb.facts.url_of(rel.view_of())
+    let (url, depth) = siteb.facts.url_of(rel)
     .Some(siteb.facts.Facts {
         rel,
         hash,
@@ -296,21 +295,52 @@ fn decode_page(mut r: Reader, data: [u8]) -> Option<siteb.facts.Facts> {
         tags,
         template,
         template_off,
-        url: ud.0,
-        depth: ud.1,
+        url,
+        depth,
         anchors,
-        toc,
+        toc: .View(toc),
+        file: data,
         links,
-        terms,
-        body,
-        out_hash,
+        terms: Vec.new<siteb.terms.TermCount>(),
+        body: .None,
+        out_hash: .None,
         reparsed: false,
-        page: .None,
-        link_ids: Vec.new<u64>(),
+        blocks: Vec.new<siteb.blocks.Block>(),
     })
 }
 
-pub fn decode(data: [u8], out_arg: [u8]) -> Option<OldCache> {
+fn decode_terms(mut r: Reader, data: [u8], mut words: siteb.terms.Vocabulary) -> Option<Vec<siteb.terms.TermCount>> {
+    let .Some(n) = r.read_count(data) else { return .None }
+    let terms = Vec.with_capacity<siteb.terms.TermCount>(n)
+    while terms.len() < n {
+        let .Some(word) = r.read_bytes(data) else { return .None }
+        let .Some(count) = r.read_uint(data) else { return .None }
+        if count > std.u32.MAX.to_u64() { return .None }
+        terms.push(siteb.terms.TermCount { word: words.number(word).to_u32(), count: count.to_u32() })
+    }
+    .Some(terms)
+}
+
+fn decode_body(mut r: Reader, data: [u8]) -> Option<siteb.facts.Body> from { data } {
+    let .Some(html) = r.read_bytes(data) else { return .None }
+    let .Some(n) = r.read_count(data) else { return .None }
+    let slots = Vec.with_capacity<siteb.facts.Slot>(n)
+    let prev: u64 = 0u64
+    while slots.len() < n {
+        let .Some(pos) = r.read_uint(data) else { return .None }
+        if pos < prev || pos > html.len() {
+            return .None
+        }
+        prev = pos
+        let .Some(target) = r.read_bytes(data) else { return .None }
+        slots.push(siteb.facts.Slot { pos, target })
+    }
+    .Some(siteb.facts.Body { html: .View(html), slots })
+}
+
+/// Checks the trailer and decodes. `None` when damaged, of another schema or
+/// written for another `OUT` argument.
+pub fn decode(data: [u8], out_arg: [u8]) -> Option<OldCache> from { data } {
     if data.len() < 16u64 {
         return .None
     }
@@ -322,53 +352,64 @@ pub fn decode(data: [u8], out_arg: [u8]) -> Option<OldCache> {
     }
     let payload: [u8] = data[0u64..plen]
     let r = Reader { pos: 0u64 }
-    let .Some(schema) = r.read_vec(payload) else { return .None }
-    if !siteb.text.bytes_eq(schema.view_of(), SCHEMA) {
+    let .Some(schema) = r.read_bytes(payload) else { return .None }
+    if !siteb.text.bytes_eq(schema, SCHEMA) {
         return .None
     }
-    let .Some(oarg) = r.read_vec(payload) else { return .None }
-    if !siteb.text.bytes_eq(oarg.view_of(), out_arg) {
+    let .Some(oarg) = r.read_bytes(payload) else { return .None }
+    if !siteb.text.bytes_eq(oarg, out_arg) {
         return .None
     }
     let .Some(conf_hash) = r.read_u64_le(payload) else { return .None }
     let .Some(ntpl) = r.read_count(payload) else { return .None }
-    let templates = Map.with_capacity<Vec<u8>, u64>(ntpl)
+    let templates = Map.with_capacity<[u8], u64>(ntpl)
     let i: u64 = 0u64
     while i < ntpl {
-        let .Some(nm) = r.read_vec(payload) else { return .None }
+        let .Some(nm) = r.read_bytes(payload) else { return .None }
         let .Some(h) = r.read_u64_le(payload) else { return .None }
-        templates.insert(move nm, h)
+        templates.insert(nm, h)
         i = i + 1u64
     }
     let .Some(npages) = r.read_count(payload) else { return .None }
-    let pages = Map.with_capacity<Vec<u8>, siteb.facts.Facts>(npages)
+    let words = siteb.terms.new_vocabulary()
+    let facts = Vec.with_capacity<siteb.facts.Facts>(npages)
+    let by_rel = Map.with_capacity<[u8], u64>(npages)
     i = 0u64
     while i < npages {
-        let .Some(f) = decode_page(mut r, payload) else { return .None }
-        let key = siteb.text.clone_bytes(f.rel.view_of())
-        pages.insert(move key, move f)
+        let .Some(f) = decode_facts(mut r, payload) else { return .None }
+        let .Some(terms) = decode_terms(mut r, payload, mut words) else { return .None }
+        f.terms = move terms
+        let .Some(has_body) = r.read_flag(payload) else { return .None }
+        if has_body {
+            let .Some(body) = decode_body(mut r, payload) else { return .None }
+            f.body = .Some(move body)
+        }
+        let .Some(has_hash) = r.read_flag(payload) else { return .None }
+        if has_hash {
+            let .Some(h) = r.read_u64_le(payload) else { return .None }
+            f.out_hash = .Some(h)
+        }
+        by_rel.insert(f.rel, facts.len())
+        facts.push(move f)
         i = i + 1u64
     }
     let .Some(nouts) = r.read_count(payload) else { return .None }
-    let outputs = Map.with_capacity<Vec<u8>, u64>(nouts)
+    let outputs = Map.with_capacity<[u8], u64>(nouts)
     i = 0u64
     while i < nouts {
-        let .Some(p) = r.read_vec(payload) else { return .None }
+        let .Some(p) = r.read_bytes(payload) else { return .None }
         let .Some(h) = r.read_u64_le(payload) else { return .None }
-        outputs.insert(move p, h)
+        outputs.insert(p, h)
         i = i + 1u64
     }
     if r.pos != plen {
         return .None
     }
-    .Some(OldCache { conf_hash, templates, pages, outputs })
+    .Some(OldCache { used: true, conf_hash, templates, facts, by_rel, outputs, words })
 }
 
-pub fn load(dir: [u8], out_arg: [u8]) -> Option<OldCache> needs { std.os.Libc } {
+/// The bytes of the cache in `dir`; empty when missing or unreadable.
+pub fn read(dir: [u8]) -> Vec<u8> needs { std.os.Libc } {
     let p = siteb.discover.join_path(dir, FILE)
-    let r = try siteb.discover.read_whole(p.view_of())
-    match r {
-        .Ok(data) => decode(data.view_of(), out_arg),
-        .Err(_) => .None,
-    }
+    (try siteb.discover.read_whole(p.view_of())).ok() ?? Vec.new<u8>()
 }

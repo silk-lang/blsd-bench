@@ -236,7 +236,10 @@ int main(int argc, char **argv)
     printf("audio %llu %016llx\n", (unsigned long long)audio_count, (unsigned long long)audio_hash);
     printf("cpu af=%04x bc=%04x de=%04x hl=%04x sp=%04x pc=%04x\n",
            gb.af, gb.bc, gb.de, gb.hl, gb.sp, gb.pc);
-    if (trace_file) fclose(trace_file);
+    if (trace_file) {
+        int failed = ferror(trace_file);
+        if (fclose(trace_file) || failed) { fprintf(stderr, "gbrun: cannot write %s\n", trace_path); return 2; }
+    }
     if (dump_path) {
         FILE *f = fopen(dump_path, "wb");
         if (!f) { fprintf(stderr, "gbrun: cannot write %s\n", dump_path); return 2; }
@@ -245,7 +248,8 @@ int main(int argc, char **argv)
             uint8_t b[3] = {(uint8_t)(pixels[i] >> 16), (uint8_t)(pixels[i] >> 8), (uint8_t)pixels[i]};
             fwrite(b, 1, 3, f);
         }
-        fclose(f);
+        int failed = ferror(f);
+        if (fclose(f) || failed) { fprintf(stderr, "gbrun: cannot write %s\n", dump_path); return 2; }
     }
     if (timings) {
         fprintf(stderr, "timing setup_ms=%.3f run_ms=%.3f\n", t1 - t0, t2 - t1);

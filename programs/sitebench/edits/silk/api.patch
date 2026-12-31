@@ -1,6 +1,6 @@
 --- a/src/render.silk
 +++ b/src/render.silk
-@@ -13,7 +13,7 @@ fn pushLevel(out: &mut ByteBuf, level: u8) {
+@@ -13,7 +13,7 @@
    _ = out.push('0' + level)
  }
  
@@ -9,7 +9,7 @@
    var doc = &p.doc
    var nd = doc.node(i)
    if (nd.kind == Kind.Heading) {
-@@ -22,6 +22,11 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -22,6 +22,11 @@
      _ = out.html.pushStr(" id=\"")
      _ = out.html.pushBytes(p.slugs.asSlice()[nd.slug].asBytes())
      _ = out.html.pushStr("\">")
@@ -21,7 +21,7 @@
      renderInline(doc, nd.inl, out)
      _ = out.html.pushStr("</h")
      pushLevel(&mut out.html, nd.level)
-@@ -53,7 +58,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -53,7 +58,7 @@
        var c = nd.firstChild
        while (c != NONE) {
          if (c != nd.firstChild) { _ = out.html.push('\n') }
@@ -30,7 +30,7 @@
          c = doc.node(c).nextSibling
        }
        _ = out.html.pushStr("\n</blockquote>")
-@@ -79,7 +84,7 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -79,7 +84,7 @@
          if (c == doc.node(it).firstChild && cn.kind == Kind.Paragraph) {
            renderInline(doc, cn.inl, out)
          } else {
@@ -39,7 +39,7 @@
          }
          c = cn.nextSibling
        }
-@@ -90,18 +95,19 @@ fn renderBlock(out: &mut Body, p: &Page, i: usize) {
+@@ -90,18 +95,19 @@
    }
  }
  
@@ -65,7 +65,7 @@
  /// Appends the table of contents (nothing when it is empty).
 --- a/src/site.silk
 +++ b/src/site.silk
-@@ -324,7 +324,7 @@ pub fn buildSite(a: AllocRef, o: &Options) -> Result<Stats, SiteError> {
+@@ -324,7 +324,7 @@
      if (pi != NONE) {
        apply(&mut pages.asMutSlice()[pi], &mut res)
        var fm = &mut all.asMutSlice()[pubs[k]]

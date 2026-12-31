@@ -35,6 +35,7 @@ pub struct Host {
     pub trace_enabled: bool,
     pub trace_file: Option<BufWriter<File>>,
     pub trace_left: u64,
+    pub trace_failed: bool,
 }
 
 impl Host {
@@ -51,6 +52,7 @@ impl Host {
             trace_enabled: false,
             trace_file: None,
             trace_left: 0,
+            trace_failed: false,
         }
     }
 }
@@ -116,7 +118,7 @@ impl Gb {
             self.s.ime as u8
         );
         if let Some(f) = self.host.trace_file.as_mut() {
-            let _ = f.write_all(line.as_bytes());
+            self.host.trace_failed |= f.write_all(line.as_bytes()).is_err();
         }
     }
 }

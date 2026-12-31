@@ -321,17 +321,16 @@ pub fn run(args: [std.bytes.Bytes], mut d: toolb.shared.diag.Diag, mut o: toolb.
     }
     if p.operand_count() == 0u64 {
         let .Some(lr) = toolb.shared.lines.open("-", mut d) else { return 2 }
-        let line = std.bytes.Bytes.new()
         let status = 0
         loop {
-            match lr.next_into(mut line, mut d) {
-                .Ok(false) => break,
+            match lr.next(mut d) {
+                .Ok(.None) => break,
                 .Err(s) => {
                     status = s
                     break
                 },
-                .Ok(true) => {
-                    let body = toolb.shared.lines.content(line.view_of())
+                .Ok(.Some(line)) => {
+                    let body = toolb.shared.lines.content(line)
                     if !convert_one(body, from, to, mut d, mut o) {
                         status = 2
                         break

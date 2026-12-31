@@ -1,6 +1,6 @@
 --- a/sameboy/Core/mbc.c
 +++ b/sameboy/Core/mbc.c
-@@ -287,6 +287,6 @@ void GB_reset_mbc(GB_gameboy_t *gb)
+@@ -287,6 +287,6 @@
          gb->mbc7.eeprom_do = true;
      }
      else {
