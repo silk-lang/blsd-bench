@@ -104,5 +104,5 @@ pub fn run(db: Db, text: &[u8], latencies: bool) -> Result<Outcome> {
         let f = eng.output();
         (f.hash, f.lines)
     };
-    Ok(Outcome { digest, rows, ops, batch_ns, lat, stats: eng.db.pager.stats })
+    Ok(Outcome { digest, rows, ops, batch_ns, lat, stats: eng.db.pager.close()? })
 }

@@ -1,15 +1,15 @@
 --- a/src/btree.blood
 +++ b/src/btree.blood
-@@ -177,7 +177,7 @@ pub fn Db.insert(mut db: Db, t: u64, row: Row) -> bool needs { std.os.Libc } fai
+@@ -175,7 +175,7 @@ pub fn Db.insert(mut db: Db, t: u64, row: Row) -> bool needs { std.os.Libc } fai
      write_row(mut tmp, i * rb, row, cols)
-     copy_bytes(mut tmp, (i + 1u64) * rb, db.pager.frames[lfi], LEAF_ROWS + i * rb, (n - i) * rb)
-     let old_next: u64 = leaf_next(db.pager.frames[lfi])
+     tmp.copy_from_slice((i + 1u64) * rb, db.pager.memory, at, (n - i) * rb)
+     let old_next: u64 = leaf_next(db.pager.page(lfi))
 -    let half: u64 = (lc + 1u64) / 2u64
 +    let half: u64 = (3u64 * lc) / 4u64
-     let total: u64 = n + 1u64
      let (rp, rfi) = db.pager.allocate()?
-     db.pager.dirty[rfi] = true
-@@ -275,6 +275,7 @@ pub struct Cursor {
+     let r: [u8] = db.pager.page_mut(rfi)
+     init_page(mut r, LEAF, t, total - half)
+@@ -266,6 +266,7 @@ pub struct Cursor {
      has_prev: bool,
      prev: i64,
      total: u64,
@@ -17,7 +17,7 @@
  }
  
  fn cursor_new(table: u64, scan: bool, lo: i64, hi: i64) -> Cursor {
-@@ -294,6 +295,7 @@ fn cursor_new(table: u64, scan: bool, lo: i64, hi: i64) -> Cursor {
+@@ -285,6 +286,7 @@ fn cursor_new(table: u64, scan: bool, lo: i64, hi: i64) -> Cursor {
          has_prev: false,
          prev: 0i64,
          total: 0u64,
@@ -25,7 +25,7 @@
      }
  }
  
-@@ -301,8 +303,10 @@ pub fn cursor_scan(t: u64) -> Cursor {
+@@ -292,8 +294,10 @@ pub fn cursor_scan(t: u64) -> Cursor {
      cursor_new(t, true, std.i64.MIN, std.i64.MAX)
  }
  
@@ -38,7 +38,7 @@
  }
  
  fn Cursor.load_page(mut c: Cursor, mut db: Db, pg: u64) needs { std.os.Libc } fails { SqlbError } {
-@@ -313,7 +317,7 @@ fn Cursor.load_page(mut c: Cursor, mut db: Db, pg: u64) needs { std.os.Libc } fa
+@@ -304,7 +308,7 @@ fn Cursor.load_page(mut c: Cursor, mut db: Db, pg: u64) needs { std.os.Libc } fa
  }
  
  pub fn Cursor.next(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { std.os.Libc } fails { SqlbError } {
@@ -47,9 +47,9 @@
          return false
      }
      if !c.started {
-@@ -387,6 +391,7 @@ fn Cursor.next_range(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { st
+@@ -378,6 +382,7 @@ fn Cursor.next_range(mut c: Cursor, mut db: Db, mut row: Row) -> bool needs { st
              }
-             read_row(db.pager.frames[c.frame], cols, c.pos, mut row)
+             read_row(db.pager.page(c.frame), cols, c.pos, mut row)
              c.pos = c.pos + 1u64
 +            c.left = c.left - 1u64
              db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64

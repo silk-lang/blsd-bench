@@ -4,6 +4,7 @@
 
 use crate::btree::{read_row, Cursor, Db};
 use crate::format::{Row, CUSTOMERS, NCOLS, ORDERS, TABLES};
+use crate::hash::{mix64, IntMap};
 use crate::parser::{Kind, Name, Pred, Select, Stmt, Tuple};
 use crate::plan::{
     access_for, err, plan_select, resolve_preds, slot, table_of, Access, Query, RItem, TablePlan,
@@ -11,10 +12,10 @@ use crate::plan::{
 };
 use crate::{fail, Result};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::fmt::NumBuffer;
 use std::io::{BufWriter, Write};
 
-/// Buffered stdout writer with hand-written integer formatting.
+/// Buffered stdout writer.
 pub struct Out<W: Write> {
     w: BufWriter<W>,
     err: bool,
@@ -69,22 +70,7 @@ impl<W: Write> Out<W> {
     }
 
     fn i64(&mut self, v: i64) {
-        let mut tmp = [0u8; 24];
-        let mut i = tmp.len();
-        let mut m = v.unsigned_abs();
-        loop {
-            i -= 1;
-            tmp[i] = b'0' + (m % 10) as u8;
-            m /= 10;
-            if m == 0 {
-                break;
-            }
-        }
-        if v < 0 {
-            i -= 1;
-            tmp[i] = b'-';
-        }
-        self.put(&tmp[i..]);
+        self.put(v.format_into(&mut NumBuffer::new()).as_bytes());
     }
 }
 
@@ -128,7 +114,7 @@ struct Buffered {
 /// Per-table write buffers of one transaction (section 6.1).
 #[derive(Default)]
 pub struct Txn {
-    rows: [HashMap<i64, Buffered>; 2],
+    rows: [IntMap<i64, Buffered>; 2],
     /// Buffered keys not in the tree, sorted when `sorted[t]` is set.
     new_keys: [Vec<i64>; 2],
     sorted: [bool; 2],
@@ -284,7 +270,7 @@ fn exists(db: &mut Db, txn: &Txn, t: usize, k: i64) -> Result<bool> {
 struct Source<'q> {
     it: AccessIter,
     plan: &'q TablePlan,
-    build: Option<HashMap<i64, i64>>,
+    build: Option<IntMap<i64, i64>>,
 }
 
 impl Source<'_> {
@@ -312,10 +298,82 @@ impl Source<'_> {
     }
 }
 
-struct Group {
-    key: Vec<i64>,
-    rows: u64,
-    acc: Vec<i64>,
+/// Groups in the order of their first rows, with a hash table of them. Group
+/// `g` has its keys and accumulators at `g` times their number per group.
+struct Groups {
+    nkeys: usize,
+    naccs: usize,
+    keys: Vec<i64>,
+    accs: Vec<i64>,
+    rows: Vec<u64>,
+    /// Open addressing, at most half full: groups counted from 1, 0 if free.
+    slots: Vec<usize>,
+}
+
+impl Groups {
+    fn new(nkeys: usize, naccs: usize) -> Groups {
+        Groups {
+            nkeys,
+            naccs,
+            keys: Vec::new(),
+            accs: Vec::new(),
+            rows: Vec::new(),
+            slots: vec![0; 16],
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn key(&self, g: usize) -> &[i64] {
+        &self.keys[g * self.nkeys..][..self.nkeys]
+    }
+
+    fn accs(&self, g: usize) -> &[i64] {
+        &self.accs[g * self.naccs..][..self.naccs]
+    }
+
+    /// Counts a row of group `g` and returns the accumulators to add it to.
+    fn count_row(&mut self, g: usize) -> &mut [i64] {
+        self.rows[g] += 1;
+        &mut self.accs[g * self.naccs..][..self.naccs]
+    }
+
+    fn add(&mut self, key: &[i64]) -> usize {
+        self.keys.extend_from_slice(key);
+        self.accs.resize(self.accs.len() + self.naccs, 0);
+        self.rows.push(0);
+        self.len() - 1
+    }
+
+    fn find_or_add(&mut self, key: &[i64]) -> usize {
+        let at = self.place(key);
+        if self.slots[at] != 0 {
+            return self.slots[at] - 1;
+        }
+        let g = self.add(key);
+        self.slots[at] = g + 1;
+        if self.len() * 2 > self.slots.len() {
+            self.slots = vec![0; self.slots.len() * 2];
+            for g in 0..self.len() {
+                let at = self.place(self.key(g));
+                self.slots[at] = g + 1;
+            }
+        }
+        g
+    }
+
+    /// The slot of the group with this key, or the free one where it goes.
+    fn place(&self, key: &[i64]) -> usize {
+        let hash = key.iter().fold(0, |h, &k| mix64(h ^ k as u64));
+        let mask = self.slots.len() - 1;
+        let mut at = hash as usize & mask;
+        while self.slots[at] != 0 && self.key(self.slots[at] - 1) != key {
+            at = (at + 1) & mask;
+        }
+        at
+    }
 }
 
 /// Where a sort key of an aggregated result reads its value.
@@ -538,7 +596,7 @@ impl<W: Write> Engine<W> {
         let db = &mut self.db;
         let build = match &q.build {
             Some(b) => {
-                let mut map = HashMap::new();
+                let mut map = IntMap::default();
                 let mut it = AccessIter::new(CUSTOMERS, b.access, txn);
                 let mut r = [0i64; NCOLS];
                 while it.next(db, txn, &mut r)? {
@@ -617,10 +675,9 @@ fn aggregate<W: Write>(
     // (kind, slot) per item; the slot is unused for COUNT(*).
     let aggs: Vec<(Kind, usize)> =
         q.items.iter().map(|it| (it.kind, it.rc.map_or(0, slot))).collect();
-    let mut groups: Vec<Group> = Vec::new();
-    let mut index: HashMap<Vec<i64>, usize> = HashMap::new();
+    let mut groups = Groups::new(group_slots.len(), n);
     if q.group.is_empty() {
-        groups.push(Group { key: Vec::new(), rows: 0, acc: vec![0; n] });
+        groups.add(&[]);
     }
     let mut key: Vec<i64> = Vec::with_capacity(group_slots.len());
     let mut t = [0i64; SLOTS];
@@ -630,36 +687,28 @@ fn aggregate<W: Write>(
         } else {
             key.clear();
             key.extend(group_slots.iter().map(|&s| t[s]));
-            match index.get(key.as_slice()) {
-                Some(&gi) => gi,
-                None => {
-                    groups.push(Group { key: key.clone(), rows: 0, acc: vec![0; n] });
-                    index.insert(key.clone(), groups.len() - 1);
-                    groups.len() - 1
-                }
-            }
+            groups.find_or_add(&key)
         };
-        let g = &mut groups[gi];
-        g.rows += 1;
+        let acc = groups.count_row(gi);
         for (i, &(kind, s)) in aggs.iter().enumerate() {
             match kind {
                 Kind::Sum => {
-                    g.acc[i] = g.acc[i]
-                        .checked_add(t[s])
-                        .ok_or_else(|| err("overflow", q.items[i].off))?;
+                    acc[i] =
+                        acc[i].checked_add(t[s]).ok_or_else(|| err("overflow", q.items[i].off))?;
                 }
-                Kind::Count => g.acc[i] += 1,
+                Kind::Count => acc[i] += 1,
                 Kind::Col => {}
             }
         }
     }
+    let mut order: Vec<usize> = (0..groups.len()).collect();
     if let Some(keys) = &q.sort {
         let keys: Vec<(GroupVal, bool)> = keys.iter().map(|k| (group_val(q, k), k.desc)).collect();
-        groups.sort_unstable_by(|a, b| {
+        order.sort_unstable_by(|&a, &b| {
             for (v, desc) in &keys {
                 let o = match *v {
-                    GroupVal::Key(i) => a.key[i].cmp(&b.key[i]),
-                    GroupVal::Acc(i) => a.acc[i].cmp(&b.acc[i]),
+                    GroupVal::Key(i) => groups.key(a)[i].cmp(&groups.key(b)[i]),
+                    GroupVal::Acc(i) => groups.accs(a)[i].cmp(&groups.accs(b)[i]),
                 };
                 if o != Ordering::Equal {
                     return directed(o, *desc);
@@ -674,16 +723,18 @@ fn aggregate<W: Write>(
         .enumerate()
         .map(|(i, it)| if it.kind == Kind::Col { group_val(q, it) } else { GroupVal::Acc(i) })
         .collect();
-    let limit = q.limit.map_or(groups.len(), |l| groups.len().min(l as usize));
-    for g in &groups[..limit] {
+    let limit = q.limit.map_or(order.len(), |l| order.len().min(l as usize));
+    for &g in &order[..limit] {
         for (i, v) in cols.iter().enumerate() {
             if i > 0 {
                 out.put(b",");
             }
             match *v {
-                GroupVal::Key(k) => out.i64(g.key[k]),
-                GroupVal::Acc(a) if q.items[a].kind == Kind::Sum && g.rows == 0 => out.put(b"NULL"),
-                GroupVal::Acc(a) => out.i64(g.acc[a]),
+                GroupVal::Key(k) => out.i64(groups.key(g)[k]),
+                GroupVal::Acc(a) if q.items[a].kind == Kind::Sum && groups.rows[g] == 0 => {
+                    out.put(b"NULL")
+                }
+                GroupVal::Acc(a) => out.i64(groups.accs(g)[a]),
             }
         }
         out.put(b"\n");

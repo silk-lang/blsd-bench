@@ -2,6 +2,8 @@
 //! sections 1 to 4).
 
 pub const PAGE_SIZE: usize = 4096;
+/// The bytes of a page.
+pub type Page = [u8; PAGE_SIZE];
 pub const VERSION: u32 = 2;
 pub const MAGIC: &[u8; 8] = b"SQLBENCH";
 pub const TABLE_COUNT: u32 = 2;
@@ -86,44 +88,40 @@ pub fn put_i64(p: &mut [u8], off: usize, v: i64) {
 
 /// Page header fields shared by both kinds.
 #[inline]
-pub fn page_kind(p: &[u8]) -> u32 {
+pub fn page_kind(p: &Page) -> u32 {
     get_u32(p, 0)
 }
 #[inline]
-pub fn page_table(p: &[u8]) -> u32 {
+pub fn page_table(p: &Page) -> u32 {
     get_u32(p, 4)
 }
 #[inline]
-pub fn page_count_field(p: &[u8]) -> usize {
+pub fn page_count_field(p: &Page) -> usize {
     get_u32(p, 8) as usize
 }
 
 /// Key `i` of a leaf with the given row width.
 #[inline]
-pub fn leaf_key(p: &[u8], rb: usize, i: usize) -> i64 {
+pub fn leaf_key(p: &Page, rb: usize, i: usize) -> i64 {
     get_i64(p, LEAF_ROWS + i * rb)
 }
 #[inline]
-pub fn leaf_next(p: &[u8]) -> u64 {
+pub fn leaf_next(p: &Page) -> u64 {
     get_u64(p, LEAF_NEXT)
 }
 #[inline]
-pub fn internal_key(p: &[u8], i: usize) -> i64 {
+pub fn internal_key(p: &Page, i: usize) -> i64 {
     get_i64(p, INTERNAL_PAIRS + 16 * i)
 }
 /// Child `i` (0..=k) of an internal page.
 #[inline]
-pub fn internal_child(p: &[u8], i: usize) -> u64 {
-    if i == 0 {
-        get_u64(p, INTERNAL_CHILD0)
-    } else {
-        get_u64(p, INTERNAL_PAIRS + 16 * (i - 1) + 8)
-    }
+pub fn internal_child(p: &Page, i: usize) -> u64 {
+    get_u64(p, INTERNAL_CHILD0 + 16 * i)
 }
 
 /// Validates a page as read from the file (spec/format.md section 9),
 /// independent of where it was reached from. Returns a format message.
-pub fn validate_page(p: &[u8], page_count: u64) -> Result<(), &'static str> {
+pub fn validate_page(p: &Page, page_count: u64) -> Result<(), &'static str> {
     let table = page_table(p) as usize;
     if table >= TABLES.len() {
         return Err("bad table id");

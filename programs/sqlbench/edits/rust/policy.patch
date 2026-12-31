@@ -1,6 +1,6 @@
 --- a/src/btree.rs
 +++ b/src/btree.rs
-@@ -163,7 +163,7 @@ impl Db {
+@@ -155,7 +155,7 @@ impl Db {
              tmp[(i + 1) * rb..(n + 1) * rb].copy_from_slice(&src[i * rb..]);
          }
          let old_next = leaf_next(b);

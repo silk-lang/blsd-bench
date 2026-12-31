@@ -337,7 +337,7 @@ fn AccessIter.next(
         }
         match db.lookup(t, it.lookup_key)? {
             Option.Some(pos) => {
-                read_row(db.pager.frames[pos.0], table_cols(t), pos.1, mut row)
+                read_row(db.pager.page(pos.0), table_cols(t), pos.1, mut row)
                 db.pager.stats.rows_visited = db.pager.stats.rows_visited + 1u64
                 return true
             }
@@ -440,10 +440,88 @@ fn Source.next(
     false
 }
 
-struct Group {
-    key: Vec<i64>,
-    rows: u64,
-    acc: Vec<i64>,
+// Groups in the order of their first rows, with a hash table of them. Group
+// `g` has its keys and accumulators at `g` times their number per group.
+struct Groups {
+    nkeys: u64,
+    naccs: u64,
+    keys: Vec<i64>,
+    accs: Vec<i64>,
+    rows: Vec<u64>,
+    // Open addressing, at most half full: groups counted from 1, 0 if free.
+    slots: Vec<u64>,
+}
+
+fn groups_new(nkeys: u64, naccs: u64) -> Groups {
+    Groups {
+        nkeys,
+        naccs,
+        keys: Vec.new<i64>(),
+        accs: Vec.new<i64>(),
+        rows: Vec.new<u64>(),
+        slots: Vec.filled<u64>(16u64, 0u64),
+    }
+}
+
+fn Groups.len(gs: Groups) -> u64 {
+    gs.rows.len()
+}
+
+fn Groups.key(gs: Groups, g: u64) -> [i64] {
+    gs.keys[g * gs.nkeys..(g + 1u64) * gs.nkeys]
+}
+
+fn Groups.add(mut gs: Groups, key: [i64]) -> u64 {
+    for k in key {
+        gs.keys.push(k)
+    }
+    for _ in 0u64..gs.naccs {
+        gs.accs.push(0i64)
+    }
+    gs.rows.push(0u64)
+    gs.len() - 1u64
+}
+
+fn Groups.find_or_add(mut gs: Groups, key: [i64]) -> u64 {
+    let at: u64 = gs.place(key)
+    if gs.slots[at] != 0u64 {
+        return gs.slots[at] - 1u64
+    }
+    let g: u64 = gs.add(key)
+    gs.slots[at] = g + 1u64
+    if gs.len() * 2u64 > gs.slots.len() {
+        gs.slots = Vec.filled<u64>(gs.slots.len() * 2u64, 0u64)
+        for i in 0u64..gs.len() {
+            let to: u64 = gs.place(gs.key(i))
+            gs.slots[to] = i + 1u64
+        }
+    }
+    g
+}
+
+// The slot of the group with this key, or the free one where it goes.
+fn Groups.place(gs: Groups, key: [i64]) -> u64 {
+    let hash: u64 = 0u64
+    for k in key {
+        hash = std.hash.mix64(hash ^ k.to_u64())
+    }
+    let mask: u64 = gs.slots.len() - 1u64
+    let at: u64 = hash & mask
+    while gs.slots[at] != 0u64 && !same_key(gs.key(gs.slots[at] - 1u64), key) {
+        at = (at + 1u64) & mask
+    }
+    at
+}
+
+fn same_key(a: [i64], b: [i64]) -> bool {
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
 }
 
 @derive(Copy)
@@ -530,12 +608,11 @@ fn run_aggregate(
         }
         ii = ii + 1u64
     }
-    let groups: Vec<Group> = Vec.new<Group>()
-    let index: Map<Vec<i64>, u64> = Map.new<Vec<i64>, u64>()
-    if q.group.is_empty() {
-        groups.push(Group { key: Vec.new<i64>(), rows: 0u64, acc: Vec.filled<i64>(n, 0i64) })
-    }
+    let groups: Groups = groups_new(group_slots.len(), n)
     let key: Vec<i64> = Vec.with_capacity<i64>(group_slots.len())
+    if group_slots.is_empty() {
+        let _ = groups.add(key)
+    }
     let t: Tuple7 = zero_tuple7()
     while src.next(mut db, has_txn, txn, mut t)? {
         let gi: u64 = 0u64
@@ -546,24 +623,16 @@ fn run_aggregate(
                 key.push(t.c[group_slots[ki]])
                 ki = ki + 1u64
             }
-            match index.index_of_slice_opt(key) {
-                Option.Some(idx) => {
-                    gi = idx
-                }
-                Option.None => {
-                    gi = groups.len()
-                    groups.push(Group { key: key.clone(), rows: 0u64, acc: Vec.filled<i64>(n, 0i64) })
-                    index.insert(key.clone(), gi)
-                }
-            }
+            gi = groups.find_or_add(key)
         }
-        groups[gi].rows = groups[gi].rows + 1u64
+        groups.rows[gi] = groups.rows[gi] + 1u64
+        let first: u64 = gi * n
         let ai: u64 = 0u64
         while ai < n {
             let k: Kind = item_kinds[ai]
             if k == Kind.Sum {
                 let s_val: i64 = t.c[item_slots[ai]]
-                let cur_acc: i64 = groups[gi].acc[ai]
+                let cur_acc: i64 = groups.accs[first + ai]
                 let next_acc: i64 = try {
                     cur_acc.checked_add(s_val)?
                 } catch {
@@ -571,12 +640,16 @@ fn run_aggregate(
                         fail plan_err("overflow", q.items[ai].off)
                     }
                 }
-                groups[gi].acc[ai] = next_acc
+                groups.accs[first + ai] = next_acc
             } else if k == Kind.Count {
-                groups[gi].acc[ai] = groups[gi].acc[ai] + 1i64
+                groups.accs[first + ai] = groups.accs[first + ai] + 1i64
             }
             ai = ai + 1u64
         }
+    }
+    let order: Vec<u64> = Vec.with_capacity<u64>(groups.len())
+    for g in 0u64..groups.len() {
+        order.push(g)
     }
     if q.has_sort {
         let specs: Vec<SortSpec> = Vec.with_capacity<SortSpec>(q.sort_keys.len())
@@ -590,14 +663,14 @@ fn run_aggregate(
             }
             si = si + 1u64
         }
-        groups.sort_by { (a: Group, b: Group) -> Ordering =>
+        order.sort_unstable_by { (a: u64, b: u64) -> Ordering =>
             let i: u64 = 0u64
             while i < specs.len() {
                 let sp: SortSpec = specs[i]
                 let o: Ordering = if sp.is_key {
-                    cmp_i64(a.key[sp.idx], b.key[sp.idx])
+                    cmp_i64(groups.keys[a * groups.nkeys + sp.idx], groups.keys[b * groups.nkeys + sp.idx])
                 } else {
-                    cmp_i64(a.acc[sp.idx], b.acc[sp.idx])
+                    cmp_i64(groups.accs[a * n + sp.idx], groups.accs[b * n + sp.idx])
                 }
                 if o is .Less | .Greater {
                     return directed_ord(o, sp.desc)
@@ -621,6 +694,7 @@ fn run_aggregate(
     let lim: u64 = if q.has_limit && q.limit < groups.len() { q.limit } else { groups.len() }
     let rg: u64 = 0u64
     while rg < lim {
+        let g: u64 = order[rg]
         let ci: u64 = 0u64
         while ci < n {
             if ci > 0u64 {
@@ -628,11 +702,11 @@ fn run_aggregate(
             }
             let oc: SortSpec = out_cols[ci]
             if oc.is_key {
-                out.put_i64(groups[rg].key[oc.idx])
-            } else if item_kinds[oc.idx] == Kind.Sum && groups[rg].rows == 0u64 {
+                out.put_i64(groups.keys[g * groups.nkeys + oc.idx])
+            } else if item_kinds[oc.idx] == Kind.Sum && groups.rows[g] == 0u64 {
                 out.put_str("NULL")
             } else {
-                out.put_i64(groups[rg].acc[oc.idx])
+                out.put_i64(groups.accs[g * n + oc.idx])
             }
             ci = ci + 1u64
         }
@@ -698,7 +772,7 @@ fn Engine.commit(mut eng: Engine) needs { std.os.Libc } fails { SqlbError } {
                 entries.push(CommitEntry { key: k, val: v })
             }
         }
-        entries.sort_by { (a: CommitEntry, b: CommitEntry) -> Ordering =>
+        entries.sort_unstable_by { (a: CommitEntry, b: CommitEntry) -> Ordering =>
             cmp_i64(a.key, b.key)
         }
         let i: u64 = 0u64
@@ -932,7 +1006,7 @@ fn Engine.run_select(mut eng: Engine, s: SelectStmt) needs { std.os.Libc, std.sy
             keys.push(ProjSortSpec { slot_idx: slot(q.sort_keys[ki].rc), desc: q.sort_keys[ki].desc })
             ki = ki + 1u64
         }
-        rows.sort_by { (a: Tuple7, b: Tuple7) -> Ordering =>
+        rows.sort_unstable_by { (a: Tuple7, b: Tuple7) -> Ordering =>
             let i: u64 = 0u64
             while i < keys.len() {
                 let sp: ProjSortSpec = keys[i]

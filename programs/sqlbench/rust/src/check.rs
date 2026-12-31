@@ -12,7 +12,7 @@ struct Checker<'a> {
     /// (page, next pointer) of each leaf, left to right.
     leaves: Vec<(u64, u64)>,
     rows: u64,
-    buf: Vec<u8>,
+    buf: Page,
 }
 
 impl Checker<'_> {
@@ -74,7 +74,7 @@ pub fn check(pager: &Pager) -> Result<(u64, u64, u64)> {
         owner: vec![0; pc as usize],
         leaves: Vec::new(),
         rows: 0,
-        buf: vec![0; PAGE_SIZE],
+        buf: [0; PAGE_SIZE],
     };
     for t in 0..TABLES.len() {
         let d = pager.header.tables[t];

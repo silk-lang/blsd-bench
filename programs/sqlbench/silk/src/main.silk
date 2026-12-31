@@ -86,7 +86,7 @@ fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail> 
     var data = try readTrace(a, av[s + 2])
     var tr = try openTree(a, av[s + 1], true)
     var e = newEngine(a)
-    _ = try runTrace(a, &mut tr, &mut e, &data, n == 4 ? av[s + 3] : "", n == 4)
+    _ = try runTrace(a, &mut tr, &mut e, &data, n == 4 ? av[s + 3] : "", n == 4, o)
     return .Ok(tr.pg.statsLine(a))
   }
   if (cmd == "get" && n == 4) {
@@ -114,7 +114,7 @@ fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail> 
   if (cmd == "check" && n == 2) {
     var st = ByteBuf.new(a)
     var line = try checkFile(a, av[s + 1], &mut st)
-    io.writeStdout(line.asBytes())
+    o.text(line.asBytes())
     return .Ok(st)
   }
   return .Err(usage(a))
@@ -142,7 +142,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
       return finish(&f)
     },
   }
-  o.flush()
+  if (!o.finish()) {
+    var f = fail(a, 2, "io: cannot write stdout")
+    return finish(&f)
+  }
   if (stats) io.eprintln(line.asStr())
   return 0
 }

@@ -5,6 +5,7 @@ pub mod check;
 pub mod csv;
 pub mod exec;
 pub mod format;
+pub mod hash;
 pub mod lexer;
 pub mod pager;
 pub mod parser;

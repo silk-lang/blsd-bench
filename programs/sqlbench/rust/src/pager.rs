@@ -2,10 +2,11 @@
 //! (spec/format.md sections 2, 7 and 8).
 
 use crate::format::*;
+use crate::hash::IntMap;
 use crate::{fail, Error, Result};
-use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
+use std::os::fd::IntoRawFd;
 use std::os::unix::fs::FileExt;
 
 /// Cache capacity in frames (16 MiB of 4096-byte pages).
@@ -29,8 +30,8 @@ pub struct Header {
 }
 
 impl Header {
-    fn encode(&self) -> Box<[u8]> {
-        let mut b = vec![0u8; PAGE_SIZE].into_boxed_slice();
+    fn encode(&self) -> Page {
+        let mut b = [0u8; PAGE_SIZE];
         b[..8].copy_from_slice(MAGIC);
         put_u32(&mut b, 8, VERSION);
         put_u32(&mut b, 12, PAGE_SIZE as u32);
@@ -47,7 +48,7 @@ impl Header {
         b
     }
 
-    fn decode(b: &[u8], file_size: u64) -> std::result::Result<Header, &'static str> {
+    fn decode(b: &Page, file_size: u64) -> std::result::Result<Header, &'static str> {
         if &b[..8] != MAGIC {
             return Err("bad magic");
         }
@@ -122,21 +123,28 @@ pub fn format_err(msg: &str) -> Error {
     fail(2, format!("format: {msg}"))
 }
 
-/// File plus page cache. Frames are allocated lazily up to CACHE_FRAMES;
-/// recency is a doubly linked list threaded through index vectors, with
+/// What a frame holds, and its neighbors in the recency list.
+struct Frame {
+    page: u64,
+    prev: u32,
+    next: u32,
+    dirty: bool,
+}
+
+/// File plus page cache. Frames are added as pages come in, up to
+/// CACHE_FRAMES; recency is a doubly linked list of frame indexes, with
 /// `head` the most recently used frame and `tail` the least.
 pub struct Pager {
     file: File,
     pub header: Header,
     pub stats: Stats,
-    frames: Vec<Box<[u8]>>,
-    frame_page: Vec<u64>,
-    dirty: Vec<bool>,
-    prev: Vec<u32>,
-    next: Vec<u32>,
+    /// The pages of all frames, one after the other. The zeros come from the
+    /// system, so a frame takes no memory before its first use.
+    memory: Vec<u8>,
+    frames: Vec<Frame>,
     head: u32,
     tail: u32,
-    map: HashMap<u64, u32>,
+    map: IntMap<u64, u32>,
 }
 
 impl Pager {
@@ -145,14 +153,11 @@ impl Pager {
             file,
             header,
             stats: Stats { page_reads: header_read as u64, ..Stats::default() },
+            memory: vec![0; CACHE_FRAMES * PAGE_SIZE],
             frames: Vec::new(),
-            frame_page: Vec::new(),
-            dirty: Vec::new(),
-            prev: Vec::new(),
-            next: Vec::new(),
             head: NIL,
             tail: NIL,
-            map: HashMap::new(),
+            map: IntMap::default(),
         }
     }
 
@@ -176,7 +181,7 @@ impl Pager {
             .write(write)
             .open(path)
             .map_err(|_| fail(2, format!("io: cannot open {path}")))?;
-        let mut b = vec![0u8; PAGE_SIZE];
+        let mut b = [0u8; PAGE_SIZE];
         f.read_exact_at(&mut b, 0).map_err(|e| read_err(e, "truncated header page"))?;
         let size = f.metadata().map_err(|_| fail(2, format!("io: cannot stat {path}")))?.len();
         let h = Header::decode(&b, size).map_err(format_err)?;
@@ -184,46 +189,47 @@ impl Pager {
     }
 
     #[inline]
-    pub fn page(&self, fi: usize) -> &[u8] {
-        &self.frames[fi]
+    pub fn page(&self, fi: usize) -> &Page {
+        &self.memory.as_chunks().0[fi]
     }
 
     /// Mutable access to a cached page; marks it dirty without changing
     /// its recency.
     #[inline]
-    pub fn page_mut(&mut self, fi: usize) -> &mut [u8] {
-        self.dirty[fi] = true;
-        &mut self.frames[fi]
+    pub fn page_mut(&mut self, fi: usize) -> &mut Page {
+        self.frames[fi].dirty = true;
+        &mut self.memory.as_chunks_mut().0[fi]
     }
 
     fn unlink(&mut self, fi: u32) {
-        let (p, n) = (self.prev[fi as usize], self.next[fi as usize]);
+        let Frame { prev: p, next: n, .. } = self.frames[fi as usize];
         if p == NIL {
             self.head = n;
         } else {
-            self.next[p as usize] = n;
+            self.frames[p as usize].next = n;
         }
         if n == NIL {
             self.tail = p;
         } else {
-            self.prev[n as usize] = p;
+            self.frames[n as usize].prev = p;
         }
     }
 
     fn push_front(&mut self, fi: u32) {
-        self.prev[fi as usize] = NIL;
-        self.next[fi as usize] = self.head;
+        let f = &mut self.frames[fi as usize];
+        f.prev = NIL;
+        f.next = self.head;
         if self.head == NIL {
             self.tail = fi;
         } else {
-            self.prev[self.head as usize] = fi;
+            self.frames[self.head as usize].prev = fi;
         }
         self.head = fi;
     }
 
     fn write_page(&mut self, page: u64, fi: usize) -> Result<()> {
         self.file
-            .write_all_at(&self.frames[fi], page * PAGE_SIZE as u64)
+            .write_all_at(self.page(fi), page * PAGE_SIZE as u64)
             .map_err(|_| fail(2, "io: cannot write page".into()))?;
         self.stats.page_writes += 1;
         Ok(())
@@ -234,19 +240,15 @@ impl Pager {
     /// frame (written first if dirty).
     fn take_frame(&mut self) -> Result<u32> {
         if self.frames.len() < CACHE_FRAMES {
-            self.frames.push(vec![0u8; PAGE_SIZE].into_boxed_slice());
-            self.frame_page.push(0);
-            self.dirty.push(false);
-            self.prev.push(NIL);
-            self.next.push(NIL);
+            self.frames.push(Frame { page: 0, prev: NIL, next: NIL, dirty: false });
             return Ok((self.frames.len() - 1) as u32);
         }
         let fi = self.tail;
         self.unlink(fi);
-        let page = self.frame_page[fi as usize];
+        let Frame { page, dirty, .. } = self.frames[fi as usize];
         self.map.remove(&page);
-        if self.dirty[fi as usize] {
-            self.dirty[fi as usize] = false;
+        if dirty {
+            self.frames[fi as usize].dirty = false;
             self.write_page(page, fi as usize)?;
         }
         Ok(fi)
@@ -266,19 +268,19 @@ impl Pager {
             None => {
                 let fi = self.take_frame()?;
                 let f = fi as usize;
+                let b: &mut Page = &mut self.memory.as_chunks_mut().0[f];
                 self.file
-                    .read_exact_at(&mut self.frames[f], p * PAGE_SIZE as u64)
+                    .read_exact_at(b, p * PAGE_SIZE as u64)
                     .map_err(|e| read_err(e, "truncated page"))?;
                 self.stats.page_reads += 1;
-                validate_page(&self.frames[f], self.header.page_count).map_err(format_err)?;
-                self.frame_page[f] = p;
-                self.dirty[f] = false;
+                validate_page(b, self.header.page_count).map_err(format_err)?;
+                self.frames[f].page = p;
                 self.map.insert(p, fi);
                 self.push_front(fi);
                 f
             }
         };
-        let b = &self.frames[fi];
+        let b = self.page(fi);
         if page_kind(b) != kind || page_table(b) as usize != table {
             return Err(format_err("unexpected page kind or table"));
         }
@@ -291,9 +293,8 @@ impl Pager {
         let f = fi as usize;
         let p = self.header.page_count;
         self.header.page_count += 1;
-        self.frames[f].fill(0);
-        self.frame_page[f] = p;
-        self.dirty[f] = true;
+        self.page_mut(f).fill(0);
+        self.frames[f].page = p;
         self.map.insert(p, fi);
         self.push_front(fi);
         self.stats.page_allocs += 1;
@@ -303,13 +304,13 @@ impl Pager {
     /// Writes every dirty frame in ascending page order, then the header.
     pub fn flush(&mut self) -> Result<()> {
         let mut dirty: Vec<(u64, usize)> = (0..self.frames.len())
-            .filter(|&f| self.dirty[f])
-            .map(|f| (self.frame_page[f], f))
+            .filter(|&f| self.frames[f].dirty)
+            .map(|f| (self.frames[f].page, f))
             .collect();
         dirty.sort_unstable();
         for (p, f) in dirty {
             self.write_page(p, f)?;
-            self.dirty[f] = false;
+            self.frames[f].dirty = false;
         }
         let h = self.header.encode();
         self.file.write_all_at(&h, 0).map_err(|_| fail(2, "io: cannot write header".into()))?;
@@ -317,8 +318,20 @@ impl Pager {
         Ok(())
     }
 
+    /// Closes a file that was written. Dropping it would hide an error.
+    pub fn close(self) -> Result<Stats> {
+        extern "C" {
+            fn close(fd: i32) -> i32;
+        }
+        // SAFETY: the descriptor is open, and nothing else owns it any more.
+        if unsafe { close(self.file.into_raw_fd()) } != 0 {
+            return Err(fail(2, "io: cannot close database".into()));
+        }
+        Ok(self.stats)
+    }
+
     /// Reads page `p` into `buf` bypassing the cache (used by `check`).
-    pub fn read_raw(&self, p: u64, buf: &mut [u8]) -> Result<()> {
+    pub fn read_raw(&self, p: u64, buf: &mut Page) -> Result<()> {
         self.file
             .read_exact_at(buf, p * PAGE_SIZE as u64)
             .map_err(|e| read_err(e, "truncated page"))

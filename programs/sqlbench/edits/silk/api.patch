@@ -1,6 +1,6 @@
 --- a/src/btree.silk
 +++ b/src/btree.silk
-@@ -303,12 +303,17 @@ pub struct Cursor {
+@@ -303,12 +303,17 @@
    havePrev: bool,
    prevId: i64,
    total: u64,
@@ -18,7 +18,7 @@
    }
  }
  
-@@ -337,9 +342,10 @@ pub fn scanStart(a: AllocRef, tr: &mut T
+@@ -337,9 +342,10 @@
    return .Ok(c)
  }
  
@@ -31,7 +31,7 @@
    if (lo > hi || tr.pg.tables[@cast<usize>(t)].root == 0) return .Ok(c)
    var leaf = try tr.descend(a, t, lo)
    var d = tr.pg.buf.asSlice()
-@@ -370,9 +376,11 @@ impl Cursor {
+@@ -370,9 +376,11 @@
            self.havePrev = true
            self.prevId = id
            self.total++
@@ -46,16 +46,16 @@
          tr.pg.st.rowsVisited++
 --- a/src/exec.silk
 +++ b/src/exec.silk
-@@ -8,7 +8,7 @@ import std.mem.layout { AllocError }
+@@ -8,7 +8,7 @@
  import std.mem.ops { Ordering }
- import std.io
+ import std.os.fs as os_fs
  import format { Row, tableCols }
 -import btree { Tree, Cursor, scanStart, rangeStart, emptyCursor }
 +import btree { Tree, Cursor, scanStart, rangeStart, emptyCursor, NO_LIMIT }
  import parser { Stmt, StmtKind, ItemKind, Op }
  import plan { Plan, PItem, PPred, Access, AccKind, SKey, KeyKind, planSelect, explainText, tableOf,
    resolveCol, accessFor, colIndex, slotBase }
-@@ -228,7 +228,7 @@ fn accNext(e: &mut Engine, tr: &mut Tree
+@@ -254,7 +254,7 @@
      if (it.acc.kind == .Scan) {
        it.cur = try scanStart(a, tr, t)
      } else {
@@ -66,7 +66,7 @@
      if (w.map.len() > 0) {
 --- a/src/main.silk
 +++ b/src/main.silk
-@@ -105,7 +105,7 @@ fn run(a: AllocRef, av: &[str], s: usize
+@@ -105,7 +105,7 @@
      var lo = try key(a, av[s + 3])
      var hi = try key(a, av[s + 4])
      var tr = try openTree(a, av[s + 1], false)

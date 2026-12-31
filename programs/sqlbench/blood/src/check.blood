@@ -37,7 +37,7 @@ fn check_walk(
     has_hi: bool,
     hi: i64,
 ) needs { std.os.Libc } fails { SqlbError } {
-    let d: TableDesc = header_get_table(pager.header, t)
+    let d: TableDesc = pager.header.tables[t]
     if pg < 1u64 || pg >= pager.header.page_count {
         fail format_err("page pointer out of range")
     }
@@ -99,7 +99,7 @@ pub fn check_db(pager: Pager) -> (u64, u64, u64) needs { std.os.Libc } fails { S
     }
     let t: u64 = 0u64
     while t < 2u64 {
-        let d: TableDesc = header_get_table(pager.header, t)
+        let d: TableDesc = pager.header.tables[t]
         if d.root != 0u64 {
             st.leaves.clear()
             st.rows = 0u64
@@ -130,5 +130,5 @@ pub fn check_db(pager: Pager) -> (u64, u64, u64) needs { std.os.Libc } fails { S
         }
         p = p + 1u64
     }
-    (pager.header.t0.rows, pager.header.t1.rows, pc)
+    (pager.header.tables[CUSTOMERS].rows, pager.header.tables[ORDERS].rows, pc)
 }

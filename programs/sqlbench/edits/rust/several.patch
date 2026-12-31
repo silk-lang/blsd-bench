@@ -20,7 +20,7 @@
          out.row(&row[..TABLES[t].cols]);
 --- a/src/btree.rs
 +++ b/src/btree.rs
-@@ -163,7 +163,7 @@ impl Db {
+@@ -155,7 +155,7 @@ impl Db {
              tmp[(i + 1) * rb..(n + 1) * rb].copy_from_slice(&src[i * rb..]);
          }
          let old_next = leaf_next(b);
@@ -29,7 +29,7 @@
          let total = n + 1;
          let (rp, rfi) = self.pager.allocate()?;
          {
-@@ -280,6 +280,8 @@ pub struct Cursor {
+@@ -273,6 +273,8 @@ pub struct Cursor {
      seen: Vec<bool>,
      prev: Option<i64>,
      total: u64,
@@ -38,7 +38,7 @@
  }
  
  impl Cursor {
-@@ -288,9 +290,10 @@ impl Cursor {
+@@ -281,9 +283,10 @@ impl Cursor {
          Cursor::new(t, true, i64::MIN, i64::MAX)
      }
  
@@ -52,7 +52,7 @@
      }
  
      fn new(table: usize, scan: bool, lo: i64, hi: i64) -> Cursor {
-@@ -309,12 +312,13 @@ impl Cursor {
+@@ -302,12 +305,13 @@ impl Cursor {
              seen: Vec::new(),
              prev: None,
              total: 0,
@@ -67,7 +67,7 @@
              return Ok(false);
          }
          if !self.started {
-@@ -386,6 +390,7 @@ impl Cursor {
+@@ -379,6 +383,7 @@ impl Cursor {
                  }
                  read_row(b, def.cols, self.pos, row);
                  self.pos += 1;
@@ -77,7 +77,7 @@
              }
 --- a/src/exec.rs
 +++ b/src/exec.rs
-@@ -192,7 +192,7 @@ impl AccessIter {
+@@ -178,7 +178,7 @@ impl AccessIter {
          let (src, lo, hi) = match access {
              Access::Lookup(k) => (Src::Lookup(Some(k)), 0, 0),
              Access::Scan => (Src::Tree(Cursor::scan(table)), i64::MIN, i64::MAX),

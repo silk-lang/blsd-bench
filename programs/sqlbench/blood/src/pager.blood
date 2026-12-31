@@ -21,20 +21,11 @@ pub fn empty_desc() -> TableDesc {
 @derive(Copy)
 pub struct Header {
     page_count: u64,
-    t0: TableDesc,
-    t1: TableDesc,
+    tables: [TableDesc; 2],
 }
 
-pub fn header_get_table(h: Header, t: u64) -> TableDesc {
-    if t == 0u64 { h.t0 } else { h.t1 }
-}
-
-pub fn header_set_table(h: Header, t: u64, d: TableDesc) -> Header {
-    if t == 0u64 {
-        Header { page_count: h.page_count, t0: d, t1: h.t1 }
-    } else {
-        Header { page_count: h.page_count, t0: h.t0, t1: d }
-    }
+fn header_new(page_count: u64) -> Header {
+    Header { page_count, tables: [empty_desc(), empty_desc()] }
 }
 
 pub fn header_encode(h: Header) -> Vec<u8> {
@@ -46,7 +37,7 @@ pub fn header_encode(h: Header) -> Vec<u8> {
     put_u32_le(mut b, 24u64, TABLE_COUNT)
     let t: u64 = 0u64
     while t < 2u64 {
-        let d: TableDesc = header_get_table(h, t)
+        let d: TableDesc = h.tables[t]
         let o: u64 = 32u64 + 32u64 * t
         put_u64_le(mut b, o, d.root)
         put_u64_le(mut b, o + 8u64, d.rows)
@@ -72,7 +63,7 @@ pub fn header_decode(b: [u8], file_size: u64) -> Header fails { SqlbError } {
     if pc == 0u64 || pc > file_size / PAGE_SIZE || file_size != pc * PAGE_SIZE {
         fail format_err("file size does not match page count")
     }
-    let h: Header = Header { page_count: pc, t0: empty_desc(), t1: empty_desc() }
+    let h: Header = header_new(pc)
     let t: u64 = 0u64
     while t < 2u64 {
         let o: u64 = 32u64 + 32u64 * t
@@ -94,7 +85,7 @@ pub fn header_decode(b: [u8], file_size: u64) -> Header fails { SqlbError } {
                 fail format_err("bad table descriptor")
             }
         }
-        h = header_set_table(h, t, d)
+        h.tables[t] = d
         t = t + 1u64
     }
     h
@@ -211,15 +202,25 @@ pub fn fd_close_raw(raw_fd: i32) needs { std.sys.Fs } {
     }
 }
 
+// What a frame holds, and its neighbors in the recency list.
+@derive(Copy)
+struct Frame {
+    page: u64,
+    prev: u32,
+    next: u32,
+    dirty: bool,
+}
+
+// Frames are added as pages come in, up to CACHE_FRAMES. `head` is the most
+// recently used one and `tail` the least.
 pub struct Pager {
     raw_fd: i32,
     header: Header,
     stats: Stats,
-    frames: Vec<Vec<u8>>,
-    frame_page: Vec<u64>,
-    dirty: Vec<bool>,
-    prev: Vec<u32>,
-    next: Vec<u32>,
+    // The pages of all frames, one after the other. It has room for all of them
+    // from the start and never moves.
+    memory: Vec<u8>,
+    frames: Vec<Frame>,
     head: u32,
     tail: u32,
     map: Map<u64, u32>,
@@ -234,11 +235,8 @@ pub fn pager_new(raw_fd: i32, header: Header, header_read: bool) -> Pager {
         raw_fd,
         header,
         stats: s,
-        frames: Vec.new<Vec<u8>>(),
-        frame_page: Vec.new<u64>(),
-        dirty: Vec.new<bool>(),
-        prev: Vec.new<u32>(),
-        next: Vec.new<u32>(),
+        memory: Vec.with_capacity<u8>(CACHE_FRAMES * PAGE_SIZE),
+        frames: Vec.new<Frame>(),
         head: NIL,
         tail: NIL,
         map: Map.new<u64, u32>(),
@@ -254,7 +252,7 @@ pub fn pager_create(path: str) -> Pager needs { std.sys.Fs } fails { SqlbError }
         }
     }
     let raw: i32 = std.os.into_raw(move fd)
-    let h: Header = Header { page_count: 1u64, t0: empty_desc(), t1: empty_desc() }
+    let h: Header = header_new(1u64)
     pager_new(raw, h, false)
 }
 
@@ -283,57 +281,77 @@ pub fn Pager.close(mut p: Pager) needs { std.sys.Fs } {
     }
 }
 
+pub fn Pager.page(p: Pager, fi: u64) -> [u8] {
+    p.memory[fi * PAGE_SIZE..(fi + 1u64) * PAGE_SIZE]
+}
+
+// A page to write to, which marks it dirty without changing its recency.
+pub fn Pager.page_mut(mut p: Pager, fi: u64) -> [u8] {
+    p.frames[fi].dirty = true
+    p.memory.items.slice_mut(fi * PAGE_SIZE, (fi + 1u64) * PAGE_SIZE)
+}
+
+// Closes a file that was written, where a write that failed late shows up.
+pub fn Pager.close_written(mut p: Pager) needs { std.sys.Fs } fails { SqlbError } {
+    let fd: std.os.Fd = std.os.from_raw(p.raw_fd)
+    p.raw_fd = -1i32
+    try {
+        std.sys.Fs.close(move fd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail fail_err(2i32, "io: cannot close database")
+        }
+    }
+}
+
 fn Pager.unlink(mut p: Pager, fi: u32) {
-    let idx: u64 = fi.to_u64()
-    let pr: u32 = p.prev[idx]
-    let nx: u32 = p.next[idx]
+    let f: Frame = p.frames[fi.to_u64()]
+    let pr: u32 = f.prev
+    let nx: u32 = f.next
     if pr == NIL {
         p.head = nx
     } else {
-        p.next[pr.to_u64()] = nx
+        p.frames[pr.to_u64()].next = nx
     }
     if nx == NIL {
         p.tail = pr
     } else {
-        p.prev[nx.to_u64()] = pr
+        p.frames[nx.to_u64()].prev = pr
     }
 }
 
 fn Pager.push_front(mut p: Pager, fi: u32) {
     let idx: u64 = fi.to_u64()
-    p.prev[idx] = NIL
-    p.next[idx] = p.head
+    p.frames[idx].prev = NIL
+    p.frames[idx].next = p.head
     if p.head == NIL {
         p.tail = fi
     } else {
-        p.prev[p.head.to_u64()] = fi
+        p.frames[p.head.to_u64()].prev = fi
     }
     p.head = fi
 }
 
 fn Pager.write_page(mut p: Pager, page: u64, fi: u64) needs { std.os.Libc } fails { SqlbError } {
-    fd_write_all_at(p.raw_fd, p.frames[fi], page * PAGE_SIZE, "io: cannot write page")?
+    fd_write_all_at(p.raw_fd, p.page(fi), page * PAGE_SIZE, "io: cannot write page")?
     p.stats.page_writes = p.stats.page_writes + 1u64
 }
 
 fn Pager.take_frame(mut p: Pager) -> u32 needs { std.os.Libc } fails { SqlbError } {
     if p.frames.len() < CACHE_FRAMES {
         let fi: u32 = p.frames.len().to_u32()
-        p.frames.push(Vec.filled<u8>(PAGE_SIZE, 0u8))
-        p.frame_page.push(0u64)
-        p.dirty.push(false)
-        p.prev.push(NIL)
-        p.next.push(NIL)
+        p.memory.resize_u8(p.memory.len() + PAGE_SIZE, 0u8)
+        p.frames.push(Frame { page: 0u64, prev: NIL, next: NIL, dirty: false })
         return fi
     }
     let fi: u32 = p.tail
     let idx: u64 = fi.to_u64()
     p.unlink(fi)
-    let page: u64 = p.frame_page[idx]
-    let _ = p.map.remove(page)
-    if p.dirty[idx] {
-        p.dirty[idx] = false
-        p.write_page(page, idx)?
+    let f: Frame = p.frames[idx]
+    let _ = p.map.remove(f.page)
+    if f.dirty {
+        p.frames[idx].dirty = false
+        p.write_page(f.page, idx)?
     }
     fi
 }
@@ -352,17 +370,18 @@ pub fn Pager.fetch(mut p: Pager, pg: u64, table: u64, kind: u32) -> u64 needs { 
         Option.None => {
             let f32: u32 = p.take_frame()?
             let f: u64 = f32.to_u64()
-            fd_read_exact_at(p.raw_fd, mut p.frames[f], pg * PAGE_SIZE, "truncated page")?
+            let from: u64 = f * PAGE_SIZE
+            fd_read_exact_at(p.raw_fd, mut p.memory[from..from + PAGE_SIZE], pg * PAGE_SIZE, "truncated page")?
             p.stats.page_reads = p.stats.page_reads + 1u64
-            validate_page(p.frames[f], p.header.page_count)?
-            p.frame_page[f] = pg
-            p.dirty[f] = false
+            validate_page(p.page(f), p.header.page_count)?
+            p.frames[f].page = pg
             p.map.insert(pg, f32)
             p.push_front(f32)
             f
         }
     }
-    if page_kind(p.frames[fi]) != kind || page_table(p.frames[fi]).to_u64() != table {
+    let b: [u8] = p.page(fi)
+    if page_kind(b) != kind || page_table(b).to_u64() != table {
         fail format_err("unexpected page kind or table")
     }
     fi
@@ -373,9 +392,9 @@ pub fn Pager.allocate(mut p: Pager) -> (u64, u64) needs { std.os.Libc } fails { 
     let f: u64 = f32.to_u64()
     let pg: u64 = p.header.page_count
     p.header.page_count = pg + 1u64
-    fill_zero(mut p.frames[f], 0u64, PAGE_SIZE)
-    p.frame_page[f] = pg
-    p.dirty[f] = true
+    let b: [u8] = p.page_mut(f)
+    fill_zero(mut b, 0u64, PAGE_SIZE)
+    p.frames[f].page = pg
     p.map.insert(pg, f32)
     p.push_front(f32)
     p.stats.page_allocs = p.stats.page_allocs + 1u64
@@ -392,12 +411,12 @@ pub fn Pager.flush(mut p: Pager) needs { std.os.Libc } fails { SqlbError } {
     let dirty_list: Vec<DirtyEntry> = Vec.new<DirtyEntry>()
     let f: u64 = 0u64
     while f < p.frames.len() {
-        if p.dirty[f] {
-            dirty_list.push(DirtyEntry { page: p.frame_page[f], frame: f })
+        if p.frames[f].dirty {
+            dirty_list.push(DirtyEntry { page: p.frames[f].page, frame: f })
         }
         f = f + 1u64
     }
-    dirty_list.sort_by { (a: DirtyEntry, b: DirtyEntry) -> Ordering =>
+    dirty_list.sort_unstable_by { (a: DirtyEntry, b: DirtyEntry) -> Ordering =>
         if a.page < b.page {
             Ordering.Less
         } else if a.page > b.page {
@@ -410,7 +429,7 @@ pub fn Pager.flush(mut p: Pager) needs { std.os.Libc } fails { SqlbError } {
     while i < dirty_list.len() {
         let e: DirtyEntry = dirty_list[i]
         p.write_page(e.page, e.frame)?
-        p.dirty[e.frame] = false
+        p.frames[e.frame].dirty = false
         i = i + 1u64
     }
     let h: Vec<u8> = header_encode(p.header)
