@@ -15,10 +15,10 @@ fn allSlashes(s: &[u8]) -> bool {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var name = args[o.index]
+  const name = args[o.index]
   if (name.len == 0) {
     stream.byte('\n')
     return 0
@@ -33,7 +33,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   while (s > 0 && name[s - 1] != '/') s--
   var res = name[s..e]
   if (n == 2) {
-    var sfx = args[o.index + 1]
+    const sfx = args[o.index + 1]
     if (sfx.len > 0 && sfx.len < res.len && res[res.len - sfx.len..res.len] == sfx) {
       res = res[0..res.len - sfx.len]
     }

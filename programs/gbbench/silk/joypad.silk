@@ -29,8 +29,8 @@ fn getInput(gb: &GB, key: u32) -> bool {
 }
 
 pub fn updateJoyp(gb: &mut GB) {
-  var previousState: u8 = gb.ioRegisters[GB_IO_JOYP] & 0xF
-  var keySelection: u8 = (gb.ioRegisters[GB_IO_JOYP] >> 4) & 3
+  const previousState: u8 = gb.ioRegisters[GB_IO_JOYP] & 0xF
+  const keySelection: u8 = (gb.ioRegisters[GB_IO_JOYP] >> 4) & 3
   gb.ioRegisters[GB_IO_JOYP] &= 0xF0
   switch (keySelection) {
     case 3:
@@ -72,7 +72,7 @@ pub fn updateJoyp(gb: &mut GB) {
 
 pub fn setKeyMask(gb: &mut GB, mask: u32) {
   for (var i: u32 = 0; i < GB_KEY_MAX; i++) {
-    var pressed: bool = mask & (1 << i)
+    const pressed: bool = mask & (1 << i)
     if (shouldBounce(gb) && pressed != gb.u.keys[i]) {
       gb.u.joypadIsStable = false
       gb.keyBounceTiming[i] = bounceForKey(i)

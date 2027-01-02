@@ -18,7 +18,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// Address in radix r ('o', 'd', 'x'; 'n' prints nothing).
 fn address(out: &mut ByteBuf, r: u8, off: usize) {
-  var v = @cast<u64>(off)
+  const v = @cast<u64>(off)
   if (r == 'o') numconv.pushRadix(out, v, 8, 7, false)
   if (r == 'd') numconv.pushRadix(out, v, 10, 7, false)
   if (r == 'x') numconv.pushRadix(out, v, 16, 6, false)
@@ -65,9 +65,9 @@ fn render(out: &mut ByteBuf, chunk: &[u8], t: &[u8]) {
   if (t.len == 2 && t[1] == '2') {
     var i: usize = 0
     while (i < chunk.len) {
-      var lo = @cast<u64>(chunk[i])
-      var hi: u64 = i + 1 < chunk.len ? @cast<u64>(chunk[i + 1]) : 0
-      var v = lo | (hi << 8)
+      const lo = @cast<u64>(chunk[i])
+      const hi: u64 = i + 1 < chunk.len ? @cast<u64>(chunk[i + 1]) : 0
+      const v = lo | (hi << 8)
       if (t[0] == 'o') padded(out, v, 8, 6, true)
       if (t[0] == 'x') {
         _ = out.push(' ')
@@ -80,8 +80,8 @@ fn render(out: &mut ByteBuf, chunk: &[u8], t: &[u8]) {
   }
   var i: usize = 0
   while (i < chunk.len) {
-    var c = chunk[i]
-    var v = @cast<u64>(c)
+    const c = chunk[i]
+    const v = @cast<u64>(c)
     if (t[0] == 'o') padded(out, v, 8, 3, true)
     if (t[0] == 'x') {
       _ = out.push(' ')
@@ -90,8 +90,8 @@ fn render(out: &mut ByteBuf, chunk: &[u8], t: &[u8]) {
     if (t[0] == 'u') padded(out, v, 10, 3, false)
     if (t[0] == 'd') {
       if (c >= 128) {
-        var m = 256 - v
-        var digits: usize = m >= 100 ? 3 : (m >= 10 ? 2 : 1)
+        const m = 256 - v
+        const digits: usize = m >= 100 ? 3 : (m >= 10 ? 2 : 1)
         var k = digits + 1
         _ = out.push(' ')
         while (k < 4) {
@@ -105,7 +105,7 @@ fn render(out: &mut ByteBuf, chunk: &[u8], t: &[u8]) {
       }
     }
     if (t[0] == 'c') {
-      var e = escape(c)
+      const e = escape(c)
       if (e != 0) {
         _ = out.pushStr("  \\")
         _ = out.push(e)
@@ -125,7 +125,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var radix: &'static [u8] = "o"
   var typ: &'static [u8] = "o2"
   while (true) {
-    var c = opts.next(&mut o, args, "A:t:")
+    const c = opts.next(&mut o, args, "A:t:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'A') radix = o.arg
@@ -134,24 +134,24 @@ pub fn main(args: &[str<'static>]) -> i32 {
   if (radix.len != 1 || (radix[0] != 'o' && radix[0] != 'd' && radix[0] != 'x' && radix[0] != 'n')) {
     return diag.usage("invalid argument: ", radix)
   }
-  var okType = typ == "o1" || typ == "x1" || typ == "u1" || typ == "d1" || typ == "c" || typ == "o2" || typ == "x2" || typ == "u2"
+  const okType = typ == "o1" || typ == "x1" || typ == "u1" || typ == "d1" || typ == "c" || typ == "o2" || typ == "x2" || typ == "u2"
   if (!okType) return diag.usage("invalid argument: ", typ)
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var al = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const al = heap.allocRef()
   var buf = ByteBuf.new(al)
   if (!stream.readOrReport(op, &mut buf)) return 2
-  var d = buf.asBytes()
-  var r = radix[0]
+  const d = buf.asBytes()
+  const r = radix[0]
   var line = ByteBuf.new(al)
   var prevStart: usize = 0
   var havePrev = false
   var starred = false
   var off: usize = 0
   while (off < d.len) {
-    var end = d.len - off > 16 ? off + 16 : d.len
-    var chunk = d[off..end]
+    const end = d.len - off > 16 ? off + 16 : d.len
+    const chunk = d[off..end]
     if (havePrev && chunk.len == 16 && same(chunk, d[prevStart..prevStart + 16])) {
       if (!starred) {
         stream.write("*\n")

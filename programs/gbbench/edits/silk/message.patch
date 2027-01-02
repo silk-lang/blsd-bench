@@ -1,6 +1,6 @@
 --- a/main.silk
 +++ b/main.silk
-@@ -144,7 +144,7 @@ fn traceCb(gb: &mut GB, address: u16, opcode: u8) {
+@@ -144,7 +144,7 @@
  }
  
  fn usage() -> i32 {

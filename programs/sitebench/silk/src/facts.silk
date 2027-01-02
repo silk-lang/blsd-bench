@@ -67,7 +67,7 @@ pub fn newFacts(a: AllocRef, rel: &[u8]) -> Facts {
   _ = url.pushBytes(rel[8..rel.len - 3])
   _ = url.pushStr(".html")
   var dirs: usize = 0
-  var ub = url.asBytes()
+  const ub = url.asBytes()
   for (var i: usize = 0; i < ub.len; i++) {
     if (ub[i] == '/') dirs++
   }
@@ -83,7 +83,7 @@ pub fn newFacts(a: AllocRef, rel: &[u8]) -> Facts {
 impl Facts {
   /// Appends bytes to strs and returns their span.
   pub fn addStr(self: &mut Self, b: &[u8]) -> Span {
-    var s = self.strs.len()
+    const s = self.strs.len()
     _ = self.strs.pushBytes(b)
     return span(s, self.strs.len())
   }
@@ -109,15 +109,15 @@ impl Facts {
   }
 
   pub fn hasAnchor(self: &Self, frag: &[u8]) -> bool {
-    var k: str = frag
+    const k: str = frag
     return self.anchors.contains(&k)
   }
 
   /// Builds the anchor map once strs is complete.
   pub fn indexAnchors(self: &mut Self) {
-    var al = self.anchorList.asSlice()
+    const al = self.anchorList.asSlice()
     for (var i: usize = 0; i < al.len; i++) {
-      var key = keyText(slice(self.strs.asBytes(), al[i]))
+      const key = keyText(slice(self.strs.asBytes(), al[i]))
       _ = self.anchors.insert(key, i)
     }
   }
@@ -136,26 +136,26 @@ pub fn factsFromPage(a: AllocRef, p: &Page, pi: usize, hash: u64, ts: &Templates
   f.page = pi
   f.title = f.addStr(p.titleBytes())
   f.weight = p.weight
-  var d = p.data.asBytes()
-  var tg = p.tags.asSlice()
+  const d = p.data.asBytes()
+  const tg = p.tags.asSlice()
   for (var i: usize = 0; i < tg.len; i++) {
-    var s = f.addStr(slice(d, tg[i]))
+    const s = f.addStr(slice(d, tg[i]))
     _ = f.tags.push(s)
   }
   f.template = f.addStr(ts.tpl(p.template).name.asBytes())
   f.templateOff = p.templateOff == NONE ? NO_OFF : @cast<u64>(p.templateOff)
-  var sl = p.slugs.asSlice()
+  const sl = p.slugs.asSlice()
   for (var i: usize = 0; i < sl.len; i++) {
-    var s = f.addStr(sl[i].asBytes())
+    const s = f.addStr(sl[i].asBytes())
     _ = f.anchorList.push(s)
   }
   var toc = ByteBuf.new(a)
   renderToc(&mut toc, p)
   f.toc = f.addStr(toc.asBytes())
-  var it = p.doc.itext.asBytes()
-  var ls = p.doc.links.asSlice()
+  const it = p.doc.itext.asBytes()
+  const ls = p.doc.links.asSlice()
   for (var i: usize = 0; i < ls.len; i++) {
-    var s = f.addStr(slice(it, ls[i].text))
+    const s = f.addStr(slice(it, ls[i].text))
     _ = f.links.push({ .off = @cast<u64>(ls[i].off), .xref = ls[i].xref, .dest = s })
   }
   if (!p.draft) terms.pageTerms(a, p, &mut f.terms)

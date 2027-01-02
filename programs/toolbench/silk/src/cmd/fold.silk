@@ -12,7 +12,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveW = false
   var wArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "sw:")
+    const c = opts.next(&mut o, args, "sw:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 's') spaces = true
@@ -23,30 +23,30 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var width: usize = 80
   if (haveW) {
-    var w = numconv.parsePositive(wArg)
+    const w = numconv.parsePositive(wArg)
     if (w < 0) return diag.usage("invalid number: ", wArg)
     width = @cast<usize>(w)
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var fd = stream.openInput(op)
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var r = lines.open(a, fd)
   while (true) {
-    var got = lines.next(&mut r)
+    const got = lines.next(&mut r)
     if (got < 0) {
       stream.closeInput(fd)
       diag.fileError(op, diag.reason(r.err))
       return 2
     }
     if (got == 0) break
-    var l = lines.line(&r)
-    var body = lines.chomp(l)
+    const l = lines.line(&r)
+    const body = lines.chomp(l)
     var s: usize = 0
     while (body.len - s > width) {
       var cut = width

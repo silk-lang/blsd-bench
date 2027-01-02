@@ -13,7 +13,7 @@ fn mulMod(a: u64, b: u64, m: u64) -> u64 {
   var r: u64 = 0
   var sh: i32 = 60
   while (sh >= 0) {
-    var nib = (b >> @cast<u64>(sh)) & 15
+    const nib = (b >> @cast<u64>(sh)) & 15
     r = (r << 4) % m
     r = (r + (a * nib) % m) % m
     sh = sh - 4
@@ -72,7 +72,7 @@ fn gcd(a: u64, b: u64) -> u64 {
   var x = a
   var y = b
   while (y != 0) {
-    var t = x % y
+    const t = x % y
     x = y
     y = t
   }
@@ -119,16 +119,16 @@ fn factorize(n0: u64, out: &mut Vec<u64>, stack: &mut Vec<u64>) {
   stack.clear()
   if (n > 1) _ = stack.push(n)
   while (stack.len() > 0) {
-    var m = stack.asSlice()[stack.len() - 1]
+    const m = stack.asSlice()[stack.len() - 1]
     {
-      var nl_ = stack.len() - 1
+      const nl_ = stack.len() - 1
       stack.truncate(nl_)
     }
     if (isPrime(m)) {
       _ = out.push(m)
       continue
     }
-    var d = rho(m)
+    const d = rho(m)
     _ = stack.push(d)
     _ = stack.push(m / d)
   }
@@ -140,7 +140,7 @@ fn isWs(c: u8) -> bool {
 }
 
 fn one(w: &[u8], line: &mut ByteBuf, fs: &mut Vec<u64>, st: &mut Vec<u64>) -> bool {
-  var v = numconv.parseCount(w)
+  const v = numconv.parseCount(w)
   if (v < 0) {
     diag.usage("invalid number: ", w)
     return false
@@ -149,7 +149,7 @@ fn one(w: &[u8], line: &mut ByteBuf, fs: &mut Vec<u64>, st: &mut Vec<u64>) -> bo
   line.clear()
   numconv.pushRadix(line, @cast<u64>(v), 10, 0, false)
   _ = line.push(':')
-  var f = fs.asSlice()
+  const f = fs.asSlice()
   var i: usize = 0
   while (i < f.len) {
     _ = line.push(' ')
@@ -164,11 +164,11 @@ fn one(w: &[u8], line: &mut ByteBuf, fs: &mut Vec<u64>, st: &mut Vec<u64>) -> bo
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var line = ByteBuf.new(a)
   var fs = Vec<u64>.new(a)
   var st = Vec<u64>.new(a)
@@ -183,12 +183,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var data = ByteBuf.new(a)
   if (!stream.readOrReport("-", &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var i: usize = 0
   while (i < d.len) {
     while (i < d.len && isWs(d[i])) i++
     if (i >= d.len) break
-    var s = i
+    const s = i
     while (i < d.len && !isWs(d[i])) i++
     if (!one(d[s..i], &mut line, &mut fs, &mut st)) failed = true
   }

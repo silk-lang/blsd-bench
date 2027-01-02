@@ -19,24 +19,24 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var silent = false
   while (true) {
-    var c = opts.next(&mut o, args, "s")
+    const c = opts.next(&mut o, args, "s")
     if (c == -1) break
     if (c == '?') return 2
     silent = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var opA: &[u8] = args[o.index]
-  var opB: &[u8] = n > 1 ? args[o.index + 1] : "-"
-  var al = heap.allocRef()
+  const opA: &[u8] = args[o.index]
+  const opB: &[u8] = n > 1 ? args[o.index + 1] : "-"
+  const al = heap.allocRef()
   var bufA = ByteBuf.new(al)
   var bufB = ByteBuf.new(al)
   if (!stream.readOrReport(opA, &mut bufA)) return 2
   if (!stream.readOrReport(opB, &mut bufB)) return 2
-  var a = bufA.asBytes()
-  var b = bufB.asBytes()
-  var m = a.len < b.len ? a.len : b.len
+  const a = bufA.asBytes()
+  const b = bufB.asBytes()
+  const m = a.len < b.len ? a.len : b.len
   var i: usize = 0
   while (i < m) {
     if (a[i] != b[i]) {
@@ -56,8 +56,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   if (a.len == b.len) return 0
   if (!silent) {
-    var shortOp = a.len < b.len ? opA : opB
-    var shorter = a.len < b.len ? a : b
+    const shortOp = a.len < b.len ? opA : opB
+    const shorter = a.len < b.len ? a : b
     var msg = ByteBuf.new(al)
     _ = msg.pushStr("EOF on ")
     _ = msg.pushBytes(shortOp)

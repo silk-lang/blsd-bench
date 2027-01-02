@@ -41,14 +41,14 @@ fn keyLess(x: &KeyId, y: &KeyId) -> bool {
 
 /// Stable bottom-up merge sort of buf (tmp has the same length).
 fn sortKeys(buf: &mut [KeyId], tmp: &mut [KeyId]) {
-  var n = buf.len
+  const n = buf.len
   var w: usize = 1
   var inBuf = true
   while (w < n) {
     var i: usize = 0
     while (i < n) {
-      var m = i + w < n ? i + w : n
-      var e = i + 2 * w < n ? i + 2 * w : n
+      const m = i + w < n ? i + w : n
+      const e = i + 2 * w < n ? i + 2 * w : n
       var l = i
       var r = m
       var o = i
@@ -127,7 +127,7 @@ fn fmax(x: f64, y: f64) -> f64 {
 
 /// Builds the BVH over all primitives (leaves of at most LEAF_MAX, median split).
 pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
-  var n = prims.len
+  const n = prims.len
   var bvh: Bvh = {
     .nodes = Vec<Node>.new(a), .order = Vec<u32>.new(a), .leaves = 0, .depth = 0
   }
@@ -136,11 +136,11 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
   var bv = try Vec<f64>.withCapacity(a, 6 * n)
   var cv = try Vec<f64>.withCapacity(a, 3 * n)
   for (var i: usize = 0; i < n; i++) {
-    var p = &prims[i]
+    const p = &prims[i]
     var lo: Vec3 = v3(0.0, 0.0, 0.0)
     var hi: Vec3 = v3(0.0, 0.0, 0.0)
     if (p.kind == PRIM_SPHERE) {
-      var r = p.b.x
+      const r = p.b.x
       lo = v3(p.a.x - r, p.a.y - r, p.a.z - r)
       hi = v3(p.a.x + r, p.a.y + r, p.a.z + r)
     } else {
@@ -157,18 +157,18 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
     try cv.push((lo.y + hi.y) * 0.5)
     try cv.push((lo.z + hi.z) * 0.5)
   }
-  var b = bv.asSlice()
-  var c = cv.asSlice()
+  const b = bv.asSlice()
+  const c = cv.asSlice()
   // Axis lists: lv[ax * n + k].
   var lv = try Vec<u32>.zeroed(a, 3 * n)
-  var lists = lv.asMutSlice()
+  const lists = lv.asMutSlice()
   {
     var kv = try Vec<KeyId>.withCapacity(a, n)
     var tv = try Vec<KeyId>.withCapacity(a, n)
     try kv.pushRepeated({ .k = 0.0, .id = 0 }, n)
     try tv.pushRepeated({ .k = 0.0, .id = 0 }, n)
-    var keys = kv.asMutSlice()
-    var tmp = tv.asMutSlice()
+    const keys = kv.asMutSlice()
+    const tmp = tv.asMutSlice()
     for (var ax: usize = 0; ax < 3; ax++) {
       for (var i: usize = 0; i < n; i++) {
         keys[i] = { .k = c[3 * i + ax], .id = @cast<u32>(i) }
@@ -178,29 +178,29 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
     }
   }
   var fv = try Vec<u8>.zeroed(a, n)
-  var flag = fv.asMutSlice()
+  const flag = fv.asMutSlice()
   var tpv = try Vec<u32>.zeroed(a, n)
-  var tpart = tpv.asMutSlice()
+  const tpart = tpv.asMutSlice()
   try bvh.order.pushRepeated(0, n)
-  var order = bvh.order.asMutSlice()
+  const order = bvh.order.asMutSlice()
   try bvh.nodes.reserve(n / 2 + 2)
   var stack = Vec<Item>.new(a)
   try stack.push({ .s = 0, .e = @cast<u32>(n), .parent = NO_PARENT, .paxis = 3, .depth = 0 })
   while (true) {
-    var it = match stack.pop() {
+    const it = match stack.pop() {
       .Some(x) => x,
       .None => { break },
     }
-    var idx = @cast<u32>(bvh.nodes.len())
+    const idx = @cast<u32>(bvh.nodes.len())
     if (it.parent != NO_PARENT) {
       bvh.nodes.asMutSlice()[@cast<usize>(it.parent)].right = idx
     }
     if (@cast<u64>(it.depth) > bvh.depth) bvh.depth = @cast<u64>(it.depth)
-    var s = @cast<usize>(it.s)
-    var e = @cast<usize>(it.e)
-    var base = @cast<usize>(it.paxis) * n
+    const s = @cast<usize>(it.s)
+    const e = @cast<usize>(it.e)
+    const base = @cast<usize>(it.paxis) * n
     // The range in its current order (sorted by the parent's axis).
-    var id0 = it.paxis == 3 ? s : @cast<usize>(lists[base + s])
+    const id0 = it.paxis == 3 ? s : @cast<usize>(lists[base + s])
     var lx = b[6 * id0]
     var ly = b[6 * id0 + 1]
     var lz = b[6 * id0 + 2]
@@ -208,8 +208,8 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
     var hy = b[6 * id0 + 4]
     var hz = b[6 * id0 + 5]
     for (var k: usize = s + 1; k < e; k++) {
-      var id = it.paxis == 3 ? k : @cast<usize>(lists[base + k])
-      var q = 6 * id
+      const id = it.paxis == 3 ? k : @cast<usize>(lists[base + k])
+      const q = 6 * id
       lx = fmin(lx, b[q])
       ly = fmin(ly, b[q + 1])
       lz = fmin(lz, b[q + 2])
@@ -217,7 +217,7 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
       hy = fmax(hy, b[q + 4])
       hz = fmax(hz, b[q + 5])
     }
-    var cnt = e - s
+    const cnt = e - s
     if (cnt <= LEAF_MAX) {
       for (var k: usize = s; k < e; k++) {
         order[k] = it.paxis == 3 ? @cast<u32>(k) : lists[base + k]
@@ -236,8 +236,8 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
     var chy = cly
     var chz = clz
     for (var k: usize = s + 1; k < e; k++) {
-      var id = it.paxis == 3 ? k : @cast<usize>(lists[base + k])
-      var q = 3 * id
+      const id = it.paxis == 3 ? k : @cast<usize>(lists[base + k])
+      const q = 3 * id
       clx = fmin(clx, c[q])
       cly = fmin(cly, c[q + 1])
       clz = fmin(clz, c[q + 2])
@@ -245,9 +245,9 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
       chy = fmax(chy, c[q + 1])
       chz = fmax(chz, c[q + 2])
     }
-    var ex = chx - clx
-    var ey = chy - cly
-    var ez = chz - clz
+    const ex = chx - clx
+    const ey = chy - cly
+    const ez = chz - clz
     var axis: usize = 0
     var ext = ex
     if (ey > ext) {
@@ -255,16 +255,16 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
       ext = ey
     }
     if (ez > ext) axis = 2
-    var mid = s + cnt / 2
-    var ab = axis * n
+    const mid = s + cnt / 2
+    const ab = axis * n
     for (var k: usize = s; k < mid; k++) flag[@cast<usize>(lists[ab + k])] = 1
     for (var ob: usize = 0; ob < 3; ob++) {
       if (ob == axis) continue
-      var bb = ob * n
+      const bb = ob * n
       var w = s
       var nr: usize = 0
       for (var k: usize = s; k < e; k++) {
-        var id = lists[bb + k]
+        const id = lists[bb + k]
         if (flag[@cast<usize>(id)] != 0) {
           lists[bb + w] = id
           w++
@@ -277,7 +277,7 @@ pub fn buildBvh(a: AllocRef, prims: &[Prim]) -> Result<Bvh, AllocError> {
     }
     for (var k: usize = s; k < mid; k++) flag[@cast<usize>(lists[ab + k])] = 0
     try bvh.nodes.push({ .lo = v3(lx, ly, lz), .hi = v3(hx, hy, hz), .right = 0, .first = 0, .cnt = 0 })
-    var ax32 = @cast<u32>(axis)
+    const ax32 = @cast<u32>(axis)
     try stack.push({
       .s = @cast<u32>(mid), .e = it.e, .parent = idx, .paxis = ax32, .depth = it.depth + 1
     })
@@ -303,10 +303,10 @@ fn fnvLe(h: u64, v: u64, nb: u32) -> u64 {
 /// 64-bit FNV-1a digest of the node array (spec/m2.md "Summary").
 pub fn digest(bvh: &Bvh) -> u64 {
   var h = FNV_OFFSET
-  var nodes = bvh.nodes.asSlice()
-  var order = bvh.order.asSlice()
+  const nodes = bvh.nodes.asSlice()
+  const order = bvh.order.asSlice()
   for (var i: usize = 0; i < nodes.len; i++) {
-    var nd = &nodes[i]
+    const nd = &nodes[i]
     if (nd.cnt == 0) {
       h = fnvLe(h, 0, 1)
       h = fnvLe(h, @cast<u64>(nd.right), 4)
@@ -352,7 +352,7 @@ pub struct Tracer {
 }
 
 pub fn newTracerDepth(a: AllocRef, depth: u64) -> Result<Tracer, AllocError> {
-  var cap = @cast<usize>(depth) + 2
+  const cap = @cast<usize>(depth) + 2
   var tr: Tracer = { .sn = try Vec<u32>.zeroed(a, cap), .st = try Vec<f64>.withCapacity(a, cap) }
   try tr.st.pushRepeated(0.0, cap)
   return .Ok(tr)
@@ -372,7 +372,7 @@ fn hitBox(o: Vec3, d: Vec3, inv: Vec3, nd: &Node, tlim: f64) -> f64 {
     var t1 = (nd.lo.x - o.x) * inv.x
     var t2 = (nd.hi.x - o.x) * inv.x
     if (t1 > t2) {
-      var sw = t1
+      const sw = t1
       t1 = t2
       t2 = sw
     }
@@ -387,7 +387,7 @@ fn hitBox(o: Vec3, d: Vec3, inv: Vec3, nd: &Node, tlim: f64) -> f64 {
     var t1 = (nd.lo.y - o.y) * inv.y
     var t2 = (nd.hi.y - o.y) * inv.y
     if (t1 > t2) {
-      var sw = t1
+      const sw = t1
       t1 = t2
       t2 = sw
     }
@@ -402,7 +402,7 @@ fn hitBox(o: Vec3, d: Vec3, inv: Vec3, nd: &Node, tlim: f64) -> f64 {
     var t1 = (nd.lo.z - o.z) * inv.z
     var t2 = (nd.hi.z - o.z) * inv.z
     if (t1 > t2) {
-      var sw = t1
+      const sw = t1
       t1 = t2
       t2 = sw
     }
@@ -421,12 +421,12 @@ pub fn closestBvhLim(nodes: &[Node], geo: &[GPrim], tr: &mut Tracer, o: Vec3, d:
   var bestId: i64 = -1
   var bestK: usize = 0
   if (nodes.len == 0) return { .id = bestId, .t = bestT, .k = 0 }
-  var inv = v3(d.x != 0.0 ? 1.0 / d.x : 0.0, d.y != 0.0 ? 1.0 / d.y : 0.0, d.z != 0.0 ? 1.0 / d.z : 0.0)
+  const inv = v3(d.x != 0.0 ? 1.0 / d.x : 0.0, d.y != 0.0 ? 1.0 / d.y : 0.0, d.z != 0.0 ? 1.0 / d.z : 0.0)
   ctr.boxes += 1
-  var tn0 = hitBox(o, d, inv, &nodes[0], bestT)
+  const tn0 = hitBox(o, d, inv, &nodes[0], bestT)
   if (tn0 < 0.0) return { .id = bestId, .t = bestT, .k = 0 }
-  var sn = tr.sn.asMutSlice()
-  var st = tr.st.asMutSlice()
+  const sn = tr.sn.asMutSlice()
+  const st = tr.st.asMutSlice()
   sn[0] = 0
   st[0] = tn0
   var sp: usize = 1
@@ -435,20 +435,20 @@ pub fn closestBvhLim(nodes: &[Node], geo: &[GPrim], tr: &mut Tracer, o: Vec3, d:
   var np: u64 = 0
   while (sp > 0) {
     sp--
-    var i = @cast<usize>(sn[sp])
-    var tn = st[sp]
+    const i = @cast<usize>(sn[sp])
+    const tn = st[sp]
     if (tn > bestT * ROBUST) continue
     nn++
-    var nd = &nodes[i]
+    const nd = &nodes[i]
     if (nd.cnt > 0) {
-      var f = @cast<usize>(nd.first)
-      var e = f + @cast<usize>(nd.cnt)
+      const f = @cast<usize>(nd.first)
+      const e = f + @cast<usize>(nd.cnt)
       np += @cast<u64>(nd.cnt)
       for (var k: usize = f; k < e; k++) {
-        var g = &geo[k]
-        var t = hitPrim(g, o, d, bestT)
+        const g = &geo[k]
+        const t = hitPrim(g, o, d, bestT)
         if (t >= 0.0) {
-          var id = @cast<i64>(g.id)
+          const id = @cast<i64>(g.id)
           if (t < bestT || id < bestId) {
             bestT = t
             bestId = id
@@ -458,11 +458,11 @@ pub fn closestBvhLim(nodes: &[Node], geo: &[GPrim], tr: &mut Tracer, o: Vec3, d:
       }
       continue
     }
-    var li = i + 1
-    var ri = @cast<usize>(nd.right)
+    const li = i + 1
+    const ri = @cast<usize>(nd.right)
     nb += 2
-    var tl = hitBox(o, d, inv, &nodes[li], bestT)
-    var trr = hitBox(o, d, inv, &nodes[ri], bestT)
+    const tl = hitBox(o, d, inv, &nodes[li], bestT)
+    const trr = hitBox(o, d, inv, &nodes[ri], bestT)
     if (tl >= 0.0 && trr >= 0.0) {
       if (trr < tl) {
         sn[sp] = @cast<u32>(li)

@@ -120,8 +120,8 @@ summary{cursor:pointer;font-weight:550;color:var(--teal)}
 const records=/*RECORDS*/
 const older=/*OLDER*/
 const $=id=>document.getElementById(id)
-const programs={sqlbench:'SQLbench',raybench:'Raybench',sitebench:'Sitebench',gbbench:'Game Boy',imagebench:'Imagebench',toolbench:'Toolbench',blsd:'ls',self:'Silk compiler'}
-const about={sqlbench:'a small SQL database',raybench:'a ray tracer',sitebench:'a static site generator',gbbench:'a Game Boy emulator',imagebench:'image operations',toolbench:'101 command line tools in one program',blsd:'an ls with icons and trees',self:'the compiler builds itself'}
+const programs={sqlbench:'SQLbench',raybench:'Raybench',sitebench:'Sitebench',gbbench:'Game Boy',imagebench:'Imagebench',physbench:'Physics',toolbench:'Toolbench',blsd:'ls',self:'Silk compiler'}
+const about={sqlbench:'a small SQL database',raybench:'a ray tracer',sitebench:'a static site generator',gbbench:'a Game Boy emulator',imagebench:'image operations',physbench:'a physics engine: bodies, joints and cloth',toolbench:'101 command line tools in one program',blsd:'an ls with icons and trees',self:'the compiler builds itself'}
 const compilers={'silk-direct':['Silk','Direct'],'silk-llvm':['Silk','LLVM'],'c-silkcc-direct-one':['silk cc','Direct, one command'],'c-silkcc-direct':['silk cc','Direct, ninja'],'c-silkcc-llvm':['silk cc','LLVM, ninja'],'c-ftlc':['FTLC','C, one command'],'c-clang':['Clang','C, ninja'],'cpp-ftlc':['FTLC','C++, one command'],'cpp-clang':['Clang','C++, ninja'],'cpp-gcc':['GCC','C++, ninja'],rust:['Rust','LLVM'],zig:['Zig',''],go:['Go',''],blood:['Blood','LLVM'],'blood-direct':['Blood','Direct']}
 const edits={message:'Text of a message',body:'Body of a function',api:'Parameter of a function',error:'Type error',comment:'Comment',policy:'A constant',function:'New function',field:'New field',file:'New file',several:'Several files',undo:'Edit taken back',fix:'Type error fixed'}
 const ours=c=>c.includes('silk')

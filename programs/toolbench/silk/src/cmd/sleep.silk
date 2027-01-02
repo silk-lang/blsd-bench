@@ -22,13 +22,13 @@ fn digits(s: &[u8]) -> bool {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var s = args[o.index]
+  const s = args[o.index]
   var dot: usize = 0
   while (dot < s.len && s[dot] != '.') dot++
-  var whole = s[0..dot]
+  const whole = s[0..dot]
   var ok = whole.len >= 1 && whole.len <= 18 && digits(whole)
   var frac: &[u8] = ""
   if (dot < s.len) {

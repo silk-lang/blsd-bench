@@ -1,0 +1,31 @@
+--- a/src/solver.silk
++++ b/src/solver.silk
+@@ -436,7 +436,7 @@
+   }
+ }
+ 
+-pub unsafe fn bounceBlocks(states: *State, blocks: *Block, from: usize, to: usize, threshold: f32) {
++pub unsafe fn bounceBlocks(states: *State, blocks: *Block, from: usize, to: usize, threshold: f32, most: f32) {
+   const zero = splat(0.0f)
+   for (var i = from; i < to; i++) {
+     const k = &mut *(blocks + i)
+@@ -447,7 +447,7 @@
+       const p = &mut k.points[j]
+       var mass = zero
+       for (var l: usize = 0; l < 4; l++) {
+-        if (p.peak.v[l] > 0.0f && p.approach.v[l] < -threshold && k.bounce.v[l] > 0.0f) mass.v[l] = p.mass.v[l]
++        if (p.peak.v[l] > 0.0f && p.approach.v[l] < -threshold && p.approach.v[l] > -most && k.bounce.v[l] > 0.0f) mass.v[l] = p.mass.v[l]
+       }
+       const vn = b.v.sub(a.v).dot(k.normal).add(b.w.dot(p.rb)).sub(a.w.dot(p.ra))
+       const next = p.impulse.msub(mass, vn.madd(k.bounce, p.approach)).max(zero)
+--- a/src/step.silk
++++ b/src/step.silk
+@@ -216,7 +216,7 @@
+   unsafe {
+     const c = crew(arg)
+     const core = (*c).core
+-    bounceBlocks((*core).states.asMutSlice().ptr, (*(*c).solver).blocks.asMutSlice().ptr, (*c).base + from, (*c).base + to, (*core).settings.bounceThreshold)
++    bounceBlocks((*core).states.asMutSlice().ptr, (*(*c).solver).blocks.asMutSlice().ptr, (*c).base + from, (*c).base + to, (*core).settings.bounceThreshold, (*core).settings.maxSpeed)
+   }
+ }
+ fn storeStage(arg: *void, from: usize, to: usize, _lane: u32) {

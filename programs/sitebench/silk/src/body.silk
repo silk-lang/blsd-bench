@@ -26,7 +26,7 @@ pub fn newBody(a: AllocRef) -> Body {
 impl Body {
   /// Adds a label slot for target page rel at the current position.
   pub fn slot(self: &mut Self, rel: &[u8]) {
-    var s = self.rels.len()
+    const s = self.rels.len()
     _ = self.rels.pushBytes(rel)
     _ = self.slots.push({ .pos = self.html.len(), .rel = span(s, self.rels.len()) })
   }

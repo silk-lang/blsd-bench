@@ -31,7 +31,7 @@ pub fn line(r: &Lines) -> &[u8] {
 pub fn next(r: &mut Lines) -> i32 {
   var scan = r.start
   while (true) {
-    var data = r.buf.asBytes()
+    const data = r.buf.asBytes()
     var i = scan
     while (i < r.end && data[i] != '\n') i++
     if (i < r.end) {
@@ -49,22 +49,22 @@ pub fn next(r: &mut Lines) -> i32 {
       }
       return 0
     }
-    var partial = r.end - r.start
+    const partial = r.end - r.start
     if (r.start > 0) {
       if (partial > 0) {
-        var mb = r.buf.asMutBytes()
+        const mb = r.buf.asMutBytes()
         unsafe { _ = @memmove(@cast<*void>(&mut mb[0]), @cast<*const void>(&mb[r.start]), partial) }
       }
       r.start = 0
       r.end = partial
     }
-    var cap = r.buf.len()
+    const cap = r.buf.len()
     if (r.end == cap) {
       _ = r.buf.pushRepeated(0, cap)
     }
     scan = r.end
-    var total = r.buf.len()
-    var got = stream.read(r.fd, r.buf.asMutBytes()[r.end..total])
+    const total = r.buf.len()
+    const got = stream.read(r.fd, r.buf.asMutBytes()[r.end..total])
     if (got < 0) {
       r.err = stream.errno()
       return -1
@@ -104,9 +104,9 @@ pub fn index(data: &[u8], out: &mut Vec<usize>) {
 
 /// Unsigned byte order of a and b: -1, 0 or 1.
 pub fn compare(a: &[u8], b: &[u8]) -> i32 {
-  var n = a.len < b.len ? a.len : b.len
+  const n = a.len < b.len ? a.len : b.len
   if (n > 0) {
-    var c = unsafe { @memcmp(@cast<*const void>(a.ptr), @cast<*const void>(b.ptr), n) }
+    const c = unsafe { @memcmp(@cast<*const void>(a.ptr), @cast<*const void>(b.ptr), n) }
     if (c < 0) return -1
     if (c > 0) return 1
   }

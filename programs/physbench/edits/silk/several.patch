@@ -1,0 +1,33 @@
+--- a/src/core.silk
++++ b/src/core.silk
+@@ -55,7 +55,7 @@
+ /// How far apart surfaces may be and still get contact points.
+ pub const MARGIN: f32 = 0.02f
+ /// Padding of the boxes in the broad phase.
+-pub const PAD: f32 = 0.08f
++pub const PAD: f32 = 0.06f
+ 
+ pub const ALIVE: u32 = 1
+ pub const ENABLED: u32 = 2
+--- a/src/main.silk
++++ b/src/main.silk
+@@ -23,7 +23,7 @@
+   const name = *args.at(1)
+   var d = Digest.new()
+   if (!play(a, name, &mut d)) {
+-    io.eprint("physb: error: cannot simulate ")
++    io.eprint("physb: error: there is no scene ")
+     io.eprintln(name)
+     return 1
+   }
+--- a/src/solver.silk
++++ b/src/solver.silk
+@@ -551,7 +551,7 @@
+     if (vv > top * top) v = v.scale(top / sqrt(vv))
+     // More than half a turn per step would look like turning backwards.
+     const spin = len2(w)
+-    const most = 0.4f * PI / h
++    const most = 0.3f * PI / h
+     if (spin > most * most) w = w.scale(most / sqrt(spin))
+     s.v = v
+     s.w = w

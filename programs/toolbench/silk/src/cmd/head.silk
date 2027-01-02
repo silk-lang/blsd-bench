@@ -10,27 +10,27 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var count: i64 = 10
   while (true) {
-    var c = opts.next(&mut o, args, "n:")
+    const c = opts.next(&mut o, args, "n:")
     if (c == -1) break
     if (c == '?') return 2
     count = numconv.parseCount(o.arg)
     if (count < 0) return diag.usage("invalid number: ", o.arg)
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var fd = stream.openInput(op)
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
   var status: i32 = 0
   if (count > 0) {
-    var a = heap.allocRef()
+    const a = heap.allocRef()
     var r = lines.open(a, fd)
     var k: i64 = 0
     while (k < count) {
-      var got = lines.next(&mut r)
+      const got = lines.next(&mut r)
       if (got < 0) {
         diag.fileError(op, diag.reason(r.err))
         status = 2

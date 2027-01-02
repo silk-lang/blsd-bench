@@ -6,7 +6,7 @@ import lib.stream
 
 /// Prints the line for one operand; false after reporting a file error.
 fn sumOne(op: &[u8], named: bool) -> bool {
-  var fd = stream.openInput(op)
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return false
@@ -14,7 +14,7 @@ fn sumOne(op: &[u8], named: bool) -> bool {
   var ck = digest.cksumNew()
   var buf: [65536]u8 = {}
   while (true) {
-    var r = stream.read(fd, buf[0..65536])
+    const r = stream.read(fd, buf[0..65536])
     if (r < 0) {
       diag.fileError(op, diag.reason(stream.errno()))
       stream.closeInput(fd)
@@ -24,7 +24,7 @@ fn sumOne(op: &[u8], named: bool) -> bool {
     digest.cksumUpdate(&mut ck, buf[0..@cast<usize>(r)])
   }
   stream.closeInput(fd)
-  var size = ck.size
+  const size = ck.size
   stream.decimal(@cast<u64>(digest.cksumFinish(&mut ck)))
   stream.byte(' ')
   stream.decimal(size)

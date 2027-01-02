@@ -6,12 +6,13 @@ pub struct Program {
   pub debug: bool,            // Whether its debug builds run too.
 }
 
-pub const PROGRAMS: [8]Program = {
+pub const PROGRAMS: [9]Program = {
   { .name = "sqlbench", .exe = "sqlb", .debug = true },
   { .name = "raybench", .exe = "rayb", .debug = true },
   { .name = "sitebench", .exe = "siteb", .debug = true },
   { .name = "gbbench", .exe = "gbrun", .debug = true },
   { .name = "imagebench", .exe = "imgb", .debug = true },
+  { .name = "physbench", .exe = "physb", .debug = false },
   { .name = "toolbench", .exe = "toolb", .debug = false },
   { .name = "blsd", .exe = "blsd", .debug = false },
   { .name = "self", .exe = "silk", .debug = false },  // The Silk compiler builds itself.

@@ -6,5 +6,5 @@
    var count: i64 = 10
 +  count = "twelve"
    while (true) {
-     var c = opts.next(&mut o, args, "n:")
+     const c = opts.next(&mut o, args, "n:")
      if (c == -1) break

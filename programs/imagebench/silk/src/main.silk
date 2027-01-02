@@ -36,19 +36,19 @@ struct Buf {
 }
 
 fn newBuf(a: AllocRef, o: &Options, w: usize, h: usize, fill: u8) -> Result<Buf, Fail> {
-  var stride = w * 4 + (o.layout ? o.lpad : 0)
-  var len = span(w, h, stride)
-  var extra = o.layout ? 64 + o.loff + GUARD_TAIL : 63
+  const stride = w * 4 + (o.layout ? o.lpad : 0)
+  const len = span(w, h, stride)
+  const extra = o.layout ? 64 + o.loff + GUARD_TAIL : 63
   var mem = match Vec<u8>.zeroed(a, len + extra) {
     .Ok(v) => v,
     .Err(_) => { return .Err(fail .memory(a)) },
   }
-  var m = mem.asMutSlice()
+  const m = mem.asMutSlice()
   if (o.layout) {
     for (var i: usize = 0; i < m.len; i++) m[i] = fill
   }
-  var addr = @cast<usize>(m.ptr)
-  var start = (64 - addr % 64) % 64 + (o.layout ? o.loff : 0)
+  const addr = @cast<usize>(m.ptr)
+  const start = (64 - addr % 64) % 64 + (o.layout ? o.loff : 0)
   return .Ok({
     .mem = mem, .start = start, .len = len, .width = w, .height = h, .stride = stride, .fill = fill
   })
@@ -61,16 +61,16 @@ fn viewOf<'a>(b: &'a Buf) -> ImgView<'a> {
 }
 
 fn viewMutOf<'a>(b: &'a mut Buf) -> ImgViewMut<'a> {
-  var s = b.start
-  var l = b.len
+  const s = b.start
+  const l = b.len
   return {
     .data = b.mem.asMutSlice()[s..s + l], .width = b.width, .height = b.height, .stride = b.stride
   }
 }
 
 fn checkGuard(a: AllocRef, b: &Buf, name: str) -> Result<bool, Fail> {
-  var m = b.mem.asSlice()
-  var rowb = b.width * 4
+  const m = b.mem.asSlice()
+  const rowb = b.width * 4
   for (var k: usize = 0; k < m.len; k++) {
     var pixel = false
     if (k >= b.start && k < b.start + b.len) pixel = (k - b.start) % b.stride < rowb
@@ -84,23 +84,23 @@ fn fillBytes(m: &mut [u8]) {
 }
 
 fn copyIn(src: &[u8], w: usize, h: usize, b: &mut Buf) {
-  var rowb = w * 4
-  var m = b.mem.asMutSlice()
+  const rowb = w * 4
+  const m = b.mem.asMutSlice()
   for (var y: usize = 0; y < h; y++) {
-    var o = b.start + y * b.stride
+    const o = b.start + y * b.stride
     for (var i: usize = 0; i < rowb; i++) m[o + i] = src[y * rowb + i]
   }
 }
 
 /// Contiguous copy of a buffer's pixels for writing.
 fn packed(a: AllocRef, b: &Buf) -> Result<Vec<u8>, Fail> {
-  var rowb = b.width * 4
+  const rowb = b.width * 4
   var out = match Vec<u8>.zeroed(a, rowb * b.height) {
     .Ok(v) => v,
     .Err(_) => { return .Err(fail .memory(a)) },
   }
-  var d = out.asMutSlice()
-  var m = b.mem.asSlice()
+  const d = out.asMutSlice()
+  const m = b.mem.asSlice()
   for (var y: usize = 0; y < b.height; y++) {
     for (var i: usize = 0; i < rowb; i++) d[y * rowb + i] = m[b.start + y * b.stride + i]
   }
@@ -147,7 +147,7 @@ fn histogramText(a: AllocRef, counts: &[256]u32) -> Result<ByteBuf, Fail> {
 fn writeOut(text: str) -> bool {
   var off: usize = 0
   while (off < text.len) {
-    var n = unsafe { os_fs.write(1, @cast<*const void>(text.ptr + off), text.len - off) }
+    const n = unsafe { os_fs.write(1, @cast<*const void>(text.ptr + off), text.len - off) }
     if (n < 0) {
       if (unsafe { os_fs.errno() } != os_fs.EINTR) return false
     } else {
@@ -158,7 +158,7 @@ fn writeOut(text: str) -> bool {
 }
 
 fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
-  var o = try cli.parse(a, av)
+  const o = try cli.parse(a, av)
   if (o.help) {
     if (!writeOut(cli.HELP)) return .Err(fail .io(a, "stdout", "cannot write"))
     return .Ok(true)
@@ -168,9 +168,9 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
     kernel = vector.kernelName(o.name)
     if (kernel.len == 0) return .Err(fail .unsupported(a, o.name))
   }
-  var img0 = try pam.read(a, o.in0)
-  var w = img0.width
-  var h = img0.height
+  const img0 = try pam.read(a, o.in0)
+  const w = img0.width
+  const h = img0.height
   var img1: Image = { .file = ByteBuf.new(a), .width = 0, .height = 0, .offset = 0 }
   if (o.cmd == cli.C_COMPOSITE) {
     img1 = try pam.read(a, o.in1)
@@ -188,13 +188,13 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
   // --test-layout), before the timer.
   var noLayout: Options = o
   noLayout.layout = false
-  var comp = o.cmd == cli.C_COMPOSITE
+  const comp = o.cmd == cli.C_COMPOSITE
   var in0 = try newBuf(a, &o, w, h, GUARD_IN)
   copyIn(pam.pixels(&img0), w, h, &mut in0)
   var in1 = try newBuf(a, comp ? &o : &noLayout, comp ? w : 1, comp ? h : 1, GUARD_IN)
   if (comp) copyIn(pam.pixels(&img1), w, h, &mut in1)
-  var src = viewOf(&in0)
-  var src2 = viewOf(&in1)
+  const src = viewOf(&in0)
+  const src2 = viewOf(&in1)
   // Every output, intermediate and table is allocated before the timer.
   var ow = w
   var oh = h
@@ -205,22 +205,22 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
     ow = h
     oh = w
   }
-  var hist = o.cmd == cli.C_HISTOGRAM
-  var pipe = o.cmd == cli.C_PIPELINE
-  var sized = o.cmd == cli.C_RESIZE || pipe
+  const hist = o.cmd == cli.C_HISTOGRAM
+  const pipe = o.cmd == cli.C_PIPELINE
+  const sized = o.cmd == cli.C_RESIZE || pipe
   var out = try newBuf(a, &o, hist ? 1 : ow, hist ? 1 : oh, GUARD_OUT)
   var ba = try newBuf(a, pipe ? &o : &noLayout, pipe ? ow : 1, pipe ? oh : 1, GUARD_OUT)
   var bb = try newBuf(a, pipe ? &o : &noLayout, pipe ? ow : 1, pipe ? oh : 1, GUARD_OUT)
-  var tmpLen = (o.cmd == cli.C_BLUR || pipe) ? ow * oh * 4 : 1
+  const tmpLen = (o.cmd == cli.C_BLUR || pipe) ? ow * oh * 4 : 1
   // Touched before the timer (spec/m2.md), like the output buffers below.
   var tmpMem = match Vec<u16>.withCapacity(a, tmpLen + 31) {
     .Ok(v) => v,
     .Err(_) => { return .Err(fail .memory(a)) },
   }
   _ = tmpMem.pushRepeated(0xA5A5, tmpLen + 31)
-  var tAddr = @cast<usize>(tmpMem.asSlice().ptr)
-  var tOff = ((64 - tAddr % 64) % 64) / 2
-  var zeroTap: AxisTap = { .p0 = 0, .p1 = 0, .w0 = 0, .w1 = 0 }
+  const tAddr = @cast<usize>(tmpMem.asSlice().ptr)
+  const tOff = ((64 - tAddr % 64) % 64) / 2
+  const zeroTap: AxisTap = { .p0 = 0, .p1 = 0, .w0 = 0, .w1 = 0 }
   var xt = match Vec<AxisTap>.withCapacity(a, sized ? ow : 1) {
     .Ok(v) => v,
     .Err(_) => { return .Err(fail .memory(a)) },
@@ -240,8 +240,8 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
     fillBytes(ba.mem.asMutSlice())
     fillBytes(bb.mem.asMutSlice())
   }
-  var vec = o.vector
-  var t0 = Instant.now()
+  const vec = o.vector
+  const t0 = Instant.now()
   {
     var dst = viewMutOf(&mut out)
     if (o.cmd == cli.C_GRAY) {
@@ -268,15 +268,15 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
         kernels.resize(&src, xt.asSlice(), yt.asSlice(), &mut da)
       }
       {
-        var va = viewOf(&ba)
+        const va = viewOf(&ba)
         var db = viewMutOf(&mut bb)
         if (vec) { vector.blur(&va, tmpMem.asMutSlice()[tOff..tOff + tmpLen], &mut db) } else { kernels.blur(&va, tmpMem.asMutSlice()[tOff..tOff + tmpLen], &mut db) }
       }
-      var vb = viewOf(&bb)
+      const vb = viewOf(&bb)
       if (vec) { vector.gray(&vb, &mut dst) } else { kernels.gray(&vb, &mut dst) }
     }
   }
-  var t1 = Instant.now()
+  const t1 = Instant.now()
   if (o.layout) {
     try checkGuard(a, &in0, "input")
     if (o.cmd == cli.C_COMPOSITE) try checkGuard(a, &in1, "input2")
@@ -287,10 +287,10 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
     }
   }
   if (hist) {
-    var text = try histogramText(a, &counts)
+    const text = try histogramText(a, &counts)
     try pam.writeParts(a, o.out, text.asBytes(), text.asBytes()[0..0])
   } else if (o.layout) {
-    var px = try packed(a, &out)
+    const px = try packed(a, &out)
     try pam.write(a, o.out, ow, oh, px.asSlice())
   } else {
     try pam.write(a, o.out, ow, oh, out.mem.asSlice()[out.start..out.start + out.len])
@@ -300,17 +300,17 @@ fn run(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } {  // The parameters of main as they are.
+  const sys = SystemAllocator.new()
+  const a = sys.syncAllocRef().asAllocRef()
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {  // The parameters of main as they are.
     .Ok(v) => v,
     .Err(_) => {
       io.eprintln("imgb: error: memory: out of memory")
       return fail .EXIT_IO
     },
   }
-  var av = args.asSlice()
-  var rest = av.len > 0 ? av[1..av.len] : av
+  const av = args.asSlice()
+  const rest = av.len > 0 ? av[1..av.len] : av
   match run(a, rest) {
     .Ok(_) => { return 0 },
     .Err(f) => {

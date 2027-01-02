@@ -9,7 +9,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveT = false
   var tArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "t:")
+    const c = opts.next(&mut o, args, "t:")
     if (c == -1) break
     if (c == '?') return 2
     haveT = true
@@ -17,14 +17,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var tab: u64 = 8
   if (haveT) {
-    var t = numconv.parsePositive(tArg)
+    const t = numconv.parsePositive(tArg)
     if (t < 0) return diag.usage("invalid number: ", tArg)
     tab = @cast<u64>(t)
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var fd = stream.openInput(op)
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
@@ -32,19 +32,19 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var buf: [65536]u8 = {}
   var col: u64 = 0
   while (true) {
-    var r = stream.read(fd, buf[0..65536])
+    const r = stream.read(fd, buf[0..65536])
     if (r < 0) {
       diag.fileError(op, diag.reason(stream.errno()))
       stream.closeInput(fd)
       return 2
     }
     if (r == 0) break
-    var m = @cast<usize>(r)
+    const m = @cast<usize>(r)
     var i: usize = 0
     while (i < m) {
-      var c = buf[i]
+      const c = buf[i]
       if (c == '\t') {
-        var k = tab - col % tab
+        const k = tab - col % tab
         stream.repeat(' ', @cast<usize>(k))
         col = col + k
       } else {

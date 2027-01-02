@@ -59,7 +59,7 @@ fn digit(c: u8) -> bool { return c >= 48 && c <= 57 }
 fn validGlob(v: str) -> bool {
   for (var i: usize = 0; i < v.len; i++) {
     if (v[i] == 91) {
-      var j = find(v, 93, i + 1)
+      const j = find(v, 93, i + 1)
       if (j == v.len || j == i + 1) { return false }
       i = j
     } else if (v[i] == 92) {
@@ -71,8 +71,8 @@ fn validGlob(v: str) -> bool {
 }
 fn validDate(v: str) -> bool {
   if (!starts(v, "+")) { return false }
-  var flags: str = ".:#_-0369"
-  var spec: str = "AaBbCcDdeFfGgHhIjklMmNnPpRrSsTtUuVvWwXxYyZz+%"
+  const flags: str = ".:#_-0369"
+  const spec: str = "AaBbCcDdeFfGgHhIjklMmNnPpRrSsTtUuVvWwXxYyZz+%"
   for (var i: usize = 1; i < v.len; i++) {
     if (v[i] == 37) {
       i++
@@ -119,7 +119,7 @@ impl Buf {
     var temp: [32]u8 = {}
     var pos: usize = 32
     var x = n
-    var digits: str = "0123456789abcdef"
+    const digits: str = "0123456789abcdef"
     while (pos == 32 || pos + w > 32 || x != 0) {
       pos--
       temp[pos] = digits[@cast<usize>(x % b)]
@@ -149,9 +149,9 @@ impl Buf {
   unsafe fn flush(self: &mut Self) {
     var pos: usize = 0
     while (pos < self.n) {
-      var n = write(1, self.p + pos, self.n - pos)
+      const n = write(1, self.p + pos, self.n - pos)
       if (n < 0) {
-        var e = *__errno_location()
+        const e = *__errno_location()
         if (e == 4) { continue }
         if (e == 32) { exit(141) }
         err("blsd: cannot write output\n")
@@ -171,7 +171,7 @@ unsafe fn matches(v: V<str>, n: str) -> bool {
   for (var i: usize = 0; i < v.n; i++) {
     var b: Buf = {}
     b.put(v.data[i])
-    var hit = fnmatch(b.p, n.ptr, 0) == 0
+    const hit = fnmatch(b.p, n.ptr, 0) == 0
     b.destroy()
     if (hit) { return true }
   }
@@ -562,7 +562,7 @@ unsafe fn option(o: &mut Options, k: str, v: str<'static>) -> bool {
     var start: usize = 0
     for (var j: usize = 0; j <= v.len; j++) {
       if (j == v.len || v[j] == 44) {
-        var b = v[start..j]
+        const b = v[start..j]
         if (!(b == "permission" || b == "user" || b == "group" || b == "context" || b == "size" || b == "allocated_size" || b == "size_value" || b == "date" || b == "name" || b == "inode" || b == "links" || b == "git")) { return false }
         o.blocks.push(b)
         start = j + 1
@@ -576,7 +576,7 @@ unsafe fn option(o: &mut Options, k: str, v: str<'static>) -> bool {
 unsafe fn parse(o: &mut Options, argc: i32, argv: **u8) -> str<'static> {
   var pos = false
   for (var i = 1; i < argc; i++) {
-    var a = cs(argv[i])
+    const a = cs(argv[i])
     if (pos || a == "-" || !starts(a, "-")) {
       o.paths.push(a)
       continue
@@ -585,10 +585,10 @@ unsafe fn parse(o: &mut Options, argc: i32, argv: **u8) -> str<'static> {
       pos = true
       continue
     }
-    var full = starts(a, "--")
+    const full = starts(a, "--")
     var p: usize = full ? 2 : 1
     while (p < a.len) {
-      var end = full ? find(a, 61, p) : p + 1
+      const end = full ? find(a, 61, p) : p + 1
       var k = a[p..end]
       p = end
       if (full && k.len < 2) { return a }
@@ -629,7 +629,7 @@ unsafe fn resolve(o: &mut Options) -> bool {
   }
   if (o.sort == "git-status") { o.sort = "git" }
   if (o.json) { o.layout = "json" }
-  var tty = isatty(1) != 0
+  const tty = isatty(1) != 0
   var win: [4]u16 = {}
   if (tty) { _ = ioctl(1, 0x5413, &mut win[0]) } else { o.literal = true }
   if (o.layout == "") {
@@ -643,12 +643,12 @@ unsafe fn resolve(o: &mut Options) -> bool {
   var f: V<str> = {}
   if (o.inode && !has(o.blocks, "inode")) { f.push("inode") }
   if (o.allocated && !has(o.blocks, "allocated_size")) { f.push("allocated_size") }
-  var ctx = o.context && !has(o.blocks, "context")
-  var after = has(o.blocks, "group") ? "group" : (has(o.blocks, "user") ? "user" : "")
+  const ctx = o.context && !has(o.blocks, "context")
+  const after = has(o.blocks, "group") ? "group" : (has(o.blocks, "user") ? "user" : "")
   if (ctx && after == "") { f.push("context") }
-  var git = o.git && o.longList && !has(o.blocks, "git")
+  const git = o.git && o.longList && !has(o.blocks, "git")
   for (var j: usize = 0; j < o.blocks.n; j++) {
-    var k = o.blocks.data[j]
+    const k = o.blocks.data[j]
     if (k == "name" && git) { f.push("git") }
     if (k != "permission" || o.perm != "disable") { f.push(k) }
     if (ctx && k == after) { f.push("context") }
@@ -663,7 +663,7 @@ unsafe fn resolve(o: &mut Options) -> bool {
 }
 // Configuration strings borrow immutable process-lifetime file buffers.
 unsafe fn configKey(o: &mut Options, k: str, v: str<'static>) -> bool {
-  var yes = v == "true"
+  const yes = v == "true"
   if (k == "icons.when") { return option(o, "icon", v) }
   if (k == "icons.theme") { return option(o, "icon-theme", v) }
   if (k == "icons.separator") { o.separator = v }
@@ -702,14 +702,14 @@ unsafe fn custom(values: V<Pair>, prefix: str, k: str) -> str<'static> {
   var i = values.n
   while (i > 0) {
     i--
-    var p = values.data[i]
-    var key = p.key.view()
+    const p = values.data[i]
+    const key = p.key.view()
     if (starts(key, prefix) && folded(key[prefix.len..key.len], k) == 0) { return cs(p.value.p) }
   }
   return ""
 }
 unsafe fn colorCode(b: &mut Buf, v: str) -> bool {
-  var names: [16]str = {
+  const names: [16]str = {
     "black", "dark_red", "dark_green", "dark_yellow", "dark_blue", "dark_magenta", "dark_cyan", "grey", "dark_grey", "red", "green", "yellow", "blue", "magenta", "cyan", "white"
   }
   for (var i: usize = 0; i < 16; i++) {
@@ -719,13 +719,13 @@ unsafe fn colorCode(b: &mut Buf, v: str) -> bool {
       return true
     }
   }
-  var rgb = find(v, 44, 0) < v.len
+  const rgb = find(v, 44, 0) < v.len
   b.put(rgb ? "38;2" : "38;5")
   var pos: usize = 0
   var count = 0
   while (pos < v.len) {
-    var j = find(v, 44, pos)
-    var s = trim(v[pos..j])
+    const j = find(v, 44, pos)
+    const s = trim(v[pos..j])
     var number: usize = 0
     if (s.len == 0) { return false }
     for (var i: usize = 0; i < s.len; i++) {
@@ -744,7 +744,7 @@ unsafe fn themeFile(o: &mut Options, name: str, kind: i32) {
   var p: Buf = {}
   var b: Buf = {}
   for (var j = 0; j < 4; j++) {
-    var base = j < 2 ? env("HOME") : env("XDG_CONFIG_HOME")
+    const base = j < 2 ? env("HOME") : env("XDG_CONFIG_HOME")
     if (starts(name, "/")) {
       p.clear()
       p.put(name)
@@ -779,19 +779,19 @@ unsafe fn yaml(o: &mut Options, v: str<'static>, path: str, kind: i32) -> bool {
   var stack: V<usize> = {}
   var indents: V<usize> = {}
   while (i < v.len) {
-    var j = find(v, 10, i)
-    var a = trim(v[i..j])
+    const j = find(v, 10, i)
+    const a = trim(v[i..j])
     var indent: usize = 0
     while (i + indent < j && v[i + indent] == 32) { indent++ }
     i = j + 1
     if (a.len == 0 || starts(a, "#") || a == "---" || a == "...") { continue }
-    var item = starts(a, "- ")
+    const item = starts(a, "- ")
     while (stack.n > 0 && (indents.data[stack.n - 1] > indent || (!item && indents.data[stack.n - 1] == indent))) {
       stack.n--
       key.n = stack.data[stack.n]
     }
-    var prev = key.n
-    var sep = find(a, 58, 0)
+    const prev = key.n
+    const sep = find(a, 58, 0)
     if (!item) {
       if (sep == a.len) { return false }
       if (prev > 0) { key.byte(46) }
@@ -803,13 +803,13 @@ unsafe fn yaml(o: &mut Options, v: str<'static>, path: str, kind: i32) -> bool {
       indents.push(indent)
       continue
     }
-    var list = starts(value, "[") && ends(value, "]")
-    var split = list && kind == 0
+    const list = starts(value, "[") && ends(value, "]")
+    const split = list && kind == 0
     if (list) { value = value[1..value.len - 1] }
     var pos: usize = 0
     while (pos < value.len) {
-      var end = split ? find(value, 44, pos) : value.len
-      var x = unquote(trim(value[pos..end]))
+      const end = split ? find(value, 44, pos) : value.len
+      const x = unquote(trim(value[pos..end]))
       if (kind != 0) {
         var pair: Pair = {}
         pair.key.put(key.view())
@@ -854,7 +854,7 @@ unsafe fn configure(o: &mut Options, flags: &Options) -> bool {
   }
   else {
     for (var i = 0; i < 4; i++) {
-      var base = i < 2 ? env("HOME") : env("XDG_CONFIG_HOME")
+      const base = i < 2 ? env("HOME") : env("XDG_CONFIG_HOME")
       if (base == "" || (i >= 2 && !starts(base, "/"))) { continue }
       path.path(base, i < 2 ? ".config/lsd/config" : "lsd/config")
       path.put(i % 2 == 0 ? ".yaml" : ".yml")
@@ -870,7 +870,7 @@ unsafe fn configure(o: &mut Options, flags: &Options) -> bool {
       return flags.config == ""
     }
     o.defaults = o.blocks
-    var empty: V<str> = {}
+    const empty: V<str> = {}
     o.blocks = empty
   }
   path.destroy()
@@ -897,7 +897,7 @@ struct Batch {
 }
 impl Batch {
   unsafe fn name(self: &Self, i: u32) -> str {
-    var r = self.rows.data[i]
+    const r = self.rows.data[i]
     return self.names.view()[r.start..r.end]
   }
   unsafe fn destroy(self: &mut Self) {
@@ -919,7 +919,7 @@ unsafe fn requirements(o: &Options) -> Need {
   n.inode = o.json || has(o.blocks, "inode")
   n.alloc = has(o.blocks, "allocated_size")
   n.meta = o.json || o.sort == "size" || o.sort == "time" || has(o.blocks, "user") || has(o.blocks, "group") || has(o.blocks, "date") || has(o.blocks, "links") || has(o.blocks, "size") || has(o.blocks, "size_value")
-  var style = o.icon == "always" || o.color == "always"
+  const style = o.icon == "always" || o.color == "always"
   n.stat = n.meta || n.inode || n.alloc || has(o.blocks, "permission") || style || o.indicator == "classify" || o.follow == "all"
   n.follow = style || o.group != "none" || o.dirs || o.follow == "all"
   n.target = !o.nolink && o.layout != "grid" && (o.json || has(o.blocks, "name"))
@@ -941,13 +941,13 @@ unsafe fn issue(s: &mut Scan, level: i32, path: str, why: str) {
 }
 unsafe fn collect(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, parent: str, n: str, kind: u8, arg: bool) {
   if (!arg && (((o.show == "visible-only" || o.dirs) && starts(n, ".")) || matches(o.ignores, n))) { return }
-  var need = s.need
+  const need = s.need
   var r: Entry = {}
   r.kind = kind
   var st: Stat = {}
   if (arg || need.stat || kind == 0) {
     if (fstatat(fd, n.ptr, &mut st, 256) != 0) {
-      var reason = cs(strerror(*__errno_location()))
+      const reason = cs(strerror(*__errno_location()))
       s.path.path(parent, n)
       issue(s, arg ? 2 : 1, cs(s.path.p), reason)
       return
@@ -956,7 +956,7 @@ unsafe fn collect(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, parent: str
     r.kind = @cast<u8>(r.mode >> 12)
   }
   if (r.kind == 10) {
-    var follow = o.follow == "all" || (arg && o.follow == "args")
+    const follow = o.follow == "all" || (arg && o.follow == "args")
     if (follow || need.follow) {
       var dest: Stat = {}
       if (fstatat(fd, n.ptr, &mut dest, 0) == 0) {
@@ -970,7 +970,7 @@ unsafe fn collect(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, parent: str
         r.broken = true
         r.failed = follow
         if (follow) {
-          var reason = cs(strerror(*__errno_location()))
+          const reason = cs(strerror(*__errno_location()))
           s.path.path(parent, n)
           issue(s, 1, cs(s.path.p), reason)
         }
@@ -983,10 +983,10 @@ unsafe fn collect(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, parent: str
     if (o.gitignore && !arg && ignored(s, s.path.view(), n, r.kind == 4)) { return }
     if (need.git) { r.git = state(s, s.path.view()) }
   }
-  var idx = @cast<u32>(b.rows.n)
+  const idx = @cast<u32>(b.rows.n)
   if (need.target && r.kind == 10 && !r.failed) {
     var a: [4096]u8 = {}
-    var len = readlinkat(fd, n.ptr, &mut a[0], 4096)
+    const len = readlinkat(fd, n.ptr, &mut a[0], 4096)
     if (len >= 0) {
       var target: TargetName = {}
       target.idx = idx
@@ -1029,15 +1029,15 @@ unsafe fn scanDir(b: &mut Batch, s: &mut Scan, o: &Options, fd: i32, path: str) 
   }
   s.buf.room(65536)
   while (true) {
-    var len = getdents64(fd, s.buf.p, 65536)
+    const len = getdents64(fd, s.buf.p, 65536)
     if (len <= 0) {
       if (len < 0) { issue(s, 1, path, cs(strerror(*__errno_location()))) }
       break
     }
     var at: usize = 0
     while (at < @cast<usize>(len)) {
-      var p = s.buf.p + at
-      var name = cs(p + 19)
+      const p = s.buf.p + at
+      const name = cs(p + 19)
       if (name != "." && name != "..") { collect(b, s, o, fd, path, name, p[18], false) }
       at += @cast<usize>(p[16]) + @cast<usize>(p[17]) * 256
     }
@@ -1054,7 +1054,7 @@ fn extension(n: str) -> str {
 fn decode(n: str, i: usize) -> u32 {
   var c = @cast<u32>(n[i])
   if (c < 128) { return c }
-  var len: usize = c < 224 ? 2 : (c < 240 ? 3 : 4)
+  const len: usize = c < 224 ? 2 : (c < 240 ? 3 : 4)
   if (c < 194 || c > 244 || i + len > n.len) { return 65533 }
   c = c & (127 >> len)
   for (var j: usize = 1; j < len; j++) {
@@ -1070,17 +1070,17 @@ unsafe fn folded(a: str, b: str) -> i32 {
   var i: usize = 0
   var j: usize = 0
   while (i < a.len && j < b.len) {
-    var x = a[i]
-    var y = b[j]
+    const x = a[i]
+    const y = b[j]
     if (x < 128 && y < 128) {
-      var d = @cast<i32>(lower(x)) - @cast<i32>(lower(y))
+      const d = @cast<i32>(lower(x)) - @cast<i32>(lower(y))
       if (d != 0) { return d }
       i++
       j++
     } else {
-      var u = decode(a, i)
-      var v = decode(b, j)
-      var d = @cast<i32>(towlower(u)) - @cast<i32>(towlower(v))
+      const u = decode(a, i)
+      const v = decode(b, j)
+      const d = @cast<i32>(towlower(u)) - @cast<i32>(towlower(v))
       if (d != 0) { return d }
       i += u == 65533 ? 1 : step(u)
       j += v == 65533 ? 1 : step(v)
@@ -1089,13 +1089,13 @@ unsafe fn folded(a: str, b: str) -> i32 {
   return @cast<i32>(a.len - i) - @cast<i32>(b.len - j)
 }
 unsafe fn rawCmp(a: str, b: str) -> i32 {
-  var d = memcmp(a.ptr, b.ptr, min(a.len, b.len))
+  const d = memcmp(a.ptr, b.ptr, min(a.len, b.len))
   return d != 0 ? d : @cast<i32>(a.len) - @cast<i32>(b.len)
 }
 fn letter(c: u8) -> bool { return lower(c) >= 97 && lower(c) <= 122 }
 fn rank(s: str, i: usize) -> i32 {
   if (i == s.len) { return -1 }
-  var c = s[i]
+  const c = s[i]
   return c == 126 ? -2 : (digit(c) ? 0 : @cast<i32>(c) + (letter(c) ? 0 : 256))
 }
 fn part(a: str, b: str) -> i32 {
@@ -1103,7 +1103,7 @@ fn part(a: str, b: str) -> i32 {
   var j: usize = 0
   while (i < a.len || j < b.len) {
     while ((i < a.len && !digit(a[i])) || (j < b.len && !digit(b[j]))) {
-      var d = rank(a, i) - rank(b, j)
+      const d = rank(a, i) - rank(b, j)
       if (d != 0) { return d }
       i++
       j++
@@ -1152,29 +1152,29 @@ unsafe fn sortingOf(b: &Batch, o: &Options) -> Sorting {
   return s
 }
 unsafe fn compare(b: &Batch, o: &Sorting, i: u32, j: u32) -> i32 {
-  var r = b.rows.data[i]
-  var s = b.rows.data[j]
+  const r = b.rows.data[i]
+  const s = b.rows.data[j]
   if (o.group) {
-    var x = r.kind == 4 || r.linksDir
-    var y = s.kind == 4 || s.linksDir
+    const x = r.kind == 4 || r.linksDir
+    const y = s.kind == 4 || s.linksDir
     if (x != y) { return x != o.groupLast ? -1 : 1 }
   }
-  var a = b.name(i)
-  var z = b.name(j)
+  const a = b.name(i)
+  const z = b.name(j)
   var c = 0
   if (o.by == .Size || o.by == .Time) {
-    var x = b.meta.data[i]
-    var y = b.meta.data[j]
+    const x = b.meta.data[i]
+    const y = b.meta.data[j]
     if (o.by == .Size) { c = x.size == y.size ? 0 : (x.size > y.size ? -1 : 1) } else {
       c = x.sec == y.sec ? (@cast<i32>(y.nano) - @cast<i32>(x.nano)) : (x.sec > y.sec ? -1 : 1)
     }
   } else if (o.by == .Git) { c = @cast<i32>(r.git) - @cast<i32>(s.git) } else if (o.by == .RawName) { c = rawCmp(a, z) } else if (o.by == .Extension || o.by == .RawExtension) {
-    var x = extension(a)
-    var y = extension(z)
+    const x = extension(a)
+    const y = extension(z)
     c = o.by == .Extension ? folded(x, y) : rawCmp(x, y)
     if (x.len == 0 && y.len == 0) {
-      var l = ends(a, ".") && a.len > 1 && a != ".."
-      var h = ends(z, ".") && z.len > 1 && z != ".."
+      const l = ends(a, ".") && a.len > 1 && a != ".."
+      const h = ends(z, ".") && z.len > 1 && z != ".."
       if (l != h) { c = l ? 1 : -1 }
     }
   } else if (o.by == .Version) {
@@ -1193,12 +1193,12 @@ unsafe fn sortRange(b: &Batch, o: &Sorting, v: *u32, start: i64, end: i64) {
   while (lo < hi) {
     var i = lo
     var j = hi
-    var pivot = v[(i + j) / 2]
+    const pivot = v[(i + j) / 2]
     while (i <= j) {
       while (compare(b, o, v[i], pivot) < 0) { i++ }
       while (compare(b, o, v[j], pivot) > 0) { j-- }
       if (i <= j) {
-        var tmp = v[i]
+        const tmp = v[i]
         v[i] = v[j]
         v[j] = tmp
         i++
@@ -1224,19 +1224,19 @@ struct Rule { base: Buf, text: Buf, neg: bool, dir: bool, anchor: bool }
 unsafe fn ignored(s: &Scan, path: str, name: str, dir: bool) -> bool {
   var hit = false
   for (var i: usize = 0; i < s.rules.n; i++) {
-    var r = s.rules.data[i]
+    const r = s.rules.data[i]
     if (r.dir && !dir) { continue }
-    var base = r.base.view()
+    const base = r.base.view()
     if (starts(path, base) && fnmatch(r.text.p, r.anchor ? path.ptr + base.len : name.ptr, 1) == 0) { hit = !r.neg }
   }
   return hit
 }
 unsafe fn readFile(b: &mut Buf, p: str) -> bool {
-  var fd = open(p.ptr, 0)
+  const fd = open(p.ptr, 0)
   if (fd < 0) { return false }
   while (b.n < 16777216) {
     b.room(8192)
-    var n = read(fd, b.p + b.n, 8192)
+    const n = read(fd, b.p + b.n, 8192)
     if (n <= 0) { break }
     b.n += @cast<usize>(n)
   }
@@ -1256,10 +1256,10 @@ unsafe fn rules(s: &mut Scan, path: str) {
   p.path(path, ".gitignore")
   var b: Buf = {}
   if (readFile(&mut b, p.view())) {
-    var v = b.view()
+    const v = b.view()
     var i: usize = 0
     while (i < v.len) {
-      var j = find(v, 10, i)
+      const j = find(v, 10, i)
       var a = trim(v[i..j])
       i = j + 1
       if (a.len == 0 || starts(a, "#")) { continue }
@@ -1279,13 +1279,13 @@ unsafe fn rules(s: &mut Scan, path: str) {
   p.destroy()
 }
 unsafe fn state(s: &Scan, path: str) -> u8 {
-  var v = s.git.view()
+  const v = s.git.view()
   var code: u8 = 0
   var i: usize = 0
   while (i < v.len) {
-    var j = find(v, 0, i)
+    const j = find(v, 0, i)
     if (j - i >= 2) {
-      var a = v[i + 1..j]
+      const a = v[i + 1..j]
       if (a == path || (starts(a, path) && a.len > path.len && a[path.len] == 47)) { code = @cast<u8>(max(code & 240, v[i] & 240) | max(code & 15, v[i] & 15)) }
     }
     i = j + 1
@@ -1299,24 +1299,24 @@ extern fn execvp(file: *const u8, args: **const u8) -> i32
 extern fn waitpid(pid: i32, status: *i32, opts: i32) -> i32
 extern fn _exit(code: i32)
 fn gitRank(c: u8) -> u8 {
-  var sym: str = "-.I A?TDRMC"
+  const sym: str = "-.I A?TDRMC"
   if (c == 33) { return 2 }
   if (c == 85) { return 9 }
   if (c == 67) { return 7 }
-  var i = find(sym, c, 4)
+  const i = find(sym, c, 4)
   return i == sym.len ? 1 : @cast<u8>(i - 1)
 }
 unsafe fn status(s: &mut Scan, path: str) -> bool {
   var f: [2]i32 = {}
   if (pipe(&mut f[0]) < 0) { return false }
-  var pid = fork()
+  const pid = fork()
   if (pid == 0) {
     _ = dup2(f[1], 1)
     _ = close(f[0])
     _ = close(f[1])
-    var dev = open("/dev/null", 1)
+    const dev = open("/dev/null", 1)
     if (dev >= 0) { _ = dup2(dev, 2) }
-    var args: [13]*const u8 = {
+    const args: [13]*const u8 = {
       "git", "-C", path.ptr, "--no-optional-locks", "-c", "core.quotepath=false", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=matching", "--", "."
     }
     var av: [14]*const u8 = {}
@@ -1328,7 +1328,7 @@ unsafe fn status(s: &mut Scan, path: str) -> bool {
   var buf: Buf = {}
   while (buf.n < 67108864) {
     buf.room(8192)
-    var n = read(f[0], buf.p + buf.n, 8192)
+    const n = read(f[0], buf.p + buf.n, 8192)
     if (n <= 0) { break }
     buf.n += @cast<usize>(n)
   }
@@ -1339,12 +1339,12 @@ unsafe fn status(s: &mut Scan, path: str) -> bool {
     buf.destroy()
     return false
   }
-  var v = buf.view()
+  const v = buf.view()
   var i: usize = 0
   while (i < v.len) {
-    var j = find(v, 0, i)
-    var tag = v[i]
-    var fields = tag == 49 ? 8 : (tag == 50 ? 9 : (tag == 117 ? 10 : 1))
+    const j = find(v, 0, i)
+    const tag = v[i]
+    const fields = tag == 49 ? 8 : (tag == 50 ? 9 : (tag == 117 ? 10 : 1))
     var c: u8 = 16 + gitRank(tag)
     if (tag == 117) { c = 25 } else if (fields > 1 && i + 3 < j) { c = gitRank(v[i + 2]) * 16 + gitRank(v[i + 3]) }
     for (var k = 0; k < fields && i < j; k++) { i = min(j, find(v[0..j], 32, i) + 1) }
@@ -1380,19 +1380,19 @@ unsafe fn totalSize(path: str) -> u64 {
   while (todo.n > 0) {
     todo.n--
     var p = todo.data[todo.n]
-    var fd = open(p.p, p.view() == path ? 65536 : 196608)
+    const fd = open(p.p, p.view() == path ? 65536 : 196608)
     if (fd >= 0) {
       var st: Stat = {}
       if (fstat(fd, &mut st) == 0 && !seen(ids, st)) {
         ids.push(Id { st.dev, st.ino })
         while (true) {
-          var len = getdents64(fd, buf.p, 65536)
+          const len = getdents64(fd, buf.p, 65536)
           if (len <= 0) { break }
           var i: usize = 0
           while (i < @cast<usize>(len)) {
-            var q = buf.p + i
+            const q = buf.p + i
             i += @cast<usize>(q[16]) + @cast<usize>(q[17]) * 256
-            var n = cs(q + 19)
+            const n = cs(q + 19)
             if (n == "." || n == ".." || fstatat(fd, n.ptr, &mut st, 256) != 0) { continue }
             if (st.mode >> 12 == 4) {
               var child: Buf = {}
@@ -1425,14 +1425,14 @@ unsafe fn escape(b: &mut Buf, n: str, literal: bool, json: bool) {
   var apostrophe = false
   var simple = true
   var dirty = false
-  var special: str = "!\"$&()*;<=>?[\\^`|"
+  const special: str = "!\"$&()*;<=>?[\\^`|"
   var i: usize = json ? n.len : 0
   while (i < n.len) {
     if (letter(n[i]) || digit(n[i]) || n[i] == 45 || n[i] == 46 || n[i] == 95) {
       i++
       continue
     }
-    var c = decode(n, i)
+    const c = decode(n, i)
     if (control(c) || c == 65533) {
       dirty = true
       quote = true
@@ -1454,18 +1454,18 @@ unsafe fn escape(b: &mut Buf, n: str, literal: bool, json: bool) {
     b.put(n)
     return
   }
-  var delim: u8 = apostrophe && simple ? 34 : 39
+  const delim: u8 = apostrophe && simple ? 34 : 39
   if (quote) { b.byte(delim) }
   if (json) { b.byte(34) }
   i = 0
   while (i < n.len) {
     if (json) {
-      var from = i
+      const from = i
       while (i < n.len && n[i] >= 32 && n[i] < 128 && n[i] != 34 && n[i] != 92) { i++ }
       b.put(n[from..i])
       if (i == n.len) { break }
     }
-    var c = decode(n, i)
+    const c = decode(n, i)
     var len = step(c)
     if (c == 10) { b.put("\\n") } else if (c == 9) { b.put("\\t") } else if (c == 13) { b.put("\\r") }
     else if (json && (c == 34 || c == 92)) {
@@ -1498,12 +1498,12 @@ fn width(v: str) -> usize {
   var prev: usize = 0
   var join = false
   while (i < v.len) {
-    var x = v[i]
+    const x = v[i]
     if (x == 27 && i + 1 < v.len) {
-      var osc = v[i + 1] == 93
+      const osc = v[i + 1] == 93
       i += 2
       while (i < v.len) {
-        var ch = v[i]
+        const ch = v[i]
         i++
         if (!osc && ch >= 64 && ch <= 126) { break }
         if (osc && ch == 27 && i < v.len && v[i] == 92) {
@@ -1517,7 +1517,7 @@ fn width(v: str) -> usize {
       prev = 1
       i++
     } else {
-      var c = decode(v, i)
+      const c = decode(v, i)
       i += c == 65533 ? 1 : step(c)
       if (c == 65039 && prev == 1) {
         w++
@@ -1534,7 +1534,7 @@ fn width(v: str) -> usize {
   return w
 }
 unsafe fn sizeText(b: &mut Buf, n: u64, mode: str, sep: bool, value: bool) {
-  var base: u64 = mode == "si" ? 1000 : 1024
+  const base: u64 = mode == "si" ? 1000 : 1024
   if (mode == "bytes" || n < base) {
     if (sep && n >= 1000) {
       var p: u64 = 1
@@ -1555,7 +1555,7 @@ unsafe fn sizeText(b: &mut Buf, n: u64, mode: str, sep: bool, value: bool) {
     k++
     unit *= base
   }
-  var x = n / unit * 10 + (n % unit * 10 + unit / 2) / unit
+  const x = n / unit * 10 + (n % unit * 10 + unit / 2) / unit
   if (x < 100) {
     b.number(x / 10)
     b.byte(46)
@@ -1563,7 +1563,7 @@ unsafe fn sizeText(b: &mut Buf, n: u64, mode: str, sep: bool, value: bool) {
   } else { b.number((x + 5) / 10) }
   if (!value) {
     if (mode != "short") { b.byte(32) }
-    var powers: str = "KMGT"
+    const powers: str = "KMGT"
     b.byte(powers[k])
     if (mode == "iec") { b.byte(105) }
     if (mode != "short") { b.byte(66) }
@@ -1582,26 +1582,26 @@ unsafe fn lookup(table: str<'static>, n: str) -> str<'static> {
   while (lo < hi) {
     var mid = (lo + hi) / 2
     while (mid > lo && table[mid - 1] != 10) { mid-- }
-    var space = find(table, 32, mid)
+    const space = find(table, 32, mid)
     if (space >= hi) { break }
-    var end = find(table, 10, space)
-    var cmp = folded(n, table[mid..space])
+    const end = find(table, 10, space)
+    const cmp = folded(n, table[mid..space])
     if (cmp == 0) { return table[space + 1..end] }
     if (cmp < 0) { hi = mid } else { lo = end + 1 }
   }
   return ""
 }
 unsafe fn icon(o: &Options, r: Entry, n: str, unicode: bool) -> str<'static> {
-  var id = typeId(r)
+  const id = typeId(r)
   if (unicode) { return t.UNICODE[id] }
   if (o.icons.n > 0 && (r.kind == 4 || r.kind == 8)) {
-    var result = custom(o.icons, r.kind == 4 ? "dir-name." : "name.", n)
+    const result = custom(o.icons, r.kind == 4 ? "dir-name." : "name.", n)
     if (result != "") { return result }
   }
   if (r.kind == 4) {
     for (var j: usize = 0; j < 20; j++) {
       if (folded(t.DIR_NAMES[j], n) == 0) {
-        var glyph = lookup(t.FILENAMES, n)
+        const glyph = lookup(t.FILENAMES, n)
         if (glyph != "") { return glyph }
       }
     }
@@ -1618,7 +1618,7 @@ unsafe fn icon(o: &Options, r: Entry, n: str, unicode: bool) -> str<'static> {
     if (n.len >= 3 && folded(n[0..3], "log") == 0 && (n.len == 3 || digit(n[3]) || n[3] == 46 || n[3] == 45 || n[3] == 95)) { return "" }
   }
   if (o.icons.n > 0) {
-    var result = custom(o.icons, "filetype.", t.TYPES[id])
+    const result = custom(o.icons, "filetype.", t.TYPES[id])
     if (result != "") { return result }
   }
   return t.FANCY[id]
@@ -1633,7 +1633,7 @@ fn indicator(r: Entry, style: str) -> str<'static> {
 const RESET: str = "\x1b[0m"
 unsafe fn paint(b: &mut Buf, o: &Options, k: str, c: u64) {
   if (o.colors.n > 0) {
-    var code = custom(o.colors, "", k)
+    const code = custom(o.colors, "", k)
     if (code != "") {
       b.put("\x1b[")
       b.put(code)
@@ -1646,19 +1646,19 @@ unsafe fn paint(b: &mut Buf, o: &Options, k: str, c: u64) {
   b.byte(109)
 }
 unsafe fn paintName(b: &mut Buf, r: Entry, n: str, o: &Options) {
-  var id = typeId(r)
-  var ls = o.ls
+  const id = typeId(r)
+  const ls = o.ls
   var i: usize = 0
   var best: str = ""
   var priority = 0
   while (i < ls.len) {
-    var j = find(ls, 58, i)
-    var a = ls[i..j]
+    const j = find(ls, 58, i)
+    const a = ls[i..j]
     i = j + 1
-    var k = find(a, 61, 0)
+    const k = find(a, 61, 0)
     if (k == a.len) { continue }
-    var key = a[0..k]
-    var code = a[k + 1..a.len]
+    const key = a[0..k]
+    const code = a[k + 1..a.len]
     var valid = true
     for (var p: usize = 0; p < code.len; p++) { if (!digit(code[p]) && code[p] != 59) { valid = false } }
     var rankKey = key == "no" ? 1 : 0
@@ -1679,8 +1679,8 @@ unsafe fn paintName(b: &mut Buf, r: Entry, n: str, o: &Options) {
   if ((r.mode & 3072) != 0) { b.put("\x1b[48;5;124m") }
 }
 unsafe fn permissions(b: &mut Buf, r: Entry, o: &Options) {
-  var style = o.color == "always"
-  var types: str = "d.|s.llcb?"
+  const style = o.color == "always"
+  const types: str = "d.|s.llcb?"
   if (style) { paintName(b, r, "", o) }
   b.byte(types[typeId(r)])
   if (style) { b.put(RESET) }
@@ -1690,9 +1690,9 @@ unsafe fn permissions(b: &mut Buf, r: Entry, o: &Options) {
     b.radix(r.mode & 4095, 8, 4)
     if (style) { b.put(RESET) }
   } else {
-    var rwx: str = "rwx"
+    const rwx: str = "rwx"
     for (var i: usize = 0; i < 9; i++) {
-      var set = ((r.mode >> (8 - i)) & 1) != 0
+      const set = ((r.mode >> (8 - i)) & 1) != 0
       var c: u8 = set ? rwx[i % 3] : 45
       if (i % 3 == 2 && ((r.mode >> (11 - i / 3)) & 1) != 0) { c = i == 8 ? (set ? 116 : 84) : (set ? 115 : 83) }
       if (style) {
@@ -1715,7 +1715,7 @@ struct Render {
 }
 unsafe fn owner(b: &mut Buf, owners: &mut V<Owner>, id: u32, user: bool, o: &Options) {
   for (var i: usize = 0; i < owners.n; i++) {
-    var a = owners.data[i]
+    const a = owners.data[i]
     if (a.id == id && a.user == user) {
       b.put(a.value.view())
       return
@@ -1727,7 +1727,7 @@ unsafe fn owner(b: &mut Buf, owners: &mut V<Owner>, id: u32, user: bool, o: &Opt
   var p: **u8 = nullptr
   if (!o.numeric) { p = user ? getpwuid(id) : getgrgid(id) }
   if (p == nullptr) { a.value.number(id) } else {
-    var s = cs(*p)
+    const s = cs(*p)
     var i: usize = 0
     var j: usize = 0
     while (i < s.len && j < o.truncate) {
@@ -1747,12 +1747,12 @@ unsafe fn two(p: *u8, n: i32, first: u8) {
 // The two fixed formats, without the work of strftime: "%FT%T", or "%a %b %e %T %Y" in the C locale.
 // The years of all dates here have four digits.
 unsafe fn stamp(b: &mut Buf, tm: *i32, json: bool) {
-  var days: str = "SunMonTueWedThuFriSat"
-  var months: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
+  const days: str = "SunMonTueWedThuFriSat"
+  const months: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
   b.room(24)
-  var p = b.p + b.n
-  var year = *(tm + 5) + 1900
-  var time = p + 11
+  const p = b.p + b.n
+  const year = *(tm + 5) + 1900
+  const time = p + 11
   if (json) {
     two(p, year / 100, 48)
     two(p + 2, year % 100, 48)
@@ -1762,8 +1762,8 @@ unsafe fn stamp(b: &mut Buf, tm: *i32, json: bool) {
     two(p + 8, *(tm + 3), 48)
     *(p + 10) = 84
   } else {
-    var day = @cast<usize>(*(tm + 6)) * 3
-    var month = @cast<usize>(*(tm + 4)) * 3
+    const day = @cast<usize>(*(tm + 6)) * 3
+    const month = @cast<usize>(*(tm + 4)) * 3
     for (var i: usize = 0; i < 3; i++) {
       *(p + i) = days[day + i]
       *(p + 4 + i) = months[month + i]
@@ -1791,14 +1791,14 @@ unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
     return
   }
   if (mode == "relative" && !json) {
-    var delta = sec - now
+    const delta = sec - now
     var n = @cast<u64>(delta < 0 ? -delta : delta)
     if (n < 11) {
       b.put("now")
       return
     }
-    var div: [7]u64 = { 1, 60, 3600, 86400, 604800, 2592000, 31536000 }
-    var unit: [7]str = { "second", "minute", "hour", "day", "week", "month", "year" }
+    const div: [7]u64 = { 1, 60, 3600, 86400, 604800, 2592000, 31536000 }
+    const unit: [7]str = { "second", "minute", "hour", "day", "week", "month", "year" }
     var k: usize = 6
     while (n < div[k]) { k-- }
     n /= div[k]
@@ -1811,7 +1811,7 @@ unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
     return
   }
   var tm: [8]u64 = {}
-  var recent = sec <= now && sec > now - 15778476
+  const recent = sec <= now && sec > now - 15778476
   var fmt: str = ""
   var temp: Buf = {}
   if (json) {
@@ -1822,12 +1822,12 @@ unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
     _ = localtime_r(&mut sec, &mut tm[0])
     if (mode == "iso") { fmt = recent ? "%m-%d %H:%M" : "%F" }
     if (starts(mode, "+")) {
-      var j = find(mode, 10, 1)
-      var f = recent && j < mode.len ? mode[j + 1..mode.len] : mode[1..j]
+      const j = find(mode, 10, 1)
+      const f = recent && j < mode.len ? mode[j + 1..mode.len] : mode[1..j]
       for (var i: usize = 0; i < f.len; i++) {
         if (f[i] == 37 && i + 1 < f.len) {
           var pos = i + 1
-          var dotFlag = f[pos] == 46
+          const dotFlag = f[pos] == 46
           if (dotFlag) { pos++ }
           var digits: usize = 9
           if (pos < f.len && digit(f[pos])) {
@@ -1866,9 +1866,9 @@ unsafe fn dateText(b: &mut Buf, m: Meta, mode: str, now: i64, json: bool) {
   }
 }
 unsafe fn uri(b: &mut Buf, s: str) {
-  var hex: str = "0123456789ABCDEF"
+  const hex: str = "0123456789ABCDEF"
   for (var i: usize = 0; i < s.len; i++) {
-    var c = s[i]
+    const c = s[i]
     if (letter(c) || digit(c) || c == 47 || c == 45 || c == 95 || c == 46 || c == 126) { b.byte(c) } else {
       b.byte(37)
       b.byte(hex[c >> 4])
@@ -1880,8 +1880,8 @@ unsafe fn target(b: &Batch, i: u32) -> str {
   var lo: usize = 0
   var hi = b.targets.n
   while (lo < hi) {
-    var mid = (lo + hi) / 2
-    var a = b.targets.data[mid]
+    const mid = (lo + hi) / 2
+    const a = b.targets.data[mid]
     if (a.idx == i) { return cs(a.text.p) }
     if (a.idx < i) { lo = mid + 1 } else { hi = mid }
   }
@@ -1896,11 +1896,11 @@ fn fileName(n: str) -> str {
 }
 unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: str, o: &Options, batch: &Batch, i: u32, k: str) {
   b.clear()
-  var r = batch.rows.data[i]
-  var style = o.color == "always"
+  const r = batch.rows.data[i]
+  const style = o.color == "always"
   if (k == "name") {
-    var n = batch.name(i)
-    var name = o.layout == "tree" && dir == "" ? fileName(n) : n
+    const n = batch.name(i)
+    const name = o.layout == "tree" && dir == "" ? fileName(n) : n
     if (o.link == "always") {
       b.put("\x1b]8;;file://")
       uri(b, host)
@@ -1921,7 +1921,7 @@ unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: st
     if (o.link == "always") { b.put("\x1b]8;;\x1b\\") }
     b.put(indicator(r, o.indicator))
     if (r.kind == 10) {
-      var dest = target(batch, i)
+      const dest = target(batch, i)
       if (dest.len > 0) {
         b.byte(32)
         b.put(o.arrow)
@@ -1938,10 +1938,10 @@ unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: st
     return
   }
   if (k == "git") {
-    var sym: str = "-.IN?TDRMC"
-    var colors: [10]u64 = { 245, 245, 245, 2, 2, 3, 1, 2, 3, 1 }
+    const sym: str = "-.IN?TDRMC"
+    const colors: [10]u64 = { 245, 245, 245, 2, 2, 3, 1, 2, 3, 1 }
     for (var j = 0; j < 2; j++) {
-      var x = j == 0 ? r.git >> 4 : r.git & 15
+      const x = j == 0 ? r.git >> 4 : r.git & 15
       if (style) { paint(b, o, "git-status.default", colors[x]) }
       b.byte(sym[x])
       if (style) { b.put(RESET) }
@@ -1957,7 +1957,7 @@ unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: st
     if (k == "inode") { b.number(batch.inodes.data[i]) } else if (o.human) { sizeText(b, batch.allocated.data[i], o.size, false, false) } else { b.number((batch.allocated.data[i] + 1023) / 1024) }
   }
   else {
-    var m = batch.meta.data[i]
+    const m = batch.meta.data[i]
     if (k == "user" || k == "group") {
       if (style) { paint(b, o, k, k == "user" ? (o.pale ? 26 : 230) : (o.pale ? 28 : 187)) }
       owner(b, owners, k == "user" ? m.uid : m.gid, k == "user", o)
@@ -1973,7 +1973,7 @@ unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: st
       dateText(b, m, o.date, now, false)
     }
     else {
-      var x = m.size
+      const x = m.size
       if (style) {
         paint(b, o, x < 1048576 ? "size.small" : (x < 1073741824 ? "size.medium" : "size.large"), x < 1048576 ? (o.pale ? 130 : 229) : (x < 1073741824 ? (o.pale ? 166 : 216) : (o.pale ? 124 : 172)))
       }
@@ -1989,10 +1989,10 @@ unsafe fn field(b: &mut Buf, owners: &mut V<Owner>, now: i64, host: str, dir: st
 }
 
 unsafe fn jsonEntry(b: &mut Buf, path: &mut Buf, batch: &Batch, i: u32, parent: str) {
-  var n = batch.name(i)
-  var r = batch.rows.data[i]
-  var m = batch.meta.data[i]
-  var types: [10]str = {
+  const n = batch.name(i)
+  const r = batch.rows.data[i]
+  const m = batch.meta.data[i]
+  const types: [10]str = {
     "directory", "file", "pipe", "socket", "file", "symlink", "symlink", "char-device", "block-device", "special"
   }
   b.put("{\"name\":")
@@ -2017,7 +2017,7 @@ unsafe fn jsonEntry(b: &mut Buf, path: &mut Buf, batch: &Batch, i: u32, parent: 
   b.put(",\"date\":")
   dateText(b, m, "", 0, true)
   if (r.kind == 10) {
-    var dest = target(batch, i)
+    const dest = target(batch, i)
     if (dest.len > 0) {
       b.put(",\"target\":")
       escape(b, dest, true, true)
@@ -2054,7 +2054,7 @@ unsafe fn edge(b: &mut Buf, levels: V<bool>, last: bool, o: &Options) {
 unsafe fn measure(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, lo: usize, hi: usize) -> V<usize> {
   var sizes: V<usize> = {}
   for (var j: usize = 0; j < o.blocks.n; j++) {
-    var k = o.blocks.data[j]
+    const k = o.blocks.data[j]
     var w: usize = o.header && o.layout != "grid" ? title(k).len : 0
     if (j + 1 < o.blocks.n || o.layout == "grid" || right(k) || o.header) {
       for (var p = lo; p < hi; p++) {
@@ -2069,8 +2069,8 @@ unsafe fn measure(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, l
 unsafe fn headings(r: &mut Render, sizes: V<usize>, o: &Options, indent: usize) {
   r.line.pad(indent)
   for (var j: usize = 0; j < sizes.n; j++) {
-    var label = title(o.blocks.data[j])
-    var gap = max(sizes.data[j], label.len) - label.len
+    const label = title(o.blocks.data[j])
+    const gap = max(sizes.data[j], label.len) - label.len
     if (j > 0) { r.line.byte(32) }
     if (o.color == "always") { r.line.put("\x1b[4m") }
     r.line.pad(gap / 2)
@@ -2087,14 +2087,14 @@ unsafe fn cell(r: &mut Render, b: &Batch, i: u32, o: &Options, dir: str, sizes: 
     if (at == o.blocks.n) { at = 0 }
   }
   for (var j: usize = 0; j < o.blocks.n; j++) {
-    var k = o.blocks.data[j]
+    const k = o.blocks.data[j]
     if (j > 0) { r.line.byte(32) }
     if (branch && j == at) { edge(&mut r.line, levels, last, o) }
     field(&mut r.field, &mut r.owners, r.now, r.host.view(), dir, o, b, i, k)
-    var align = right(k) || pad || j + 1 < o.blocks.n
+    const align = right(k) || pad || j + 1 < o.blocks.n
     var gap: usize = 0
     if (align) {
-      var w = width(r.field.view())
+      const w = width(r.field.view())
       if (w < sizes.data[j]) { gap = sizes.data[j] - w }
     }
     if (right(k)) { r.line.pad(gap) }
@@ -2116,13 +2116,13 @@ unsafe fn listing(r: &mut Render, b: &Batch, v: V<u32>, o: &Options, dir: str, p
   if (o.header && o.layout != "grid") { headings(r, sizes, o, indent) }
   var w: usize = sizes.n == 0 ? 0 : sizes.n - 1
   for (var j: usize = 0; j < sizes.n; j++) { w += sizes.data[j] }
-  var cols: usize = o.layout == "grid" ? columns(max(o.width, indent) - indent, w, v.n) : 1
-  var rows = (v.n + cols - 1) / cols
+  const cols: usize = o.layout == "grid" ? columns(max(o.width, indent) - indent, w, v.n) : 1
+  const rows = (v.n + cols - 1) / cols
   var per: V<V<usize>> = {}
   if (cols > 1 && sizes.n > 1) {
     for (var p: usize = 0; p < v.n; p += rows) { per.push(measure(r, b, v, o, dir, p, min(p + rows, v.n))) }
   }
-  var levels: V<bool> = {}
+  const levels: V<bool> = {}
   for (var j: usize = 0; j < rows; j++) {
     r.line.pad(indent)
     for (var p = j; p < v.n; p += rows) {
@@ -2151,7 +2151,7 @@ unsafe fn walk(r: &mut Render, s: &mut Scan, o: &Options, root: str, multiple: b
   var stack: V<Frame> = {}
   var levels: V<bool> = {}
   var ids: V<Id> = {}
-  var tree = o.layout == "tree"
+  const tree = o.layout == "tree"
   var first: Frame = {}
   first.path.put(root)
   stack.push(first)
@@ -2168,7 +2168,7 @@ unsafe fn walk(r: &mut Render, s: &mut Scan, o: &Options, root: str, multiple: b
       }
       f.rules = s.rules.n
       if (o.gitignore) { rules(s, f.path.view()) }
-      var fd = open(f.path.p, 65536)
+      const fd = open(f.path.p, 65536)
       var st: Stat = {}
       if (fd < 0) {
         issue(s, f.depth == 0 ? 2 : 1, f.path.view(), cs(strerror(*__errno_location())))
@@ -2183,7 +2183,7 @@ unsafe fn walk(r: &mut Render, s: &mut Scan, o: &Options, root: str, multiple: b
         ids.push(Id { st.dev, st.ino })
         sortBatch(&f.b, o)
         if (o.link == "always") {
-          var p = realpath(f.path.p, nullptr)
+          const p = realpath(f.path.p, nullptr)
           f.absolute.put(cs(p))
           free(@cast<*void>(p))
         } else if (tree) { f.absolute.put(f.path.view()) }
@@ -2207,10 +2207,10 @@ unsafe fn walk(r: &mut Render, s: &mut Scan, o: &Options, root: str, multiple: b
           var pending: Batch = {}
           if (o.recursive && f.depth + 1 < o.depth) {
             for (var j: usize = 0; j < f.b.order.n; j++) {
-              var i = f.b.order.data[j]
+              const i = f.b.order.data[j]
               var row = f.b.rows.data[i]
               if (row.kind != 4) { continue }
-              var n = f.b.name(i)
+              const n = f.b.name(i)
               if (n == "." || n == "..") { continue }
               row.start = @cast<u32>(pending.names.n)
               pending.names.put(n)
@@ -2234,15 +2234,15 @@ unsafe fn walk(r: &mut Render, s: &mut Scan, o: &Options, root: str, multiple: b
         emit(r, false)
         break
       }
-      var i = f.b.order.data[f.pos]
+      const i = f.b.order.data[f.pos]
       f.pos++
-      var last = f.pos == f.b.order.n
+      const last = f.pos == f.b.order.n
       if (tree) {
         cell(r, &f.b, i, o, f.absolute.view(), f.widths, false, levels, true, last)
         emit(r, false)
       }
       if (f.b.rows.data[i].kind != 4 || f.depth + 1 >= o.depth) { continue }
-      var n = f.b.name(i)
+      const n = f.b.name(i)
       if (n == "." || n == "..") { continue }
       var child: Frame = {}
       child.path.path(f.path.view(), n)
@@ -2288,7 +2288,7 @@ unsafe fn runApp(o: &mut Options) -> i32 {
   if (o.link == "always") {
     r.host.room(256)
     if (gethostname(r.host.p, 256) == 0) { r.host.n = strlen(r.host.p) }
-    var p = realpath(".", nullptr)
+    const p = realpath(".", nullptr)
     r.absolute.put(cs(p))
     free(@cast<*void>(p))
   }
@@ -2311,11 +2311,11 @@ unsafe fn runApp(o: &mut Options) -> i32 {
   sortBatch(&args, o)
   if (o.json) { r.writer.byte(91) }
   if (o.layout == "tree") {
-    var sizes = measure(&mut r, &args, args.order, o, "", 0, args.order.n)
+    const sizes = measure(&mut r, &args, args.order, o, "", 0, args.order.n)
     if (o.header) { headings(&mut r, sizes, o, 0) }
-    var levels: V<bool> = {}
+    const levels: V<bool> = {}
     for (var j: usize = 0; j < args.order.n; j++) {
-      var i = args.order.data[j]
+      const i = args.order.data[j]
       cell(&mut r, &args, i, o, "", sizes, false, levels, false, false)
       emit(&mut r, false)
       r.writer.flush()
@@ -2326,11 +2326,11 @@ unsafe fn runApp(o: &mut Options) -> i32 {
     var files: V<u32> = {}
     var dirs: V<u32> = {}
     for (var j: usize = 0; j < args.order.n; j++) {
-      var i = args.order.data[j]
+      const i = args.order.data[j]
       if (args.rows.data[i].kind == 4 && !o.dirs) { dirs.push(i) } else { files.push(i) }
     }
     if (files.n > 0) {
-      var cwd = cs(r.absolute.p)
+      const cwd = cs(r.absolute.p)
       listing(&mut r, &args, files, o, cwd, "", 0)
     }
     for (var j: usize = 0; j < dirs.n; j++) { walk(&mut r, &mut scan, o, args.name(dirs.data[j]), args.order.n > 1) }
@@ -2343,7 +2343,7 @@ unsafe fn cli(argc: i32, argv: **u8) -> i32 {
   _ = signal(13, 1)
   _ = setlocale(0, "C.UTF-8")
   var flags = defaults()
-  var bad = parse(&mut flags, argc, argv)
+  const bad = parse(&mut flags, argc, argv)
   if (bad != "") {
     err("blsd: invalid option or value: ")
     var b: Buf = {}
@@ -2357,7 +2357,7 @@ unsafe fn cli(argc: i32, argv: **u8) -> i32 {
     if (!configure(&mut o, &flags)) { return 2 }
     if (o.color == "auto" && env("NO_COLOR") != "") { o.color = "never" }
     _ = option(&mut o, "ftime", env("LSD_FILE_TIME"))
-    var style = env("TIME_STYLE")
+    const style = env("TIME_STYLE")
     _ = option(&mut o, "date", style == "long-iso" ? "+%F %H:%M" : (style == "full-iso" ? "+%F %T.%f %z" : style))
     if (flags.ignores.n > 0) { o.ignores.n = 0 }
     if (flags.filters.n > 0) { o.filters.n = 0 }
@@ -2374,7 +2374,7 @@ unsafe fn cli(argc: i32, argv: **u8) -> i32 {
     return 0
   }
   o.pale = env("TERM_BACKGROUND") == "light"
-  var theme = o.pale ? o.light : o.dark
+  const theme = o.pale ? o.light : o.dark
   if (o.color == "always") {
     if (theme == "no-color") { o.color = "never" } else if (theme != "no-lscolors") {
       o.ls = env("LS_COLORS")

@@ -1,6 +1,6 @@
 --- a/mbc.silk
 +++ b/mbc.silk
-@@ -181,6 +181,11 @@ pub fn updateMbcMappings(gb: &mut GB) {
+@@ -181,6 +181,11 @@
    }
  }
  
@@ -12,7 +12,7 @@
  const UNSUPPORTED_MMM01: str = "unsupported cartridge type (MMM01)"
  
  /// GB_configure_cart. The error is a message for the user, for cartridge types this port leaves out.
-@@ -255,7 +260,7 @@ pub fn configureCart(gb: &mut GB, a: AllocRef) -> Result<bool, str<'static>> {
+@@ -255,7 +260,7 @@
        }
        gb.u.mbcRam = p
        for (var i: u32 = 0; i < gb.mbcRamSize; i++) {

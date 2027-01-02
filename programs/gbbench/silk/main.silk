@@ -63,7 +63,7 @@ fn fnvU64(h: u64, v: u64) -> u64 {
 fn framebufferHash(gb: &GB) -> u64 {
   var h: u64 = FNV_OFFSET
   for (var i: u32 = 0; i < 160 * 144; i++) {
-    var px: u32 = gb.u.screen[i]
+    const px: u32 = gb.u.screen[i]
     var b: [3]u8 = { px >> 16, px >> 8, px }
     h = fnvBytes(h, b[0..3])
   }
@@ -72,7 +72,7 @@ fn framebufferHash(gb: &GB) -> u64 {
 
 fn pushHex(o: &mut ByteBuf, v: u64, digits: u32) {
   for (var i: u32 = digits; i > 0; i--) {
-    var d: u8 = (v >> ((i - 1) * 4)) & 0xF
+    const d: u8 = (v >> ((i - 1) * 4)) & 0xF
     _ = o.push(d < 10 ? '0' + d : 'a' + d - 10)
   }
 }
@@ -87,9 +87,9 @@ fn vblank(gb: &mut GB, typ: u32) {
     if (typ < 5) drv.vblankTypes[typ]++
     drv.framesDone++
     if (drv.framesDone % drv.checkpointEvery == 0 || drv.framesDone == drv.framesTarget) {
-      var fb = framebufferHash(gb)
+      const fb = framebufferHash(gb)
       drv.frameChain = fnvU64(fnvU64(fnvU64(drv.frameChain, drv.framesDone), typ), fb)
-      var o: &mut ByteBuf = &mut *drv.out
+      const o: &mut ByteBuf = &mut *drv.out
       _ = o.pushStr("frame ")
       _ = o.pushU64(drv.framesDone)
       _ = o.push(' ')
@@ -104,8 +104,8 @@ fn vblank(gb: &mut GB, typ: u32) {
 fn sampleCb(gb: &mut GB, s: &Sample) {
   unsafe {
     if (drv.framesDone >= drv.framesTarget) return
-    var l: u16 = s.left
-    var r: u16 = s.right
+    const l: u16 = s.left
+    const r: u16 = s.right
     var b: [4]u8 = { l, l >> 8, r, r >> 8 }
     drv.audioHash = fnvBytes(drv.audioHash, b[0..4])
     drv.audioCount++
@@ -117,7 +117,7 @@ fn traceCb(gb: &mut GB, address: u16, opcode: u8) {
   unsafe {
     if (!drv.traceLeft) return
     drv.traceLeft--
-    var t: &mut ByteBuf = &mut *drv.trace
+    const t: &mut ByteBuf = &mut *drv.trace
     _ = t.pushU64(drv.framesDone)
     _ = t.push(' ')
     pushHex(t, address, 4)
@@ -170,7 +170,7 @@ fn hexDigit(c: u8) -> i32 {
 
 // load_input: lines "<frame dec> <mask hex>"; '#' lines and empty lines skipped.
 fn loadInput(a: AllocRef, path: str, events: &mut Vec<InputEvent>) -> bool {
-  var data = match fs.readFile(a, path) {
+  const data = match fs.readFile(a, path) {
     .Ok(b) => b,
     .Err(_) => {
       io.eprint("gbrun: cannot open ")
@@ -178,12 +178,12 @@ fn loadInput(a: AllocRef, path: str, events: &mut Vec<InputEvent>) -> bool {
       return false
     },
   }
-  var d = data.asBytes()
+  const d = data.asBytes()
   var pos: usize = 0
   while (pos < d.len) {
-    var start = pos
+    const start = pos
     while (pos < d.len && d[pos] != '\n') pos++
-    var end = pos
+    const end = pos
     if (pos < d.len) pos++
     if (d[start] == '#' || start == end) continue
     var i = start
@@ -208,7 +208,7 @@ fn loadInput(a: AllocRef, path: str, events: &mut Vec<InputEvent>) -> bool {
       mask = mask * 16 + hexDigit(d[i])
       i++
     }
-    var n = events.len()
+    const n = events.len()
     if (n > 0 && frame < events.asSlice()[n - 1].frame) {
       io.eprintln("gbrun: input not sorted")
       return false
@@ -219,24 +219,24 @@ fn loadInput(a: AllocRef, path: str, events: &mut Vec<InputEvent>) -> bool {
 }
 
 fn pushMs(m: &mut ByteBuf, ns: u64) {
-  var us = (ns + 500) / 1000
+  const us = (ns + 500) / 1000
   _ = m.pushU64(us / 1000)
   _ = m.push('.')
-  var f = us % 1000
+  const f = us % 1000
   if (f < 100) { _ = m.push('0') }
   if (f < 10) { _ = m.push('0') }
   _ = m.pushU64(f)
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  const sys = SystemAllocator.new()
+  const a = sys.syncAllocRef().asAllocRef()
   // SAFETY: argc and argv are the parameters of main.
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } {
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {
     .Ok(v) => v,
     .Err(_) => { return usage() },
   }
-  var av = args.asSlice()
+  const av = args.asSlice()
   var modelName: str = ""
   var bootPath: str = ""
   var inputPath: str = ""
@@ -255,8 +255,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
   var framesTarget: u32 = 0
   var checkpointEvery: u32 = 60
   for (var i: usize = 1; i < av.len; i++) {
-    var arg = av[i]
-    var hasNext = i + 1 < av.len
+    const arg = av[i]
+    const hasNext = i + 1 < av.len
     if (arg == "--model" && hasNext) {
       i++
       modelName = av[i]
@@ -326,18 +326,18 @@ fn main(argc: i32, argv: **u8) -> i32 {
     drv.trace = &mut traceBuf
   }
 
-  var t0 = Instant.now()
+  const t0 = Instant.now()
   // static GB_gameboy_t gb: zeroed storage.
-  var gbp: *GB = match allocRawArrayZeroed<GB>(a, 1) {
+  const gbp: *GB = match allocRawArrayZeroed<GB>(a, 1) {
     .Ok(p) => p,
     .Err(_) => {
       io.eprintln("gbrun: out of memory")
       return 2
     },
   }
-  var gb: &mut GB = unsafe { &mut *gbp }
+  const gb: &mut GB = unsafe { &mut *gbp }
   init(gb, model)
-  var boot = match fs.readFile(a, bootPath) {
+  const boot = match fs.readFile(a, bootPath) {
     .Ok(b) => b,
     .Err(_) => {
       io.eprint("gbrun: cannot open ")
@@ -345,7 +345,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
       return 2
     },
   }
-  var rom = match fs.readFile(a, romPath) {
+  const rom = match fs.readFile(a, romPath) {
     .Ok(b) => b,
     .Err(_) => {
       io.eprint("gbrun: cannot open ")
@@ -379,9 +379,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
   }
 
   _ = out.pushStr("gbrun 1\n")
-  var t1 = Instant.now()
+  const t1 = Instant.now()
   var cycles: u64 = 0
-  var evs = events.asSlice()
+  const evs = events.asSlice()
   var eventNext: usize = 0
   while (unsafe { drv.framesDone } < framesTarget) {
     while (eventNext < evs.len && evs[eventNext].frame <= unsafe { drv.framesDone }) {
@@ -390,10 +390,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     cycles += run(gb)
   }
-  var t2 = Instant.now()
+  const t2 = Instant.now()
 
-  var fb = framebufferHash(gb)
-  var vt: [5]u64 = unsafe { drv.vblankTypes }
+  const fb = framebufferHash(gb)
+  const vt: [5]u64 = unsafe { drv.vblankTypes }
   _ = out.pushStr("vblanks normal=")
   _ = out.pushU64(vt[0])
   _ = out.pushStr(" lcd_off=")
@@ -442,7 +442,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     var ppm = ByteBuf.new(a)
     _ = ppm.pushStr("P6\n160 144\n255\n")
     for (var i: u32 = 0; i < 160 * 144; i++) {
-      var px: u32 = gb.u.screen[i]
+      const px: u32 = gb.u.screen[i]
       _ = ppm.push(px >> 16)
       _ = ppm.push(px >> 8)
       _ = ppm.push(px)

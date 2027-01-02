@@ -6,7 +6,7 @@
  import std.cli.progress { Display, Style }
  import std.collections.bytes { ByteBuf }
  import std.io
-@@ -152,7 +153,7 @@
+@@ -167,7 +168,7 @@
      const now = os.monotonicNowNs()
      var at: usize = 0
      while (at < self.count && !eq(self.names[at], name)) { at++ }

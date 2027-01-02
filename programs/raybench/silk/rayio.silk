@@ -26,16 +26,16 @@ fn finiteBits(b: u64) -> bool {
 /// Validates a ray file; returns the ray count, or -1 if it is malformed.
 pub fn checkRays(data: &[u8]) -> i64 {
   if (data.len < 16) return -1
-  var magic: str = "RBRAYS1\n"
+  const magic: str = "RBRAYS1\n"
   for (var i: usize = 0; i < 8; i++) {
     if (data[i] != magic[i]) return -1
   }
-  var n = readU64(data, 8)
+  const n = readU64(data, 8)
   if (n > MAX_RAYS) return -1
   if (@cast<u64>(data.len) != 16 + 48 * n) return -1
-  var cnt = @cast<usize>(n)
+  const cnt = @cast<usize>(n)
   for (var r: usize = 0; r < cnt; r++) {
-    var at = 16 + 48 * r
+    const at = 16 + 48 * r
     for (var k: usize = 0; k < 6; k++) {
       if (!finiteBits(readU64(data, at + 8 * k))) return -1
     }
@@ -45,12 +45,12 @@ pub fn checkRays(data: &[u8]) -> i64 {
 }
 
 pub fn rayOrigin(data: &[u8], r: usize) -> Vec3 {
-  var at = 16 + 48 * r
+  const at = 16 + 48 * r
   return v3(readF64(data, at), readF64(data, at + 8), readF64(data, at + 16))
 }
 
 pub fn rayDirection(data: &[u8], r: usize) -> Vec3 {
-  var at = 16 + 48 * r + 24
+  const at = 16 + 48 * r + 24
   return v3(readF64(data, at), readF64(data, at + 8), readF64(data, at + 16))
 }
 

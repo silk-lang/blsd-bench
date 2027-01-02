@@ -37,7 +37,7 @@ fn startsWith(s: &[u8], p: str) -> bool {
 
 /// Name after `--- ` / `+++ `: up to the first tab, without the LF.
 fn patchName(rest: &[u8]) -> &[u8] {
-  var c = lines.chomp(rest)
+  const c = lines.chomp(rest)
   var i: usize = 0
   while (i < c.len && c[i] != '\t') i++
   return c[0..i]
@@ -49,13 +49,13 @@ fn isDigit(c: u8) -> bool {
 
 /// Digits (1-18) at *i: the value, or -1.
 fn num(l: &[u8], i: &mut usize) -> i64 {
-  var s = *i
+  const s = *i
   var v: i64 = 0
   while (*i < l.len && isDigit(l[*i])) {
     if (*i - s < 18) v = v * 10 + @cast<i64>(l[*i] - '0')
     *i = *i + 1
   }
-  var n = *i - s
+  const n = *i - s
   if (n < 1 || n > 18) return -1
   return v
 }
@@ -84,7 +84,7 @@ fn hunkHeader(l: &[u8], h: &mut Hunk) -> bool {
   }
   if (!(i + 3 <= l.len && l[i] == ' ' && l[i + 1] == '@' && l[i + 2] == '@')) return false
   i = i + 3
-  var rest = l[i..l.len]
+  const rest = l[i..l.len]
   if (rest.len == 0 || (rest.len == 1 && rest[0] == '\n')) return true
   if (rest[0] != ' ') return false
   var j: usize = 1
@@ -96,18 +96,18 @@ fn hunkHeader(l: &[u8], h: &mut Hunk) -> bool {
 }
 
 fn dropLast(v: &mut Vec<ByteBuf>) {
-  var s = v.asMutSlice()
-  var b = &mut s[s.len - 1]
-  var n = b.len()
+  const s = v.asMutSlice()
+  const b = &mut s[s.len - 1]
+  const n = b.len()
   if (n > 0) b.truncate(n - 1)
 }
 
 fn parse(a: AllocRef, d: &[u8], ls: &Vec<usize>, out: &mut Vec<Section>) -> bool {
-  var idx = ls.asSlice()
-  var nl = idx.len - 1
+  const idx = ls.asSlice()
+  const nl = idx.len - 1
   var i: usize = 0
   while (i < nl) {
-    var l = d[idx[i]..idx[i + 1]]
+    const l = d[idx[i]..idx[i + 1]]
     if (!(startsWith(l, "--- ") && i + 1 < nl && startsWith(d[idx[i + 1]..idx[i + 2]], "+++ "))) {
       i++
       continue
@@ -123,8 +123,8 @@ fn parse(a: AllocRef, d: &[u8], ls: &Vec<usize>, out: &mut Vec<Section>) -> bool
       i++
       while (needO > 0 || needN > 0) {
         if (i >= nl) return false
-        var ln = d[idx[i]..idx[i + 1]]
-        var mark: u8 = ln.len > 0 ? ln[0] : 0
+        const ln = d[idx[i]..idx[i + 1]]
+        const mark: u8 = ln.len > 0 ? ln[0] : 0
         var text = ByteBuf.new(a)
         _ = text.pushBytes(lines.chomp(ln[1..ln.len]))
         _ = text.push('\n')
@@ -181,8 +181,8 @@ fn stripComponents(name: &[u8], n: i64) -> &[u8] {
 }
 
 fn matchAt(text: &Vec<ByteBuf>, at: usize, old: &Vec<ByteBuf>) -> bool {
-  var t = text.asSlice()
-  var o = old.asSlice()
+  const t = text.asSlice()
+  const o = old.asSlice()
   var k: usize = 0
   while (k < o.len) {
     if (!(t[at + k].asBytes() == o[k].asBytes())) return false
@@ -208,7 +208,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var pArg: &'static [u8] = ""
   var pop: &'static [u8] = "-"
   while (true) {
-    var c = opts.next(&mut o, args, "Rp:i:")
+    const c = opts.next(&mut o, args, "Rp:i:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'R') rev = true
@@ -223,12 +223,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
     strip = numconv.parseCount(pArg)
     if (strip < 0) return diag.usage("invalid number: ", pArg)
   }
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   if (nops > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(pop, &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var ls = Vec<usize>.new(a)
   lines.index(d, &mut ls)
   var sections = Vec<Section>.new(a)
@@ -242,14 +242,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var numb = ByteBuf.new(a)
   var numb2 = ByteBuf.new(a)
   var tl = Vec<usize>.new(a)
-  var ss = sections.asSlice()
+  const ss = sections.asSlice()
   var si: usize = 0
   while (si < ss.len) {
-    var sec = &ss[si]
+    const sec = &ss[si]
     si++
-    var oldN = sec.oldName.asBytes()
-    var newN = sec.newName.asBytes()
-    var target: &[u8] = nops > 0 ? args[o.index] : stripComponents(newN == "/dev/null" ? oldN : newN, strip)
+    const oldN = sec.oldName.asBytes()
+    const newN = sec.newName.asBytes()
+    const target: &[u8] = nops > 0 ? args[o.index] : stripComponents(newN == "/dev/null" ? oldN : newN, strip)
     content.clear()
     var r = stream.readFile(target, &mut content)
     var text = Vec<ByteBuf>.new(a)
@@ -260,9 +260,9 @@ pub fn main(args: &[str<'static>]) -> i32 {
         continue
       }
     } else {
-      var cd = content.asBytes()
+      const cd = content.asBytes()
       lines.index(cd, &mut tl)
-      var t = tl.asSlice()
+      const t = tl.asSlice()
       var k: usize = 0
       while (k + 1 < t.len) {
         _ = text.push(bytes(a, cd[t[k]..t[k + 1]]))
@@ -272,24 +272,24 @@ pub fn main(args: &[str<'static>]) -> i32 {
     say(a, "patching file ", target, "\n", "", "")
     var delta: i64 = 0
     var lastOff: i64 = 0
-    var hs = sec.hunks.asSlice()
+    const hs = sec.hunks.asSlice()
     var hk: usize = 0
     while (hk < hs.len) {
-      var h = &hs[hk]
+      const h = &hs[hk]
       hk++
-      var s1 = rev ? h.s2 : h.s1
-      var c1 = rev ? h.c2 : h.c1
-      var old = rev ? &h.newL : &h.oldL
-      var newv = rev ? &h.oldL : &h.newL
-      var stated = c1 > 0 ? s1 : s1 + 1
-      var base = stated + delta
-      var guess = base + lastOff
-      var hi = @cast<i64>(text.len()) - @cast<i64>(old.len()) + 1
+      const s1 = rev ? h.s2 : h.s1
+      const c1 = rev ? h.c2 : h.c1
+      const old = rev ? &h.newL : &h.oldL
+      const newv = rev ? &h.oldL : &h.newL
+      const stated = c1 > 0 ? s1 : s1 + 1
+      const base = stated + delta
+      const guess = base + lastOff
+      const hi = @cast<i64>(text.len()) - @cast<i64>(old.len()) + 1
       var found: i64 = -1
       var dd: i64 = 0
       while (guess + dd <= hi || guess - dd >= 1) {
         var cand: i64 = guess + dd
-        var tries: i32 = dd == 0 ? 1 : 2
+        const tries: i32 = dd == 0 ? 1 : 2
         var tr: i32 = 0
         while (tr < tries) {
           cand = tr == 0 ? guess + dd : guess - dd
@@ -311,7 +311,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         failed = true
         continue
       }
-      var off = found - base
+      const off = found - base
       if (off != 0) {
         numb2.clear()
         numconv.pushInt(&mut numb2, found)
@@ -322,14 +322,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
       }
       // splice
       var nt = Vec<ByteBuf>.new(a)
-      var tv = text.asSlice()
-      var at = @cast<usize>(found - 1)
+      const tv = text.asSlice()
+      const at = @cast<usize>(found - 1)
       var k: usize = 0
       while (k < at) {
         _ = nt.push(bytes(a, tv[k].asBytes()))
         k++
       }
-      var nv = newv.asSlice()
+      const nv = newv.asSlice()
       k = 0
       while (k < nv.len) {
         _ = nt.push(bytes(a, nv[k].asBytes()))
@@ -345,7 +345,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       lastOff = off
     }
     content.clear()
-    var tv = text.asSlice()
+    const tv = text.asSlice()
     var k: usize = 0
     while (k < tv.len) {
       _ = content.pushBytes(tv[k].asBytes())
@@ -359,7 +359,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       }
     } else {
       var err: i32 = 0
-      var fd = fsx.create(target, 0o666, &mut err)
+      const fd = fsx.create(target, 0o666, &mut err)
       if (fd >= 0) {
         err = fsx.writeAll(fd, content.asBytes())
         fsx.close(fd)

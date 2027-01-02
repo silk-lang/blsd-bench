@@ -54,7 +54,7 @@ fn offsetOf(segs: &[Seg], pos: usize) -> usize {
   var hi = segs.len
   // Last segment with segs[k].pos <= pos.
   while (hi - lo > 1) {
-    var mid = (lo + hi) / 2
+    const mid = (lo + hi) / 2
     if (segs[mid].pos <= pos) { lo = mid } else { hi = mid }
   }
   return segs[lo].off + (pos - segs[lo].pos)
@@ -77,7 +77,7 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
   var xrefEnd = start
   var linkEnd = start
   while (i < end) {
-    var c = t[i]
+    const c = t[i]
     if (c == '\\' && i + 1 < end && isPunct(t[i + 1])) {
       flush(out, run, i)
       _ = out.push(tok(.Text, span(i + 1, i + 2)))
@@ -115,7 +115,7 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
     }
     if (c == '[' && allowLinks) {
       if (i + 1 < end && t[i + 1] == '[') {
-        var j = i + 2
+        const j = i + 2
         if (xrefEnd < j) {
           xrefEnd = j
           while (xrefEnd < end && !isWs(t[xrefEnd]) && t[xrefEnd] != ']') xrefEnd++
@@ -133,7 +133,7 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
       var k = i + 1
       var ok = false
       while (k < end) {
-        var ch = t[k]
+        const ch = t[k]
         if (ch == '\\' && k + 1 < end) {
           k = k + 2
           continue
@@ -146,14 +146,14 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
         k++
       }
       if (ok && k + 1 < end && t[k + 1] == '(') {
-        var m = k + 2
+        const m = k + 2
         if (linkEnd < m) {
           linkEnd = m
           while (linkEnd < end && !isWs(t[linkEnd]) && t[linkEnd] != '(' && t[linkEnd] != ')') linkEnd++
         }
         if (linkEnd > m && linkEnd < end && t[linkEnd] == ')') {
           flush(out, run, i)
-          var lf = lout.len()
+          const lf = lout.len()
           tokenize(t, i + 1, k, false, segs, lout, out)
           var x = tok(.Link, span(m, linkEnd))
           x.off = offsetOf(segs, i)
@@ -173,9 +173,9 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
       while (i + n < end && t[i + n] == '*') n++
       flush(out, run, i)
       var p = i
-      var pairs = n / 2
+      const pairs = n / 2
       for (var q: usize = 0; q < pairs + n % 2; q++) {
-        var s: usize = q < pairs ? 2 : 1
+        const s: usize = q < pairs ? 2 : 1
         var x = tok(.Star, span(p, p + s))
         x.size = s
         x.canOpen = p + s < end && !isWs(t[p + s])
@@ -194,9 +194,9 @@ fn tokenize(t: &[u8], start: usize, end: usize, allowLinks: bool, segs: &[Seg], 
 
 /// Adds a child to parent after its child last (NONE: as the first one).
 fn appendI(doc: &mut Doc, parent: usize, last: usize, kind: IKind, s: Span) -> usize {
-  var idx = doc.inodes.len()
+  const idx = doc.inodes.len()
   _ = doc.inodes.push({ .kind = kind, .text = s, .link = NONE, .firstChild = NONE, .nextSibling = NONE })
-  var ns = doc.inodes.asMutSlice()
+  const ns = doc.inodes.asMutSlice()
   if (last != NONE) {
     ns[last].nextSibling = idx
   } else if (parent != NONE) {
@@ -220,7 +220,7 @@ fn build(doc: &mut Doc, toks: &[Tok], ltoks: &[Tok], from: usize, to: usize, par
   var last = NONE
   var i = from
   while (i < to) {
-    var t = toks[i]
+    const t = toks[i]
     if (t.kind == TK.Star && t.canOpen && t.closer < to) {
       last = appendI(doc, parent, last, t.size == 2 ? IKind.Strong : IKind.Em, span(0, 0))
       build(doc, toks, ltoks, i + 1, t.closer, last)
@@ -232,7 +232,7 @@ fn build(doc: &mut Doc, toks: &[Tok], ltoks: &[Tok], from: usize, to: usize, par
     } else if (t.kind == TK.Code) {
       last = appendI(doc, parent, last, .Code, t.s)
     } else {
-      var isXref = t.kind == TK.Xref
+      const isXref = t.kind == TK.Xref
       last = appendI(doc, parent, last, isXref ? IKind.Xref : IKind.Link, t.s)
       doc.inodes.asMutSlice()[last].link = doc.links.len()
       _ = doc.links.push({ .xref = isXref, .text = t.s, .off = t.off, .href = span(0, 0), .hrefOwn = false, .label = span(0, 0) })
@@ -244,23 +244,23 @@ fn build(doc: &mut Doc, toks: &[Tok], ltoks: &[Tok], from: usize, to: usize, par
 
 /// Parses the inline content of block node bi (heading or paragraph).
 pub fn parseInline(doc: &mut Doc, data: &[u8], bi: usize, sc: &mut Scratch) {
-  var nd = *doc.nodes.at(bi)
+  const nd = *doc.nodes.at(bi)
   sc.segs.clear()
   sc.toks.clear()
   sc.ltoks.clear()
-  var start = doc.itext.len()
+  const start = doc.itext.len()
   for (var k: usize = 0; k < nd.segCount; k++) {
-    var sp = doc.segs.asSlice()[nd.segFirst + k]
+    const sp = doc.segs.asSlice()[nd.segFirst + k]
     if (k > 0) { _ = doc.itext.push('\n') }
     _ = sc.segs.push({ .pos = doc.itext.len(), .off = sp.start })
     _ = doc.itext.pushBytes(slice(data, sp))
   }
   if (nd.segCount == 0) { _ = sc.segs.push({ .pos = start, .off = 0 }) }
-  var end = doc.itext.len()
+  const end = doc.itext.len()
   tokenize(doc.itext.asBytes(), start, end, true, sc.segs.asSlice(), &mut sc.toks, &mut sc.ltoks)
   findClosers(sc.toks.asMutSlice())
   findClosers(sc.ltoks.asMutSlice())
-  var root = appendI(doc, NONE, NONE, .Root, span(start, end))
+  const root = appendI(doc, NONE, NONE, .Root, span(start, end))
   doc.nodes.asMutSlice()[bi].inl = root
   build(doc, sc.toks.asSlice(), sc.ltoks.asSlice(), 0, sc.toks.len(), root)
 }
@@ -268,10 +268,10 @@ pub fn parseInline(doc: &mut Doc, data: &[u8], bi: usize, sc: &mut Scratch) {
 /// Appends the plain text (search false) or search text (search true) of
 /// the children of inline node p.
 pub fn inlineText(doc: &Doc, p: usize, search: bool, out: &mut ByteBuf) {
-  var it = doc.itext.asBytes()
+  const it = doc.itext.asBytes()
   var i = doc.inodes.at(p).firstChild
   while (i != NONE) {
-    var nd = doc.inodes.at(i)
+    const nd = doc.inodes.at(i)
     if (nd.kind == IKind.Text) {
       _ = out.pushBytes(slice(it, nd.text))
     } else if (nd.kind == IKind.Code || nd.kind == IKind.Xref) {
@@ -291,11 +291,11 @@ pub fn inlineText(doc: &Doc, p: usize, search: bool, out: &mut ByteBuf) {
 /// cross-reference label becomes a slot naming the target page (its label
 /// span in Doc.hrefs holds the target's `content/P.md`).
 pub fn renderInline(doc: &Doc, p: usize, out: &mut Body) {
-  var it = doc.itext.asBytes()
-  var hr = doc.hrefs.asBytes()
+  const it = doc.itext.asBytes()
+  const hr = doc.hrefs.asBytes()
   var i = doc.inodes.at(p).firstChild
   while (i != NONE) {
-    var nd = doc.inodes.at(i)
+    const nd = doc.inodes.at(i)
     if (nd.kind == IKind.Text) {
       escapeText(&mut out.html, slice(it, nd.text))
     } else if (nd.kind == IKind.Code) {
@@ -311,7 +311,7 @@ pub fn renderInline(doc: &Doc, p: usize, out: &mut Body) {
       renderInline(doc, i, out)
       _ = out.html.pushStr("</strong>")
     } else {
-      var l = doc.links.at(nd.link)
+      const l = doc.links.at(nd.link)
       _ = out.html.pushStr("<a href=\"")
       escapeText(&mut out.html, l.hrefOwn ? slice(hr, l.href) : slice(it, l.href))
       _ = out.html.pushStr("\">")

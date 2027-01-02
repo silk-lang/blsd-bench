@@ -11,7 +11,7 @@ import lib.stream
 fn fieldsOf(d: &[u8], s: usize, e: usize, sep: i32, out: &mut Vec<usize>) {
   out.clear()
   if (sep >= 0) {
-    var c = @cast<u8>(sep)
+    const c = @cast<u8>(sep)
     var f = s
     var i = s
     while (i < e) {
@@ -41,10 +41,10 @@ fn fieldsOf(d: &[u8], s: usize, e: usize, sep: i32, out: &mut Vec<usize>) {
 fn keyed(d: &[u8], idx: &[usize], field: usize, sep: i32, keys: &mut Vec<usize>, tmp: &mut Vec<usize>) {
   var k: usize = 0
   while (k + 1 < idx.len) {
-    var e = idx[k + 1]
-    var ce = (e > idx[k] && d[e - 1] == '\n') ? e - 1 : e
+    const e = idx[k + 1]
+    const ce = (e > idx[k] && d[e - 1] == '\n') ? e - 1 : e
     fieldsOf(d, idx[k], ce, sep, tmp)
-    var fs = tmp.asSlice()
+    const fs = tmp.asSlice()
     if (fs.len / 2 >= field) {
       _ = keys.push(fs[2 * (field - 1)])
       _ = keys.push(fs[2 * (field - 1) + 1])
@@ -63,10 +63,10 @@ fn key<'a>(d: &'a [u8], keys: &[usize], k: usize) -> &'a [u8] {
 /// Writes the fields of line k other than the join field, each preceded
 /// by the output separator.
 fn rest(d: &[u8], idx: &[usize], k: usize, field: usize, sep: i32, osep: u8, tmp: &mut Vec<usize>) {
-  var e = idx[k + 1]
-  var ce = (e > idx[k] && d[e - 1] == '\n') ? e - 1 : e
+  const e = idx[k + 1]
+  const ce = (e > idx[k] && d[e - 1] == '\n') ? e - 1 : e
   fieldsOf(d, idx[k], ce, sep, tmp)
-  var fs = tmp.asSlice()
+  const fs = tmp.asSlice()
   var f: usize = 0
   while (2 * f < fs.len) {
     if (f + 1 != field) {
@@ -85,11 +85,11 @@ fn groupEnd(d: &[u8], keys: &[usize], n: usize, i: usize) -> usize {
 
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var letters = ByteBuf.new(al)
   var values = Vec<&[u8]>.new(al)
   while (true) {
-    var c = opts.next(&mut o, args, "t:1:2:a:v:")
+    const c = opts.next(&mut o, args, "t:1:2:a:v:")
     if (c == -1) break
     if (c == '?') return 2
     _ = letters.push(@cast<u8>(c))
@@ -99,22 +99,22 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var fields: [2]usize = { 1, 1 }
   var unpaired: [2]bool = { false, false }
   var only: [2]bool = { false, false }
-  var ls = letters.asBytes()
-  var vs = values.asSlice()
+  const ls = letters.asBytes()
+  const vs = values.asSlice()
   var i: usize = 0
   while (i < ls.len) {
-    var c = ls[i]
-    var v = vs[i]
+    const c = ls[i]
+    const v = vs[i]
     if (c == 't') {
       if (v.len != 1) return diag.usage("invalid argument: ", v)
       sep = @cast<i32>(v[0])
     } else if (c == '1' || c == '2') {
-      var f = numconv.parsePositive(v)
+      const f = numconv.parsePositive(v)
       if (f < 0) return diag.usage("invalid number: ", v)
       fields[@cast<usize>(c - '1')] = @cast<usize>(f)
     } else {
       if (v.len != 1 || (v[0] != '1' && v[0] != '2')) return diag.usage("invalid argument: ", v)
-      var w = @cast<usize>(v[0] - '1')
+      const w = @cast<usize>(v[0] - '1')
       if (c == 'a') {
         unpaired[w] = true
       } else {
@@ -123,19 +123,19 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     i = i + 1
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 2) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
   var bufA = ByteBuf.new(al)
   var bufB = ByteBuf.new(al)
   if (!stream.readOrReport(args[o.index], &mut bufA)) return 2
   if (!stream.readOrReport(args[o.index + 1], &mut bufB)) return 2
-  var anyOnly = only[0] || only[1]
+  const anyOnly = only[0] || only[1]
   if (only[0]) unpaired[0] = true
   if (only[1]) unpaired[1] = true
-  var osep: u8 = sep >= 0 ? @cast<u8>(sep) : ' '
-  var a = bufA.asBytes()
-  var b = bufB.asBytes()
+  const osep: u8 = sep >= 0 ? @cast<u8>(sep) : ' '
+  const a = bufA.asBytes()
+  const b = bufB.asBytes()
   var ia = Vec<usize>.new(al)
   var ib = Vec<usize>.new(al)
   lines.index(a, &mut ia)
@@ -145,20 +145,20 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var kb = Vec<usize>.new(al)
   keyed(a, ia.asSlice(), fields[0], sep, &mut ka, &mut tmp)
   keyed(b, ib.asSlice(), fields[1], sep, &mut kb, &mut tmp)
-  var xa = ia.asSlice()
-  var xb = ib.asSlice()
-  var ksa = ka.asSlice()
-  var ksb = kb.asSlice()
-  var na = xa.len - 1
-  var nb = xb.len - 1
-  var fa = fields[0]
-  var fb = fields[1]
+  const xa = ia.asSlice()
+  const xb = ib.asSlice()
+  const ksa = ka.asSlice()
+  const ksb = kb.asSlice()
+  const na = xa.len - 1
+  const nb = xb.len - 1
+  const fa = fields[0]
+  const fb = fields[1]
   var p: usize = 0
   var q: usize = 0
   while (p < na && q < nb) {
-    var c = lines.compare(key(a, ksa, p), key(b, ksb, q))
+    const c = lines.compare(key(a, ksa, p), key(b, ksb, q))
     if (c < 0) {
-      var e = groupEnd(a, ksa, na, p)
+      const e = groupEnd(a, ksa, na, p)
       if (unpaired[0]) {
         while (p < e) {
           stream.write(key(a, ksa, p))
@@ -169,7 +169,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
       }
       p = e
     } else if (c > 0) {
-      var e = groupEnd(b, ksb, nb, q)
+      const e = groupEnd(b, ksb, nb, q)
       if (unpaired[1]) {
         while (q < e) {
           stream.write(key(b, ksb, q))
@@ -180,8 +180,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
       }
       q = e
     } else {
-      var ea = groupEnd(a, ksa, na, p)
-      var eb = groupEnd(b, ksb, nb, q)
+      const ea = groupEnd(a, ksa, na, p)
+      const eb = groupEnd(b, ksb, nb, q)
       if (!anyOnly) {
         var x = p
         while (x < ea) {

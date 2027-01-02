@@ -8,26 +8,26 @@ import lib.stream
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var fd = stream.openInput(op)
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const fd = stream.openInput(op)
   if (fd < 0) {
     diag.fileError(op, diag.reason(stream.errno()))
     return 2
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var r = lines.open(a, fd)
   while (true) {
-    var got = lines.next(&mut r)
+    const got = lines.next(&mut r)
     if (got < 0) {
       stream.closeInput(fd)
       diag.fileError(op, diag.reason(r.err))
       return 2
     }
     if (got == 0) break
-    var l = lines.line(&r)
-    var body = lines.chomp(l)
+    const l = lines.line(&r)
+    const body = lines.chomp(l)
     var i = body.len
     while (i > 0) {
       i = i - 1

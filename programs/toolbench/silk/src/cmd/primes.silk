@@ -12,7 +12,7 @@ fn mulMod(a: u64, b: u64, m: u64) -> u64 {
   var r: u64 = 0
   var sh: i32 = 60
   while (sh >= 0) {
-    var nib = (b >> @cast<u64>(sh)) & 15
+    const nib = (b >> @cast<u64>(sh)) & 15
     r = (r << 4) % m
     r = (r + (a * nib) % m) % m
     sh = sh - 4
@@ -71,7 +71,7 @@ fn isqrt(n: u64) -> u64 {
   var lo: u64 = 0
   var hi: u64 = 0xFFFFFFFF
   while (lo < hi) {
-    var mid = lo + (hi - lo + 1) / 2
+    const mid = lo + (hi - lo + 1) / 2
     if (mid <= n / mid) {
       lo = mid
     } else {
@@ -84,22 +84,22 @@ fn isqrt(n: u64) -> u64 {
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   while (true) {
-    var c = opts.next(&mut o, args, "")
+    const c = opts.next(&mut o, args, "")
     if (c == -1) break
     if (c == '?') return 2
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 2) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var lo0 = numconv.parseCount(args[o.index])
+  const lo0 = numconv.parseCount(args[o.index])
   if (lo0 < 0) return diag.usage("invalid number: ", args[o.index])
-  var hi0 = numconv.parseCount(args[o.index + 1])
+  const hi0 = numconv.parseCount(args[o.index + 1])
   if (hi0 < 0) return diag.usage("invalid number: ", args[o.index + 1])
-  var lo = @cast<u64>(lo0 < 2 ? 2 : lo0)
-  var hi = @cast<u64>(hi0)
+  const lo = @cast<u64>(lo0 < 2 ? 2 : lo0)
+  const hi = @cast<u64>(hi0)
   if (hi < lo) return 0
-  var a = heap.allocRef()
-  var root = isqrt(hi)
+  const a = heap.allocRef()
+  const root = isqrt(hi)
   if (root > 20000000 || (hi - lo) / (root + 1) > 1000000) {
     var x = lo
     while (true) {
@@ -114,7 +114,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var base = Vec<bool>.new(a)
   _ = base.pushRepeated(true, @cast<usize>(root) + 1)
-  var bv = base.asMutSlice()
+  const bv = base.asMutSlice()
   bv[0] = false
   if (root >= 1) bv[1] = false
   var i: u64 = 2
@@ -134,15 +134,15 @@ pub fn main(args: &[str<'static>]) -> i32 {
     if (bv[@cast<usize>(i)]) _ = plist.push(i)
     i++
   }
-  var ps = plist.asSlice()
-  var segLen: u64 = 1 << 20
+  const ps = plist.asSlice()
+  const segLen: u64 = 1 << 20
   var seg = Vec<bool>.new(a)
   _ = seg.pushRepeated(true, @cast<usize>(segLen))
   var s = lo
   while (true) {
-    var e = hi - s >= segLen - 1 ? s + segLen - 1 : hi
-    var sv = seg.asMutSlice()
-    var cnt = @cast<usize>(e - s) + 1
+    const e = hi - s >= segLen - 1 ? s + segLen - 1 : hi
+    const sv = seg.asMutSlice()
+    const cnt = @cast<usize>(e - s) + 1
     var k: usize = 0
     while (k < cnt) {
       sv[k] = true
@@ -150,7 +150,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     k = 0
     while (k < ps.len) {
-      var p = ps[k]
+      const p = ps[k]
       k++
       if (p * p > e) break
       var st = (s + p - 1) / p * p

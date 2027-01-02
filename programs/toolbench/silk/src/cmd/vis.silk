@@ -9,21 +9,21 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var octal = false
   while (true) {
-    var c = opts.next(&mut o, args, "o")
+    const c = opts.next(&mut o, args, "o")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'o') octal = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var a = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var i: usize = 0
   while (i < d.len) {
-    var b = d[i]
+    const b = d[i]
     i++
     if (b == '\\') {
       stream.byte('\\')

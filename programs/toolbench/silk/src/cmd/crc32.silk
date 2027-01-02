@@ -11,20 +11,20 @@ const HEX: str<'static> = "0123456789abcdef"
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var data = ByteBuf.new(al)
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   var status: i32 = 0
   var k = o.index
   while (k < args.len || (nops == 0 && k == o.index)) {
-    var op: &[u8] = nops == 0 ? "-" : args[k]
+    const op: &[u8] = nops == 0 ? "-" : args[k]
     k = k + 1
     data.clear()
     if (!stream.readOrReport(op, &mut data)) {
       status = 2
       continue
     }
-    var v = digest.crc32Of(data.asBytes())
+    const v = digest.crc32Of(data.asBytes())
     var s: u32 = 28
     while (true) {
       stream.byte(HEX[@cast<usize>((v >> s) & 15)])

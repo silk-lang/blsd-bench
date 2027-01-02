@@ -30,7 +30,7 @@ const LIMIT: str = "900"            // Seconds for one build.
 struct Options {
   full: bool,
   build: bool, run: bool, edit: bool,
-  programs: [8]bool, compilers: [15]bool, dev: bool, opt: bool,
+  programs: [9]bool, compilers: [15]bool, dev: bool, opt: bool,
 }
 
 fn options(a: AllocRef, args: &Vec<str>) -> Options {
@@ -40,7 +40,7 @@ fn options(a: AllocRef, args: &Vec<str>) -> Options {
   var program = false
   var compiler = false
   for (var i: usize = 0; i < args.len(); i++) {
-    var w = *args.at(i)
+    const w = *args.at(i)
     if (w == "--full") {
       o.full = true
       continue
@@ -59,7 +59,7 @@ fn options(a: AllocRef, args: &Vec<str>) -> Options {
       continue
     }
     var known = false
-    for (var p: usize = 0; p < 8; p++) {
+    for (var p: usize = 0; p < 9; p++) {
       if (PROGRAMS[p].name != w) continue
       o.programs[p] = true
       program = true
@@ -81,7 +81,7 @@ fn options(a: AllocRef, args: &Vec<str>) -> Options {
     o.dev = true
     o.opt = true
   }
-  for (var p: usize = 0; p < 8 && !program; p++) o.programs[p] = true
+  for (var p: usize = 0; p < 9 && !program; p++) o.programs[p] = true
   for (var c: usize = 0; c < COMPILERS[..].len && !compiler; c++) o.compilers[c] = true
   return o
 }
@@ -178,11 +178,11 @@ owned struct State {
 
 fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o: &Options, ready: &mut Vec<bool>, prepared: str) {
   // The rounds go through all compilers in turns, so a slow minute of the machine hits them all.
-  var rounds: usize = o.build ? (o.full ? 21 : 11) : 1
-  var n = states.len()
+  const rounds: usize = o.build ? (o.full ? 21 : 11) : 1
+  const n = states.len()
   for (var r: usize = 0; r < rounds; r++) {
     for (var k: usize = 0; k < n; k++) {
-      var st = &mut states.asMutSlice()[(k + r * 5) % n]
+      const st = &mut states.asMutSlice()[(k + r * 5) % n]
       if (!st.ok || (r > 0 && st.spent > (o.full ? FULL_BUDGET_MS : BUDGET_MS))) continue
       b.clean(a, &st.cell)
       var cost = compile(a, lab, &st.cell)
@@ -206,7 +206,7 @@ fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o:
       if (cost.kib > st.kib) st.kib = cost.kib
       if (!o.build || prepared.len == 0 || COMPILERS[st.cell.compiler].lang != "silk") continue
       b.install(a, &mut st.cell, prepared)
-      var first = compile(a, lab, &st.cell)
+      const first = compile(a, lab, &st.cell)
       b.uninstall(a, &mut st.cell)
       if (first.code != 0 || !u.exists(a, st.cell.exe)) {
         st.ok = false
@@ -218,9 +218,9 @@ fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o:
     }
   }
   for (var k: usize = 0; k < n; k++) {
-    var st = &mut states.asMutSlice()[k]
+    const st = &mut states.asMutSlice()[k]
     if (!st.ok) continue
-    var name = st.cell.name
+    const name = st.cell.name
     if (st.installed.len() > 0) {
       // What follows goes on from a clean build, not from the one after an install.
       b.clean(a, &st.cell)
@@ -231,7 +231,7 @@ fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o:
       }
     }
     // toolbench finds its command by the name that it was called with.
-    var folder = u.cat3(a, lab.work, "/programs/", name)
+    const folder = u.cat3(a, lab.work, "/programs/", name)
     st.exe = u.join(a, folder, PROGRAMS[st.cell.program].exe)
     u.mkdir(a, folder)
     u.remove(a, st.exe)
@@ -249,7 +249,7 @@ fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o:
     // Nothing has changed: what a compiler needs to see that.
     var same = Vec<f64>.new(a)
     for (var i: usize = 0; i < 4; i++) {
-      var cost = compile(a, lab, &st.cell)
+      const cost = compile(a, lab, &st.cell)
       if (i > 0) add(&mut same, cost.ms)
     }
     open(s, "build")
@@ -263,7 +263,7 @@ fn cleanBuilds(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, o:
     open(s, "size")
     word(s, "cell", name)
     count(s, "bytes", u.load(a, st.exe).len())
-    var stripped = u.join(a, lab.work, "stripped")
+    const stripped = u.join(a, lab.work, "stripped")
     var cmd = Command.new(a, "/usr/bin/strip")
     var args: [3]str = { "-o", stripped, st.exe }
     cmd.args(args[..])
@@ -282,20 +282,20 @@ fn editOnce(a: AllocRef, lab: &Lab, t: &Tools, c: &mut Cell, snapshot: str, kind
   u.remove(a, c.dir)
   u.copyTree(a, snapshot, c.dir)
   b.graph(a, t, c)
-  var before = compile(a, lab, c)
+  const before = compile(a, lab, c)
   if (before.code != 0) return u.cat2(a, "the build before the edit failed: ", m.message(a, lab))
-  var old = u.shaFile(a, c.exe)
+  const old = u.shaFile(a, c.exe)
   var touched = Vec<str<'static>>.new(a)
   settle()
   edits.apply(a, patch, c.src, &mut touched)
   b.graph(a, t, c)
   settle()
   if (kind == "undo" || kind == "fix") {
-    var between = compile(a, lab, c)
+    const between = compile(a, lab, c)
     if ((between.code == 0) != (kind == "undo")) return "the build before going back went wrong"
     settle()
     for (var i: usize = 0; i < touched.len(); i++) {
-      var file = *touched.at(i)
+      const file = *touched.at(i)
       u.write(a, u.join(a, c.src, file), u.read(a, u.join(a, snapshot, u.cat2(a, "src/", file))))
     }
     settle()
@@ -314,17 +314,17 @@ extern fn usleep(us: u32) -> i32
 fn settle() { _ = unsafe { usleep(30000) } }
 
 fn editBuilds(a: AllocRef, lab: &Lab, t: &Tools, s: &mut Sink, st: &mut State, full: bool) {
-  var c = &mut st.cell
-  var program = PROGRAMS[c.program].name
-  var lang = COMPILERS[c.compiler].lang
-  var usual = st.clean.len() > 0 ? u.median(&st.clean) : st.first
-  var kinds = full || usual < SLOW_MS ? EDITS[..].len : usual < VERY_SLOW_MS ? SLOW_EDITS : 1
-  var snapshot = u.cat2(a, c.dir, ".after-build")
+  const c = &mut st.cell
+  const program = PROGRAMS[c.program].name
+  const lang = COMPILERS[c.compiler].lang
+  const usual = st.clean.len() > 0 ? u.median(&st.clean) : st.first
+  const kinds = full || usual < SLOW_MS ? EDITS[..].len : usual < VERY_SLOW_MS ? SLOW_EDITS : 1
+  const snapshot = u.cat2(a, c.dir, ".after-build")
   u.remove(a, snapshot)
   u.copyTree(a, c.dir, snapshot)
   for (var k: usize = 0; k < kinds; k++) {
-    var kind = EDITS[k]
-    var patch = edits.patchFor(a, program, lang, kind)
+    const kind = EDITS[k]
+    const patch = edits.patchFor(a, program, lang, kind)
     if (patch.len == 0) continue
     var ms = Vec<f64>.new(a)
     var spent: f64 = 0.0
@@ -358,7 +358,7 @@ fn editBuilds(a: AllocRef, lab: &Lab, t: &Tools, s: &mut Sink, st: &mut State, f
 owned struct Track { state: usize, name: str<'static>, ms: Vec<f64>, wall: Vec<f64>, kib: u64 }
 
 fn runs(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, program: usize) {
-  var name = PROGRAMS[program].name
+  const name = PROGRAMS[program].name
   cs.inputs(a, lab, name)
   var agreed: Agreed = { .names = Vec<str<'static>>.new(a), .shas = Vec<str<'static>>.new(a) }
   var random = Rng.new(@cast<u64>(program) + 1)
@@ -372,10 +372,10 @@ fn runs(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, program: 
     for (var r: usize = 0; r <= usual || r <= RELEASE_ROUNDS; r++) {
       random.shuffle(order.asMutSlice())
       for (var k: usize = 0; k < order.len(); k++) {
-        var st = &mut states.asMutSlice()[*order.at(k)]
+        const st = &mut states.asMutSlice()[*order.at(k)]
         if (!st.ok || (r > usual && !st.cell.release)) continue
         var got = Vec<Sample>.new(a)
-        var wrong = cs.run(a, lab, name, w, st.exe, &mut agreed, &mut got)
+        const wrong = cs.run(a, lab, name, w, st.exe, &mut agreed, &mut got)
         if (wrong.len > 0) {
           st.ok = false
           failed(a, s, st.cell.name, wrong)
@@ -383,11 +383,11 @@ fn runs(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, program: 
         }
         if (r == 0) continue  // Warms up the files.
         for (var i: usize = 0; i < got.len(); i++) {
-          var g = got.at(i)
+          const g = got.at(i)
           var at: usize = 0
           while (at < tracks.len() && (tracks.at(at).state != *order.at(k) || tracks.at(at).name != g.name)) at++
           if (at == tracks.len()) add(&mut tracks, { .state = *order.at(k), .name = g.name, .ms = Vec<f64>.new(a), .wall = Vec<f64>.new(a), .kib = 0 })
-          var t = &mut tracks.asMutSlice()[at]
+          const t = &mut tracks.asMutSlice()[at]
           add(&mut t.ms, g.ms)
           if (g.wall > 0.0) add(&mut t.wall, g.wall)
           if (g.kib > t.kib) t.kib = g.kib
@@ -395,8 +395,8 @@ fn runs(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, program: 
       }
     }
     for (var k: usize = 0; k < tracks.len(); k++) {
-      var t = tracks.at(k)
-      var cell = states.at(t.state).cell.name
+      const t = tracks.at(k)
+      const cell = states.at(t.state).cell.name
       open(s, "run")
       word(s, "cell", cell)
       word(s, "case", t.name)
@@ -412,19 +412,19 @@ fn runs(a: AllocRef, lab: &Lab, s: &mut Sink, states: &mut Vec<State>, program: 
 // ---- the machine
 
 fn ask(a: AllocRef, line: str<'static>) -> str<'static> {
-  var parts = u.words(a, line)
+  const parts = u.words(a, line)
   if (parts.len() == 0 || (*parts.at(0)).len == 0) return ""
   var cmd = Command.new(a, *parts.at(0))
   for (var i: usize = 1; i < parts.len(); i++) cmd.arg(*parts.at(i))
   cmd.stderrMode(.Null)
-  var said = text.trimAscii(u.output(&mut cmd, line, true))
+  const said = text.trimAscii(u.output(&mut cmd, line, true))
   return match text.findByte(said, '\n', 0) { .Some(n) => said[..n], .None => said }
 }
 
 fn processor(a: AllocRef) -> str<'static> {
   static if (Target.os == TargetOs.Darwin) { return ask(a, "/usr/sbin/sysctl -n machdep.cpu.brand_string") }
   else {
-    var info = u.lines(a, u.read(a, "/proc/cpuinfo"))
+    const info = u.lines(a, u.read(a, "/proc/cpuinfo"))
     for (var i: usize = 0; i < info.len(); i++) {
       if (!text.startsWith(*info.at(i), "model name")) continue
       if let .Some(n) = text.findStr(*info.at(i), ": ", 0) { return (*info.at(i))[n + 2..] }
@@ -442,7 +442,7 @@ fn describe(a: AllocRef, s: &mut Sink, t: &Tools, id: str, full: bool) {
   word(s, "arch", ask(a, "/usr/bin/uname -m"))
   word(s, "effort", full ? "full" : "usual")
   const names: [9]str = { "silk", "clang", "gcc", "ftlc", "rust", "zig", "go", "blood", "ninja" }
-  var lines: [9]str<'static> = {
+  const lines: [9]str<'static> = {
     u.cat2(a, t.silk, " --version"), u.cat2(a, t.clang, " --version"), u.cat2(a, t.gxx, " --version"), u.cat2(a, t.ftlc, " --version"),
     u.cat2(a, t.rustc, " --version"), u.cat2(a, t.zig, " version"), u.cat2(a, t.go, " version"),
     u.cat2(a, t.blood, " --version"), u.cat2(a, t.ninja, " --version")
@@ -455,22 +455,22 @@ fn describe(a: AllocRef, s: &mut Sink, t: &Tools, id: str, full: bool) {
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.allocRef()
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } { .Ok(v) => v, .Err(_) => { u.fail("out of memory", "") } }
+  const sys = SystemAllocator.new()
+  const a = sys.allocRef()
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } { .Ok(v) => v, .Err(_) => { u.fail("out of memory", "") } }
   var given = Vec<str>.new(a)
   // The task passes the compiler that runs it as the first argument.
-  var silk = args.len() > 1 ? u.keep(*args.at(1)) : ""
+  const silk = args.len() > 1 ? u.keep(*args.at(1)) : ""
   for (var i: usize = 2; i < args.len(); i++) add(&mut given, u.keep(*args.at(i)))
   if (given.len() > 0 && *given.at(0) == "--doctor") return doctor(a, silk)
   if (given.len() > 0 && *given.at(0) == "--report") return report.make(a, &given)
-  var o = options(a, &given)
-  var t = b.findTools(a, silk)
-  var root = u.keep(match env.cwd(a) { .Ok(v) => v, .Err(_) => { u.fail("no folder", "") } }.asStr())
-  var cores = match text.parseU64(ask(a, "/usr/bin/getconf _NPROCESSORS_ONLN")) { .Some(n) => n, .None => 1 }
+  const o = options(a, &given)
+  const t = b.findTools(a, silk)
+  const root = u.keep(match env.cwd(a) { .Ok(v) => v, .Err(_) => { u.fail("no folder", "") } }.asStr())
+  const cores = match text.parseU64(ask(a, "/usr/bin/getconf _NPROCESSORS_ONLN")) { .Some(n) => n, .None => 1 }
   var pin = ByteBuf.new(a)
   static if (Target.os == TargetOs.Linux) { u.num(&mut pin, cores / 2) } else { put(&mut pin, "-1") }
-  var lab: Lab = {
+  const lab: Lab = {
     .root = root, .work = u.join(a, root, ".work"), .launch = u.join(a, root, ".work/launch"),
     .stdlib = t.silkSource.len > 0 ? u.join(a, t.silkSource, "stdlib") : "", .cpu = u.keep(pin.asStr()),
   }
@@ -479,7 +479,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
   var how: [4]str = { "-O2", "-o", lab.launch, "runner/launch.silk" }
   make.args(how[..])
   _ = u.output(&mut make, "building the launcher", false)
-  var id = ask(a, "/bin/date -u +%Y-%m-%dT%H%M%S")
+  const id = ask(a, "/bin/date -u +%Y-%m-%dT%H%M%S")
   u.mkdir(a, "results")
   var s: Sink = { .file = u.cat3(a, "results/", id, ".jsonl"), .text = ByteBuf.new(a) }
   describe(a, &mut s, &t, id, o.full)
@@ -489,7 +489,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
   for (var c: usize = 0; c < COMPILERS[..].len; c++) {
     if (o.build && o.compilers[c] && COMPILERS[c].lang == "silk" && prepared.len == 0) prepared = b.warm(a, &t, lab.work)
   }
-  for (var p: usize = 0; p < 8; p++) {
+  for (var p: usize = 0; p < 9; p++) {
     if (!o.programs[p]) continue
     var states = Vec<State>.new(a)
     for (var c: usize = 0; c < COMPILERS[..].len; c++) {
@@ -518,25 +518,25 @@ fn main(argc: i32, argv: **u8) -> i32 {
     cleanBuilds(a, &lab, &mut s, &mut states, &o, &mut ready, prepared)
     if (o.run) runs(a, &lab, &mut s, &mut states, p)
     for (var k: usize = 0; k < states.len(); k++) {
-      var st = &mut states.asMutSlice()[k]
+      const st = &mut states.asMutSlice()[k]
       if (o.edit && st.ok) editBuilds(a, &lab, &t, &mut s, st, o.full)
       u.remove(a, st.cell.dir)
       if (st.cell.store.len > 0) u.remove(a, st.cell.store)
     }
   }
-  var none = Vec<str>.new(a)
+  const none = Vec<str>.new(a)
   return report.make(a, &none)
 }
 
 /// Which compilers are here, and what to do about the others.
 fn doctor(a: AllocRef, silk: str) -> i32 {
-  var t = b.findTools(a, silk)
+  const t = b.findTools(a, silk)
   const names: [9]str = { "silk", "clang", "gcc", "ninja", "rust", "zig", "go", "ftlc", "blood" }
   const hints: [9]str = {
     "", "macOS: xcode-select --install   Linux: apt install clang", "brew install gcc   or: apt install g++", "brew install ninja   or: apt install ninja-build", "https://rustup.rs",
     "brew install zig   or: https://ziglang.org/download (0.17)", "brew install go   or: https://go.dev/dl", "https://rysana.com/ftlc", "https://github.com/anomalyco/blood/releases"
   }
-  var paths: [9]str<'static> = { t.silk, t.clang, t.gxx, t.ninja, t.rustc, t.zig, t.go, t.ftlc, t.blood }
+  const paths: [9]str<'static> = { t.silk, t.clang, t.gxx, t.ninja, t.rustc, t.zig, t.go, t.ftlc, t.blood }
   for (var i: usize = 0; i < 9; i++) {
     var line = ByteBuf.new(a)
     put(&mut line, names[i])

@@ -1,6 +1,6 @@
 --- a/src/csv.silk
 +++ b/src/csv.silk
-@@ -52,6 +52,11 @@ fn csvFail(a: AllocRef, t: u32, line: u64, msg: str) -> Fail {
+@@ -52,6 +52,11 @@
    return f
  }
  
@@ -11,8 +11,8 @@
 +
  /// Reads the CSV at path and inserts its rows into table t in file order.
  pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool, Fail> {
-   var buf = match fs.readFile(a, path) {
-@@ -75,6 +80,10 @@ pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool,
+   const buf = match fs.readFile(a, path) {
+@@ -75,6 +80,10 @@
    var cust: Row = { .v = {} }
    while (pos < d.len) {
      line++
@@ -21,5 +21,5 @@
 +      continue
 +    }
      for (var c: usize = 0; c < cols; c++) {
-       var end: u8 = (c == cols - 1) ? '\n' : ','
+       const end: u8 = (c == cols - 1) ? '\n' : ','
        if (!parseField(d, &mut pos, end, &mut r.v[c])) return .Err(csvFail(a, t, line, "bad field"))

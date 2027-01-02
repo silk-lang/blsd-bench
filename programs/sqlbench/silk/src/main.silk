@@ -46,7 +46,7 @@ fn key(a: AllocRef, s: str) -> Result<i64, Fail> {
 }
 
 fn openTree(a: AllocRef, path: str, write: bool) -> Result<Tree, Fail> {
-  var pg = try Pager.open(a, path, write)
+  const pg = try Pager.open(a, path, write)
   return newTree(a, pg)
 }
 
@@ -58,40 +58,40 @@ fn finishWrite(a: AllocRef, tr: &mut Tree) -> Result<ByteBuf, Fail> {
 
 /// Runs the command in av[s..]; returns the stats line on success.
 fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail> {
-  var n = av.len - s
+  const n = av.len - s
   if (n == 0) return .Err(usage(a))
-  var cmd = av[s]
+  const cmd = av[s]
   if (cmd == "load" && n == 4) {
-    var pg = try Pager.create(a, av[s + 1])
+    const pg = try Pager.create(a, av[s + 1])
     var tr = try newTree(a, pg)
     _ = try insertCsv(a, &mut tr, 0, av[s + 2])
     _ = try insertCsv(a, &mut tr, 1, av[s + 3])
     return finishWrite(a, &mut tr)
   }
   if (cmd == "append" && n == 4) {
-    var t = try tableId(a, av[s + 2])
+    const t = try tableId(a, av[s + 2])
     var tr = try openTree(a, av[s + 1], true)
     _ = try insertCsv(a, &mut tr, t, av[s + 3])
     return finishWrite(a, &mut tr)
   }
   if (cmd == "query" && n == 3) {
-    var sql = av[s + 2]
-    var stmts = try parseScript(a, sql)
+    const sql = av[s + 2]
+    const stmts = try parseScript(a, sql)
     var tr = try openTree(a, av[s + 1], true)
     var e = newEngine(a)
     _ = try runScript(&mut e, &mut tr, sql, stmts.asSlice(), o)
     return .Ok(tr.pg.statsLine(a))
   }
   if (cmd == "trace" && (n == 3 || n == 4)) {
-    var data = try readTrace(a, av[s + 2])
+    const data = try readTrace(a, av[s + 2])
     var tr = try openTree(a, av[s + 1], true)
     var e = newEngine(a)
     _ = try runTrace(a, &mut tr, &mut e, &data, n == 4 ? av[s + 3] : "", n == 4, o)
     return .Ok(tr.pg.statsLine(a))
   }
   if (cmd == "get" && n == 4) {
-    var t = try tableId(a, av[s + 2])
-    var x = try key(a, av[s + 3])
+    const t = try tableId(a, av[s + 2])
+    const x = try key(a, av[s + 3])
     var tr = try openTree(a, av[s + 1], false)
     var r: Row = { .v = {} }
     if (try tr.lookup(a, t, x, &mut r)) {
@@ -101,19 +101,19 @@ fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail> 
     return .Ok(tr.pg.statsLine(a))
   }
   if (cmd == "range" && n == 5) {
-    var t = try tableId(a, av[s + 2])
-    var lo = try key(a, av[s + 3])
-    var hi = try key(a, av[s + 4])
+    const t = try tableId(a, av[s + 2])
+    const lo = try key(a, av[s + 3])
+    const hi = try key(a, av[s + 4])
     var tr = try openTree(a, av[s + 1], false)
     var c = try rangeStart(a, &mut tr, t, lo, hi)
     var r: Row = { .v = {} }
-    var cols = tableCols(t)
+    const cols = tableCols(t)
     while (try c.next(a, &mut tr, &mut r)) emitCols(o, &r, cols)
     return .Ok(tr.pg.statsLine(a))
   }
   if (cmd == "check" && n == 2) {
     var st = ByteBuf.new(a)
-    var line = try checkFile(a, av[s + 1], &mut st)
+    const line = try checkFile(a, av[s + 1], &mut st)
     o.text(line.asBytes())
     return .Ok(st)
   }
@@ -121,13 +121,13 @@ fn run(a: AllocRef, av: &[str], s: usize, o: &mut Out) -> Result<ByteBuf, Fail> 
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } {  // The parameters of main as they are.
+  const sys = SystemAllocator.new()
+  const a = sys.syncAllocRef().asAllocRef()
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {  // The parameters of main as they are.
     .Ok(v) => v,
     .Err(_) => { return 2 },
   }
-  var av = args.asSlice()
+  const av = args.asSlice()
   var s: usize = 1
   var stats = false
   if (av.len > 1 && av[1] == "--stats") {
@@ -135,7 +135,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     s = 2
   }
   var o = Out.new(a)
-  var line = match run(a, av, s, &mut o) {
+  const line = match run(a, av, s, &mut o) {
     .Ok(l) => l,
     .Err(f) => {
       o.flush()
@@ -143,7 +143,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     },
   }
   if (!o.finish()) {
-    var f = fail(a, 2, "io: cannot write stdout")
+    const f = fail(a, 2, "io: cannot write stdout")
     return finish(&f)
   }
   if (stats) io.eprintln(line.asStr())

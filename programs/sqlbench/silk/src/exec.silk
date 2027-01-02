@@ -32,7 +32,7 @@ pub struct Out {
 
 impl Out {
   pub fn new(a: AllocRef) -> Out {
-    var b = match ByteBuf.withCapacity(a, OUT_BUF + 256) {
+    const b = match ByteBuf.withCapacity(a, OUT_BUF + 256) {
       .Ok(x) => x,
       .Err(_) => ByteBuf.new(a),
     }
@@ -59,7 +59,7 @@ impl Out {
   pub fn flush(self: &mut Self) {
     if (self.buf.len() > 0) {
       if (self.hashing) {
-        var d = self.buf.asBytes()
+        const d = self.buf.asBytes()
         var h: u64 = self.h
         var n: u64 = self.lines
         for (var i: usize = 0; i < d.len; i++) {
@@ -85,7 +85,7 @@ impl Out {
 fn writeAll(data: &[u8]) -> bool {
   var off: usize = 0
   while (off < data.len) {
-    var n = unsafe { os_fs.write(1, @cast<*const void>(data.ptr + off), data.len - off) }
+    const n = unsafe { os_fs.write(1, @cast<*const void>(data.ptr + off), data.len - off) }
     if (n < 0) {
       if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
       return false
@@ -171,7 +171,7 @@ impl Engine {
   /// Lookup through the write buffer (spec/m3.md section 6.1). `count`
   /// adds a found row to rows_visited (constraint lookups do not).
   fn lookup(self: &mut Self, tr: &mut Tree, t: u32, k: i64, out: &mut Row, count: bool) -> Result<bool, Fail> {
-    var key: i64 = k
+    const key: i64 = k
     var hit = false
     match self.wb(t).map.get(&key) {
       .Some(br) => {
@@ -187,9 +187,9 @@ impl Engine {
 
   /// Buffers a row; `isNew` marks a key that is not in the tree.
   fn put(self: &mut Self, t: u32, row: &Row, isNew: bool) -> Result<bool, Fail> {
-    var key: i64 = row.v[0]
+    const key: i64 = row.v[0]
     var wasNew = isNew
-    var w = self.wb(t)
+    const w = self.wb(t)
     match w.map.get(&key) {
       .Some(br) => { wasNew = br.isNew },
       .None => {
@@ -234,7 +234,7 @@ fn lowerBoundKeys(ks: &[i64], x: i64) -> usize {
   var lo: usize = 0
   var hi = ks.len
   while (lo < hi) {
-    var mid = (lo + hi) / 2
+    const mid = (lo + hi) / 2
     if (ks[mid] < x) { lo = mid + 1 } else { hi = mid }
   }
   return lo
@@ -242,8 +242,8 @@ fn lowerBoundKeys(ks: &[i64], x: i64) -> usize {
 
 /// Next row of the access path into `row`; Ok(false) at the end.
 fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Result<bool, Fail> {
-  var a = e.a
-  var t = it.table
+  const a = e.a
+  const t = it.table
   if (it.done) return .Ok(false)
   if (!it.started) {
     it.started = true
@@ -256,7 +256,7 @@ fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Re
     } else {
       it.cur = try rangeStart(a, tr, t, it.acc.lo, it.acc.hi)
     }
-    var w = e.wb(t)
+    const w = e.wb(t)
     if (w.map.len() > 0) {
       it.merging = true
       it.ni = lowerBoundKeys(w.sortedNew(), it.acc.lo)
@@ -275,11 +275,11 @@ fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Re
       it.treeDone = true
     }
   }
-  var w = e.wb(t)
+  const w = e.wb(t)
   var nk: i64 = 0
   var haveNew = false
   {
-    var ks = w.newKeys.asSlice()
+    const ks = w.newKeys.asSlice()
     if (it.ni < ks.len && ks[it.ni] <= it.acc.hi) {
       haveNew = true
       nk = ks[it.ni]
@@ -299,7 +299,7 @@ fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Re
     return .Ok(true)
   }
   it.pending = false
-  var key: i64 = it.pend.v[0]
+  const key: i64 = it.pend.v[0]
   *row = it.pend
   match w.map.get(&key) {
     .Some(br) => { *row = br.row },
@@ -313,16 +313,16 @@ fn accNext(e: &mut Engine, tr: &mut Tree, it: &mut AccIter, row: &mut Row) -> Re
 pub fn emitAccess(e: &mut Engine, tr: &mut Tree, t: u32, acc: Access, o: &mut Out) -> Result<bool, Fail> {
   var it = newIter(e.a, t, acc)
   var r: Row = { .v = {} }
-  var cols = tableCols(t)
+  const cols = tableCols(t)
   while (try accNext(e, tr, &mut it, &mut r)) emitCols(o, &r, cols)
   return .Ok(true)
 }
 
 fn matches(preds: &[PPred], r: &Row) -> bool {
   for (var i: usize = 0; i < preds.len; i++) {
-    var p = preds[i]
-    var v = r.v[p.col]
-    var ok = match p.op {
+    const p = preds[i]
+    const v = r.v[p.col]
+    const ok = match p.op {
       .Eq => v == p.val,
       .Ne => v != p.val,
       .Lt => v < p.val,
@@ -381,12 +381,12 @@ impl Groups {
   fn place(self: &Self, key: &[i64]) -> usize {
     var hash = 0u64
     for (var i: usize = 0; i < key.len; i++) hash = mix64(hash ^ @cast<u64>(key[i]))
-    var slots = self.slots.asSlice()
-    var keys = self.keys.asSlice()
-    var mask = slots.len - 1
+    const slots = self.slots.asSlice()
+    const keys = self.keys.asSlice()
+    const mask = slots.len - 1
     var at = @cast<usize>(hash) & mask
     while (slots[at] != 0) {
-      var from = (slots[at] - 1) * self.nkeys
+      const from = (slots[at] - 1) * self.nkeys
       var i: usize = 0
       while (i < key.len && keys[from + i] == key[i]) i++
       if (i == key.len) break
@@ -396,15 +396,15 @@ impl Groups {
   }
 
   fn findOrAdd(self: &mut Self, a: AllocRef, key: &[i64]) -> Result<usize, AllocError> {
-    var at = self.place(key)
-    var found = self.slots.asSlice()[at]
+    const at = self.place(key)
+    const found = self.slots.asSlice()[at]
     if (found != 0) return .Ok(found - 1)
-    var g = try self.add(key)
+    const g = try self.add(key)
     self.slots.asMutSlice()[at] = g + 1
     if (self.rows.len() * 2 > self.slots.len()) {
       self.slots = try Vec<usize>.zeroed(a, self.slots.len() * 2)
       for (var i: usize = 0; i < self.rows.len(); i++) {
-        var to = self.place(self.keys.asSlice()[i * self.nkeys..(i + 1) * self.nkeys])
+        const to = self.place(self.keys.asSlice()[i * self.nkeys..(i + 1) * self.nkeys])
         self.slots.asMutSlice()[to] = i + 1
       }
     }
@@ -426,23 +426,23 @@ fn cmpVal(x: i64, y: i64, desc: bool) -> Ordering {
 
 fn cmpRows(x: &JRow, y: &JRow) -> Ordering {
   for (var i: usize = 0; i < unsafe { _sortN }; i++) {  // One thread, and only setSortKeys writes it, before the sort.
-    var k = unsafe { *(_sortKeys + i) }
-    var c = cmpVal(x.v[k.idx], y.v[k.idx], k.desc)
+    const k = unsafe { *(_sortKeys + i) }
+    const c = cmpVal(x.v[k.idx], y.v[k.idx], k.desc)
     if (c != .Equal) return c
   }
   return .Equal
 }
 
 fn cmpGroups(x: &usize, y: &usize) -> Ordering {
-  var gs = unsafe { &*_sortGroups }
+  const gs = unsafe { &*_sortGroups }
   for (var i: usize = 0; i < unsafe { _sortN }; i++) {  // One thread, and only setSortKeys writes it, before the sort.
-    var k = unsafe { *(_sortKeys + i) }
+    const k = unsafe { *(_sortKeys + i) }
     var c: Ordering = .Equal
     if (k.kind == .Col) {
-      var v = gs.keys.asSlice()
+      const v = gs.keys.asSlice()
       c = cmpVal(v[*x * gs.nkeys + k.idx], v[*y * gs.nkeys + k.idx], k.desc)
     } else {
-      var v = gs.accs.asSlice()
+      const v = gs.accs.asSlice()
       c = cmpVal(v[*x * gs.naccs + k.idx], v[*y * gs.naccs + k.idx], k.desc)
     }
     if (c != .Equal) return c
@@ -451,7 +451,7 @@ fn cmpGroups(x: &usize, y: &usize) -> Ordering {
 }
 
 fn setSortKeys(keys: &Vec<SKey>) {
-  var ks = keys.asSlice()
+  const ks = keys.asSlice()
   unsafe {
     _sortKeys = ks.ptr
     _sortN = ks.len
@@ -470,7 +470,7 @@ fn emitRow(items: &[PItem], o: &mut Out, r: &JRow) {
 fn emitGroup(items: &[PItem], o: &mut Out, gs: &Groups, g: usize, keyAt: &[usize]) {
   for (var i: usize = 0; i < items.len; i++) {
     if (i > 0) { _ = o.buf.push(',') }
-    var k = items[i].kind
+    const k = items[i].kind
     if (k == .Col) {
       _ = o.buf.pushI64(gs.keys.asSlice()[g * gs.nkeys + keyAt[items[i].slot]])
     } else if (k == .Sum && gs.rows.asSlice()[g] == 0) {
@@ -483,8 +483,8 @@ fn emitGroup(items: &[PItem], o: &mut Out, gs: &Groups, g: usize, keyAt: &[usize
 }
 
 fn toJRow(t: u32, r: &Row, j: &mut JRow) {
-  var b = slotBase(t)
-  var n = tableCols(t)
+  const b = slotBase(t)
+  const n = tableCols(t)
   for (var c: usize = 0; c < n; c++) j.v[b + c] = r.v[c]
 }
 
@@ -492,12 +492,12 @@ fn toJRow(t: u32, r: &Row, j: &mut JRow) {
 fn driveNext(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &HashMap<i64, i64>,
              j: &mut JRow) -> Result<bool, Fail> {
   var r: Row = { .v = {} }
-  var filt = p.driveFilt.asSlice()
+  const filt = p.driveFilt.asSlice()
   while (try accNext(e, tr, it, &mut r)) {
     if (!matches(filt, &r)) continue
     toJRow(p.driving, &r, j)
     if (p.joined) {
-      var cid: i64 = r.v[1]
+      const cid: i64 = r.v[1]
       var found = false
       match build.get(&cid) {
         .Some(reg) => {
@@ -516,14 +516,14 @@ fn driveNext(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &
 
 fn runAggregate(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build: &HashMap<i64, i64>,
                 o: &mut Out) -> Result<bool, Fail> {
-  var a = e.a
-  var items = p.items.asSlice()
-  var n = items.len
+  const a = e.a
+  const items = p.items.asSlice()
+  const n = items.len
   // Distinct group slots, in GROUP BY order, form the hash key.
   var gd: [7]usize = {}
   var keyAt: [7]usize = {}
   var nkeys: usize = 0
-  var gsl = p.groupSlots.asSlice()
+  const gsl = p.groupSlots.asSlice()
   for (var i: usize = 0; i < gsl.len; i++) {
     var dup = false
     for (var j: usize = 0; j < nkeys; j++) {
@@ -554,9 +554,9 @@ fn runAggregate(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build
       }
     }
     groups.rows.asMutSlice()[gi]++
-    var ac = groups.accs.asMutSlice()[gi * n..(gi + 1) * n]
+    const ac = groups.accs.asMutSlice()[gi * n..(gi + 1) * n]
     for (var i: usize = 0; i < n; i++) {
-      var k = items[i].kind
+      const k = items[i].kind
       if (k == .Sum) {
         var s: i64 = 0
         if (@addOverflow(ac[i], j.v[items[i].slot], &mut s)) {
@@ -575,7 +575,7 @@ fn runAggregate(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build
   if (p.sortNeeded) {
     var keys = Vec<SKey>.new(a)
     if (failed(keys.pushSlice(p.keys.asSlice()))) return .Err(oom(a))
-    var ks = keys.asMutSlice()
+    const ks = keys.asMutSlice()
     for (var i: usize = 0; i < ks.len; i++) {
       if (ks[i].kind == .Col) ks[i].idx = keyAt[ks[i].idx]
     }
@@ -590,12 +590,12 @@ fn runAggregate(e: &mut Engine, tr: &mut Tree, p: &Plan, it: &mut AccIter, build
 }
 
 fn runSelect(e: &mut Engine, tr: &mut Tree, p: &Plan, o: &mut Out) -> Result<bool, Fail> {
-  var a = e.a
+  const a = e.a
   if (p.hasLimit && p.limit == 0) return .Ok(true)
   var build = HashMap<i64, i64>.new(a)
   if (p.joined) {
     var bit = newIter(a, 0, p.build)
-    var bf = p.buildFilt.asSlice()
+    const bf = p.buildFilt.asSlice()
     var r: Row = { .v = {} }
     while (try accNext(e, tr, &mut bit, &mut r)) {
       if (!matches(bf, &r)) continue
@@ -607,7 +607,7 @@ fn runSelect(e: &mut Engine, tr: &mut Tree, p: &Plan, o: &mut Out) -> Result<boo
   }
   var it = newIter(a, p.driving, p.drive)
   if (p.aggregating) return runAggregate(e, tr, p, &mut it, &build, o)
-  var items = p.items.asSlice()
+  const items = p.items.asSlice()
   var j: JRow = { .v = {} }
   if (!p.sortNeeded) {
     var n: i64 = 0
@@ -622,7 +622,7 @@ fn runSelect(e: &mut Engine, tr: &mut Tree, p: &Plan, o: &mut Out) -> Result<boo
   while (try driveNext(e, tr, p, &mut it, &build, &mut j)) {
     if (failed(rows.push(j))) return .Err(oom(a))
   }
-  var rs = rows.asMutSlice()
+  const rs = rows.asMutSlice()
   setSortKeys(&p.keys)
   slice.sortBy<JRow>(rs, cmpRows)
   var count = rs.len
@@ -638,14 +638,14 @@ fn constraint(a: AllocRef, off: usize) -> Fail {
 }
 
 fn runInsert(e: &mut Engine, tr: &mut Tree, sql: str, s: &Stmt) -> Result<bool, Fail> {
-  var a = e.a
-  var t = try tableOf(a, sql, s.tabOff, s.tabLen)
-  var nc = tableCols(t)
-  var tps = s.tuples.asSlice()
+  const a = e.a
+  const t = try tableOf(a, sql, s.tabOff, s.tabLen)
+  const nc = tableCols(t)
+  const tps = s.tuples.asSlice()
   for (var i: usize = 0; i < tps.len; i++) {
     if (tps[i].n != nc) return .Err(failAt(a, 1, "semantic at", @cast<u64>(tps[i].off), "wrong number of values"))
   }
-  var vals = s.vals.asSlice()
+  const vals = s.vals.asSlice()
   for (var i: usize = 0; i < tps.len; i++) {
     var row: Row = { .v = {} }
     for (var c: usize = 0; c < nc; c++) row.v[c] = vals[tps[i].start + c]
@@ -664,39 +664,39 @@ struct SetCol {
 }
 
 fn runUpdate(e: &mut Engine, tr: &mut Tree, sql: str, s: &Stmt) -> Result<bool, Fail> {
-  var a = e.a
-  var t = try tableOf(a, sql, s.tabOff, s.tabLen)
-  var nc = tableCols(t)
+  const a = e.a
+  const t = try tableOf(a, sql, s.tabOff, s.tabLen)
+  const nc = tableCols(t)
   var seen: [5]bool = { false, false, false, false, false }
   var sets = Vec<SetCol>.new(a)
-  var scs = s.sets.asSlice()
+  const scs = s.sets.asSlice()
   for (var i: usize = 0; i < scs.len; i++) {
-    var ci = colIndex(sql, scs[i].off, scs[i].len, t)
+    const ci = colIndex(sql, scs[i].off, scs[i].len, t)
     if (ci == nc) return .Err(failAt(a, 1, "unknown_column at", @cast<u64>(scs[i].off), "no such column"))
     if (ci == 0 || seen[ci]) return .Err(failAt(a, 1, "semantic at", @cast<u64>(scs[i].off), "invalid SET column"))
     seen[ci] = true
     if (failed(sets.push({ .col = ci, .val = scs[i].val }))) return .Err(oom(a))
   }
   var tabs: [1]u32 = { t }
-  var preds = s.preds.asSlice()
+  const preds = s.preds.asSlice()
   var slots = Vec<usize>.new(a)
   for (var i: usize = 0; i < preds.len; i++) {
-    var sl = try resolveCol(a, sql, &preds[i].col, tabs[..])
+    const sl = try resolveCol(a, sql, &preds[i].col, tabs[..])
     if (failed(slots.push(sl))) return .Err(oom(a))
   }
   var filt = Vec<PPred>.new(a)
-  var acc = try accessFor(a, t, preds, slots.asSlice(), &mut filt)
+  const acc = try accessFor(a, t, preds, slots.asSlice(), &mut filt)
   // Collect all matching rows first, then compute and buffer the new rows.
   var rows = Vec<Row>.new(a)
   var it = newIter(a, t, acc)
   var r: Row = { .v = {} }
-  var fs = filt.asSlice()
+  const fs = filt.asSlice()
   while (try accNext(e, tr, &mut it, &mut r)) {
     if (!matches(fs, &r)) continue
     if (failed(rows.push(r))) return .Err(oom(a))
   }
-  var rs = rows.asSlice()
-  var ss = sets.asSlice()
+  const rs = rows.asSlice()
+  const ss = sets.asSlice()
   for (var i: usize = 0; i < rs.len; i++) {
     var nr = rs[i]
     for (var k: usize = 0; k < ss.len; k++) nr.v[ss[k].col] = ss[k].val
@@ -712,10 +712,10 @@ fn runUpdate(e: &mut Engine, tr: &mut Tree, sql: str, s: &Stmt) -> Result<bool, 
 /// Applies the buffer to the trees, customers then orders, each in ascending
 /// key order, then flushes (spec/m3.md section 6.4).
 fn commit(e: &mut Engine, tr: &mut Tree) -> Result<bool, Fail> {
-  var a = e.a
+  const a = e.a
   if (e.cust.map.len() == 0 && e.ord.map.len() == 0) return .Ok(true)
   for (var t: u32 = 0; t < 2; t++) {
-    var w = e.wb(t)
+    const w = e.wb(t)
     var keys = Vec<i64>.new(a)
     for (var i: usize = 0; i < w.map.slotCount(); i++) {
       static if (Type.isRef<Type.of(w.map.slotKey(i))>()) {  // The library before its memory safety rules.
@@ -728,10 +728,10 @@ fn commit(e: &mut Engine, tr: &mut Tree) -> Result<bool, Fail> {
         }
       }
     }
-    var ks = keys.asMutSlice()
+    const ks = keys.asMutSlice()
     slice.sort<i64>(ks)
     for (var i: usize = 0; i < ks.len; i++) {
-      var k: i64 = ks[i]
+      const k: i64 = ks[i]
       var br: BufRow = { .row = { .v = {} }, .isNew = false }
       match w.map.get(&k) {
         .Some(b) => { br = *b },
@@ -759,10 +759,10 @@ fn txnError(a: AllocRef, off: usize) -> Fail {
 /// Runs the statements in order (spec/m3.md section 1). The first error
 /// stops the script; an open transaction is then simply dropped.
 pub fn runScript(e: &mut Engine, tr: &mut Tree, sql: str, stmts: &[Stmt], o: &mut Out) -> Result<bool, Fail> {
-  var a = e.a
+  const a = e.a
   for (var i: usize = 0; i < stmts.len; i++) {
-    var s = &stmts[i]
-    var k = s.kind
+    const s = &stmts[i]
+    const k = s.kind
     if (k == .Begin) {
       if (e.inTxn) return .Err(txnError(a, s.off))
       e.inTxn = true
@@ -776,7 +776,7 @@ pub fn runScript(e: &mut Engine, tr: &mut Tree, sql: str, stmts: &[Stmt], o: &mu
       e.cust.clear()
       e.ord.clear()
     } else if (k == .Select) {
-      var p = try planSelect(a, sql, s)
+      const p = try planSelect(a, sql, s)
       if (s.explain) {
         explainText(&mut o.buf, &p)
         if (o.buf.len() >= OUT_BUF) o.flush()

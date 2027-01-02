@@ -14,7 +14,7 @@ const PATH: str = "site.conf"
 fn validBaseUrl(v: &[u8]) -> bool {
   if (!(startsWith(v, "http://") || startsWith(v, "https://")) || !endsWith(v, "/")) return false
   for (var i: usize = 0; i < v.len; i++) {
-    var c = v[i]
+    const c = v[i]
     if (c <= 0x20 || c == '"' || c == '<' || c == '>') return false
   }
   return true
@@ -28,15 +28,15 @@ pub fn parseConfig(a: AllocRef, data: &[u8]) -> Result<Config, SiteError> {
   var conf: Config = { .title = ByteBuf.new(a), .baseUrl = ByteBuf.new(a) }
   var hasTitle = false
   var hasUrl = false
-  var lines = splitLines(a, data)
-  var ls = lines.asSlice()
+  const lines = splitLines(a, data)
+  const ls = lines.asSlice()
   for (var i: usize = 0; i < ls.len; i++) {
-    var ln = ls[i]
+    const ln = ls[i]
     if (isBlank(data, ln)) continue
-    var e = parseEntry(data, ln)
+    const e = parseEntry(data, ln)
     if (!e.ok) return .Err(siteError(a, CONFIG, PATH, ln.start))
-    var key = slice(data, e.key)
-    var value = slice(data, e.value)
+    const key = slice(data, e.key)
+    const value = slice(data, e.value)
     if (bytesEq(key, "title") && !hasTitle) {
       if (value.len == 0) return .Err(siteError(a, BAD_VALUE, PATH, ln.start))
       hasTitle = true

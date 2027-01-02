@@ -17,7 +17,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var sArg: &'static [u8] = ""
   var iArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "n:s:i:")
+    const c = opts.next(&mut o, args, "n:s:i:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'n') {
@@ -40,18 +40,18 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var seed: u64 = 0
   if (haveS) {
-    var v = numconv.parseCount(sArg)
+    const v = numconv.parseCount(sArg)
     if (v < 0) return diag.usage("invalid number: ", sArg)
     seed = @cast<u64>(v)
   } else {
     seed = os_fs.realtimeNowNs()
   }
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   var starts = Vec<usize>.new(a)
   var ends = Vec<usize>.new(a)
   var lo: i64 = 0
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   var nitems: usize = 0
   if (haveI) {
     var dash: usize = 0
@@ -68,12 +68,12 @@ pub fn main(args: &[str<'static>]) -> i32 {
     nitems = @cast<usize>(hi - lo + 1)
   } else {
     if (nops > 1) return diag.usage("extra operand: ", args[o.index + 1])
-    var op: &[u8] = nops > 0 ? args[o.index] : "-"
+    const op: &[u8] = nops > 0 ? args[o.index] : "-"
     if (!stream.readOrReport(op, &mut data)) return 2
-    var d = data.asBytes()
+    const d = data.asBytes()
     var pos: usize = 0
     while (pos < d.len) {
-      var e = lines.endOf(d, pos)
+      const e = lines.endOf(d, pos)
       _ = starts.push(pos)
       _ = ends.push(d[e - 1] == '\n' ? e - 1 : e)
       pos = e
@@ -86,7 +86,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     _ = perm.push(k)
     k++
   }
-  var pv = perm.asMutSlice()
+  const pv = perm.asMutSlice()
   var s = seed
   var i = nitems
   while (i > 1) {
@@ -95,17 +95,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
     var z = (s ^ (s >> 30)) * 0xBF58476D1CE4E5B9
     z = (z ^ (z >> 27)) * 0x94D049BB133111EB
     z = z ^ (z >> 31)
-    var j = @cast<usize>(z % @cast<u64>(i + 1))
-    var t = pv[i]
+    const j = @cast<usize>(z % @cast<u64>(i + 1))
+    const t = pv[i]
     pv[i] = pv[j]
     pv[j] = t
   }
   var limit = nitems
   if (count >= 0 && @cast<usize>(count) < limit) limit = @cast<usize>(count)
-  var d = data.asBytes()
+  const d = data.asBytes()
   k = 0
   while (k < limit) {
-    var x = pv[k]
+    const x = pv[k]
     if (haveI) {
       stream.decimal(@cast<u64>(lo) + @cast<u64>(x))
     } else {

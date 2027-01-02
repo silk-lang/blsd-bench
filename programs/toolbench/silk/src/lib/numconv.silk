@@ -7,7 +7,7 @@ pub fn parseCount(s: &[u8]) -> i64 {
   var v: i64 = 0
   var i: usize = 0
   while (i < s.len) {
-    var c = s[i]
+    const c = s[i]
     if (c < '0' || c > '9') return -1
     v = v * 10 + @cast<i64>(c - '0')
     i = i + 1
@@ -17,15 +17,15 @@ pub fn parseCount(s: &[u8]) -> i64 {
 
 /// A count that must be positive; returns -1 for 0 or a malformed count.
 pub fn parsePositive(s: &[u8]) -> i64 {
-  var v = parseCount(s)
+  const v = parseCount(s)
   return v == 0 ? -1 : v
 }
 
 /// An integer (spec/standard.md 1): optional "-" and 1 to 18 digits.
 pub fn parseInt(s: &[u8], out: &mut i64) -> bool {
-  var neg = s.len > 0 && s[0] == '-'
-  var body = neg ? s[1..s.len] : s
-  var v = parseCount(body)
+  const neg = s.len > 0 && s[0] == '-'
+  const body = neg ? s[1..s.len] : s
+  const v = parseCount(body)
   if (v < 0) return false
   *out = neg ? -v : v
   return true
@@ -37,7 +37,7 @@ pub fn pushRadix(out: &mut ByteBuf, v: u64, base: u64, minDigits: usize, upper: 
   var n: usize = 0
   var x = v
   while (true) {
-    var d = @cast<u8>(x % base)
+    const d = @cast<u8>(x % base)
     tmp[n] = d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10
     n = n + 1
     x = x / base
@@ -66,7 +66,7 @@ pub fn pushInt(out: &mut ByteBuf, v: i64) {
 
 /// Appends text right-aligned (or left-aligned) in width columns with pad.
 pub fn pushPadded(out: &mut ByteBuf, text: &[u8], width: usize, left: bool, pad: u8) {
-  var fill: usize = text.len < width ? width - text.len : 0
+  const fill: usize = text.len < width ? width - text.len : 0
   if (left) _ = out.pushBytes(text)
   var i: usize = 0
   while (i < fill) {

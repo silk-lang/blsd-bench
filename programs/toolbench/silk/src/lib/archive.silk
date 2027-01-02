@@ -26,7 +26,7 @@ pub fn parseOctal(field: &[u8]) -> i64 {
   while (i < field.len && field[i] == ' ') i++
   var v: i64 = 0
   while (i < field.len && field[i] != 0 && field[i] != ' ') {
-    var c = field[i]
+    const c = field[i]
     if (c < '0' || c > '7') return -1
     v = v * 8 + @cast<i64>(c - '0')
     i++
@@ -43,7 +43,7 @@ pub fn cstr(field: &[u8]) -> &[u8] {
 
 /// Appends zero bytes so that n becomes a multiple of unit.
 pub fn padTo(out: &mut ByteBuf, n: usize, unit: usize) {
-  var r = n % unit
+  const r = n % unit
   if (r != 0) _ = out.pushRepeated(0, unit - r)
 }
 
@@ -88,9 +88,9 @@ pub fn tarHeader(out: &mut ByteBuf, name: &[u8], mode: u32, size: u64, mtime: i6
     if (!found) return false
   }
   if (link.len > 100) return false
-  var start = out.len()
+  const start = out.len()
   _ = out.pushRepeated(0, 512)
-  var h = out.asMutBytes()[start..start + 512]
+  const h = out.asMutBytes()[start..start + 512]
   put(h, 0, tail)
   octalField(h, 100, @cast<u64>(mode), 7)
   octalField(h, 108, 0, 7)
@@ -121,9 +121,9 @@ pub fn tarHeader(out: &mut ByteBuf, name: &[u8], mode: u32, size: u64, mtime: i6
 fn removeNonDir(path: &[u8]) -> i32 {
   var e = path.len
   while (e > 0 && path[e - 1] == '/') e--
-  var p = e > 0 ? path[0..e] : path
+  const p = e > 0 ? path[0..e] : path
   var st = fsx.emptyStat()
-  var r = fsx.lstat(p, &mut st)
+  const r = fsx.lstat(p, &mut st)
   if (r == fsx.ENOENT) return 0
   if (r != 0) return r
   if (!fsx.isDir(st.mode)) return fsx.unlink(p)
@@ -139,7 +139,7 @@ pub fn extract(a: AllocRef, name: &[u8], kind: u8, mode: u32, mtime: i64, data: 
     var k = e
     while (k > 0 && name[k - 1] != '/') k--
     if (k > 1) {
-      var r = fsx.makeDirs(name[0..k - 1])
+      const r = fsx.makeDirs(name[0..k - 1])
       if (r != 0) return r
     }
   }
@@ -156,7 +156,7 @@ pub fn extract(a: AllocRef, name: &[u8], kind: u8, mode: u32, mtime: i64, data: 
   var r = removeNonDir(name)
   if (r != 0) return r
   if (kind == KIND_LINK) return fsx.symlink(link, name)
-  var fd = fsx.create(name, 0o600, &mut r)
+  const fd = fsx.create(name, 0o600, &mut r)
   if (fd < 0) return r
   r = fsx.writeAll(fd, data)
   if (r == 0) r = fsx.fdChmod(fd, mode & 0o7777)
@@ -167,7 +167,7 @@ pub fn extract(a: AllocRef, name: &[u8], kind: u8, mode: u32, mtime: i64, data: 
 
 /// Sets the recorded directory times, last created first.
 pub fn finishDirs(dirs: &Vec<Dir>) {
-  var d = dirs.asSlice()
+  const d = dirs.asSlice()
   var i = d.len
   while (i > 0) {
     i--
@@ -177,7 +177,7 @@ pub fn finishDirs(dirs: &Vec<Dir>) {
 
 /// Changes to directory d (when given), exiting via the file diagnostic.
 pub fn enterDir(d: &[u8]) -> bool {
-  var r = fsx.changeDir(d)
+  const r = fsx.changeDir(d)
   if (r != 0) {
     diag.fileError(d, diag.reason(r))
     return false

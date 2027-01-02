@@ -1,6 +1,6 @@
 --- a/render.silk
 +++ b/render.silk
-@@ -236,6 +236,11 @@ fn quantize(x: f64) -> u8 {
+@@ -236,6 +236,11 @@
    return @cast<u8>(floor(255.0 * y + 0.5))
  }
  
@@ -10,12 +10,12 @@
 +}
 +
  fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
-   var tx = @cast<u32>(tile % @cast<u64>(c.tilesX)) * TILE
-   var ty = @cast<u32>(tile / @cast<u64>(c.tilesX)) * TILE
-@@ -264,9 +269,9 @@ fn renderTile(c: &Ctx, v: &View, wk: &mut Wk, img: &mut [u8], tile: u64) {
+   const tx = @cast<u32>(tile % @cast<u64>(c.tilesX)) * TILE
+   const ty = @cast<u32>(tile / @cast<u64>(c.tilesX)) * TILE
+@@ -264,9 +269,9 @@
          ab = ab + col.z
        }
-       var k = c.imgOff + @cast<usize>(pix) * 3
+       const k = c.imgOff + @cast<usize>(pix) * 3
 -      img[k] = quantize(ar / n)
 -      img[k + 1] = quantize(ag / n)
 -      img[k + 2] = quantize(ab / n)

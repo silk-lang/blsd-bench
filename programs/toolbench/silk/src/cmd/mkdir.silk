@@ -10,7 +10,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveM = false
   var mArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "pm:")
+    const c = opts.next(&mut o, args, "pm:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'p') parents = true
@@ -24,7 +24,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var failed = false
   var k = o.index
   while (k < args.len) {
-    var d: &[u8] = args[k]
+    const d: &[u8] = args[k]
     k++
     if (parents) {
       var bad = false
@@ -34,7 +34,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
           var j = i
           while (j < d.len && d[j] == '/') j++
           if (j < d.len) {
-            var r = fsx.mkdir(d[0..i], 0o777)
+            const r = fsx.mkdir(d[0..i], 0o777)
             if (r != 0 && r != fsx.EEXIST) {
               diag.fileError(d, diag.reason(r))
               failed = true

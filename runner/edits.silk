@@ -15,7 +15,7 @@ fn number(s: str, at: usize) -> usize {
 fn fits(patch: &Vec<str<'static>>, at: usize, end: usize, file: &Vec<str<'static>>, line: usize) -> bool {
   var n = line
   for (var i = at; i < end; i++) {
-    var p = *patch.at(i)
+    const p = *patch.at(i)
     if (p.len > 0 && (p[0] == '+' || p[0] == '\\')) continue
     if (n >= file.len()) return false
     if (*file.at(n) != (p.len > 0 ? p[1..] : p)) return false
@@ -34,23 +34,23 @@ fn target(line: str<'static>) -> str<'static> {
 
 /// Apply a patch below `root`. The names of the files that it changed or made go to `touched`.
 pub fn apply(a: AllocRef, file: str, root: str, touched: &mut Vec<str<'static>>) {
-  var patch = u.lines(a, u.read(a, file))
+  const patch = u.lines(a, u.read(a, file))
   var i: usize = 0
   while (i < patch.len()) {
     if (!text.startsWith(*patch.at(i), "--- ")) {
       i++
       continue
     }
-    var old = target(*patch.at(i))
-    var name = target(*patch.at(i + 1))
+    const old = target(*patch.at(i))
+    const name = target(*patch.at(i + 1))
     if (name.len == 0) u.fail(file, "takes a file away")
     i += 2
-    var full = u.join(a, root, name)
-    var source = old.len > 0 ? u.lines(a, u.read(a, full)) : Vec<str<'static>>.new(a)
+    const full = u.join(a, root, name)
+    const source = old.len > 0 ? u.lines(a, u.read(a, full)) : Vec<str<'static>>.new(a)
     var out = ByteBuf.new(a)
     var done: usize = 0  // Lines of the old file that are written.
     while (i < patch.len() && text.startsWith(*patch.at(i), "@@")) {
-      var start = number(*patch.at(i), 4)
+      const start = number(*patch.at(i), 4)
       i++
       var end = i
       while (end < patch.len() && !text.startsWith(*patch.at(end), "@@") && !(text.startsWith(*patch.at(end), "--- ") && end + 1 < patch.len() && text.startsWith(*patch.at(end + 1), "+++ "))) end++
@@ -74,7 +74,7 @@ pub fn apply(a: AllocRef, file: str, root: str, touched: &mut Vec<str<'static>>)
         put(&mut out, "\n")
       }
       for (; i < end; i++) {
-        var p = *patch.at(i)
+        const p = *patch.at(i)
         if (p.len > 0 && p[0] == '\\') continue
         if (p.len == 0 || p[0] != '+') done++
         if (p.len == 0 || p[0] != '-') {
@@ -95,8 +95,8 @@ pub fn apply(a: AllocRef, file: str, root: str, touched: &mut Vec<str<'static>>)
 
 /// The patch of an edit, or an empty name when this program has none. `undo` and `fix` start from another one.
 pub fn patchFor(a: AllocRef, program: str, lang: str, kind: str) -> str<'static> {
-  var base = kind == "undo" ? "body" : kind == "fix" ? "error" : kind
+  const base = kind == "undo" ? "body" : kind == "fix" ? "error" : kind
   var parts: [7]str = { "programs/", program, "/edits/", lang, "/", base, ".patch" }
-  var file = u.cat(a, parts[..])
+  const file = u.cat(a, parts[..])
   return u.exists(a, file) ? file : ""
 }

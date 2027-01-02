@@ -1,6 +1,6 @@
 --- a/src/check.silk
 +++ b/src/check.silk
-@@ -5,6 +5,7 @@ import std.mem.allocator { AllocRef }
+@@ -5,6 +5,7 @@
  import format { KIND_LEAF, KIND_INTERNAL, BODY, tableCols, readPage, pageError, pageKind, pageTable, pageCount,
    leafNext, leafKey, innerKey, innerChild }
  import pager { Pager }
@@ -8,7 +8,7 @@
  import fail { Fail, fail }
  
  struct Walk {
-@@ -124,6 +125,8 @@ pub fn checkFile(a: AllocRef, path: str, stats: &mut ByteBuf) -> Result<ByteBuf,
+@@ -124,6 +125,8 @@
    _ = line.pushU64(counts[1])
    _ = line.pushStr(" pages=")
    _ = line.pushU64(pc)

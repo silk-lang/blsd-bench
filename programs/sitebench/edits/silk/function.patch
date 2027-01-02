@@ -25,10 +25,10 @@
 +}
 +
  fn renderBlock(out: &mut Body, p: &Page, i: usize) {
-   var doc = &p.doc
-   var nd = doc.node(i)
+   const doc = &p.doc
+   const nd = doc.node(i)
 @@ -34,7 +45,7 @@
-     var d = p.data.asBytes()
+     const d = p.data.asBytes()
      if (nd.lang.end > nd.lang.start) {
        _ = out.html.pushStr("<pre><code class=\"language-")
 -      escapeText(&mut out.html, slice(d, nd.lang))

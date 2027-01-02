@@ -49,7 +49,7 @@ impl Page {
   }
 
   pub fn hasAnchor(self: &Self, frag: &[u8]) -> bool {
-    var k: str = frag
+    const k: str = frag
     return self.anchors.contains(&k)
   }
 }
@@ -57,11 +57,11 @@ impl Page {
 /// Inline trees, slugs (with -2, -3 ... suffixes in document order) and
 /// the table of contents.
 fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
-  var n = p.doc.nodes.len()
+  const n = p.doc.nodes.len()
   var plain = ByteBuf.new(a)
   var base = ByteBuf.new(a)
   for (var i: usize = 1; i < n; i++) {
-    var nd = *p.doc.nodes.at(i)
+    const nd = *p.doc.nodes.at(i)
     if (nd.kind != Kind.Heading && nd.kind != Kind.Paragraph) continue
     parseInline(&mut p.doc, p.data.asBytes(), i, sc)
     if (nd.kind != Kind.Heading) continue
@@ -79,13 +79,13 @@ fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
       _ = s.pushU64(k)
       k++
     }
-    var idx = p.slugs.len()
+    const idx = p.slugs.len()
     _ = p.slugs.push(s)
-    var key = keyText(p.slugs.asSlice()[idx].asBytes())
+    const key = keyText(p.slugs.asSlice()[idx].asBytes())
     _ = p.anchors.insert(key, idx)
     p.doc.nodes.asMutSlice()[i].slug = idx
     if (nd.level == 2 || nd.level == 3) {
-      var ts = p.tocText.len()
+      const ts = p.tocText.len()
       _ = p.tocText.pushBytes(plain.asBytes())
       _ = p.toc.push({ .level = nd.level, .slug = idx, .text = span(ts, p.tocText.len()) })
     }
@@ -94,13 +94,13 @@ fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
 
 /// Reads facts of one page from its source. rel is `content/...md`.
 pub fn parsePage(a: AllocRef, rel: &[u8], data: ByteBuf, tpls: &Templates, sc: &mut Scratch) -> Result<Page, SiteError> {
-  var d = data.asBytes()
+  const d = data.asBytes()
   match firstInvalidUtf8(d) {
     .Some(off) => { return .Err(siteError(a, BAD_UTF8, rel, off)) },
     .None => {},
   }
-  var lines = splitLines(a, d)
-  var ls = lines.asSlice()
+  const lines = splitLines(a, d)
+  const ls = lines.asSlice()
   var fm = try parseFrontMatter(a, d, ls, rel, tpls)
   var doc = newDoc(a)
   _ = try parseBlocks(a, &mut doc, d, ls[fm.bodyLine..ls.len], 0, 0, rel)
@@ -108,7 +108,7 @@ pub fn parsePage(a: AllocRef, rel: &[u8], data: ByteBuf, tpls: &Templates, sc: &
   _ = url.pushBytes(rel[8..rel.len - 3])
   _ = url.pushStr(".html")
   var dirs: usize = 0
-  var ub = url.asBytes()
+  const ub = url.asBytes()
   for (var i: usize = 0; i < ub.len; i++) {
     if (ub[i] == '/') dirs++
   }

@@ -87,28 +87,28 @@ fn dmgConflict(reg: u32) -> u8 {
 
 fn cycleRead(gb: &mut GB, addr: u16) -> u8 {
   if (gb.u.pendingCycles) {
-    var pending: u8 = gb.u.pendingCycles
+    const pending: u8 = gb.u.pendingCycles
     advanceCycles(gb, pending)
   }
   gb.addressBus = addr
-  var ret: u8 = readMemory(gb, addr)
+  const ret: u8 = readMemory(gb, addr)
   gb.u.pendingCycles = 4
   return ret
 }
 
 // cycle_read(gb, gb->pc++)
 fn cycleReadPc(gb: &mut GB) -> u8 {
-  var pc: u16 = gb.registers[PC]
+  const pc: u16 = gb.registers[PC]
   gb.registers[PC] = pc + 1
   return cycleRead(gb, pc)
 }
 
 // A special case for IF during ISR, returns the old value of IF.
 fn cycleWriteIf(gb: &mut GB, value: u8) -> u8 {
-  var pending: u8 = gb.u.pendingCycles
+  const pending: u8 = gb.u.pendingCycles
   advanceCycles(gb, pending)
   gb.addressBus = 0xFF00 + GB_IO_IF
-  var old: u8 = (gb.ioRegisters[GB_IO_IF])&0x1F
+  const old: u8 = (gb.ioRegisters[GB_IO_IF])&0x1F
   writeMemory(gb, 0xFF00 + GB_IO_IF, value)
   gb.u.pendingCycles = 4
   return old
@@ -124,7 +124,7 @@ fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
     }
   }
 
-  var pending: u8 = gb.u.pendingCycles
+  const pending: u8 = gb.u.pendingCycles
   switch (conflict) {
     case GB_CONFLICT_READ_OLD:
       advanceCycles(gb, pending)
@@ -162,7 +162,7 @@ fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
     case GB_CONFLICT_STAT_CGB: {
       // Todo: Verify this with SCX adjustments
       // The LYC bit behaves differently
-      var oldValue: u8 = gb.ioRegisters[GB_IO_STAT]
+      const oldValue: u8 = gb.ioRegisters[GB_IO_STAT]
       advanceCycles(gb, pending)
       writeMemory(gb, addr, (oldValue & 0x40) | (value & ~0x40))
       advanceCycles(gb, 1)
@@ -172,7 +172,7 @@ fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
     }
 
     case GB_CONFLICT_STAT_CGB_DOUBLE: {
-      var oldValue: u8 = gb.ioRegisters[GB_IO_STAT]
+      const oldValue: u8 = gb.ioRegisters[GB_IO_STAT]
       advanceCycles(gb, pending)
       writeMemory(gb, addr, (value & ~8) | (oldValue & 8))
       advanceCycles(gb, 1)
@@ -184,7 +184,7 @@ fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
     // There is some "time travel" going on with these two values
     case GB_CONFLICT_PALETTE_DMG: {
       advanceCycles(gb, pending - 2)
-      var oldValue: u8 = readMemory(gb, addr)
+      const oldValue: u8 = readMemory(gb, addr)
       writeMemory(gb, addr, value | oldValue)
       advanceCycles(gb, 1)
       writeMemory(gb, addr, value)
@@ -236,7 +236,7 @@ fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
       break
 
     case GB_CONFLICT_LCDC_CGB: {
-      var old: u8 = gb.ioRegisters[GB_IO_LCDC]
+      const old: u8 = gb.ioRegisters[GB_IO_LCDC]
       if ((~value & old) & GB_LCDC_TILE_SEL) {
         advanceCycles(gb, pending)
         writeMemory(gb, addr, value)
@@ -253,7 +253,7 @@ fn cycleWrite(gb: &mut GB, addr: u16, value: u8) {
     }
 
     case GB_CONFLICT_LCDC_CGB_DOUBLE: {
-      var old: u8 = gb.ioRegisters[GB_IO_LCDC]
+      const old: u8 = gb.ioRegisters[GB_IO_LCDC]
       // TODO: Verify for CGB ≤ C for BG_EN and OBJ_EN.
       advanceCycles(gb, pending - 2)
       writeMemory(gb, addr, (value & ~(GB_LCDC_BG_EN | GB_LCDC_ENABLE)) | (old & (GB_LCDC_BG_EN | GB_LCDC_ENABLE)))
@@ -291,18 +291,18 @@ fn cycleNoAccess(gb: &mut GB) {
 
 fn cycleOamBug(gb: &mut GB, registerId: u32) {
   if (gb.u.pendingCycles) {
-    var pending: u8 = gb.u.pendingCycles
+    const pending: u8 = gb.u.pendingCycles
     advanceCycles(gb, pending)
   }
   gb.addressBus = gb.registers[registerId]
-  var addr: u16 = gb.registers[registerId]
+  const addr: u16 = gb.registers[registerId]
   triggerOamBug(gb, addr) // Todo: test T-cycle timing
   gb.u.pendingCycles = 4
 }
 
 fn flushPendingCycles(gb: &mut GB) {
   if (gb.u.pendingCycles) {
-    var pending: u8 = gb.u.pendingCycles
+    const pending: u8 = gb.u.pendingCycles
     advanceCycles(gb, pending)
   }
   gb.u.pendingCycles = 0
@@ -311,13 +311,13 @@ fn flushPendingCycles(gb: &mut GB) {
 // cycle_write(gb, --gb->sp, value)
 fn pushByte(gb: &mut GB, value: u8) {
   gb.registers[SP]--
-  var sp: u16 = gb.registers[SP]
+  const sp: u16 = gb.registers[SP]
   cycleWrite(gb, sp, value)
 }
 
 // cycle_read(gb, gb->sp++)
 fn popByte(gb: &mut GB) -> u8 {
-  var sp: u16 = gb.registers[SP]
+  const sp: u16 = gb.registers[SP]
   gb.registers[SP] = sp + 1
   return cycleRead(gb, sp)
 }
@@ -359,15 +359,15 @@ fn leaveStopMode(gb: &mut GB) {
 // TODO: Speed switch timing needs far more tests. Double to single is wrong to avoid odd mode.
 fn stop(gb: &mut GB, opcode: u8) {
   flushPendingCycles(gb)
-  var pc: u16 = gb.registers[PC]
+  const pc: u16 = gb.registers[PC]
   readMemory(gb, pc) // Timing is completely unverified, and only affects STOP triggering the OAM bug
   if ((gb.ioRegisters[GB_IO_JOYP] & 0x30) != 0x30) {
     gb.u.joypAccessed = true
   }
-  var exitByJoyp: bool = ((gb.ioRegisters[GB_IO_JOYP] & 0xF) != 0xF)
-  var speedSwitch: bool = (gb.ioRegisters[GB_IO_KEY1] & 0x1) && !exitByJoyp
-  var immediateExit: bool = speedSwitch || exitByJoyp
-  var interruptPending: bool = (gb.interruptEnable & gb.ioRegisters[GB_IO_IF] & 0x1F)
+  const exitByJoyp: bool = ((gb.ioRegisters[GB_IO_JOYP] & 0xF) != 0xF)
+  const speedSwitch: bool = (gb.ioRegisters[GB_IO_KEY1] & 0x1) && !exitByJoyp
+  const immediateExit: bool = speedSwitch || exitByJoyp
+  const interruptPending: bool = (gb.interruptEnable & gb.ioRegisters[GB_IO_IF] & 0x1F)
   // When entering with IF&IE, the 2nd byte of STOP is actually executed
   if (!exitByJoyp) {
     if (!immediateExit) {
@@ -419,27 +419,27 @@ fn stop(gb: &mut GB, opcode: u8) {
 }
 
 fn ldRrD16(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
+  const registerId: u8 = (opcode >> 4) + 1
   var value: u16 = cycleReadPc(gb)
   value |= cycleReadPc(gb) << 8
   gb.registers[registerId] = value
 }
 
 fn ldDrrA(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
-  var addr: u16 = gb.registers[registerId]
-  var a: u8 = gb.registers[AF] >> 8
+  const registerId: u8 = (opcode >> 4) + 1
+  const addr: u16 = gb.registers[registerId]
+  const a: u8 = gb.registers[AF] >> 8
   cycleWrite(gb, addr, a)
 }
 
 fn incRr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
+  const registerId: u8 = (opcode >> 4) + 1
   cycleOamBug(gb, registerId)
   gb.registers[registerId]++
 }
 
 fn incHr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = ((opcode >> 4) + 1) & 0x03
+  const registerId: u8 = ((opcode >> 4) + 1) & 0x03
   gb.registers[registerId] += 0x100
   gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
 
@@ -453,7 +453,7 @@ fn incHr(gb: &mut GB, opcode: u8) {
 }
 
 fn decHr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = ((opcode >> 4) + 1) & 0x03
+  const registerId: u8 = ((opcode >> 4) + 1) & 0x03
   gb.registers[registerId] -= 0x100
   gb.registers[AF] &= ~(GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
   gb.registers[AF] |= GB_SUBTRACT_FLAG
@@ -468,14 +468,14 @@ fn decHr(gb: &mut GB, opcode: u8) {
 }
 
 fn ldHrD8(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = ((opcode >> 4) + 1) & 0x03
+  const registerId: u8 = ((opcode >> 4) + 1) & 0x03
   gb.registers[registerId] &= 0xFF
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   gb.registers[registerId] |= v << 8
 }
 
 fn rlca(gb: &mut GB, opcode: u8) {
-  var carry: bool = (gb.registers[AF] & 0x8000) != 0
+  const carry: bool = (gb.registers[AF] & 0x8000) != 0
 
   gb.registers[AF] = (gb.registers[AF] & 0xFF00) << 1
   if (carry) {
@@ -484,8 +484,8 @@ fn rlca(gb: &mut GB, opcode: u8) {
 }
 
 fn rla(gb: &mut GB, opcode: u8) {
-  var bit7: bool = (gb.registers[AF] & 0x8000) != 0
-  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  const bit7: bool = (gb.registers[AF] & 0x8000) != 0
+  const carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
 
   gb.registers[AF] = (gb.registers[AF] & 0xFF00) << 1
   if (carry) {
@@ -500,16 +500,16 @@ fn ldDa16Sp(gb: &mut GB, opcode: u8) {
   // Todo: Verify order is correct
   var addr: u16 = cycleReadPc(gb)
   addr |= cycleReadPc(gb) << 8
-  var sp: u16 = gb.registers[SP]
+  const sp: u16 = gb.registers[SP]
   cycleWrite(gb, addr, sp & 0xFF)
   cycleWrite(gb, addr + 1, sp >> 8)
 }
 
 fn addHlRr(gb: &mut GB, opcode: u8) {
-  var hl: u16 = gb.registers[HL]
+  const hl: u16 = gb.registers[HL]
   cycleNoAccess(gb)
-  var registerId: u8 = (opcode >> 4) + 1
-  var rr: u16 = gb.registers[registerId]
+  const registerId: u8 = (opcode >> 4) + 1
+  const rr: u16 = gb.registers[registerId]
   gb.registers[HL] = hl + rr
   gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_CARRY_FLAG | GB_HALF_CARRY_FLAG)
 
@@ -524,22 +524,22 @@ fn addHlRr(gb: &mut GB, opcode: u8) {
 }
 
 fn ldADrr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
+  const registerId: u8 = (opcode >> 4) + 1
   gb.registers[AF] &= 0xFF
-  var addr: u16 = gb.registers[registerId]
-  var v: u8 = cycleRead(gb, addr)
+  const addr: u16 = gb.registers[registerId]
+  const v: u8 = cycleRead(gb, addr)
   gb.registers[AF] |= v << 8
 }
 
 fn decRr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
+  const registerId: u8 = (opcode >> 4) + 1
   cycleOamBug(gb, registerId)
   gb.registers[registerId]--
 }
 
 fn incLr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
-  var value: u8 = (gb.registers[registerId] & 0xFF) + 1
+  const registerId: u8 = (opcode >> 4) + 1
+  const value: u8 = (gb.registers[registerId] & 0xFF) + 1
   gb.registers[registerId] = (gb.registers[registerId] & 0xFF00) | value
 
   gb.registers[AF] &= ~(GB_SUBTRACT_FLAG | GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
@@ -554,8 +554,8 @@ fn incLr(gb: &mut GB, opcode: u8) {
 }
 
 fn decLr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
-  var value: u8 = (gb.registers[registerId] & 0xFF) - 1
+  const registerId: u8 = (opcode >> 4) + 1
+  const value: u8 = (gb.registers[registerId] & 0xFF) - 1
   gb.registers[registerId] = (gb.registers[registerId] & 0xFF00) | value
 
   gb.registers[AF] &= ~(GB_ZERO_FLAG | GB_HALF_CARRY_FLAG)
@@ -571,14 +571,14 @@ fn decLr(gb: &mut GB, opcode: u8) {
 }
 
 fn ldLrD8(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = (opcode >> 4) + 1
+  const registerId: u8 = (opcode >> 4) + 1
   gb.registers[registerId] &= 0xFF00
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   gb.registers[registerId] |= v
 }
 
 fn rrca(gb: &mut GB, opcode: u8) {
-  var carry: bool = (gb.registers[AF] & 0x100) != 0
+  const carry: bool = (gb.registers[AF] & 0x100) != 0
 
   gb.registers[AF] = (gb.registers[AF] >> 1) & 0xFF00
   if (carry) {
@@ -587,8 +587,8 @@ fn rrca(gb: &mut GB, opcode: u8) {
 }
 
 fn rra(gb: &mut GB, opcode: u8) {
-  var bit1: bool = (gb.registers[AF] & 0x0100) != 0
-  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  const bit1: bool = (gb.registers[AF] & 0x0100) != 0
+  const carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
 
   gb.registers[AF] = (gb.registers[AF] >> 1) & 0xFF00
   if (carry) {
@@ -600,7 +600,7 @@ fn rra(gb: &mut GB, opcode: u8) {
 }
 
 fn jrR8(gb: &mut GB, opcode: u8) {
-  var offset: i8 = @cast<i8>(cycleReadPc(gb))
+  const offset: i8 = @cast<i8>(cycleReadPc(gb))
   cycleOamBug(gb, GB_REGISTER_PC)
   gb.registers[PC] += offset
 }
@@ -620,7 +620,7 @@ fn conditionCode(gb: &GB, opcode: u8) -> bool {
 }
 
 fn jrCcR8(gb: &mut GB, opcode: u8) {
-  var offset: i8 = cycleReadPc(gb)
+  const offset: i8 = cycleReadPc(gb)
 
   if (conditionCode(gb, opcode)) {
     gb.registers[PC] += offset
@@ -679,38 +679,38 @@ fn ccf(gb: &mut GB, opcode: u8) {
 }
 
 fn ldDhliA(gb: &mut GB, opcode: u8) {
-  var hl: u16 = gb.registers[HL]
+  const hl: u16 = gb.registers[HL]
   gb.registers[HL] = hl + 1
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   cycleWrite(gb, hl, a)
 }
 
 fn ldDhldA(gb: &mut GB, opcode: u8) {
-  var hl: u16 = gb.registers[HL]
+  const hl: u16 = gb.registers[HL]
   gb.registers[HL] = hl - 1
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   cycleWrite(gb, hl, a)
 }
 
 fn ldADhli(gb: &mut GB, opcode: u8) {
   gb.registers[AF] &= 0xFF
-  var hl: u16 = gb.registers[HL]
+  const hl: u16 = gb.registers[HL]
   gb.registers[HL] = hl + 1
-  var v: u8 = cycleRead(gb, hl)
+  const v: u8 = cycleRead(gb, hl)
   gb.registers[AF] |= v << 8
 }
 
 fn ldADhld(gb: &mut GB, opcode: u8) {
   gb.registers[AF] &= 0xFF
-  var hl: u16 = gb.registers[HL]
+  const hl: u16 = gb.registers[HL]
   gb.registers[HL] = hl - 1
-  var v: u8 = cycleRead(gb, hl)
+  const v: u8 = cycleRead(gb, hl)
   gb.registers[AF] |= v << 8
 }
 
 fn incDhl(gb: &mut GB, opcode: u8) {
   var hl: u16 = gb.registers[HL]
-  var value: u8 = cycleRead(gb, hl) + 1
+  const value: u8 = cycleRead(gb, hl) + 1
   hl = gb.registers[HL]
   cycleWrite(gb, hl, value)
 
@@ -726,7 +726,7 @@ fn incDhl(gb: &mut GB, opcode: u8) {
 
 fn decDhl(gb: &mut GB, opcode: u8) {
   var hl: u16 = gb.registers[HL]
-  var value: u8 = cycleRead(gb, hl) - 1
+  const value: u8 = cycleRead(gb, hl) - 1
   hl = gb.registers[HL]
   cycleWrite(gb, hl, value)
 
@@ -742,19 +742,19 @@ fn decDhl(gb: &mut GB, opcode: u8) {
 }
 
 fn ldDhlD8(gb: &mut GB, opcode: u8) {
-  var data: u8 = cycleReadPc(gb)
-  var hl: u16 = gb.registers[HL]
+  const data: u8 = cycleReadPc(gb)
+  const hl: u16 = gb.registers[HL]
   cycleWrite(gb, hl, data)
 }
 
 fn getSrcValue(gb: &mut GB, opcode: u8) -> u8 {
-  var srcRegisterId: u8 = ((opcode >> 1) + 1) & 3
-  var srcLow: u8 = opcode & 1
+  const srcRegisterId: u8 = ((opcode >> 1) + 1) & 3
+  const srcLow: u8 = opcode & 1
   if (srcRegisterId == GB_REGISTER_AF) {
     if (srcLow) {
       return gb.registers[AF] >> 8
     }
-    var hl: u16 = gb.registers[HL]
+    const hl: u16 = gb.registers[HL]
     return cycleRead(gb, hl)
   }
   if (srcLow) {
@@ -764,15 +764,15 @@ fn getSrcValue(gb: &mut GB, opcode: u8) -> u8 {
 }
 
 fn setSrcValue(gb: &mut GB, opcode: u8, value: u8) {
-  var srcRegisterId: u8 = ((opcode >> 1) + 1) & 3
-  var srcLow: u8 = opcode & 1
+  const srcRegisterId: u8 = ((opcode >> 1) + 1) & 3
+  const srcLow: u8 = opcode & 1
 
   if (srcRegisterId == GB_REGISTER_AF) {
     if (srcLow) {
       gb.registers[AF] &= 0xFF
       gb.registers[AF] |= value << 8
     } else {
-      var hl: u16 = gb.registers[HL]
+      const hl: u16 = gb.registers[HL]
       cycleWrite(gb, hl, value)
     }
   } else {
@@ -821,26 +821,26 @@ fn setReg8(gb: &mut GB, r: u8, v: u8) {
 
 // LD_X_Y(x, y): gb->x = gb->y
 fn ldXY(gb: &mut GB, opcode: u8) {
-  var v: u8 = reg8(gb, opcode & 7)
+  const v: u8 = reg8(gb, opcode & 7)
   setReg8(gb, (opcode >> 3) & 7, v)
 }
 
 // LD_X_DHL(x): gb->x = cycle_read(gb, gb->hl)
 fn ldXDhl(gb: &mut GB, opcode: u8) {
-  var hl: u16 = gb.registers[HL]
-  var v: u8 = cycleRead(gb, hl)
+  const hl: u16 = gb.registers[HL]
+  const v: u8 = cycleRead(gb, hl)
   setReg8(gb, (opcode >> 3) & 7, v)
 }
 
 // LD_DHL_Y(y): cycle_write(gb, gb->hl, gb->y)
 fn ldDhlY(gb: &mut GB, opcode: u8) {
-  var hl: u16 = gb.registers[HL]
-  var v: u8 = reg8(gb, opcode & 7)
+  const hl: u16 = gb.registers[HL]
+  const v: u8 = reg8(gb, opcode & 7)
   cycleWrite(gb, hl, v)
 }
 
 fn addAValue(gb: &mut GB, value: u8) {
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   gb.registers[AF] = (a + value) << 8
   if (@cast<u8>(a + value) == 0) {
     gb.registers[AF] |= GB_ZERO_FLAG
@@ -854,8 +854,8 @@ fn addAValue(gb: &mut GB, value: u8) {
 }
 
 fn adcAValue(gb: &mut GB, value: u8, d8: bool) {
-  var a: u8 = gb.registers[AF] >> 8
-  var carry: u8 = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  const a: u8 = gb.registers[AF] >> 8
+  const carry: u8 = (gb.registers[AF] & GB_CARRY_FLAG) != 0
   gb.registers[AF] = (a + value + carry) << 8
   if (d8) {
     // adc_a_d8 tests the whole of af
@@ -876,7 +876,7 @@ fn adcAValue(gb: &mut GB, value: u8, d8: bool) {
 }
 
 fn subAValue(gb: &mut GB, value: u8) {
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   gb.registers[AF] = ((a - value) << 8) | GB_SUBTRACT_FLAG
   if (a == value) {
     gb.registers[AF] |= GB_ZERO_FLAG
@@ -890,8 +890,8 @@ fn subAValue(gb: &mut GB, value: u8) {
 }
 
 fn sbcAValue(gb: &mut GB, value: u8, d8: bool) {
-  var a: u8 = gb.registers[AF] >> 8
-  var carry: u8 = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  const a: u8 = gb.registers[AF] >> 8
+  const carry: u8 = (gb.registers[AF] & GB_CARRY_FLAG) != 0
   if (d8) {
     gb.registers[AF] = ((a - value - carry) << 8) | GB_SUBTRACT_FLAG
   } else {
@@ -910,7 +910,7 @@ fn sbcAValue(gb: &mut GB, value: u8, d8: bool) {
 }
 
 fn andAValue(gb: &mut GB, value: u8) {
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   gb.registers[AF] = ((a & value) << 8) | GB_HALF_CARRY_FLAG
   if ((a & value) == 0) {
     gb.registers[AF] |= GB_ZERO_FLAG
@@ -918,7 +918,7 @@ fn andAValue(gb: &mut GB, value: u8) {
 }
 
 fn xorAValue(gb: &mut GB, value: u8) {
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   gb.registers[AF] = (a ^ value) << 8
   if ((a ^ value) == 0) {
     gb.registers[AF] |= GB_ZERO_FLAG
@@ -926,7 +926,7 @@ fn xorAValue(gb: &mut GB, value: u8) {
 }
 
 fn orAValue(gb: &mut GB, value: u8) {
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   gb.registers[AF] = (a | value) << 8
   if ((a | value) == 0) {
     gb.registers[AF] |= GB_ZERO_FLAG
@@ -934,7 +934,7 @@ fn orAValue(gb: &mut GB, value: u8) {
 }
 
 fn cpAValue(gb: &mut GB, value: u8) {
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   gb.registers[AF] &= 0xFF00
   gb.registers[AF] |= GB_SUBTRACT_FLAG
   if (a == value) {
@@ -949,73 +949,73 @@ fn cpAValue(gb: &mut GB, value: u8) {
 }
 
 fn addAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   addAValue(gb, v)
 }
 fn adcAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   adcAValue(gb, v, false)
 }
 fn subAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   subAValue(gb, v)
 }
 fn sbcAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   sbcAValue(gb, v, false)
 }
 fn andAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   andAValue(gb, v)
 }
 fn xorAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   xorAValue(gb, v)
 }
 fn orAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   orAValue(gb, v)
 }
 fn cpAR(gb: &mut GB, opcode: u8) {
-  var v: u8 = getSrcValue(gb, opcode)
+  const v: u8 = getSrcValue(gb, opcode)
   cpAValue(gb, v)
 }
 
 fn addAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   addAValue(gb, v)
 }
 fn adcAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   adcAValue(gb, v, true)
 }
 fn subAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   subAValue(gb, v)
 }
 fn sbcAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   sbcAValue(gb, v, true)
 }
 fn andAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   andAValue(gb, v)
 }
 fn xorAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   xorAValue(gb, v)
 }
 fn orAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   orAValue(gb, v)
 }
 fn cpAD8(gb: &mut GB, opcode: u8) {
-  var v: u8 = cycleReadPc(gb)
+  const v: u8 = cycleReadPc(gb)
   cpAValue(gb, v)
 }
 
 fn halt(gb: &mut GB, opcode: u8) {
-  var pc: u16 = gb.registers[PC]
+  const pc: u16 = gb.registers[PC]
   cycleRead(gb, pc)
   gb.u.pendingCycles = 0
 
@@ -1036,10 +1036,10 @@ fn halt(gb: &mut GB, opcode: u8) {
 }
 
 fn popRr(gb: &mut GB, opcode: u8) {
-  var registerId: u8 = ((opcode >> 4) + 1) & 3
-  var lo: u8 = popByte(gb)
+  const registerId: u8 = ((opcode >> 4) + 1) & 3
+  const lo: u8 = popByte(gb)
   gb.registers[registerId] = lo
-  var hi: u8 = popByte(gb)
+  const hi: u8 = popByte(gb)
   gb.registers[registerId] |= hi << 8
   gb.registers[AF] &= 0xFFF0 // Make sure we don't set impossible flags on F! See Blargg's PUSH AF test.
 }
@@ -1068,11 +1068,11 @@ fn callCcA16(gb: &mut GB, opcode: u8) {
   if (conditionCode(gb, opcode)) {
     cycleOamBug(gb, GB_REGISTER_SP)
     {
-      var pushed: u8 = gb.registers[PC] >> 8
+      const pushed: u8 = gb.registers[PC] >> 8
       pushByte(gb, pushed)
     }
     {
-      var pushed: u8 = gb.registers[PC] & 0xFF
+      const pushed: u8 = gb.registers[PC] & 0xFF
       pushByte(gb, pushed)
     }
     gb.registers[PC] = addr
@@ -1081,13 +1081,13 @@ fn callCcA16(gb: &mut GB, opcode: u8) {
 
 fn pushRr(gb: &mut GB, opcode: u8) {
   cycleOamBug(gb, GB_REGISTER_SP)
-  var registerId: u8 = ((opcode >> 4) + 1) & 3
+  const registerId: u8 = ((opcode >> 4) + 1) & 3
   {
-    var pushed: u8 = (gb.registers[registerId]) >> 8
+    const pushed: u8 = (gb.registers[registerId]) >> 8
     pushByte(gb, pushed)
   }
   {
-    var pushed: u8 = (gb.registers[registerId])&0xFF
+    const pushed: u8 = (gb.registers[registerId])&0xFF
     pushByte(gb, pushed)
   }
 }
@@ -1095,20 +1095,20 @@ fn pushRr(gb: &mut GB, opcode: u8) {
 fn rst(gb: &mut GB, opcode: u8) {
   cycleOamBug(gb, GB_REGISTER_SP)
   {
-    var pushed: u8 = gb.registers[PC] >> 8
+    const pushed: u8 = gb.registers[PC] >> 8
     pushByte(gb, pushed)
   }
   {
-    var pushed: u8 = gb.registers[PC] & 0xFF
+    const pushed: u8 = gb.registers[PC] & 0xFF
     pushByte(gb, pushed)
   }
   gb.registers[PC] = opcode ^ 0xC7
 }
 
 fn ret(gb: &mut GB, opcode: u8) {
-  var lo: u8 = popByte(gb)
+  const lo: u8 = popByte(gb)
   gb.registers[PC] = lo
-  var hi: u8 = popByte(gb)
+  const hi: u8 = popByte(gb)
   gb.registers[PC] |= hi << 8
   cycleNoAccess(gb)
 }
@@ -1132,45 +1132,45 @@ fn callA16(gb: &mut GB, opcode: u8) {
   addr |= (cycleReadPc(gb) << 8)
   cycleOamBug(gb, GB_REGISTER_SP)
   {
-    var pushed: u8 = gb.registers[PC] >> 8
+    const pushed: u8 = gb.registers[PC] >> 8
     pushByte(gb, pushed)
   }
   {
-    var pushed: u8 = gb.registers[PC] & 0xFF
+    const pushed: u8 = gb.registers[PC] & 0xFF
     pushByte(gb, pushed)
   }
   gb.registers[PC] = addr
 }
 
 fn ldDa8A(gb: &mut GB, opcode: u8) {
-  var temp: u8 = cycleReadPc(gb)
-  var a: u8 = gb.registers[AF] >> 8
+  const temp: u8 = cycleReadPc(gb)
+  const a: u8 = gb.registers[AF] >> 8
   cycleWrite(gb, 0xFF00 + temp, a)
 }
 
 fn ldADa8(gb: &mut GB, opcode: u8) {
   gb.registers[AF] &= 0xFF
-  var temp: u8 = cycleReadPc(gb)
-  var v: u8 = cycleRead(gb, 0xFF00 + temp)
+  const temp: u8 = cycleReadPc(gb)
+  const v: u8 = cycleRead(gb, 0xFF00 + temp)
   gb.registers[AF] |= v << 8
 }
 
 fn ldDcA(gb: &mut GB, opcode: u8) {
-  var addr: u16 = 0xFF00 + (gb.registers[BC] & 0xFF)
-  var a: u8 = gb.registers[AF] >> 8
+  const addr: u16 = 0xFF00 + (gb.registers[BC] & 0xFF)
+  const a: u8 = gb.registers[AF] >> 8
   cycleWrite(gb, addr, a)
 }
 
 fn ldADc(gb: &mut GB, opcode: u8) {
   gb.registers[AF] &= 0xFF
-  var addr: u16 = 0xFF00 + (gb.registers[BC] & 0xFF)
-  var v: u8 = cycleRead(gb, addr)
+  const addr: u16 = 0xFF00 + (gb.registers[BC] & 0xFF)
+  const v: u8 = cycleRead(gb, addr)
   gb.registers[AF] |= v << 8
 }
 
 fn addSpR8(gb: &mut GB, opcode: u8) {
-  var sp: u16 = gb.registers[SP]
-  var offset: i16 = @cast<i8>(cycleReadPc(gb))
+  const sp: u16 = gb.registers[SP]
+  const offset: i16 = @cast<i8>(cycleReadPc(gb))
   cycleNoAccess(gb)
   cycleNoAccess(gb)
   gb.registers[SP] += offset
@@ -1194,7 +1194,7 @@ fn jpHl(gb: &mut GB, opcode: u8) {
 fn ldDa16A(gb: &mut GB, opcode: u8) {
   var addr: u16 = cycleReadPc(gb)
   addr |= cycleReadPc(gb) << 8
-  var a: u8 = gb.registers[AF] >> 8
+  const a: u8 = gb.registers[AF] >> 8
   cycleWrite(gb, addr, a)
 }
 
@@ -1202,7 +1202,7 @@ fn ldADa16(gb: &mut GB, opcode: u8) {
   gb.registers[AF] &= 0xFF
   var addr: u16 = cycleReadPc(gb)
   addr |= cycleReadPc(gb) << 8
-  var v: u8 = cycleRead(gb, addr)
+  const v: u8 = cycleRead(gb, addr)
   gb.registers[AF] |= v << 8
 }
 
@@ -1220,7 +1220,7 @@ fn ei(gb: &mut GB, opcode: u8) {
 
 fn ldHlSpR8(gb: &mut GB, opcode: u8) {
   gb.registers[AF] &= 0xFF00
-  var offset: i16 = @cast<i8>(cycleReadPc(gb))
+  const offset: i16 = @cast<i8>(cycleReadPc(gb))
   cycleNoAccess(gb)
   gb.registers[HL] = gb.registers[SP] + offset
 
@@ -1239,8 +1239,8 @@ fn ldSpHl(gb: &mut GB, opcode: u8) {
 }
 
 fn rlcR(gb: &mut GB, opcode: u8) {
-  var value: u8 = getSrcValue(gb, opcode)
-  var carry: bool = (value & 0x80) != 0
+  const value: u8 = getSrcValue(gb, opcode)
+  const carry: bool = (value & 0x80) != 0
   gb.registers[AF] &= 0xFF00
   setSrcValue(gb, opcode, (value << 1) | carry)
   if (carry) {
@@ -1253,7 +1253,7 @@ fn rlcR(gb: &mut GB, opcode: u8) {
 
 fn rrcR(gb: &mut GB, opcode: u8) {
   var value: u8 = getSrcValue(gb, opcode)
-  var carry: bool = (value & 0x01) != 0
+  const carry: bool = (value & 0x01) != 0
   gb.registers[AF] &= 0xFF00
   value = (value >> 1) | (carry << 7)
   setSrcValue(gb, opcode, value)
@@ -1267,8 +1267,8 @@ fn rrcR(gb: &mut GB, opcode: u8) {
 
 fn rlR(gb: &mut GB, opcode: u8) {
   var value: u8 = getSrcValue(gb, opcode)
-  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
-  var bit7: bool = (value & 0x80) != 0
+  const carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  const bit7: bool = (value & 0x80) != 0
 
   gb.registers[AF] &= 0xFF00
   value = (value << 1) | carry
@@ -1283,8 +1283,8 @@ fn rlR(gb: &mut GB, opcode: u8) {
 
 fn rrR(gb: &mut GB, opcode: u8) {
   var value: u8 = getSrcValue(gb, opcode)
-  var carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
-  var bit1: bool = (value & 0x1) != 0
+  const carry: bool = (gb.registers[AF] & GB_CARRY_FLAG) != 0
+  const bit1: bool = (value & 0x1) != 0
 
   gb.registers[AF] &= 0xFF00
   value = (value >> 1) | (carry << 7)
@@ -1298,8 +1298,8 @@ fn rrR(gb: &mut GB, opcode: u8) {
 }
 
 fn slaR(gb: &mut GB, opcode: u8) {
-  var value: u8 = getSrcValue(gb, opcode)
-  var carry: bool = (value & 0x80) != 0
+  const value: u8 = getSrcValue(gb, opcode)
+  const carry: bool = (value & 0x80) != 0
   gb.registers[AF] &= 0xFF00
   setSrcValue(gb, opcode, (value << 1))
   if (carry) {
@@ -1312,7 +1312,7 @@ fn slaR(gb: &mut GB, opcode: u8) {
 
 fn sraR(gb: &mut GB, opcode: u8) {
   var value: u8 = getSrcValue(gb, opcode)
-  var bit7: u8 = value & 0x80
+  const bit7: u8 = value & 0x80
   gb.registers[AF] &= 0xFF00
   if (value & 1) {
     gb.registers[AF] |= GB_CARRY_FLAG
@@ -1325,7 +1325,7 @@ fn sraR(gb: &mut GB, opcode: u8) {
 }
 
 fn srlR(gb: &mut GB, opcode: u8) {
-  var value: u8 = getSrcValue(gb, opcode)
+  const value: u8 = getSrcValue(gb, opcode)
   gb.registers[AF] &= 0xFF00
   setSrcValue(gb, opcode, (value >> 1))
   if (value & 1) {
@@ -1337,7 +1337,7 @@ fn srlR(gb: &mut GB, opcode: u8) {
 }
 
 fn swapR(gb: &mut GB, opcode: u8) {
-  var value: u8 = getSrcValue(gb, opcode)
+  const value: u8 = getSrcValue(gb, opcode)
   gb.registers[AF] &= 0xFF00
   setSrcValue(gb, opcode, (value >> 4) | (value << 4))
   if (!value) {
@@ -1346,8 +1346,8 @@ fn swapR(gb: &mut GB, opcode: u8) {
 }
 
 fn bitR(gb: &mut GB, opcode: u8) {
-  var value: u8 = getSrcValue(gb, opcode)
-  var bit: u8 = 1 << ((opcode >> 3) & 7)
+  const value: u8 = getSrcValue(gb, opcode)
+  const bit: u8 = 1 << ((opcode >> 3) & 7)
   if ((opcode & 0xC0) == 0x40) { // Bit
     gb.registers[AF] &= 0xFF00 | GB_CARRY_FLAG
     gb.registers[AF] |= GB_HALF_CARRY_FLAG
@@ -1362,7 +1362,7 @@ fn bitR(gb: &mut GB, opcode: u8) {
 }
 
 fn cbPrefix(gb: &mut GB, opcodeIn: u8) {
-  var opcode: u8 = cycleReadPc(gb)
+  const opcode: u8 = cycleReadPc(gb)
   switch (opcode >> 3) {
     case 0: rlcR(gb, opcode)
       break
@@ -1578,12 +1578,12 @@ pub fn cpuRun(gb: &mut GB) {
   var interruptQueue: u8 = gb.interruptEnable & gb.ioRegisters[GB_IO_IF] & 0x1F
 
   if (gb.halted) {
-    var haltCycles: u8 = (isCgb(gb) || gb.justHalted) ? 4 : 2
+    const haltCycles: u8 = (isCgb(gb) || gb.justHalted) ? 4 : 2
     advanceCycles(gb, haltCycles)
   }
   gb.justHalted = false
 
-  var effectiveIme: bool = gb.ime
+  const effectiveIme: bool = gb.ime
   if (gb.imeToggle) {
     gb.ime = !gb.ime
     gb.imeToggle = false
@@ -1613,23 +1613,23 @@ pub fn cpuRun(gb: &mut GB) {
     cycleReadPc(gb)
     cycleOamBug(gb, GB_REGISTER_PC)
     gb.registers[PC]--
-    var sp: u16 = gb.registers[SP]
+    const sp: u16 = gb.registers[SP]
     triggerOamBug(gb, sp) // Todo: test T-cycle timing
     cycleNoAccess(gb)
 
     {
-      var pushed: u8 = (gb.registers[PC]) >> 8
+      const pushed: u8 = (gb.registers[PC]) >> 8
       pushByte(gb, pushed)
     }
     interruptQueue = gb.interruptEnable
 
     if (gb.registers[SP] == GB_IO_IF + 0xFF00 + 1) {
       gb.registers[SP]--
-      var pcLow: u8 = (gb.registers[PC])&0xFF
+      const pcLow: u8 = (gb.registers[PC])&0xFF
       interruptQueue &= cycleWriteIf(gb, pcLow)
     } else {
       {
-        var pushed: u8 = (gb.registers[PC])&0xFF
+        const pushed: u8 = (gb.registers[PC])&0xFF
         pushByte(gb, pushed)
       }
       interruptQueue &= (gb.ioRegisters[GB_IO_IF])&0x1F
@@ -1653,13 +1653,13 @@ pub fn cpuRun(gb: &mut GB) {
   }
   // Run mode
   else if (!gb.halted) {
-    var opcode: u8 = cycleReadPc(gb)
+    const opcode: u8 = cycleReadPc(gb)
     if (gb.hdmaOn) {
       hdmaRun(gb)
     }
     if (gb.u.hasExecutionCallback) {
-      var cb = gb.u.executionCallback
-      var pc: u16 = gb.registers[PC] - 1
+      const cb = gb.u.executionCallback
+      const pc: u16 = gb.registers[PC] - 1
       cb(gb, pc, opcode)
     }
     if (gb.haltBug) {

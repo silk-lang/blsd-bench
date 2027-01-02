@@ -13,13 +13,13 @@ const I64_MAX: u64 = 9223372036854775807
 /// Parses one decimal field ending at `end`. Returns false on any error.
 fn parseField(d: &[u8], pos: &mut usize, end: u8, out: &mut i64) -> bool {
   var i = *pos
-  var neg = i < d.len && d[i] == '-'
+  const neg = i < d.len && d[i] == '-'
   if (neg) i++
-  var limit = neg ? I64_MAX + 1 : I64_MAX
+  const limit = neg ? I64_MAX + 1 : I64_MAX
   var mag: u64 = 0
-  var start = i
+  const start = i
   while (i < d.len && d[i] >= '0' && d[i] <= '9') {
-    var dig = @cast<u64>(d[i] - '0')
+    const dig = @cast<u64>(d[i] - '0')
     if (mag > (limit - dig) / 10) return false
     mag = mag * 10 + dig
     i++
@@ -38,7 +38,7 @@ pub fn parseKey(s: str, out: &mut i64) -> bool {
   for (var i: usize = 0; i < s.len; i++) buf[i] = s[i]
   buf[s.len] = '\n'
   var pos: usize = 0
-  var d = buf[0..s.len + 1]
+  const d = buf[0..s.len + 1]
   return parseField(d, &mut pos, '\n', out) && pos == s.len + 1
 }
 
@@ -54,7 +54,7 @@ fn csvFail(a: AllocRef, t: u32, line: u64, msg: str) -> Fail {
 
 /// Reads the CSV at path and inserts its rows into table t in file order.
 pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool, Fail> {
-  var buf = match fs.readFile(a, path) {
+  const buf = match fs.readFile(a, path) {
     .Ok(b) => b,
     .Err(_) => {
       var f = fail(a, 2, "io: cannot read ")
@@ -62,9 +62,9 @@ pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool, 
       return .Err(f)
     },
   }
-  var d = buf.asBytes()
-  var header = t == 0 ? CUSTOMERS_HEADER : ORDERS_HEADER
-  var cols = tableCols(t)
+  const d = buf.asBytes()
+  const header = t == 0 ? CUSTOMERS_HEADER : ORDERS_HEADER
+  const cols = tableCols(t)
   if (d.len < header.len) return .Err(csvFail(a, t, 1, "bad header"))
   for (var i: usize = 0; i < header.len; i++) {
     if (d[i] != header[i]) return .Err(csvFail(a, t, 1, "bad header"))
@@ -76,7 +76,7 @@ pub fn insertCsv(a: AllocRef, tr: &mut Tree, t: u32, path: str) -> Result<bool, 
   while (pos < d.len) {
     line++
     for (var c: usize = 0; c < cols; c++) {
-      var end: u8 = (c == cols - 1) ? '\n' : ','
+      const end: u8 = (c == cols - 1) ? '\n' : ','
       if (!parseField(d, &mut pos, end, &mut r.v[c])) return .Err(csvFail(a, t, line, "bad field"))
     }
     if (r.v[0] < 1) return .Err(csvFail(a, t, line, "id must be positive"))

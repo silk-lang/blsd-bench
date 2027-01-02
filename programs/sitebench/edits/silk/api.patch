@@ -6,8 +6,8 @@
  
 -fn renderBlock(out: &mut Body, p: &Page, i: usize) {
 +fn renderBlock(out: &mut Body, p: &Page, i: usize, selfLink: bool) {
-   var doc = &p.doc
-   var nd = doc.node(i)
+   const doc = &p.doc
+   const nd = doc.node(i)
    if (nd.kind == Kind.Heading) {
 @@ -22,6 +22,11 @@
      _ = out.html.pushStr(" id=\"")
@@ -68,7 +68,7 @@
 @@ -324,7 +324,7 @@
      if (pi != NONE) {
        apply(&mut pages.asMutSlice()[pi], &mut res)
-       var fm = &mut all.asMutSlice()[pubs[k]]
+       const fm = &mut all.asMutSlice()[pubs[k]]
 -      renderBody(&mut fm.body, &pages.asSlice()[pi])
 +      renderBody(&mut fm.body, &pages.asSlice()[pi], true)
        fm.hasBody = true

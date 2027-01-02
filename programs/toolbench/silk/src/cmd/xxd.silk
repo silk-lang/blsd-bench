@@ -28,7 +28,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var haveC = false
   var cArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "prc:")
+    const c = opts.next(&mut o, args, "prc:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'p') plain = true
@@ -40,17 +40,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var cols: usize = plain ? 30 : 16
   if (haveC) {
-    var v = numconv.parsePositive(cArg)
+    const v = numconv.parsePositive(cArg)
     if (v < 0) return diag.usage("invalid number: ", cArg)
     cols = @cast<usize>(v)
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var a = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var out = ByteBuf.new(a)
   if (rev) {
     var digits = ByteBuf.new(a)
@@ -68,8 +68,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
     } else {
       var pos: usize = 0
       while (pos < d.len) {
-        var e = lines.endOf(d, pos)
-        var line = lines.chomp(d[pos..e])
+        const e = lines.endOf(d, pos)
+        const line = lines.chomp(d[pos..e])
         pos = e
         var k: usize = 0
         var found = false
@@ -81,7 +81,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
           k++
         }
         if (!found) continue
-        var rest = line[k + 2..line.len]
+        const rest = line[k + 2..line.len]
         var end = rest.len
         var j: usize = 0
         while (j + 1 < rest.len) {
@@ -107,11 +107,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
     stream.write(out.asBytes())
     return 0
   }
-  var hexd: str<'static> = "0123456789abcdef"
+  const hexd: str<'static> = "0123456789abcdef"
   if (plain) {
     var i: usize = 0
     while (i < d.len) {
-      var e = d.len - i > cols ? i + cols : d.len
+      const e = d.len - i > cols ? i + cols : d.len
       while (i < e) {
         stream.byte(hexd[@cast<usize>(d[i] >> 4)])
         stream.byte(hexd[@cast<usize>(d[i] & 15)])
@@ -121,17 +121,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
     return 0
   }
-  var width = 2 * cols + (cols + 1) / 2
+  const width = 2 * cols + (cols + 1) / 2
   var i: usize = 0
   while (i < d.len) {
-    var e = d.len - i > cols ? i + cols : d.len
+    const e = d.len - i > cols ? i + cols : d.len
     out.clear()
     numconv.pushRadix(&mut out, @cast<u64>(i), 16, 8, false)
     _ = out.pushStr(": ")
-    var start = out.len()
+    const start = out.len()
     var k: usize = 0
     while (i + k < e) {
-      var b = d[i + k]
+      const b = d[i + k]
       _ = out.push(hexd[@cast<usize>(b >> 4)])
       _ = out.push(hexd[@cast<usize>(b & 15)])
       if (k % 2 == 1) _ = out.push(' ')
@@ -141,7 +141,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     _ = out.push(' ')
     k = i
     while (k < e) {
-      var b = d[k]
+      const b = d[k]
       _ = out.push(b >= 0x20 && b <= 0x7E ? b : '.')
       k++
     }

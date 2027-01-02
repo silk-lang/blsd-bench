@@ -65,9 +65,9 @@ fn parseUint(a: AllocRef, s: str, lo: u64, hi: u64, opt: str) -> Result<u64, Fai
   var v: u64 = 0
   var over = false
   for (var i: usize = 0; i < s.len; i++) {
-    var c = s[i]
+    const c = s[i]
     if (c < '0' || c > '9') return .Err(usageFailArg(a, "bad value for ", opt))
-    var dgt = @cast<u64>(c - '0')
+    const dgt = @cast<u64>(c - '0')
     if (v > (18446744073709551615u64 - dgt) / 10) {
       over = true
     } else {
@@ -84,7 +84,7 @@ fn startsWithDashes(s: str) -> bool {
 
 /// Parses the arguments after the command word (reference/rayb.py order).
 fn parseArgs<'a>(a: AllocRef, cmd: u32, av: &[str<'a>]) -> Result<Options<'a>, Fail> {
-  var npos: usize = cmd == CMD_TRACE ? 2 : 1
+  const npos: usize = cmd == CMD_TRACE ? 2 : 1
   if (av.len < npos) return .Err(usageFail(a, "missing path argument"))
   for (var k: usize = 0; k < npos; k++) {
     if (startsWithDashes(av[k])) return .Err(usageFail(a, "missing path argument"))
@@ -96,8 +96,8 @@ fn parseArgs<'a>(a: AllocRef, cmd: u32, av: &[str<'a>]) -> Result<Options<'a>, F
   var seen: [8]bool = { false, false, false, false, false, false, false, false }
   var i = npos
   while (i < av.len) {
-    var k = av[i]
-    var slot = optionSlot(k)
+    const k = av[i]
+    const slot = optionSlot(k)
     if (!optionAllowed(cmd, slot)) return .Err(usageFailArg(a, "unknown option ", k))
     if (seen[slot]) return .Err(usageFailArg(a, "duplicate option ", k))
     seen[slot] = true
@@ -108,7 +108,7 @@ fn parseArgs<'a>(a: AllocRef, cmd: u32, av: &[str<'a>]) -> Result<Options<'a>, F
       continue
     }
     if (i + 1 >= av.len) return .Err(usageFailArg(a, "missing value for ", k))
-    var val = av[i + 1]
+    const val = av[i + 1]
     if (slot == OPT_OUT) {
       o.out = val
     } else if (slot == OPT_WORKERS) {
@@ -154,7 +154,7 @@ fn newTimer() -> Timer {
 
 /// Adds the time from the previous lap to `at` to stage `stage`.
 fn lapAt(tm: &mut Timer, stage: u32, at: Instant) {
-  var ns = at.since(tm.last).ns
+  const ns = at.since(tm.last).ns
   if (stage == ST_PARSE) tm.parse += ns
   if (stage == ST_BUILD) tm.build += ns
   if (stage == ST_WORK) tm.work += ns
@@ -168,10 +168,10 @@ fn lap(tm: &mut Timer, stage: u32) {
 
 /// Appends ns as milliseconds with 3 decimals.
 fn pushMs(m: &mut ByteBuf, ns: u64) {
-  var us = ns / 1000
+  const us = ns / 1000
   _ = m.pushU64(us / 1000)
   _ = m.push('.')
-  var f = us % 1000
+  const f = us % 1000
   if (f < 100) { _ = m.push('0') }
   if (f < 10) { _ = m.push('0') }
   _ = m.pushU64(f)
@@ -195,7 +195,7 @@ fn oom(a: AllocRef, path: str) -> Fail {
 }
 
 fn readScene(a: AllocRef, path: str) -> Result<Scene, Fail> {
-  var data = match fs.readFile(a, path) {
+  const data = match fs.readFile(a, path) {
     .Ok(b) => b,
     .Err(_) => { return .Err(ioFail(a, path, "cannot read")) },
   }
@@ -229,11 +229,11 @@ fn statsLine(a: AllocRef, rays: u64, hits: u64, withHits: bool, ctr: &Counters) 
 
 fn cmdRender(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
   var tm = newTimer()
-  var o = try parseArgs(a, CMD_RENDER, av)
-  var sc = try readScene(a, o.scene)
+  const o = try parseArgs(a, CMD_RENDER, av)
+  const sc = try readScene(a, o.scene)
   lap(&mut tm, ST_PARSE)
   var st = newRenderStats()
-  var img = match render(a, &sc, o.spp, o.depth, o.seed, o.workers, &mut st) {
+  const img = match render(a, &sc, o.spp, o.depth, o.seed, o.workers, &mut st) {
     .Ok(b) => b,
     .Err(_) => { return .Err(oom(a, o.out)) },
   }
@@ -270,16 +270,16 @@ fn cmdRender(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
 
 fn cmdBuild(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
   var tm = newTimer()
-  var o = try parseArgs(a, CMD_BUILD, av)
-  var sc = try readScene(a, o.scene)
+  const o = try parseArgs(a, CMD_BUILD, av)
+  const sc = try readScene(a, o.scene)
   lap(&mut tm, ST_PARSE)
-  var prims = sc.prims.asSlice()
-  var tree = match buildBvh(a, prims) {
+  const prims = sc.prims.asSlice()
+  const tree = match buildBvh(a, prims) {
     .Ok(t) => t,
     .Err(_) => { return .Err(oom(a, o.out)) },
   }
   lap(&mut tm, ST_BUILD)
-  var text = match summary(a, prims.len, &tree) {
+  const text = match summary(a, prims.len, &tree) {
     .Ok(t) => t,
     .Err(_) => { return .Err(oom(a, o.out)) },
   }
@@ -300,27 +300,27 @@ fn cmdBuild(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
 /// buildDone: set when the BVH/geometry setup is done and tracing starts.
 fn traceAll(a: AllocRef, sc: &Scene, data: &[u8], n: usize, brute: bool, ctr: &mut Counters, hits: &mut u64, buildDone: &mut Instant) -> Result<ByteBuf, AllocError> {
   var out = try newHits(a, n)
-  var prims = sc.prims.asSlice()
+  const prims = sc.prims.asSlice()
   if (brute) {
     var idv = try Vec<u32>.withCapacity(a, prims.len)
     for (var k: usize = 0; k < prims.len; k++) try idv.push(@cast<u32>(k))
-    var gv = try makeGeometry(a, prims, idv.asSlice())
-    var geo = gv.asSlice()
+    const gv = try makeGeometry(a, prims, idv.asSlice())
+    const geo = gv.asSlice()
     *buildDone = Instant.now()
     for (var r: usize = 0; r < n; r++) {
-      var h = closestBrute(geo, rayOrigin(data, r), rayDirection(data, r), ctr)
+      const h = closestBrute(geo, rayOrigin(data, r), rayDirection(data, r), ctr)
       if (h.id >= 0) *hits += 1
       try pushHit(&mut out, h.id, h.t)
     }
   } else {
-    var tree = try buildBvh(a, prims)
-    var gv = try makeGeometry(a, prims, tree.order.asSlice())
-    var geo = gv.asSlice()
-    var nodes = tree.nodes.asSlice()
+    const tree = try buildBvh(a, prims)
+    const gv = try makeGeometry(a, prims, tree.order.asSlice())
+    const geo = gv.asSlice()
+    const nodes = tree.nodes.asSlice()
     var tr = try newTracer(a, &tree)
     *buildDone = Instant.now()
     for (var r: usize = 0; r < n; r++) {
-      var h = closestBvh(nodes, geo, &mut tr, rayOrigin(data, r), rayDirection(data, r), ctr)
+      const h = closestBvh(nodes, geo, &mut tr, rayOrigin(data, r), rayDirection(data, r), ctr)
       if (h.id >= 0) *hits += 1
       try pushHit(&mut out, h.id, h.t)
     }
@@ -330,20 +330,20 @@ fn traceAll(a: AllocRef, sc: &Scene, data: &[u8], n: usize, brute: bool, ctr: &m
 
 fn cmdTrace(a: AllocRef, av: &[str]) -> Result<bool, Fail> {
   var tm = newTimer()
-  var o = try parseArgs(a, CMD_TRACE, av)
-  var sc = try readScene(a, o.scene)
-  var rb = match fs.readFile(a, o.rays) {
+  const o = try parseArgs(a, CMD_TRACE, av)
+  const sc = try readScene(a, o.scene)
+  const rb = match fs.readFile(a, o.rays) {
     .Ok(b) => b,
     .Err(_) => { return .Err(ioFail(a, o.rays, "cannot read")) },
   }
-  var data = rb.asBytes()
-  var n = checkRays(data)
+  const data = rb.asBytes()
+  const n = checkRays(data)
   if (n < 0) return .Err(parseFail(a, o.rays, 0, "bad ray file"))
   lap(&mut tm, ST_PARSE)
   var ctr = newCounters()
   var hits: u64 = 0
   var buildDone = Instant.now()
-  var out = match traceAll(a, &sc, data, @cast<usize>(n), o.brute, &mut ctr, &mut hits, &mut buildDone) {
+  const out = match traceAll(a, &sc, data, @cast<usize>(n), o.brute, &mut ctr, &mut hits, &mut buildDone) {
     .Ok(b) => b,
     .Err(_) => { return .Err(oom(a, o.out)) },
   }

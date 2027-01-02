@@ -18,7 +18,7 @@ pub struct Frame {
 
 
 fn findFrame(frames: &Vec<Frame>, f: u8) -> Frame {
-  var fs = frames.asSlice()
+  const fs = frames.asSlice()
   var i = fs.len
   while (i > 0) {
     i--
@@ -76,12 +76,12 @@ fn truthy(f: u8, fr: Frame, conf: &Config, pages: &[Facts], nav: &[usize], body:
 
 /// Renders the node list starting at first of template t.
 pub fn render(ts: &Templates, t: usize, first: usize, frames: &mut Vec<Frame>, conf: &Config, pages: &[Facts], nav: &[usize], body: &[u8], toc: &[u8], out: &mut ByteBuf) {
-  var tp = ts.tpl(t)
-  var src = tp.src.asBytes()
-  var nodes = tp.nodes.asSlice()
+  const tp = ts.tpl(t)
+  const src = tp.src.asBytes()
+  const nodes = tp.nodes.asSlice()
   var i = first
   while (i != NONE) {
-    var nd = nodes[i]
+    const nd = nodes[i]
     if (nd.kind == TKind.Lit) {
       _ = out.pushBytes(slice(src, nd.text))
     } else if (nd.kind == TKind.Var) {
@@ -93,9 +93,9 @@ pub fn render(ts: &Templates, t: usize, first: usize, frames: &mut Vec<Frame>, c
         render(ts, t, nd.firstElse, frames, conf, pages, nav, body, toc, out)
       }
     } else if (nd.kind == TKind.Each) {
-      var fr = findFrame(frames, nd.field)
+      const fr = findFrame(frames, nd.field)
       if (nd.field == F_TAGS) {
-        var n = tagCount(pages, fr)
+        const n = tagCount(pages, fr)
         for (var k: usize = 0; k < n; k++) {
           _ = frames.push({ .scope = S_TAG, .page = fr.page, .tag = k })
           render(ts, t, nd.firstChild, frames, conf, pages, nav, body, toc, out)

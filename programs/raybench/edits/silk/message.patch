@@ -1,6 +1,6 @@
 --- a/main.silk
 +++ b/main.silk
-@@ -22,7 +22,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
+@@ -22,7 +22,7 @@
    match run(a, rest) {
      .Ok(_) => { return 0 },
      .Err(f) => {

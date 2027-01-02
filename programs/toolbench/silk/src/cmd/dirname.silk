@@ -6,10 +6,10 @@ import lib.stream
 pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   if (opts.next(&mut o, args, "") != -1) return 2
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var name = args[o.index]
+  const name = args[o.index]
   var e = name.len
   while (e > 0 && name[e - 1] == '/') e--
   if (name.len > 0 && e == 0) {

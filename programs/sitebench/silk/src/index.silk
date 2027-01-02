@@ -41,16 +41,16 @@ fn isWordByte(c: u8) -> bool {
 }
 
 fn internIn(a: AllocRef, map: &mut HashMap<str, usize>, texts: &mut Vec<ByteBuf>, stamp: &mut Vec<u64>, val: &mut Vec<u64>, w: &[u8]) -> usize {
-  var k: str = w
+  const k: str = w
   match map.get(&k) {
     .Some(v) => { return *v },
     .None => {},
   }
-  var id = texts.len()
+  const id = texts.len()
   var b = ByteBuf.new(a)
   _ = b.pushBytes(w)
   _ = texts.push(b)
-  var key = keyText(texts.asSlice()[id].asBytes())
+  const key = keyText(texts.asSlice()[id].asBytes())
   _ = map.insert(key, id)
   _ = stamp.push(0)
   _ = val.push(0)
@@ -78,7 +78,7 @@ impl Terms {
   }
 
   fn addWord(self: &mut Self, a: AllocRef, g: u64, out: &mut Vec<TermCount>) {
-    var id = internIn(a, &mut self.map, &mut self.texts, &mut self.stamp, &mut self.val, self.word.asBytes())
+    const id = internIn(a, &mut self.map, &mut self.texts, &mut self.stamp, &mut self.val, self.word.asBytes())
     if (self.stamp.asSlice()[id] != g) {
       self.stamp.asMutSlice()[id] = g
       self.val.asMutSlice()[id] = @cast<u64>(out.len())
@@ -90,17 +90,17 @@ impl Terms {
 
   /// Appends the term counts of a parsed page (first occurrence order).
   pub fn pageTerms(self: &mut Self, a: AllocRef, p: &Page, out: &mut Vec<TermCount>) {
-    var g = self.nextGen()
-    var n = p.doc.nodes.len()
+    const g = self.nextGen()
+    const n = p.doc.nodes.len()
     for (var i: usize = 1; i < n; i++) {
-      var nd = p.doc.nodes.at(i)
+      const nd = p.doc.nodes.at(i)
       if (nd.kind != Kind.Heading && nd.kind != Kind.Paragraph) continue
       self.text.clear()
       inlineText(&p.doc, nd.inl, true, &mut self.text)
-      var tl = self.text.len()
+      const tl = self.text.len()
       self.word.clear()
       for (var j: usize = 0; j <= tl; j++) {
-        var c: u8 = j < tl ? self.text.asBytes()[j] : 0
+        const c: u8 = j < tl ? self.text.asBytes()[j] : 0
         if (j < tl && isWordByte(c)) {
           _ = self.word.push(c >= 'A' && c <= 'Z' ? c + 32 : c)
           continue
@@ -114,14 +114,14 @@ impl Terms {
   /// Marks in changed every term whose count differs between old and new
   /// (the terms of one page before and after).
   pub fn markDiff(self: &mut Self, old: &[TermCount], cur: &[TermCount], changed: &mut Vec<bool>) {
-    var g = self.nextGen()
+    const g = self.nextGen()
     for (var i: usize = 0; i < old.len; i++) {
       self.stamp.asMutSlice()[old[i].id] = g
       self.val.asMutSlice()[old[i].id] = old[i].count
     }
-    var cs = changed.asMutSlice()
+    const cs = changed.asMutSlice()
     for (var i: usize = 0; i < cur.len; i++) {
-      var id = cur[i].id
+      const id = cur[i].id
       if (self.stamp.asSlice()[id] != g || self.val.asSlice()[id] != cur[i].count) cs[id] = true
       // Seen in new: old terms not seen here are reported below.
       self.stamp.asMutSlice()[id] = g
@@ -153,24 +153,24 @@ fn byText(x: &Used, y: &Used) -> Ordering {
 /// postings of the published pages in page (URL) order. Returns the number
 /// of distinct terms.
 pub fn writeTerms(a: AllocRef, terms: &Terms, ps: &[Post], out: &mut ByteBuf) -> usize {
-  var nt = terms.count()
+  const nt = terms.count()
   // Postings grouped by term (counting sort keeps page order).
   var start = Vec<usize>.new(a)
   _ = start.pushRepeated(0, nt + 1)
-  var ss = start.asMutSlice()
+  const ss = start.asMutSlice()
   for (var i: usize = 0; i < ps.len; i++) ss[ps[i].term + 1]++
   for (var t: usize = 0; t < nt; t++) ss[t + 1] = ss[t + 1] + ss[t]
   var fill = Vec<usize>.new(a)
   _ = fill.pushSlice(start.asSlice())
   var order = Vec<usize>.new(a)
   _ = order.pushRepeated(0, ps.len)
-  var os = order.asMutSlice()
-  var fs = fill.asMutSlice()
+  const os = order.asMutSlice()
+  const fs = fill.asMutSlice()
   for (var i: usize = 0; i < ps.len; i++) {
     os[fs[ps[i].term]] = i
     fs[ps[i].term]++
   }
-  var st = start.asSlice()
+  const st = start.asSlice()
   var used = Vec<Used>.new(a)
   for (var t: usize = 0; t < nt; t++) {
     if (st[t + 1] == st[t]) continue
@@ -179,16 +179,16 @@ pub fn writeTerms(a: AllocRef, terms: &Terms, ps: &[Post], out: &mut ByteBuf) ->
     _ = used.push({ .text = b, .id = t })
   }
   slice.sortBy<Used>(used.asMutSlice(), byText)
-  var us = used.asSlice()
+  const us = used.asSlice()
   for (var k: usize = 0; k < us.len; k++) {
     if (k > 0) { _ = out.pushStr(",\n") }
     _ = out.push('[')
     jsonString(out, us[k].text.asBytes())
     _ = out.pushStr(",[")
-    var id = us[k].id
+    const id = us[k].id
     for (var q: usize = st[id]; q < st[id + 1]; q++) {
       if (q > st[id]) { _ = out.push(',') }
-      var po = ps[order.asSlice()[q]]
+      const po = ps[order.asSlice()[q]]
       _ = out.push('[')
       _ = out.pushU64(@cast<u64>(po.page))
       _ = out.push(',')

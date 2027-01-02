@@ -139,31 +139,31 @@ const CHANNEL_CURVE: [32]u8 = {
 }
 
 fn rgbEncode(gb: &mut GB, r: u8, g: u8, b: u8) -> u32 {
-  var cb = gb.u.rgbEncodeCallback
+  const cb = gb.u.rgbEncodeCallback
   return cb(gb, r, g, b)
 }
 
 pub fn updateDmgPalette(gb: &mut GB) {
   if (!gb.u.hasRgbEncodeCallback || isCgb(gb)) return
   // GB_PALETTE_GREY: {0x00, 0x00, 0x00}, {0x55, ...}, {0xAA, ...}, {0xFF, ...}, {0xFF, ...}
-  var c0: u8 = 0x00
-  var c1: u8 = 0x55
-  var c2: u8 = 0xAA
-  var c3: u8 = 0xFF
-  var c4: u8 = 0xFF
-  var v3 = rgbEncode(gb, c3, c3, c3)
+  const c0: u8 = 0x00
+  const c1: u8 = 0x55
+  const c2: u8 = 0xAA
+  const c3: u8 = 0xFF
+  const c4: u8 = 0xFF
+  const v3 = rgbEncode(gb, c3, c3, c3)
   gb.u.objectPalettesRgb[4] = v3
   gb.u.objectPalettesRgb[0] = v3
   gb.u.backgroundPalettesRgb[0] = v3
-  var v2 = rgbEncode(gb, c2, c2, c2)
+  const v2 = rgbEncode(gb, c2, c2, c2)
   gb.u.objectPalettesRgb[5] = v2
   gb.u.objectPalettesRgb[1] = v2
   gb.u.backgroundPalettesRgb[1] = v2
-  var v1 = rgbEncode(gb, c1, c1, c1)
+  const v1 = rgbEncode(gb, c1, c1, c1)
   gb.u.objectPalettesRgb[6] = v1
   gb.u.objectPalettesRgb[2] = v1
   gb.u.backgroundPalettesRgb[2] = v1
-  var v0 = rgbEncode(gb, c0, c0, c0)
+  const v0 = rgbEncode(gb, c0, c0, c0)
   gb.u.objectPalettesRgb[7] = v0
   gb.u.objectPalettesRgb[3] = v0
   gb.u.backgroundPalettesRgb[3] = v0
@@ -177,7 +177,7 @@ fn fifoClear(fifo: &mut Fifo) {
 }
 
 fn fifoPop(fifo: &mut Fifo) -> FifoItem {
-  var ret: FifoItem = fifo.fifo[fifo.readEnd]
+  const ret: FifoItem = fifo.fifo[fifo.readEnd]
   fifo.readEnd++
   fifo.readEnd &= (GB_FIFO_LENGTH - 1)
   fifo.size--
@@ -213,16 +213,16 @@ fn fifoOverlayObjectRow(fifo: &mut Fifo, lowerIn: u8, upperIn: u8, palette: u8, 
   var lower: u8 = lowerIn
   var upper: u8 = upperIn
   while (fifo.size < GB_FIFO_LENGTH) {
-    var idx: u32 = (fifo.readEnd + fifo.size) & (GB_FIFO_LENGTH - 1)
+    const idx: u32 = (fifo.readEnd + fifo.size) & (GB_FIFO_LENGTH - 1)
     fifo.fifo[idx] = {}
     fifo.size++
   }
 
-  var flipXor: u8 = flipX ? 0 : 0x7
+  const flipXor: u8 = flipX ? 0 : 0x7
 
   for (var i: u32 = 8; i--;) {
-    var pixel: u8 = (lower >> 7) | ((upper >> 7) << 1)
-    var t: u32 = (fifo.readEnd + (i ^ flipXor)) & (GB_FIFO_LENGTH - 1)
+    const pixel: u8 = (lower >> 7) | ((upper >> 7) << 1)
+    const t: u32 = (fifo.readEnd + (i ^ flipXor)) & (GB_FIFO_LENGTH - 1)
     if (pixel != 0 && (fifo.fifo[t].pixel == 0 || fifo.fifo[t].priority > priority)) {
       fifo.fifo[t].pixel = pixel
       fifo.fifo[t].palette = palette
@@ -249,14 +249,14 @@ pub fn displayVblank(gb: &mut GB, typ: u32) {
   if (isCgb(gb) && typ == VBLANK_NORMAL && gb.frameRepeatCountdown > 0 && gb.frameSkipState == GB_FRAMESKIP_LCD_TURNED_ON) {
     // GB_handle_rumble: no rumble callback.
     if (gb.u.hasVblankCallback) {
-      var cb = gb.u.vblankCallback
+      const cb = gb.u.vblankCallback
       cb(gb, VBLANK_REPEAT)
     }
     timingSync(gb)
     return
   }
 
-  var isPpuStopped: bool = !isCgb(gb) && gb.stopped && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)
+  const isPpuStopped: bool = !isCgb(gb) && gb.stopped && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE)
 
   if ((!(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE) || isPpuStopped) || gb.frameSkipState == GB_FRAMESKIP_LCD_TURNED_ON) {
     // LCD is off, set screen to white or black (if LCD is on in stop mode)
@@ -272,7 +272,7 @@ pub fn displayVblank(gb: &mut GB, typ: u32) {
   }
 
   if (gb.u.hasVblankCallback) {
-    var cb = gb.u.vblankCallback
+    const cb = gb.u.vblankCallback
     cb(gb, typ)
   }
   timingSync(gb)
@@ -307,9 +307,9 @@ pub fn convertRgb15(gb: &mut GB, color: u16, forBorder: bool) -> u32 {
 
 pub fn paletteChanged(gb: &mut GB, backgroundPalette: bool, index: u8) {
   if (!gb.u.hasRgbEncodeCallback || !isCgb(gb)) return
-  var base: u32 = backgroundPalette ? BG_PAL_BASE : OBJ_PAL_BASE
-  var color: u16 = gb.oam[base + (index & ~1)] | (gb.oam[base + (index | 1)] << 8)
-  var v = convertRgb15(gb, color, false)
+  const base: u32 = backgroundPalette ? BG_PAL_BASE : OBJ_PAL_BASE
+  const color: u16 = gb.oam[base + (index & ~1)] | (gb.oam[base + (index | 1)] << 8)
+  const v = convertRgb15(gb, color, false)
   if (backgroundPalette) {
     gb.u.backgroundPalettesRgb[index / 2] = v
   } else {
@@ -348,7 +348,7 @@ pub fn statUpdate(gb: &mut GB) {
     gb.ioRegisters[GB_IO_STAT] &= ~3
   }
 
-  var previousInterruptLine: bool = gb.statInterruptLine
+  const previousInterruptLine: bool = gb.statInterruptLine
   // Set LY=LYC bit
   if (gb.lyForComparison != 0xFFFF || (gb.model <= GB_MODEL_CGB_C && !gb.cgbDoubleSpeed)) {
     if (gb.lyForComparison == gb.ioRegisters[GB_IO_LYC]) {
@@ -442,8 +442,8 @@ fn addObjectFromIndex(gb: &mut GB, index: u32) {
     return
   }
 
-  var height16: bool = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_SIZE) != 0
-  var y: i32 = gb.mode2YBus - 16
+  const height16: bool = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_SIZE) != 0
+  const y: i32 = gb.mode2YBus - 16
   // This reverse sorts the visible objects by location and priority
   if (y <= gb.currentLine && y + (height16 ? 16 : 8) > gb.currentLine) {
     var j: u32 = 0
@@ -528,7 +528,7 @@ fn renderPixelIfPossible(gb: &mut GB) {
     }
   }
 
-  var dest: u32 = gb.lcdX + gb.currentLine * WIDTH
+  const dest: u32 = gb.lcdX + gb.currentLine * WIDTH
 
   {
     var pixel: u8 = bgEnabled ? fifoItem.pixel : 0
@@ -570,7 +570,7 @@ fn dmaSync(gb: &mut GB, cycles: &mut u32) {
       if (!gb.cgbDoubleSpeed) {
         offset >>= 1 // Convert to T-cycles
       }
-      var old: u32 = gb.dmaCycles
+      const old: u32 = gb.dmaCycles
       gb.dmaCycles = offset
       dmaRun(gb)
       gb.dmaCycles = old - offset
@@ -594,7 +594,7 @@ fn ppuVramRead(gb: &mut GB, addrIn: u16) -> u8 {
   // TODO: what if both?
   else if (gb.dmaCurrentDest <= 0xA0 && gb.dmaCurrentDest > 0 && (gb.dmaCurrentSrc & 0xE000) == 0x8000) { // TODO: what happens in the last and first M cycles?
     // DMAing from VRAM!
-    var offset: u32 = 1 - (gb.halted || gb.stopped)
+    const offset: u32 = 1 - (gb.halted || gb.stopped)
     if (isCgb(gb)) {
       if (gb.dmaPpuVramConflict) {
         addr = (gb.dmaPpuVramConflictAddr & 0x1FFF) | (addr & 0x2000)
@@ -655,7 +655,7 @@ fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32) {
         map = 0x1C00
       }
 
-      var y: u8 = fetcherY(gb)
+      const y: u8 = fetcherY(gb)
       var x: u8 = 0
       if (gb.wxTriggered) {
         x = gb.windowTileX
@@ -692,7 +692,7 @@ fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32) {
 
       var yFlip: u8 = 0
       var tileAddress: u16 = 0
-      var y: u8 = gb.model > GB_MODEL_CGB_C ? gb.fetcherY : fetcherY(gb)
+      const y: u8 = gb.model > GB_MODEL_CGB_C ? gb.fetcherY : fetcherY(gb)
 
       gb.lastTileset = gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_TILE_SEL
       if (gb.lastTileset) {
@@ -736,7 +736,7 @@ fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32) {
       updateWxGlitch(gb)
 
       var tileAddress: u16 = 0
-      var y: u8 = gb.model > GB_MODEL_CGB_C ? gb.fetcherY : fetcherY(gb)
+      const y: u8 = gb.model > GB_MODEL_CGB_C ? gb.fetcherY : fetcherY(gb)
 
       gb.lastTileset = gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_TILE_SEL
       if (gb.lastTileset) {
@@ -772,7 +772,7 @@ fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32) {
         gb.currentTileData[1] = dataForTileSelGlitch(gb, &mut useGlitched)
       }
       if (!useGlitched) {
-        var v: u8 = ppuVramRead(gb, gb.lastTileDataAddress)
+        const v: u8 = ppuVramRead(gb, gb.lastTileDataAddress)
         gb.currentTileData[1] = v
         gb.dataForSelGlitch = v
       }
@@ -814,7 +814,7 @@ fn advanceFetcherStateMachine(gb: &mut GB, cycles: &mut u32) {
 }
 
 fn getObjectLineAddress(gb: &GB, y: u8, tile: u8, flags: u8) -> u16 {
-  var height16: bool = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_SIZE) != 0
+  const height16: bool = (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_SIZE) != 0
   var tileY: u8 = (gb.currentLine - y) & (height16 ? 0xF : 7)
 
   if (flags & 0x40) { // Flip Y
@@ -845,7 +845,7 @@ struct TileData {
 
 fn getTileData(gb: &GB, tileX: u8, y: u8, map: u16) -> TileData {
   var ret: TileData = {}
-  var currentTile: u8 = gb.u.vram[map + (tileX & 0x1F) + y / 8 * 32]
+  const currentTile: u8 = gb.u.vram[map + (tileX & 0x1F) + y / 8 * 32]
   ret.attributes = isCgb(gb) ? gb.u.vram[0x2000 + map + (tileX & 0x1F) + y / 8 * 32] : 0
 
   var tileAddress: u16 = 0
@@ -898,7 +898,7 @@ fn doPixel(gb: &mut GB, lr: &mut LineRenderer) {
   lr.data0 <<= 1
   lr.data1 <<= 1
 
-  var ob: ObjPixel = lr.objs[lr.objPos]
+  const ob: ObjPixel = lr.objs[lr.objPos]
   if (ob.pixel && (pixel == 0 || !(ob.bgPriority || (lr.attributes & 0x80)) || !(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_EN))) {
     pixel = ob.pixel
     if (!gb.cgbMode) {
@@ -918,7 +918,7 @@ fn doPixel(gb: &mut GB, lr: &mut LineRenderer) {
 }
 
 fn loadTile(gb: &GB, lr: &mut LineRenderer, tileX: u8, y: u8, map: u16) {
-  var td = getTileData(gb, tileX, y, map)
+  const td = getTileData(gb, tileX, y, map)
   lr.attributes = td.attributes
   lr.data0 = td.data0
   lr.data1 = td.data1
@@ -930,15 +930,15 @@ fn renderLine(gb: &mut GB) {
 
   if (gb.nVisibleObjs && (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_OBJ_EN)) {
     while (gb.nVisibleObjs) {
-      var objectIndex: u32 = gb.visibleObjs[gb.nVisibleObjs - 1]
-      var priority: u32 = (gb.objectPriority == GB_OBJECT_PRIORITY_X) ? 0 : objectIndex
-      var objY: u8 = gb.oam[objectIndex * 4]
-      var objX: u8 = gb.oam[objectIndex * 4 + 1]
-      var objTile: u8 = gb.oam[objectIndex * 4 + 2]
-      var objFlags: u8 = gb.oam[objectIndex * 4 + 3]
+      const objectIndex: u32 = gb.visibleObjs[gb.nVisibleObjs - 1]
+      const priority: u32 = (gb.objectPriority == GB_OBJECT_PRIORITY_X) ? 0 : objectIndex
+      const objY: u8 = gb.oam[objectIndex * 4]
+      const objX: u8 = gb.oam[objectIndex * 4 + 1]
+      const objTile: u8 = gb.oam[objectIndex * 4 + 2]
+      const objFlags: u8 = gb.oam[objectIndex * 4 + 3]
       gb.nVisibleObjs--
 
-      var lineAddress: u16 = getObjectLineAddress(gb, objY, objTile, objFlags)
+      const lineAddress: u16 = getObjectLineAddress(gb, objY, objTile, objFlags)
       var data0: u8 = gb.u.vram[lineAddress]
       var data1: u8 = gb.u.vram[lineAddress + 1]
       if (gb.nVisibleObjs == 0) {
@@ -954,7 +954,7 @@ fn renderLine(gb: &mut GB) {
         continue
       }
       for (var x: u32 = 0; x < 8; x++) {
-        var pixel: u32 = (data0 >> 7) | ((data1 >> 7) << 1)
+        const pixel: u32 = (data0 >> 7) | ((data1 >> 7) << 1)
         data0 <<= 1
         data1 <<= 1
         if (pixel && (!lr.objs[p].pixel || priority < lr.objs[p].priority)) {
@@ -977,9 +977,9 @@ fn renderLine(gb: &mut GB) {
   lr.objPos = 8
 
   if (!gb.cgbMode && !(gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_EN)) {
-    var bg: u32 = gb.u.backgroundPalettesRgb[gb.cgbMode ? 0 : (gb.ioRegisters[GB_IO_BGP] & 3)]
+    const bg: u32 = gb.u.backgroundPalettesRgb[gb.cgbMode ? 0 : (gb.ioRegisters[GB_IO_BGP] & 3)]
     for (var i: u32 = 160; i--;) {
-      var ob: ObjPixel = lr.objs[lr.objPos]
+      const ob: ObjPixel = lr.objs[lr.objPos]
       if (ob.pixel) {
         var pixel: u8 = ob.pixel
         if (!gb.cgbMode) {
@@ -996,7 +996,7 @@ fn renderLine(gb: &mut GB) {
   }
 
   var tileX: u8 = gb.ioRegisters[GB_IO_SCX] / 8
-  var fractionalScroll: u32 = gb.ioRegisters[GB_IO_SCX] & 7
+  const fractionalScroll: u32 = gb.ioRegisters[GB_IO_SCX] & 7
   var map: u16 = 0x1800
   if (gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_BG_MAP) {
     map = 0x1C00
@@ -1057,7 +1057,7 @@ fn renderLine(gb: &mut GB) {
     break
   }
 
-  var td = getTileData(gb, tileX, y, map)
+  const td = getTileData(gb, tileX, y, map)
   gb.currentTileData[0] = td.data0
   gb.currentTileData[1] = td.data1
 }
@@ -1095,7 +1095,7 @@ fn mode3BatchingLength(gb: &GB) -> u16 {
 }
 
 fn xForObjectMatch(gb: &GB) -> u8 {
-  var ret: u8 = gb.positionInLine + 8
+  const ret: u8 = gb.positionInLine + 8
   if (ret > 0xF0) return 0
   return ret
 }
@@ -1163,7 +1163,7 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
   }
 
   if ((gb.ioRegisters[GB_IO_LCDC] & GB_LCDC_ENABLE) && @cast<i32>(gb.cyclesForLine * 2 + cycles + gb.displayCycles) > LINE_LENGTH * 2) {
-    var firstBatch: u32 = (LINE_LENGTH * 2 - gb.cyclesForLine * 2 + gb.displayCycles)
+    const firstBatch: u32 = (LINE_LENGTH * 2 - gb.cyclesForLine * 2 + gb.displayCycles)
     displayRun(gb, firstBatch, force)
     cycles -= firstBatch
     if (gb.displayState == 22) {
@@ -1200,7 +1200,7 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
   }
 
   // GB_BATCHABLE_STATE_MACHINE(gb, display, cycles, 2, !force)
-  var allowBatching: bool = !force
+  const allowBatching: bool = !force
   gb.displayCycles += cycles
   if (gb.displayCycles <= 0) {
     return
@@ -1289,7 +1289,7 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
         // TODO: Timing of things in this scenario is almost completely untested
         if (gb.currentLine < LINES) {
           var dest: u32 = gb.lcdX + gb.currentLine * WIDTH
-          var color: u32 = isCgb(gb) ? convertRgb15(gb, 0x7FFF, false) : gb.u.backgroundPalettesRgb[4]
+          const color: u32 = isCgb(gb) ? convertRgb15(gb, 0x7FFF, false) : gb.u.backgroundPalettesRgb[4]
           while (gb.lcdX < 160) {
             gb.u.screen[dest] = color
             dest++
@@ -1577,7 +1577,7 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
         // }
         advanceFetcherStateMachine(gb, &mut cycles)
         dmaSync(gb, &mut cycles)
-        var objIndex: u8 = gb.visibleObjs[gb.nVisibleObjs - 1]
+        const objIndex: u8 = gb.visibleObjs[gb.nVisibleObjs - 1]
         gb.mode2YBus = ppuOamRead(gb, objIndex * 4 + 2)
         gb.mode2XBus = ppuOamRead(gb, objIndex * 4 + 3) // object_flags
         gb.cyclesForLine += 2
@@ -1610,12 +1610,12 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
         gb.objectTileData[1] = ppuVramRead(gb, gb.objectLowLineAddress + 1)
         if (dsleep(gb, 40, 1)) return
       case 40: {
-        var flags: u8 = gb.mode2XBus // object_flags
+        const flags: u8 = gb.mode2XBus // object_flags
         var palette: u8 = (flags & 0x10) ? 1 : 0
         if (gb.cgbMode) {
           palette = flags & 0x7
         }
-        var prio: u8 = gb.objectPriority == GB_OBJECT_PRIORITY_INDEX ? gb.visibleObjs[gb.nVisibleObjs - 1] : 0
+        const prio: u8 = gb.objectPriority == GB_OBJECT_PRIORITY_INDEX ? gb.visibleObjs[gb.nVisibleObjs - 1] : 0
         fifoOverlayObjectRow(&mut gb.oamFifo,
                              gb.objectTileData[0],
                              gb.objectTileData[1],
@@ -1664,7 +1664,7 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
         }
         while (gb.lcdX != 160) {
           // Oh no! The PPU and LCD desynced! Fill the rest of the line with the last color.
-          var dest: u32 = gb.lcdX + gb.currentLine * WIDTH
+          const dest: u32 = gb.lcdX + gb.currentLine * WIDTH
           gb.u.screen[dest] = (gb.lcdX == 0) ? gb.u.backgroundPalettesRgb[0] : gb.u.screen[dest - 1]
           gb.lcdX++
         }
@@ -1723,7 +1723,7 @@ pub fn displayRun(gb: &mut GB, cyclesIn: u32, forceIn: bool) {
           continue
         }
 
-        var cfl: u16 = gb.cyclesForLine
+        const cfl: u16 = gb.cyclesForLine
         gb.cyclesForLine = 0
         if (dsleep(gb, 11, LINE_LENGTH - cfl - 2)) return
       }
@@ -1912,8 +1912,8 @@ pub fn triggerOamBug(gb: &mut GB, address: u16) {
   if (address >= 0xFE00 && address < 0xFF00) {
     displaySync(gb)
     if (gb.accessedOamRow != 0xFF && gb.accessedOamRow >= 8) {
-      var row: u32 = gb.accessedOamRow
-      var v: u16 = bitwiseGlitch(oamWord(gb, row), oamWord(gb, row - 8), oamWord(gb, row - 4))
+      const row: u32 = gb.accessedOamRow
+      const v: u16 = bitwiseGlitch(oamWord(gb, row), oamWord(gb, row - 8), oamWord(gb, row - 4))
       setOamWord(gb, row, v)
       for (var i: u32 = 2; i < 8; i++) {
         gb.oam[row + i] = gb.oam[row - 8 + i]
@@ -1924,8 +1924,8 @@ pub fn triggerOamBug(gb: &mut GB, address: u16) {
 
 fn oamBugSecondaryReadCorruption(gb: &mut GB) {
   if (gb.accessedOamRow < 0x98) {
-    var row: u32 = gb.accessedOamRow
-    var v: u16 = bitwiseGlitchReadSecondary(oamWord(gb, row - 16), oamWord(gb, row - 8), oamWord(gb, row), oamWord(gb, row - 4))
+    const row: u32 = gb.accessedOamRow
+    const v: u16 = bitwiseGlitchReadSecondary(oamWord(gb, row - 16), oamWord(gb, row - 8), oamWord(gb, row), oamWord(gb, row - 4))
     setOamWord(gb, row - 8, v)
     for (var i: u32 = 0; i < 8; i++) {
       gb.oam[row - 0x10 + i] = gb.oam[row - 0x08 + i]
@@ -1935,8 +1935,8 @@ fn oamBugSecondaryReadCorruption(gb: &mut GB) {
 
 fn oamBugQuaternaryReadCorruptionDmg(gb: &mut GB) {
   if (gb.accessedOamRow < 0x98) {
-    var row: u32 = gb.accessedOamRow
-    var v: u16 = bitwiseGlitchQuaternaryReadDmg(oamWord(gb, 0),
+    const row: u32 = gb.accessedOamRow
+    const v: u16 = bitwiseGlitchQuaternaryReadDmg(oamWord(gb, 0),
                                             oamWord(gb, row),
                                             oamWord(gb, row - 4),
                                             oamWord(gb, row - 6),
@@ -1946,7 +1946,7 @@ fn oamBugQuaternaryReadCorruptionDmg(gb: &mut GB) {
                                             oamWord(gb, row - 32))
     setOamWord(gb, row - 8, v)
     for (var i: u32 = 0; i < 8; i++) {
-      var b: u8 = gb.oam[row - 0x08 + i]
+      const b: u8 = gb.oam[row - 0x08 + i]
       gb.oam[row - 0x20 + i] = b
       gb.oam[row - 0x10 + i] = b
     }
@@ -1956,12 +1956,12 @@ fn oamBugQuaternaryReadCorruptionDmg(gb: &mut GB) {
 // `op` selects bitwise_glitch_tertiary_read_{1,2,3}.
 fn oamBugTertiaryReadCorruption(gb: &mut GB, op: u32) {
   if (gb.accessedOamRow < 0x98) {
-    var row: u32 = gb.accessedOamRow
-    var a: u16 = oamWord(gb, row)
-    var b: u16 = oamWord(gb, row - 4)
-    var c: u16 = oamWord(gb, row - 8)
-    var d: u16 = oamWord(gb, row - 16)
-    var e: u16 = oamWord(gb, row - 32)
+    const row: u32 = gb.accessedOamRow
+    const a: u16 = oamWord(gb, row)
+    const b: u16 = oamWord(gb, row - 4)
+    const c: u16 = oamWord(gb, row - 8)
+    const d: u16 = oamWord(gb, row - 16)
+    const e: u16 = oamWord(gb, row - 32)
     var v: u16 = 0
     if (op == 1) {
       v = bitwiseGlitchTertiaryRead1(a, b, c, d, e)
@@ -1972,7 +1972,7 @@ fn oamBugTertiaryReadCorruption(gb: &mut GB, op: u32) {
     }
     setOamWord(gb, row - 8, v)
     for (var i: u32 = 0; i < 8; i++) {
-      var x: u8 = gb.oam[row - 0x08 + i]
+      const x: u8 = gb.oam[row - 0x08 + i]
       gb.oam[row - 0x20 + i] = x
       gb.oam[row - 0x10 + i] = x
     }
@@ -1999,12 +1999,12 @@ pub fn triggerOamBugRead(gb: &mut GB, address: u16) {
           oamBugTertiaryReadCorruption(gb, 1)
         }
       } else {
-        var row: u32 = gb.accessedOamRow
-        var v: u16 = bitwiseGlitchRead(oamWord(gb, row), oamWord(gb, row - 8), oamWord(gb, row - 4))
+        const row: u32 = gb.accessedOamRow
+        const v: u16 = bitwiseGlitchRead(oamWord(gb, row), oamWord(gb, row - 8), oamWord(gb, row - 4))
         setOamWord(gb, row, v)
         setOamWord(gb, row - 8, v)
       }
-      var row: u32 = gb.accessedOamRow
+      const row: u32 = gb.accessedOamRow
       for (var i: u32 = 0; i < 8; i++) {
         gb.oam[row + i] = gb.oam[row - 8 + i]
       }
@@ -2046,12 +2046,12 @@ fn readRom(gb: &mut GB, addr: u16) -> u8 {
   if (!gb.u.romSize) {
     return 0xFF
   }
-  var effectiveAddress: u32 = (addr & 0x3FFF) + gb.mbcRom0Bank * 0x4000
+  const effectiveAddress: u32 = (addr & 0x3FFF) + gb.mbcRom0Bank * 0x4000
   return unsafe { gb.u.rom[effectiveAddress & (gb.u.romSize - 1)] }
 }
 
 fn readMbcRom(gb: &mut GB, addr: u16) -> u8 {
-  var effectiveAddress: u32 = (addr & 0x3FFF) + gb.mbcRomBank * 0x4000
+  const effectiveAddress: u32 = (addr & 0x3FFF) + gb.mbcRomBank * 0x4000
   return unsafe { gb.u.rom[effectiveAddress & (gb.u.romSize - 1)] }
 }
 
@@ -2064,7 +2064,7 @@ fn readVram(gb: &mut GB, addrIn: u16) -> u8 {
     // dma_current_dest is a uint8_t: this condition is never true in C either.
     if ((gb.dmaCurrentDest & 0xE000) == 0x8000) {
       // TODO: verify conflict behavior
-      var v: u8 = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
+      const v: u8 = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
       gb.cpuVramBus = v
       return v
     }
@@ -2086,7 +2086,7 @@ fn readVram(gb: &mut GB, addrIn: u16) -> u8 {
         addr = gb.lastTileIndexAddress
       } else if (gb.lastTileDataAddress & 0x1000) {
         if (gb.model >= GB_MODEL_CGB_E) {
-          var ret: u8 = gb.cpuVramBus
+          const ret: u8 = gb.cpuVramBus
           gb.cpuVramBus = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
           return ret
         }
@@ -2096,7 +2096,7 @@ fn readVram(gb: &mut GB, addrIn: u16) -> u8 {
       }
     }
   }
-  var v: u8 = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
+  const v: u8 = gb.u.vram[(addr & 0x1FFF) + (gb.cgbVramBank ? 0x2000 : 0)]
   gb.cpuVramBus = v
   return v
 }
@@ -2205,7 +2205,7 @@ fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
       if (!isCgb(gb) && !gb.u.disableOamCorruption) {
         if (addr < 0xFEA0) {
           if (gb.accessedOamRow == 0) {
-            var v: u16 = bitwiseGlitchRead(oamWord(gb, 0),
+            const v: u16 = bitwiseGlitchRead(oamWord(gb, 0),
                                        oamWord(gb, (addr & 0xF8)),
                                        oamWord(gb, (addr & 0xFF) & ~1))
             setOamWord(gb, (addr & 0xF8), v)
@@ -2214,9 +2214,9 @@ fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
               gb.oam[i] = gb.oam[(addr & 0xF8) + i]
             }
           } else if (gb.accessedOamRow == 0xA0) {
-            var target: u8 = (addr & 7) | 0x98
-            var a: u16 = oamWord(gb, 0x9C)
-            var b: u16 = oamWord(gb, target & ~1)
+            const target: u8 = (addr & 7) | 0x98
+            const a: u16 = oamWord(gb, 0x9C)
+            const b: u16 = oamWord(gb, target & ~1)
             var c: u16 = oamWord(gb, (addr & 0xF8))
             switch (addr & 7) {
               case 0:
@@ -2273,14 +2273,14 @@ fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
       case GB_IO_PCM12: {
         if (!isCgb(gb)) return 0xFF
         apuRun(gb, true)
-        var mask: u8 = gb.model <= GB_MODEL_CGB_C ? gb.apu.pcmMask[0] : 0xFF
+        const mask: u8 = gb.model <= GB_MODEL_CGB_C ? gb.apu.pcmMask[0] : 0xFF
         return ((gb.apu.isActive[GB_SQUARE_2] ? (gb.apu.samples[GB_SQUARE_2] << 4) : 0) |
                 (gb.apu.isActive[GB_SQUARE_1] ? (gb.apu.samples[GB_SQUARE_1]) : 0)) & mask
       }
       case GB_IO_PCM34: {
         if (!isCgb(gb)) return 0xFF
         apuRun(gb, true)
-        var mask: u8 = gb.model <= GB_MODEL_CGB_C ? gb.apu.pcmMask[1] : 0xFF
+        const mask: u8 = gb.model <= GB_MODEL_CGB_C ? gb.apu.pcmMask[1] : 0xFF
         return ((gb.apu.isActive[GB_NOISE] ? (gb.apu.samples[GB_NOISE] << 4) : 0) |
                 (gb.apu.isActive[GB_WAVE] ? (gb.apu.samples[GB_WAVE]) : 0)) & mask
       }
@@ -2343,8 +2343,8 @@ fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
         if (gb.cgbPalettesBlocked) {
           return 0xFF
         }
-        var indexReg: u8 = (addr & 0xFF) - 1
-        var base: u32 = (addr & 0xFF) == GB_IO_BGPD ? BG_PAL_BASE : OBJ_PAL_BASE
+        const indexReg: u8 = (addr & 0xFF) - 1
+        const base: u32 = (addr & 0xFF) == GB_IO_BGPD ? BG_PAL_BASE : OBJ_PAL_BASE
         return gb.oam[base + (gb.ioRegisters[indexReg] & 0x3F)]
       }
 
@@ -2426,7 +2426,7 @@ pub fn readMemory(gb: &mut GB, addrIn: u16) -> u8 {
       addr = (gb.dmaCurrentSrc - 1)
     }
   }
-  var data: u8 = readMap(gb, addr)
+  const data: u8 = readMap(gb, addr)
 
   // TODO: this is very naïve due to my lack of a cart that properly handles open-bus scnenarios,
   //       but should be good enough
@@ -2844,7 +2844,7 @@ fn writeHighMemory(gb: &mut GB, addr: u16, valueIn: u8) {
           return
         }
 
-        var indexReg: u8 = (addr & 0xFF) - 1
+        const indexReg: u8 = (addr & 0xFF) - 1
         if (gb.cgbPalettesBlocked) {
           if (gb.ioRegisters[indexReg] & 0x80) {
             gb.ioRegisters[indexReg]++
@@ -2852,10 +2852,10 @@ fn writeHighMemory(gb: &mut GB, addr: u16, valueIn: u8) {
           }
           return
         }
-        var isBg: bool = (addr & 0xFF) == GB_IO_BGPD
-        var base: u32 = isBg ? BG_PAL_BASE : OBJ_PAL_BASE
+        const isBg: bool = (addr & 0xFF) == GB_IO_BGPD
+        const base: u32 = isBg ? BG_PAL_BASE : OBJ_PAL_BASE
         gb.oam[base + (gb.ioRegisters[indexReg] & 0x3F)] = value
-        var paletteIndex: u8 = gb.ioRegisters[indexReg] & 0x3F
+        const paletteIndex: u8 = gb.ioRegisters[indexReg] & 0x3F
         paletteChanged(gb, isBg, paletteIndex)
         if (gb.ioRegisters[indexReg] & 0x80) {
           gb.ioRegisters[indexReg]++
@@ -2980,7 +2980,7 @@ pub fn writeMemory(gb: &mut GB, addrIn: u16, value: u8) {
     gb.dataBusDecayCountdown = gb.u.dataBusDecay
   }
   if (isAddrInDmaUse(gb, addr)) {
-    var oamWrite: bool = addr >= 0xFE00
+    const oamWrite: bool = addr >= 0xFE00
     if (isCgb(gb) && busForAddr(gb, addr) == GB_BUS_MAIN && gb.dmaCurrentSrc >= 0xE000) {
       // This is cart specific! Everdrive 7X on a CGB-A or 0 behaves differently.
       return
@@ -3035,15 +3035,15 @@ pub fn dmaRun(gb: &mut GB) {
       gb.dmaCurrentDest++
     } else if (gb.dmaCurrentSrc < 0xE000) {
       // clang evaluates the GB_read_memory() call before the dest++ store.
-      var src: u16 = gb.dmaCurrentSrc
-      var v: u8 = readMemory(gb, src)
+      const src: u16 = gb.dmaCurrentSrc
+      const v: u8 = readMemory(gb, src)
       gb.oam[gb.dmaCurrentDest++] = v
     } else {
       if (isCgb(gb)) {
         gb.oam[gb.dmaCurrentDest++] = 0xFF
       } else {
-        var src: u16 = gb.dmaCurrentSrc & ~0x2000
-        var v: u8 = readMemory(gb, src)
+        const src: u16 = gb.dmaCurrentSrc & ~0x2000
+        const v: u8 = readMemory(gb, src)
         gb.oam[gb.dmaCurrentDest++] = v
       }
     }
@@ -3058,9 +3058,9 @@ pub fn dmaRun(gb: &mut GB) {
 }
 
 pub fn hdmaRun(gb: &mut GB) {
-  var cycles: u32 = gb.cgbDoubleSpeed ? 4 : 2
+  const cycles: u32 = gb.cgbDoubleSpeed ? 4 : 2
   gb.u.addrForHdmaConflict = 0xFFFF
-  var vramBase: u16 = gb.cgbVramBank ? 0x2000 : 0
+  const vramBase: u16 = gb.cgbVramBank ? 0x2000 : 0
   gb.u.hdmaInProgress = true
   advanceCycles(gb, cycles)
   while (gb.hdmaOn) {
@@ -3069,17 +3069,17 @@ pub fn hdmaRun(gb: &mut GB) {
     if (gb.hdmaCurrentSrc < 0x8000 ||
         (gb.hdmaCurrentSrc & 0xE000) == 0xC000 ||
         (gb.hdmaCurrentSrc & 0xE000) == 0xA000) {
-      var src: u16 = gb.hdmaCurrentSrc
+      const src: u16 = gb.hdmaCurrentSrc
       byte = readMemory(gb, src)
     }
     if (isDmaActive(gb) && (gb.dmaCyclesModulo == 2 || gb.cgbDoubleSpeed)) {
-      var src: u16 = gb.hdmaCurrentSrc
+      const src: u16 = gb.hdmaCurrentSrc
       writeOam(gb, src, byte)
     }
     gb.hdmaCurrentSrc++
     advanceCycles(gb, cycles)
     if (gb.u.addrForHdmaConflict == 0xFFFF) {
-      var addr: u16 = (gb.hdmaCurrentDest & 0x1FFF)
+      const addr: u16 = (gb.hdmaCurrentDest & 0x1FFF)
       gb.hdmaCurrentDest++
       gb.u.vram[vramBase + addr] = byte
       // TODO: vram_write_blocked might not be the correct timing
@@ -3090,7 +3090,7 @@ pub fn hdmaRun(gb: &mut GB) {
       if (gb.model == GB_MODEL_CGB_E || gb.cgbDoubleSpeed) {
         // These corruptions revision (unit?) specific in single speed. They happen only on my CGB-E.
         gb.u.addrForHdmaConflict &= 0x1FFF
-        var addr: u16 = (gb.hdmaCurrentDest & gb.u.addrForHdmaConflict & 0x1FFF)
+        const addr: u16 = (gb.hdmaCurrentDest & gb.u.addrForHdmaConflict & 0x1FFF)
         gb.u.vram[vramBase + addr] = byte
         // TODO: vram_write_blocked might not be the correct timing
         if (gb.vramWriteBlocked) {
@@ -3145,7 +3145,7 @@ fn irNoise(gb: &GB) -> u16 {
 // HuC1/HuC3 IR ports are not supported cartridges here.
 fn irRun(gb: &mut GB, cycles: u32) {
   if (gb.model > GB_MODEL_CGB_E || !gb.cgbMode) return
-  var isSensing: bool = (gb.ioRegisters[GB_IO_RP] & 0xC0) == 0xC0
+  const isSensing: bool = (gb.ioRegisters[GB_IO_RP] & 0xC0) == 0xC0
   var input: bool = (gb.infraredInput || gb.cartIr || (gb.ioRegisters[GB_IO_RP] & 1))
   if (isSensing) {
     gb.irWarmup += cycles
@@ -3222,7 +3222,7 @@ pub fn serialMasterEdge(gb: &mut GB) {
 
 pub fn setInternalDivCounter(gb: &mut GB, value: u16) {
   // TIMA increases when a specific high-bit becomes a low-bit.
-  var triggers: u16 = gb.divCounter & ~value
+  const triggers: u16 = gb.divCounter & ~value
   if ((gb.ioRegisters[GB_IO_TAC] & 4) && (triggers & TAC_TRIGGER_BITS[gb.ioRegisters[GB_IO_TAC] & 3])) {
     increaseTima(gb)
   }
@@ -3232,11 +3232,11 @@ pub fn setInternalDivCounter(gb: &mut GB, value: u16) {
   }
 
   // TODO: Can switching to double speed mode trigger an event?
-  var apuBit: u16 = gb.cgbDoubleSpeed ? 0x2000 : 0x1000
+  const apuBit: u16 = gb.cgbDoubleSpeed ? 0x2000 : 0x1000
   if (triggers & apuBit) {
     apuDivEvent(gb)
   } else {
-    var secondaryTriggers: u16 = ~gb.divCounter & value
+    const secondaryTriggers: u16 = ~gb.divCounter & value
     if (secondaryTriggers & apuBit) {
       apuDivSecondaryEvent(gb)
     }
@@ -3268,7 +3268,7 @@ fn timersRun(gb: &mut GB, cycles: u8) {
   if (gb.divCycles <= 0) {
     return
   }
-  var st: i32 = gb.divState
+  const st: i32 = gb.divState
   if (st != 1 && st != 2) {
     if (divSleep(gb, 1, 3)) return
   }
@@ -3279,7 +3279,7 @@ fn timersRun(gb: &mut GB, cycles: u8) {
   }
   while (true) {
     advanceTimaStateMachine(gb)
-    var counter: u16 = gb.divCounter + 4
+    const counter: u16 = gb.divCounter + 4
     setInternalDivCounter(gb, counter)
     gb.apu.apuCycles += 1 << !gb.cgbDoubleSpeed
     gb.u.apuOutput.sampleCycles += (gb.u.apuOutput.sampleRate << !gb.cgbDoubleSpeed) << 1
@@ -3299,7 +3299,7 @@ pub fn advanceCycles(gb: &mut GB, cyclesIn: u8) {
     } else if (gb.speedSwitchCountdown > cycles) {
       gb.speedSwitchCountdown -= cycles
     } else {
-      var oldCycles: u8 = gb.speedSwitchCountdown
+      const oldCycles: u8 = gb.speedSwitchCountdown
       cycles -= oldCycles
       gb.speedSwitchCountdown = 0
       advanceCycles(gb, oldCycles)
@@ -3365,8 +3365,8 @@ pub fn emulateTimerGlitch(gb: &mut GB, oldTac: u8, newTac: u8) {
   // Glitch only happens when old_tac is enabled.
   if (!(oldTac & 4)) return
 
-  var oldClocks: u32 = TAC_TRIGGER_BITS[oldTac & 3]
-  var newClocks: u32 = TAC_TRIGGER_BITS[newTac & 3]
+  const oldClocks: u32 = TAC_TRIGGER_BITS[oldTac & 3]
+  const newClocks: u32 = TAC_TRIGGER_BITS[newTac & 3]
 
   // The bit used for overflow testing must have been 1
   if (gb.divCounter & oldClocks) {

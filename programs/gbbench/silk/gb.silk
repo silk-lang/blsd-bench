@@ -21,7 +21,7 @@ fn updateClockRate(gb: &mut GB) {
   // Neither DMG-B nor CGB-E is an SGB or a PAL model.
   gb.u.unmultipliedClockRate = CPU_FREQUENCY
   gb.u.clockRate = gb.u.unmultipliedClockRate * gb.u.clockMultiplier
-  var rate: u32 = gb.u.apuOutput.sampleRate
+  const rate: u32 = gb.u.apuOutput.sampleRate
   setSampleRate(gb, rate)
 }
 
@@ -119,13 +119,13 @@ fn resetRam(gb: &mut GB) {
 
 // GB_reset_internal(gb, false)
 pub fn reset(gb: &mut GB) {
-  var mbcRamSize: u32 = gb.mbcRamSize
-  var model: u32 = gb.model
+  const mbcRamSize: u32 = gb.mbcRamSize
+  const model: u32 = gb.model
   updateClockRate(gb)
 
   // memset(gb, 0, GB_SECTION_OFFSET(unsaved)): everything but the unsaved
   // section is cleared.
-  var saved: Unsaved = gb.u
+  const saved: Unsaved = gb.u
   // SAFETY: nothing calls a callback before the next line restores them.
   unsafe { *gb = {} }
   gb.u = saved
@@ -165,7 +165,7 @@ pub fn reset(gb: &mut GB) {
   resetRam(gb)
 
   // These are not deterministic, but 00 (CGB) and FF (DMG) are the most common initial values by far.
-  var v: u8 = isCgb(gb) ? 0x00 : 0xFF
+  const v: u8 = isCgb(gb) ? 0x00 : 0xFF
   gb.ioRegisters[GB_IO_DMA] = v
   gb.ioRegisters[GB_IO_OBP0] = v
   gb.ioRegisters[GB_IO_OBP1] = v
@@ -220,7 +220,7 @@ fn roundedRomSize(sizeIn: usize) -> usize {
 /// The error is a message for the user.
 pub fn loadRom(gb: &mut GB, a: AllocRef, buffer: &[u8]) -> Result<bool, str<'static>> {
   gb.u.romSize = roundedRomSize(buffer.len)
-  var rom: *u8 = match allocRawArray<u8>(a, gb.u.romSize) {
+  const rom: *u8 = match allocRawArray<u8>(a, gb.u.romSize) {
     .Ok(p) => p,
     .Err(_) => { return .Err("out of memory") },
   }

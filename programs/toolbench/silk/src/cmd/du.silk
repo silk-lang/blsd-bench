@@ -23,18 +23,18 @@ fn put(size: i64, path: &[u8]) {
 
 fn walk(al: AllocRef, w: &mut Walk, path: &[u8], st: &fsx.Stat, top: bool) -> i64 {
   if (!fsx.isDir(st.mode)) {
-    var size: i64 = (fsx.isReg(st.mode) || fsx.isLnk(st.mode)) ? st.size : 0
+    const size: i64 = (fsx.isReg(st.mode) || fsx.isLnk(st.mode)) ? st.size : 0
     if (top || w.all) put(size, path)
     return size
   }
   var total: i64 = 0
   var names = Vec<ByteBuf>.new(al)
-  var err = fsx.listDir(al, path, &mut names)
+  const err = fsx.listDir(al, path, &mut names)
   if (err != 0) {
     diag.fileError(path, diag.reason(err))
     w.status = 2
   } else {
-    var ns = names.asSlice()
+    const ns = names.asSlice()
     var sub = ByteBuf.new(al)
     var i: usize = 0
     while (i < ns.len) {
@@ -56,18 +56,18 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var w: Walk = { .all = false, .summary = false, .status = 0 }
   while (true) {
-    var c = opts.next(&mut o, args, "as")
+    const c = opts.next(&mut o, args, "as")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'a') w.all = true
     if (c == 's') w.summary = true
   }
   if (w.all && w.summary) return diag.usageMsg("conflicting options")
-  var al = heap.allocRef()
-  var nops = args.len - o.index
+  const al = heap.allocRef()
+  const nops = args.len - o.index
   var k = o.index
   while (k < args.len || (nops == 0 && k == o.index)) {
-    var op: &[u8] = nops == 0 ? "." : args[k]
+    const op: &[u8] = nops == 0 ? "." : args[k]
     k = k + 1
     var st = fsx.emptyStat()
     if (!fsx.lstatOrReport(op, &mut st)) {

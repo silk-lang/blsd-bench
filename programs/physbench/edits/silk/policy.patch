@@ -1,0 +1,11 @@
+--- a/src/core.silk
++++ b/src/core.silk
+@@ -55,7 +55,7 @@
+ /// How far apart surfaces may be and still get contact points.
+ pub const MARGIN: f32 = 0.02f
+ /// Padding of the boxes in the broad phase.
+-pub const PAD: f32 = 0.08f
++pub const PAD: f32 = 0.06f
+ 
+ pub const ALIVE: u32 = 1
+ pub const ENABLED: u32 = 2

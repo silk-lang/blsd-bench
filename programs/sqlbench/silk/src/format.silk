@@ -46,7 +46,7 @@ pub fn tableName(t: u32) -> str<'static> {
 }
 
 pub fn cPath(a: AllocRef, path: str) -> Result<ByteBuf, Fail> {
-  var b = match ByteBuf.fromStr(a, path) {
+  const b = match ByteBuf.fromStr(a, path) {
     .Ok(x) => x,
     .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
   }
@@ -62,11 +62,11 @@ pub fn ioFail(a: AllocRef, what: str, path: str) -> Fail {
 /// Opens path with flags; returns the fd or -1.
 pub fn openPath(a: AllocRef, path: str, flags: i32) -> Result<i32, Fail> {
   var cp = try cPath(a, path)
-  var cstr = match cp.asCStr() {
+  const cstr = match cp.asCStr() {
     .Ok(p) => p,
     .Err(_) => { return .Err(fail(a, 2, "io: out of memory")) },
   }
-  var fd = unsafe { os_fs.open(cstr, flags | os_fs.O_CLOEXEC, 0o644) }
+  const fd = unsafe { os_fs.open(cstr, flags | os_fs.O_CLOEXEC, 0o644) }
   return .Ok(fd)
 }
 
@@ -80,7 +80,7 @@ pub fn fileSize(fd: i32) -> i64 {
 pub fn readPage(fd: i32, buf: &mut [u8], base: usize, off: u64) -> bool {
   var got: usize = 0
   while (got < PAGE_SIZE) {
-    var n = unsafe { pread(fd, @cast<*void>(buf.ptr + base + got), PAGE_SIZE - got, @cast<i64>(off + @cast<u64>(got))) }
+    const n = unsafe { pread(fd, @cast<*void>(buf.ptr + base + got), PAGE_SIZE - got, @cast<i64>(off + @cast<u64>(got))) }
     if (n < 0) {
       if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
       return false
@@ -95,7 +95,7 @@ pub fn readPage(fd: i32, buf: &mut [u8], base: usize, off: u64) -> bool {
 pub fn writePage(fd: i32, buf: &[u8], base: usize, off: u64) -> bool {
   var put: usize = 0
   while (put < PAGE_SIZE) {
-    var n = unsafe { pwrite(fd, @cast<*const void>(buf.ptr + base + put), PAGE_SIZE - put, @cast<i64>(off + @cast<u64>(put))) }
+    const n = unsafe { pwrite(fd, @cast<*const void>(buf.ptr + base + put), PAGE_SIZE - put, @cast<i64>(off + @cast<u64>(put))) }
     if (n < 0) {
       if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
       return false
@@ -142,14 +142,14 @@ pub fn innerChild(d: &[u8], b: usize, i: usize) -> u64 {
 /// table id, kind, count range, pointer ranges, key order. Returns "" when
 /// the page is well formed, otherwise the error message.
 pub fn pageError(d: &[u8], b: usize, pageCount_: u64) -> str<'static> {
-  var t = pageTable(d, b)
+  const t = pageTable(d, b)
   if (t > 1) return "format: bad table id"
-  var kind = pageKind(d, b)
-  var n = pageCount(d, b)
+  const kind = pageKind(d, b)
+  const n = pageCount(d, b)
   if (kind == KIND_LEAF) {
     if (n < 1 || n > tableLc(t)) return "format: bad leaf row count"
     if (leafNext(d, b) >= pageCount_) return "format: bad next pointer"
-    var rb = 8 * tableCols(t)
+    const rb = 8 * tableCols(t)
     for (var i: usize = 1; i < n; i++) {
       if (leafKey(d, b, rb, i) <= leafKey(d, b, rb, i - 1)) return "format: keys out of order"
     }
@@ -158,7 +158,7 @@ pub fn pageError(d: &[u8], b: usize, pageCount_: u64) -> str<'static> {
   if (kind == KIND_INTERNAL) {
     if (n < 1 || n > IC) return "format: bad key count"
     for (var i: usize = 0; i <= n; i++) {
-      var c = innerChild(d, b, i)
+      const c = innerChild(d, b, i)
       if (c < 1 || c >= pageCount_) return "format: bad child pointer"
     }
     for (var i: usize = 1; i < n; i++) {

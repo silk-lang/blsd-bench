@@ -31,14 +31,14 @@ fn lit(d: &[u8], pos: &mut usize, s: str) -> bool {
 /// Value field: "0" or 1..9 digits without a leading zero, then LF.
 fn value(d: &[u8], pos: &mut usize, out: &mut u64) -> bool {
   var p = *pos
-  var start = p
+  const start = p
   var v: u64 = 0
   while (p < d.len && d[p] >= '0' && d[p] <= '9') {
     if (p - start >= 9) return false
     v = v * 10 + @cast<u64>(d[p] - '0')
     p += 1
   }
-  var nd = p - start
+  const nd = p - start
   if (nd == 0 || p >= d.len || d[p] != '\n') return false
   if (nd > 1 && d[start] == '0') return false
   *out = v
@@ -73,8 +73,8 @@ fn parse(d: &[u8], w: &mut u64, h: &mut u64, off: &mut usize) -> u32 {
   if (!lit(d, &mut pos, "TUPLTYPE RGB_ALPHA\n") || !lit(d, &mut pos, "ENDHDR\n")) return E_HEADER
   if (*w == 0 || *w > MAX_DIM || *h == 0 || *h > MAX_DIM) return E_DIM
   if (*w * *h > MAX_AREA) return E_AREA
-  var n = *w * *h * 4
-  var r = @cast<u64>(d.len - pos)
+  const n = *w * *h * 4
+  const r = @cast<u64>(d.len - pos)
   if (r < n) return E_TRUNC
   if (r > n) return E_TRAIL
   *off = pos
@@ -90,20 +90,20 @@ fn readFail(a: AllocRef, path: str, e: FsError) -> Fail {
 }
 
 pub fn read(a: AllocRef, path: str) -> Result<Image, Fail> {
-  var data = match fs.readFile(a, path) {
+  const data = match fs.readFile(a, path) {
     .Ok(b) => b,
     .Err(e) => { return .Err(readFail(a, path, e)) },
   }
   var w: u64 = 0
   var h: u64 = 0
   var off: usize = 0
-  var code = parse(data.asBytes(), &mut w, &mut h, &mut off)
+  const code = parse(data.asBytes(), &mut w, &mut h, &mut off)
   if (code != OK) return .Err(fail.input(a, path, message(code)))
   return .Ok({ .file = data, .width = @cast<usize>(w), .height = @cast<usize>(h), .offset = off })
 }
 
 pub fn pixels<'a>(img: &'a Image) -> &'a [u8] {
-  var d = img.file.asBytes()
+  const d = img.file.asBytes()
   return d[img.offset..d.len]
 }
 
@@ -128,7 +128,7 @@ fn header(a: AllocRef, width: usize, height: usize) -> Result<ByteBuf, AllocErro
 
 /// Writes the canonical header and the contiguous pixels.
 pub fn write(a: AllocRef, path: str, width: usize, height: usize, px: &[u8]) -> Result<bool, Fail> {
-  var hd = match header(a, width, height) {
+  const hd = match header(a, width, height) {
     .Ok(b) => b,
     .Err(_) => { return .Err(fail.memory(a)) },
   }

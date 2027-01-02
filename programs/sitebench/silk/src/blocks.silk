@@ -97,9 +97,9 @@ impl Doc {
 
   /// Appends nd as the last child of parent; returns its index.
   fn append(self: &mut Self, parent: usize, nd: Node) -> usize {
-    var idx = self.nodes.len()
+    const idx = self.nodes.len()
     _ = self.nodes.push(nd)
-    var ns = self.nodes.asMutSlice()
+    const ns = self.nodes.asMutSlice()
     if (ns[parent].lastChild == NONE) {
       ns[parent].firstChild = idx
     } else {
@@ -146,9 +146,9 @@ struct Marker {
 
 fn listMarker(data: &[u8], ln: Span) -> Marker {
   var m: Marker = { .ok = false, .indent = 0, .ordered = false, .num = 0, .col = 0 }
-  var i = indentOf(data, ln)
-  var r = ln.start + i
-  var rlen = ln.end - r
+  const i = indentOf(data, ln)
+  const r = ln.start + i
+  const rlen = ln.end - r
   if (rlen == 0) return m
   var ml: usize = 1
   if (data[r] == '-' || data[r] == '*') {
@@ -187,23 +187,23 @@ fn allBackticks(data: &[u8], s: Span) -> bool {
 /// content has the given depth.
 pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], depth: usize, parent: usize, path: &[u8]) -> Result<bool, SiteError> {
   var i: usize = 0
-  var n = lines.len
+  const n = lines.len
   while (i < n) {
-    var ln = lines[i]
+    const ln = lines[i]
     if (isBlank(data, ln)) {
       i++
       continue
     }
-    var ft = fenceLen(data, ln)
+    const ft = fenceLen(data, ln)
     if (ft > 0) {
       var j = i + 1
       while (j < n) {
-        var cl = rtrim(data, lines[j])
+        const cl = rtrim(data, lines[j])
         if (cl.end - cl.start >= ft && allBackticks(data, cl)) break
         j++
       }
       if (j >= n) return .Err(siteError(a, UNCLOSED_FENCE, path, ln.start))
-      var info = trim(data, span(ln.start + ft, ln.end))
+      const info = trim(data, span(ln.start + ft, ln.end))
       var ls = info.start
       while (ls < info.end && isPyWs(data[ls])) ls++
       var le = ls
@@ -217,7 +217,7 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
       i = j + 1
       continue
     }
-    var lvl = headingLevel(data, ln)
+    const lvl = headingLevel(data, ln)
     if (lvl > 0) {
       var nd = newNode(.Heading)
       nd.level = @cast<u8>(lvl)
@@ -233,26 +233,26 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
       var sub = Vec<Span>.new(a)
       var j = i
       while (j < n && isQuote(data, lines[j])) {
-        var l = lines[j]
-        var cut: usize = (l.end - l.start >= 2 && data[l.start + 1] == ' ') ? 2 : 1
+        const l = lines[j]
+        const cut: usize = (l.end - l.start >= 2 && data[l.start + 1] == ' ') ? 2 : 1
         _ = sub.push(span(l.start + cut, l.end))
         j++
       }
-      var q = doc.append(parent, newNode(.Quote))
+      const q = doc.append(parent, newNode(.Quote))
       _ = try parseBlocks(a, doc, data, sub.asSlice(), depth + 1, q, path)
       i = j
       continue
     }
-    var m = listMarker(data, ln)
+    const m = listMarker(data, ln)
     if (m.ok) {
       if (depth + 1 > MAX_DEPTH) return .Err(siteError(a, TOO_DEEP, path, ln.start))
       var ld = newNode(.List)
       ld.ordered = m.ordered
       ld.start = m.num
-      var lst = doc.append(parent, ld)
+      const lst = doc.append(parent, ld)
       while (true) {
-        var il = lines[i]
-        var c = listMarker(data, il).col
+        const il = lines[i]
+        const c = listMarker(data, il).col
         var content = Vec<Span>.new(a)
         if (il.end - il.start > c) {
           _ = content.push(span(il.start + c, il.end))
@@ -261,15 +261,15 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
         }
         var j = i + 1
         while (j < n) {
-          var l = lines[j]
+          const l = lines[j]
           if (isBlank(data, l)) {
             var k = j
             while (k < n && isBlank(data, lines[k])) k++
             if (k < n && indentOf(data, lines[k]) >= c) {
               for (var t: usize = j; t < k; t++) {
-                var l2 = lines[t]
-                var len2 = l2.end - l2.start
-                var cut2 = c < len2 ? c : len2
+                const l2 = lines[t]
+                const len2 = l2.end - l2.start
+                const cut2 = c < len2 ? c : len2
                 _ = content.push(span(l2.start + cut2, l2.end))
               }
               j = k
@@ -284,12 +284,12 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
           }
           break
         }
-        var item = doc.append(lst, newNode(.Item))
+        const item = doc.append(lst, newNode(.Item))
         _ = try parseBlocks(a, doc, data, content.asSlice(), depth + 1, item, path)
         var k = j
         while (k < n && isBlank(data, lines[k])) k++
         if (k < n) {
-          var nm = listMarker(data, lines[k])
+          const nm = listMarker(data, lines[k])
           if (nm.ok && nm.indent == m.indent && nm.ordered == m.ordered) {
             i = k
             continue
@@ -303,7 +303,7 @@ pub fn parseBlocks(a: AllocRef, doc: &mut Doc, data: &[u8], lines: &[Span], dept
     var nd = newNode(.Paragraph)
     nd.segFirst = doc.segs.len()
     while (i < n) {
-      var l = lines[i]
+      const l = lines[i]
       if (isBlank(data, l) || (nd.segCount > 0 && isBlockStart(data, l))) break
       _ = doc.segs.push(trim(data, l))
       nd.segCount++

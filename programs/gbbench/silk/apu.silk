@@ -18,13 +18,13 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8)
 
 fn bandLimitedUpdate(bl: &mut BandLimited, input: Sample, phaseIn: u32) {
   if (samplePacked(input) == samplePacked(bl.input)) return
-  var delay: u32 = phaseIn / GB_BAND_LIMITED_PHASES
-  var phase: u32 = phaseIn & (GB_BAND_LIMITED_PHASES - 1)
-  var deltaLeft: i32 = input.left - bl.input.left
-  var deltaRight: i32 = input.right - bl.input.right
+  const delay: u32 = phaseIn / GB_BAND_LIMITED_PHASES
+  const phase: u32 = phaseIn & (GB_BAND_LIMITED_PHASES - 1)
+  const deltaLeft: i32 = input.left - bl.input.left
+  const deltaRight: i32 = input.right - bl.input.right
   bl.input = input
   for (var i: u32 = 0; i < GB_BAND_LIMITED_WIDTH; i++) {
-    var offset: u32 = (i + bl.pos + delay) & (128 - 1)
+    const offset: u32 = (i + bl.pos + delay) & (128 - 1)
     bl.buffer[offset].left += deltaLeft * BAND_LIMITED_STEPS[phase][i]
     bl.buffer[offset].right += deltaRight * BAND_LIMITED_STEPS[phase][i]
   }
@@ -32,10 +32,10 @@ fn bandLimitedUpdate(bl: &mut BandLimited, input: Sample, phaseIn: u32) {
 
 fn bandLimitedUpdateUnfiltered(bl: &mut BandLimited, input: Sample, delay: u32) {
   if (samplePacked(input) == samplePacked(bl.input)) return
-  var deltaLeft: i32 = input.left - bl.input.left
-  var deltaRight: i32 = input.right - bl.input.right
+  const deltaLeft: i32 = input.left - bl.input.left
+  const deltaRight: i32 = input.right - bl.input.right
   bl.input = input
-  var offset: u32 = (bl.pos + delay) & (128 - 1)
+  const offset: u32 = (bl.pos + delay) & (128 - 1)
   bl.buffer[offset].left += deltaLeft * GB_BAND_LIMITED_ONE
   bl.buffer[offset].right += deltaRight * GB_BAND_LIMITED_ONE
 }
@@ -130,7 +130,7 @@ fn updateSampleInternal(gb: &mut GB, index: u32, valueIn: i8, cyclesOffset: u32,
     if (gb.u.apuOutput.maxCyclesPerSample == 1) {
       bandLimitedUpdateUnfiltered(&mut gb.u.apuOutput.bandLimited[index], output, cyclesOffset)
     } else {
-      var phase: u32 = (((gb.u.apuOutput.sampleFraction + sampleFractionMultiply(gb, cyclesOffset)) >> 8) * GB_BAND_LIMITED_PHASES) >> 20
+      const phase: u32 = (((gb.u.apuOutput.sampleFraction + sampleFractionMultiply(gb, cyclesOffset)) >> 8) * GB_BAND_LIMITED_PHASES) >> 20
       bandLimitedUpdate(&mut gb.u.apuOutput.bandLimited[index], output, phase)
     }
   }
@@ -147,7 +147,7 @@ fn smooth(x: f64) -> f64 {
 fn render(gb: &mut GB) {
   var output: Sample = { .left = 0, .right = 0 }
   var enabledDacs: u8 = 0
-  var delayDac: bool = !isCgb(gb) && gb.u.apuOutput.maxCyclesPerSample != 1
+  const delayDac: bool = !isCgb(gb) && gb.u.apuOutput.maxCyclesPerSample != 1
 
   for (var i: u32 = 0; i < GB_N_CHANNELS; i++) {
     var multiplier: f64 = CH_STEP
@@ -171,8 +171,8 @@ fn render(gb: &mut GB) {
     enabledDacs |= apuIsDacEnabled(gb, i) << i
 
     if (delayDac) {
-      var pos = gb.u.apuOutput.dacDelayPos
-      var delayed: u8 = gb.u.apuOutput.dacDelay[pos].multiplier[i]
+      const pos = gb.u.apuOutput.dacDelayPos
+      const delayed: u8 = gb.u.apuOutput.dacDelay[pos].multiplier[i]
       gb.u.apuOutput.dacDelay[pos].multiplier[i] = @cast<u8>(multiplier)
       multiplier = delayed
     }
@@ -183,8 +183,8 @@ fn render(gb: &mut GB) {
     output.right += channelOutput.right
   }
   if (delayDac) {
-    var pos = gb.u.apuOutput.dacDelayPos
-    var delayed: u8 = gb.u.apuOutput.dacDelay[pos].enabled
+    const pos = gb.u.apuOutput.dacDelayPos
+    const delayed: u8 = gb.u.apuOutput.dacDelay[pos].enabled
     gb.u.apuOutput.dacDelay[pos].enabled = enabledDacs
     enabledDacs = delayed
     gb.u.apuOutput.dacDelayPos = (gb.u.apuOutput.dacDelayPos + 1) % (GB_BAND_LIMITED_WIDTH / 2)
@@ -212,9 +212,9 @@ fn render(gb: &mut GB) {
         gb.u.apuOutput.highpassDiffRight = 0
         break
       case GB_HIGHPASS_ACCURATE: {
-        var rate: f64 = gb.u.apuOutput.highpassRate
-        var newLeft: f64 = output.left - (output.left - gb.u.apuOutput.highpassDiffLeft) * rate
-        var newRight: f64 = output.right - (output.right - gb.u.apuOutput.highpassDiffRight) * rate
+        const rate: f64 = gb.u.apuOutput.highpassRate
+        const newLeft: f64 = output.left - (output.left - gb.u.apuOutput.highpassDiffLeft) * rate
+        const newRight: f64 = output.right - (output.right - gb.u.apuOutput.highpassDiffRight) * rate
         gb.u.apuOutput.highpassDiffLeft = newLeft
         gb.u.apuOutput.highpassDiffRight = newRight
         break
@@ -225,7 +225,7 @@ fn render(gb: &mut GB) {
     }
   }
   // interference_volume is 0 in gbrun.
-  var cb = gb.u.apuOutput.sampleCallback
+  const cb = gb.u.apuOutput.sampleCallback
   cb(gb, &filteredOutput)
 }
 
@@ -233,19 +233,19 @@ fn updateSquareSample(gb: &mut GB, index: u32, cycles: u32) {
   if (gb.apu.squareChannels[index].sampleSurpressed) {
     return
   }
-  var duty: u8 = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR11 : GB_IO_NR21] >> 6
-  var output: bool = !isCgb(gb) ? gb.apu.squareDutyOutput[index] :
+  const duty: u8 = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR11 : GB_IO_NR21] >> 6
+  const output: bool = !isCgb(gb) ? gb.apu.squareDutyOutput[index] :
     DUTIES[gb.apu.squareChannels[index].currentSampleIndex + duty * 8]
-  var value: i8 = output ? gb.apu.squareChannels[index].currentVolume : 0
+  const value: i8 = output ? gb.apu.squareChannels[index].currentVolume : 0
   updateSample(gb, index, value, cycles)
 }
 
 fn updateWaveSample(gb: &mut GB, cycles: u32) {
   if (gb.apu.waveChannel.currentSampleIndex & 1) {
-    var value: i8 = (gb.apu.waveChannel.currentSampleByte & 0xF) >> gb.apu.waveChannel.shift
+    const value: i8 = (gb.apu.waveChannel.currentSampleByte & 0xF) >> gb.apu.waveChannel.shift
     updateSample(gb, GB_WAVE, value, cycles)
   } else {
-    var value: i8 = (gb.apu.waveChannel.currentSampleByte >> 4) >> gb.apu.waveChannel.shift
+    const value: i8 = (gb.apu.waveChannel.currentSampleByte >> 4) >> gb.apu.waveChannel.shift
     updateSample(gb, GB_WAVE, value, cycles)
   }
 }
@@ -266,7 +266,7 @@ fn nrx2GlitchInner(volume: &mut u8, value: u8, oldValue: u8, countdown: &mut u8,
     *countdown = value & 7
   }
   var shouldTick: bool = (value & 7) && !(oldValue & 7) && !lock.locked
-  var shouldInvert: bool = (value & 8) ^ (oldValue & 8)
+  const shouldInvert: bool = (value & 8) ^ (oldValue & 8)
 
   if ((value & 0xF) == 8 && (oldValue & 0xF) == 8 && !lock.locked) {
     shouldTick = true
@@ -310,14 +310,14 @@ fn nrx2Glitch(model: u32, volume: &mut u8, value: u8, oldValue: u8, countdown: &
 fn tickSquareEnvelope(gb: &mut GB, index: u32) {
   setEnvelopeClock(&mut gb.apu.squareChannels[index].envelopeClock, false, false, 0)
   if (gb.apu.squareChannels[index].envelopeClock.locked) return
-  var nrx2: u8 = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22]
+  const nrx2: u8 = gb.ioRegisters[index == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22]
 
   if (!(nrx2 & 7)) return
   if (gb.cgbDoubleSpeed) {
     if (index == GB_SQUARE_1) {
       gb.apu.pcmMask[0] &= gb.apu.squareChannels[GB_SQUARE_1].currentVolume | 0xF1
     } else {
-      var mask: u8 = 0x3F
+      const mask: u8 = 0x3F
       gb.apu.pcmMask[0] &= (gb.apu.squareChannels[GB_SQUARE_2].currentVolume << 4) | mask
     }
   }
@@ -339,7 +339,7 @@ fn tickNoiseEnvelope(gb: &mut GB) {
   setEnvelopeClock(&mut gb.apu.noiseChannel.envelopeClock, false, false, 0)
   if (gb.apu.noiseChannel.envelopeClock.locked) return
 
-  var nr42: u8 = gb.ioRegisters[GB_IO_NR42]
+  const nr42: u8 = gb.ioRegisters[GB_IO_NR42]
   if (!(nr42 & 7)) return
 
   if (gb.cgbDoubleSpeed) {
@@ -353,7 +353,7 @@ fn tickNoiseEnvelope(gb: &mut GB) {
   }
 
   if (gb.apu.isActive[GB_NOISE]) {
-    var value: i8 = (gb.apu.noiseChannel.lfsr & 1) ? gb.apu.noiseChannel.currentVolume : 0
+    const value: i8 = (gb.apu.noiseChannel.lfsr & 1) ? gb.apu.noiseChannel.currentVolume : 0
     updateSample(gb, GB_NOISE, value, 0)
   }
 }
@@ -367,7 +367,7 @@ fn sweepCalculationDone(gb: &mut GB, cycles: u32) {
   }
   if (gb.apu.shadowSweepSampleLength + gb.apu.sweepLengthAddend > 0x7FF && !(gb.ioRegisters[GB_IO_NR10] & 8)) {
     gb.apu.isActive[GB_SQUARE_1] = false
-    var offset: u32 = gb.apu.squareSweepCalculateCountdown * 2 - cycles
+    const offset: u32 = gb.apu.squareSweepCalculateCountdown * 2 - cycles
     updateSample(gb, GB_SQUARE_1, 0, offset)
   }
   gb.apu.channel1CompletedAddend = gb.apu.sweepLengthAddend
@@ -506,18 +506,18 @@ pub fn apuDivSecondaryEvent(gb: &mut GB) {
 
   if (!gb.apu.globalEnable) return
   for (var i: u32 = GB_SQUARE_1; i <= GB_SQUARE_2; i++) {
-    var nrx2: u8 = gb.ioRegisters[i == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22]
+    const nrx2: u8 = gb.ioRegisters[i == GB_SQUARE_1 ? GB_IO_NR12 : GB_IO_NR22]
     if (gb.apu.isActive[i] && gb.apu.squareChannels[i].volumeCountdown == 0) {
       gb.apu.squareChannels[i].volumeCountdown = nrx2 & 7
-      var vol = gb.apu.squareChannels[i].currentVolume
+      const vol = gb.apu.squareChannels[i].currentVolume
       setEnvelopeClock(&mut gb.apu.squareChannels[i].envelopeClock, gb.apu.squareChannels[i].volumeCountdown != 0, nrx2 & 8, vol)
     }
   }
 
   if (gb.apu.isActive[GB_NOISE] && gb.apu.noiseChannel.volumeCountdown == 0) {
     gb.apu.noiseChannel.volumeCountdown = gb.ioRegisters[GB_IO_NR42] & 7
-    var vol = gb.apu.noiseChannel.currentVolume
-    var dir: bool = gb.ioRegisters[GB_IO_NR42] & 8
+    const vol = gb.apu.noiseChannel.currentVolume
+    const dir: bool = gb.ioRegisters[GB_IO_NR42] & 8
     setEnvelopeClock(&mut gb.apu.noiseChannel.envelopeClock, gb.apu.noiseChannel.volumeCountdown != 0, dir, vol)
   }
 }
@@ -525,7 +525,7 @@ pub fn apuDivSecondaryEvent(gb: &mut GB) {
 fn updateLfsr(gb: &mut GB, cyclesOffset: u32) {
   gb.apu.noiseChannel.currentLfsrSample = gb.apu.noiseChannel.lfsr & 1
   if (gb.apu.isActive[GB_NOISE]) {
-    var value: i8 = gb.apu.noiseChannel.currentLfsrSample ? gb.apu.noiseChannel.currentVolume : 0
+    const value: i8 = gb.apu.noiseChannel.currentLfsrSample ? gb.apu.noiseChannel.currentVolume : 0
     updateSample(gb, GB_NOISE, value, cyclesOffset)
   }
 }
@@ -536,7 +536,7 @@ fn lfsrFeedback(gb: &GB) -> bool {
 
 fn shiftLfsrWithFeedback(gb: &mut GB, cyclesOffset: u32, newHighBit: bool) {
   gb.apu.lfsrBit7BeforeStep = gb.apu.noiseChannel.lfsr & 0x80
-  var highBitMask: u32 = gb.apu.noiseChannel.narrow ? 0x4040 : 0x4000
+  const highBitMask: u32 = gb.apu.noiseChannel.narrow ? 0x4040 : 0x4000
   gb.apu.noiseChannel.lfsr >>= 1
 
   if (newHighBit) {
@@ -550,12 +550,12 @@ fn shiftLfsrWithFeedback(gb: &mut GB, cyclesOffset: u32, newHighBit: bool) {
 }
 
 fn stepLfsr(gb: &mut GB, cyclesOffset: u32) {
-  var feedback: bool = lfsrFeedback(gb)
+  const feedback: bool = lfsrFeedback(gb)
   shiftLfsrWithFeedback(gb, cyclesOffset, feedback)
 }
 
 fn clockLfsr(gb: &mut GB, cyclesOffset: u32) {
-  var feedback: bool = !isCgb(gb) ? gb.apu.noiseFeedbackLatch : lfsrFeedback(gb)
+  const feedback: bool = !isCgb(gb) ? gb.apu.noiseFeedbackLatch : lfsrFeedback(gb)
   shiftLfsrWithFeedback(gb, cyclesOffset, feedback)
 }
 
@@ -567,8 +567,8 @@ fn readWaveSampleBus(gb: &GB) -> u8 {
 }
 
 pub fn apuRun(gb: &mut GB, forceIn: bool) {
-  var clockRate: u32 = getClockRate(gb)
-  var origForce: bool = forceIn
+  const clockRate: u32 = getClockRate(gb)
+  const origForce: bool = forceIn
   var force: bool = forceIn
 
   while (true) {
@@ -703,7 +703,7 @@ pub fn apuRun(gb: &mut GB, forceIn: bool) {
             gb.apu.squareChannels[i].sampleCountdown = (gb.apu.squareChannels[i].sampleLength ^ 0x7FF) * 2 + 1
             gb.apu.squareChannels[i].currentSampleIndex++
             gb.apu.squareChannels[i].currentSampleIndex &= 0x7
-            var duty: u8 = gb.ioRegisters[i == GB_SQUARE_1 ? GB_IO_NR11 : GB_IO_NR21] >> 6
+            const duty: u8 = gb.ioRegisters[i == GB_SQUARE_1 ? GB_IO_NR11 : GB_IO_NR21] >> 6
             gb.apu.squareDutyOutput[i] = DUTIES[gb.apu.squareChannels[i].currentSampleIndex + duty * 8]
             gb.apu.squareChannels[i].sampleSurpressed = false
             if (cyclesLeft == 0 && gb.apu.samples[i] == 0) {
@@ -714,7 +714,7 @@ pub fn apuRun(gb: &mut GB, forceIn: bool) {
               updateSquareSample(gb, i, cycles - cyclesLeft)
             }
 
-            var edgeSampleIndex: u8 = EDGE_SAMPLE_INDEX[duty]
+            const edgeSampleIndex: u8 = EDGE_SAMPLE_INDEX[duty]
             if (gb.apu.squareChannels[i].currentSampleIndex == edgeSampleIndex) {
               gb.u.apuOutput.edgeTriggered[i] = true
             }
@@ -775,12 +775,12 @@ pub fn apuRun(gb: &mut GB, forceIn: bool) {
         while (cyclesLeft >= gb.apu.noiseChannel.counterCountdown) {
           cyclesLeft -= gb.apu.noiseChannel.counterCountdown
           gb.apu.noiseChannel.counterCountdown = divisor
-          var mask: u16 = 1 << (gb.ioRegisters[GB_IO_NR43] >> 4)
-          var oldBit: bool = gb.apu.noiseChannel.counter & mask
+          const mask: u16 = 1 << (gb.ioRegisters[GB_IO_NR43] >> 4)
+          const oldBit: bool = gb.apu.noiseChannel.counter & mask
           gb.apu.noiseChannel.counter++
           gb.apu.noiseChannel.counter &= 0x3FFF
           gb.apu.noiseChannel.didStepCounter = true
-          var newBit: bool = gb.apu.noiseChannel.counter & mask
+          const newBit: bool = gb.apu.noiseChannel.counter & mask
 
           if (!isCgb(gb) && oldBit && !newBit && gb.apu.isActive[GB_NOISE]) {
             gb.apu.noiseFeedbackLatch = lfsrFeedback(gb)
@@ -815,7 +815,7 @@ pub fn apuRun(gb: &mut GB, forceIn: bool) {
       }
     }
     if (startCh4) {
-      var nr44: u8 = gb.ioRegisters[GB_IO_NR44] | 0x80
+      const nr44: u8 = gb.ioRegisters[GB_IO_NR44] | 0x80
       apuWrite(gb, GB_IO_NR44, nr44)
     }
     return
@@ -920,10 +920,10 @@ fn prepareNoiseStart(gb: &mut GB) {
     gb.apu.noiseFeedbackLatch = false
   }
   gb.apu.noiseCounterActive = gb.ioRegisters[GB_IO_NR42] & 0xF8
-  var wasStartedWithDacDisabled: bool = gb.apu.noiseStartedWithDacDisabled
+  const wasStartedWithDacDisabled: bool = gb.apu.noiseStartedWithDacDisabled
   gb.apu.noiseStartedWithDacDisabled = !gb.apu.noiseCounterActive
   var divisor: u32 = (gb.ioRegisters[GB_IO_NR43] & 0x07)
-  var wasBackgroundCounting: bool = gb.apu.noiseBackgroundCounterActive
+  const wasBackgroundCounting: bool = gb.apu.noiseBackgroundCounterActive
   gb.apu.noiseBackgroundCounterActive = true
   var instantStep: bool = false
   var div1Glitch: bool = false
@@ -943,11 +943,11 @@ fn prepareNoiseStart(gb: &mut GB) {
       if (!gb.apu.noiseChannel.didStepCounter) {
         div1Glitch = true
       }
-      var mask: u16 = 1 << (gb.ioRegisters[GB_IO_NR43] >> 4)
-      var oldBit: bool = gb.apu.noiseChannel.counter & mask
+      const mask: u16 = 1 << (gb.ioRegisters[GB_IO_NR43] >> 4)
+      const oldBit: bool = gb.apu.noiseChannel.counter & mask
       gb.apu.noiseChannel.counter++
       gb.apu.noiseChannel.counter &= 0x3FFF
-      var newBit: bool = gb.apu.noiseChannel.counter & mask
+      const newBit: bool = gb.apu.noiseChannel.counter & mask
       if ((newBit && !oldBit)) {
         instantStep = true
       }
@@ -1041,9 +1041,9 @@ const NR43_GLITCH_MAP: [64]u8 = {
 }
 
 fn nr43Write(gb: &mut GB, newValue: u8) {
-  var oldNarrow: bool = gb.apu.noiseChannel.narrow
+  const oldNarrow: bool = gb.apu.noiseChannel.narrow
   gb.apu.noiseChannel.narrow = newValue & 8
-  var old: u8 = gb.ioRegisters[GB_IO_NR43]
+  const old: u8 = gb.ioRegisters[GB_IO_NR43]
   gb.ioRegisters[GB_IO_NR43] = newValue
 
   if ((old & 0xF0) == (newValue & 0xF0)) return
@@ -1052,12 +1052,12 @@ fn nr43Write(gb: &mut GB, newValue: u8) {
   if (gb.model <= GB_MODEL_CGB_C && gb.apu.noiseChannel.countdownReloaded) {
     effectiveCounter |= (effectiveCounter - 1) & 0x3FFF
   }
-  var oldBit: bool = (effectiveCounter >> (old >> 4)) & 1
+  const oldBit: bool = (effectiveCounter >> (old >> 4)) & 1
 
-  var glitchValue: u8 = (old & 0x7F) | (newValue & 0x80)
-  var glitchBit: bool = (effectiveCounter >> (glitchValue >> 4)) & 1
-  var newBit: bool = (effectiveCounter >> (newValue >> 4)) & 1
-  var forceGlitch: bool = false
+  const glitchValue: u8 = (old & 0x7F) | (newValue & 0x80)
+  const glitchBit: bool = (effectiveCounter >> (glitchValue >> 4)) & 1
+  const newBit: bool = (effectiveCounter >> (newValue >> 4)) & 1
+  const forceGlitch: bool = false
 
   if (!isCgb(gb) && oldBit && !glitchBit) {
     gb.apu.noiseFeedbackLatch = lfsrFeedback(gb)
@@ -1070,8 +1070,8 @@ fn nr43Write(gb: &mut GB, newValue: u8) {
         if (!(newValue & 0x80)) {
           stepLfsr(gb, 0)
         } else {
-          var t1: u8 = (old >> 4) & 7
-          var t2: u8 = (newValue >> 4) & 7
+          const t1: u8 = (old >> 4) & 7
+          const t2: u8 = (newValue >> 4) & 7
 
           if ((t1 ^ 7) + t2 > 7 || ((t1 ^ 7) & t2)) {
             gb.apu.noiseChannel.lfsr &= ~0x80
@@ -1107,7 +1107,7 @@ fn nr43Write(gb: &mut GB, newValue: u8) {
     } else {
       // Category 2
       if (gb.model >= GB_MODEL_CGB_E) {
-        var glitch: u32 = newValue & 0x80 ? NR43_GLITCH_MAP[((old & 0x70) >> 1) | ((newValue & 0x70) >> 4)] : 0
+        const glitch: u32 = newValue & 0x80 ? NR43_GLITCH_MAP[((old & 0x70) >> 1) | ((newValue & 0x70) >> 4)] : 0
         switch (glitch) {
           case 1:
           case 6:
@@ -1128,7 +1128,7 @@ fn nr43Write(gb: &mut GB, newValue: u8) {
             }
             break
           case 2: {
-            var prev: u16 = gb.apu.noiseChannel.lfsr
+            const prev: u16 = gb.apu.noiseChannel.lfsr
             stepLfsr(gb, 0)
             gb.apu.noiseChannel.lfsr &= prev | 1
             break
@@ -1148,7 +1148,7 @@ fn nr43Write(gb: &mut GB, newValue: u8) {
             gb.apu.lfsrSteppedInNarrow = gb.apu.noiseChannel.narrow
             break
           case 4: {
-            var prev: u16 = gb.apu.noiseChannel.lfsr
+            const prev: u16 = gb.apu.noiseChannel.lfsr
             stepLfsr(gb, 0)
             gb.apu.noiseChannel.lfsr &= prev | (gb.apu.noiseChannel.narrow ? ~0x2022 : ~0x2002)
             break
@@ -1163,7 +1163,7 @@ fn nr43Write(gb: &mut GB, newValue: u8) {
     }
   } else if (!oldBit && newBit) {
     if (gb.model <= GB_MODEL_CGB_C) {
-      var previousNarrow: bool = gb.apu.noiseChannel.narrow
+      const previousNarrow: bool = gb.apu.noiseChannel.narrow
       gb.apu.noiseChannel.narrow = true
       clockLfsr(gb, 0)
       gb.apu.noiseChannel.narrow = previousNarrow
@@ -1217,13 +1217,13 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
       var i: u32 = GB_N_CHANNELS
       while (i > 0) {
         i--
-        var sample: i8 = gb.apu.samples[i]
+        const sample: i8 = gb.apu.samples[i]
         updateSampleInternal(gb, i, sample, 0, true)
       }
       break
     }
     case GB_IO_NR52: {
-      var oldPulseLengths: [4]u8 = {
+      const oldPulseLengths: [4]u8 = {
         gb.apu.squareChannels[0].pulseLength,
         gb.apu.squareChannels[1].pulseLength,
         gb.apu.waveChannel.pulseLength,
@@ -1275,7 +1275,7 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
 
     case GB_IO_NR11:
     case GB_IO_NR21: {
-      var index: u32 = reg == GB_IO_NR21 ? GB_SQUARE_2 : GB_SQUARE_1
+      const index: u32 = reg == GB_IO_NR21 ? GB_SQUARE_2 : GB_SQUARE_1
       gb.apu.squareChannels[index].pulseLength = (0x40 - (value & 0x3F))
       if (!gb.apu.globalEnable) {
         value &= 0x3F
@@ -1285,16 +1285,16 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
 
     case GB_IO_NR12:
     case GB_IO_NR22: {
-      var index: u32 = reg == GB_IO_NR22 ? GB_SQUARE_2 : GB_SQUARE_1
+      const index: u32 = reg == GB_IO_NR22 ? GB_SQUARE_2 : GB_SQUARE_1
       if ((value & 0xF8) == 0) {
         gb.ioRegisters[reg] = value
         gb.apu.isActive[index] = false
         gb.apu.squareClockActive[index] = false
         updateSample(gb, index, 0, 0)
       } else if (gb.apu.isActive[index]) {
-        var model = gb.model
-        var old = gb.ioRegisters[reg]
-        var sc = &mut gb.apu.squareChannels[index]
+        const model = gb.model
+        const old = gb.ioRegisters[reg]
+        const sc = &mut gb.apu.squareChannels[index]
         nrx2Glitch(model, &mut sc.currentVolume, value, old, &mut sc.volumeCountdown, &mut sc.envelopeClock)
         updateSquareSample(gb, index, 0)
       }
@@ -1303,7 +1303,7 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
 
     case GB_IO_NR13:
     case GB_IO_NR23: {
-      var index: u32 = reg == GB_IO_NR23 ? GB_SQUARE_2 : GB_SQUARE_1
+      const index: u32 = reg == GB_IO_NR23 ? GB_SQUARE_2 : GB_SQUARE_1
       gb.apu.squareChannels[index].sampleLength &= ~0xFF
       gb.apu.squareChannels[index].sampleLength |= value & 0xFF
       if (gb.apu.squareChannels[index].justReloaded) {
@@ -1314,8 +1314,8 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
 
     case GB_IO_NR14:
     case GB_IO_NR24: {
-      var index: u32 = reg == GB_IO_NR24 ? GB_SQUARE_2 : GB_SQUARE_1
-      var wasActive: bool = gb.apu.isActive[index]
+      const index: u32 = reg == GB_IO_NR24 ? GB_SQUARE_2 : GB_SQUARE_1
+      const wasActive: bool = gb.apu.isActive[index]
       if ((value & 0x80) == 0 && gb.apu.isActive[index] && (gb.ioRegisters[reg] & 0x7) == 7 && (value & 7) != 7) {
         if (gb.model == GB_MODEL_CGB_E || gb.model == GB_MODEL_CGB_D || gb.apu.squareChannels[index].sampleCountdown & 1) {
           if (gb.apu.squareChannels[index].didTick &&
@@ -1327,7 +1327,7 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
         }
       }
 
-      var oldSampleLength: u16 = gb.apu.squareChannels[index].sampleLength
+      const oldSampleLength: u16 = gb.apu.squareChannels[index].sampleLength
       gb.apu.squareChannels[index].sampleLength &= 0xFF
       gb.apu.squareChannels[index].sampleLength |= (value & 7) << 8
       if (gb.apu.squareChannels[index].justReloaded) {
@@ -1464,13 +1464,13 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
         if (!isCgb(gb) &&
             gb.apu.isActive[GB_WAVE] &&
             gb.apu.waveChannel.sampleCountdown == 0) {
-          var offset: u32 = ((gb.apu.waveChannel.currentSampleIndex + 1) >> 1) & 0xF
+          const offset: u32 = ((gb.apu.waveChannel.currentSampleIndex + 1) >> 1) & 0xF
           if (offset < 4 && gb.model != GB_MODEL_MGB) {
             gb.ioRegisters[GB_IO_WAV_START] = gb.ioRegisters[GB_IO_WAV_START + offset]
           } else {
-            var a: u8 = gb.ioRegisters[GB_IO_WAV_START]
-            var b: u8 = gb.ioRegisters[GB_IO_WAV_START + (offset & ~3)]
-            var c: u8 = gb.ioRegisters[GB_IO_WAV_START + offset]
+            const a: u8 = gb.ioRegisters[GB_IO_WAV_START]
+            const b: u8 = gb.ioRegisters[GB_IO_WAV_START + (offset & ~3)]
+            const c: u8 = gb.ioRegisters[GB_IO_WAV_START + offset]
             gb.ioRegisters[GB_IO_WAV_START + (offset & ~3)] = (a & b) | (a & c) | (b & c)
             for (var k: u32 = 0; k < 4; k++) {
               gb.ioRegisters[GB_IO_WAV_START + k] = gb.ioRegisters[GB_IO_WAV_START + (offset & ~3) + k]
@@ -1483,7 +1483,7 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
         }
         if (gb.apu.waveChannel.enable) {
           gb.apu.isActive[GB_WAVE] = true
-          var value: i8 = (gb.apu.waveChannel.currentSampleByte >> 4) >> gb.apu.waveChannel.shift
+          const value: i8 = (gb.apu.waveChannel.currentSampleByte >> 4) >> gb.apu.waveChannel.shift
           updateSample(gb, GB_WAVE, value, 0)
         }
         gb.apu.waveChannel.sampleCountdown = (gb.apu.waveChannel.sampleLength ^ 0x7FF) + 3
@@ -1530,11 +1530,11 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
         updateSample(gb, GB_NOISE, 0, 0)
         gb.apu.noiseCounterActive = false
       } else if (gb.apu.isActive[GB_NOISE]) {
-        var model = gb.model
-        var old = gb.ioRegisters[reg]
-        var nc = &mut gb.apu.noiseChannel
+        const model = gb.model
+        const old = gb.ioRegisters[reg]
+        const nc = &mut gb.apu.noiseChannel
         nrx2Glitch(model, &mut nc.currentVolume, value, old, &mut nc.volumeCountdown, &mut nc.envelopeClock)
-        var value: i8 = gb.apu.noiseChannel.currentLfsrSample ? gb.apu.noiseChannel.currentVolume : 0
+        const value: i8 = gb.apu.noiseChannel.currentLfsrSample ? gb.apu.noiseChannel.currentVolume : 0
         updateSample(gb, GB_NOISE, value, 0)
       }
       break
@@ -1554,15 +1554,15 @@ pub fn apuWrite(gb: &mut GB, regIn: u8, valueIn: u8) {
       }
       if (gb.model <= GB_MODEL_CGB_C) {
         if (gb.apu.noiseChannel.countdownReloaded) {
-          var oldBit: bool = (gb.apu.noiseChannel.counter >> (gb.ioRegisters[GB_IO_NR43] >> 4)) & 1
-          var glitchBit: bool = (gb.apu.noiseChannel.counter >> 7) & 1
-          var newBit: bool = (gb.apu.noiseChannel.counter >> (value >> 4)) & 1
+          const oldBit: bool = (gb.apu.noiseChannel.counter >> (gb.ioRegisters[GB_IO_NR43] >> 4)) & 1
+          const glitchBit: bool = (gb.apu.noiseChannel.counter >> 7) & 1
+          const newBit: bool = (gb.apu.noiseChannel.counter >> (value >> 4)) & 1
 
           if (!oldBit && newBit && glitchBit) {
-            var previousCounter: u16 = (gb.apu.noiseChannel.counter - 1) & 0x3FFF
-            var oldBit2: bool = (previousCounter >> (gb.ioRegisters[GB_IO_NR43] >> 4)) & 1
-            var glitchBit2: bool = (previousCounter >> 7) & 1
-            var newBit2: bool = (previousCounter >> (value >> 4)) & 1
+            const previousCounter: u16 = (gb.apu.noiseChannel.counter - 1) & 0x3FFF
+            const oldBit2: bool = (previousCounter >> (gb.ioRegisters[GB_IO_NR43] >> 4)) & 1
+            const glitchBit2: bool = (previousCounter >> 7) & 1
+            const newBit2: bool = (previousCounter >> (value >> 4)) & 1
             if (oldBit2 && !newBit2 && glitchBit2) {
               stepLfsr(gb, 0)
             }
@@ -1647,11 +1647,11 @@ pub fn setSampleRate(gb: &mut GB, sampleRate: u32) {
       }
     }
     // Not in the table.
-    var clock: f64 = getClockRate(gb)
-    var rate: f64 = sampleRate
+    const clock: f64 = getClockRate(gb)
+    const rate: f64 = sampleRate
     gb.u.apuOutput.highpassRate = math.pow(0.999958, clock / rate)
     gb.u.apuOutput.maxCyclesPerSample = @cast<u32>(math.ceil(clock / 2.0 / rate))
-    var fraction: u32 = @cast<u32>(math.round(rate * 2.0 / clock * (1 << 28)))
+    const fraction: u32 = @cast<u32>(math.round(rate * 2.0 / clock * (1 << 28)))
     for (var i: u32 = 0; i < GB_QUICK_MULTIPLY_COUNT; i++) {
       gb.u.apuOutput.quickFractionMultiplyCache[i] = fraction * (i + 1)
     }

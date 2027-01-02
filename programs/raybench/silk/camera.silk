@@ -14,12 +14,12 @@ pub struct Camera {
 }
 
 pub fn makeCamera(sc: &Scene) -> Camera {
-  var spec = sc.camera
-  var w = normalize(sub(spec.eye, spec.look))
-  var u = normalize(cross(spec.up, w))
-  var v = cross(w, u)
-  var wd = @cast<f64>(sc.width)
-  var ht = @cast<f64>(sc.height)
+  const spec = sc.camera
+  const w = normalize(sub(spec.eye, spec.look))
+  const u = normalize(cross(spec.up, w))
+  const v = cross(w, u)
+  const wd = @cast<f64>(sc.width)
+  const ht = @cast<f64>(sc.height)
   return {
     .eye = spec.eye, .u = u, .v = v, .w = w, .h = tanHalfFov(spec.fov),
     .width = wd, .height = ht, .aspect = wd / ht,
@@ -29,12 +29,12 @@ pub fn makeCamera(sc: &Scene) -> Camera {
 /// Normalized direction of the ray through pixel (i, j) at subpixel
 /// offset (sx, sy); the origin is cam.eye.
 pub fn rayDir(cam: &Camera, i: u32, j: u32, sx: f64, sy: f64) -> Vec3 {
-  var px = ((((2.0 * (@cast<f64>(i) + sx)) / cam.width) - 1.0) * cam.h) * cam.aspect
-  var py = (1.0 - ((2.0 * (@cast<f64>(j) + sy)) / cam.height)) * cam.h
-  var u = cam.u
-  var v = cam.v
-  var w = cam.w
-  var d: Vec3 = {
+  const px = ((((2.0 * (@cast<f64>(i) + sx)) / cam.width) - 1.0) * cam.h) * cam.aspect
+  const py = (1.0 - ((2.0 * (@cast<f64>(j) + sy)) / cam.height)) * cam.h
+  const u = cam.u
+  const v = cam.v
+  const w = cam.w
+  const d: Vec3 = {
     .x = (u.x * px + v.x * py) - w.x,
     .y = (u.y * px + v.y * py) - w.y,
     .z = (u.z * px + v.z * py) - w.z,

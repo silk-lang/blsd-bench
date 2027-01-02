@@ -8,7 +8,7 @@
 +/// Inline trees, slugs (with _2, _3 ... suffixes in document order) and
  /// the table of contents.
  fn deriveFacts(a: AllocRef, p: &mut Page, sc: &mut Scratch) {
-   var n = p.doc.nodes.len()
+   const n = p.doc.nodes.len()
 @@ -75,7 +75,7 @@
      while (p.hasAnchor(s.asBytes())) {
        s.clear()

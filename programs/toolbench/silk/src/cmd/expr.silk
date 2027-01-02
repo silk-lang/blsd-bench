@@ -39,10 +39,10 @@ fn parse(p: &mut Parser, toks: &[str<'static>], nodes: &mut Vec<Node>, level: us
       p.bad = true
       return 0
     }
-    var t = toks[p.pos]
+    const t = toks[p.pos]
     p.pos = p.pos + 1
     if (t == "(") {
-      var inner = parse(p, toks, nodes, 0)
+      const inner = parse(p, toks, nodes, 0)
       if (p.bad) return 0
       if (p.pos >= toks.len || toks[p.pos] != ")") {
         p.bad = true
@@ -56,9 +56,9 @@ fn parse(p: &mut Parser, toks: &[str<'static>], nodes: &mut Vec<Node>, level: us
   }
   var node = parse(p, toks, nodes, level + 1)
   while (!p.bad && p.pos < toks.len && atLevel(toks[p.pos], level)) {
-    var op = p.pos
+    const op = p.pos
     p.pos = p.pos + 1
-    var right = parse(p, toks, nodes, level + 1)
+    const right = parse(p, toks, nodes, level + 1)
     if (p.bad) return 0
     _ = nodes.push({ .kind = OP, .tok = op, .left = node, .right = right })
     node = nodes.len() - 1
@@ -73,7 +73,7 @@ fn isNull(v: &[u8]) -> bool {
 }
 
 fn cmpBytes(a: &[u8], b: &[u8]) -> i32 {
-  var n = a.len < b.len ? a.len : b.len
+  const n = a.len < b.len ? a.len : b.len
   var i: usize = 0
   while (i < n) {
     if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1
@@ -85,7 +85,7 @@ fn cmpBytes(a: &[u8], b: &[u8]) -> i32 {
 
 /// Evaluates node into out; returns 0, or 2 after a diagnostic.
 fn ev(al: AllocRef, toks: &[str<'static>], nodes: &[Node], k: usize, out: &mut ByteBuf) -> i32 {
-  var nd = nodes[k]
+  const nd = nodes[k]
   if (nd.kind == LEAF) {
     _ = out.pushBytes(toks[nd.tok])
     return 0
@@ -94,9 +94,9 @@ fn ev(al: AllocRef, toks: &[str<'static>], nodes: &[Node], k: usize, out: &mut B
   var b = ByteBuf.new(al)
   if (ev(al, toks, nodes, nd.left, &mut a) != 0) return 2
   if (ev(al, toks, nodes, nd.right, &mut b) != 0) return 2
-  var op = toks[nd.tok]
-  var x = a.asBytes()
-  var y = b.asBytes()
+  const op = toks[nd.tok]
+  const x = a.asBytes()
+  const y = b.asBytes()
   if (op == "|") {
     if (!isNull(x)) {
       _ = out.pushBytes(x)
@@ -117,7 +117,7 @@ fn ev(al: AllocRef, toks: &[str<'static>], nodes: &[Node], k: usize, out: &mut B
   }
   var iv: i64 = 0
   var jv: i64 = 0
-  var bothInt = numconv.parseInt(x, &mut iv) && numconv.parseInt(y, &mut jv)
+  const bothInt = numconv.parseInt(x, &mut iv) && numconv.parseInt(y, &mut jv)
   if (atLevel(op, 2)) {
     var c: i32 = 0
     if (bothInt) {
@@ -172,11 +172,11 @@ fn ev(al: AllocRef, toks: &[str<'static>], nodes: &[Node], k: usize, out: &mut B
 }
 
 pub fn main(args: &[str<'static>]) -> i32 {
-  var toks = args[1..args.len]
-  var al = heap.allocRef()
+  const toks = args[1..args.len]
+  const al = heap.allocRef()
   var nodes = Vec<Node>.new(al)
   var p: Parser = { .pos = 0, .bad = false }
-  var root = parse(&mut p, toks, &mut nodes, 0)
+  const root = parse(&mut p, toks, &mut nodes, 0)
   if (p.bad || p.pos != toks.len) {
     diag.say("syntax error")
     return 2

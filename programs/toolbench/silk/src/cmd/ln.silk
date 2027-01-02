@@ -10,12 +10,12 @@ import lib.stream
 /// Destination rules (spec/full.md section 1): fills srcs/dsts; false after
 /// a diagnostic (status 2).
 fn destPairs(a: AllocRef, args: &[str<'static>], first: usize, srcs: &mut Vec<ByteBuf>, dsts: &mut Vec<ByteBuf>) -> bool {
-  var n = args.len - first
+  const n = args.len - first
   if (n < 2) {
     _ = diag.usageMsg("missing operand")
     return false
   }
-  var dest: &[u8] = args[args.len - 1]
+  const dest: &[u8] = args[args.len - 1]
   if (fsx.isDirPath(dest)) {
     var k = first
     while (k < args.len - 1) {
@@ -47,15 +47,15 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var sym = false
   var force = false
   while (true) {
-    var c = opts.next(&mut o, args, "sf")
+    const c = opts.next(&mut o, args, "sf")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 's') sym = true
     if (c == 'f') force = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 1) return diag.usageMsg("missing operand")
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var srcs = Vec<ByteBuf>.new(a)
   var dsts = Vec<ByteBuf>.new(a)
   if (n == 1) {
@@ -71,8 +71,8 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var failed = false
   var i: usize = 0
   while (i < srcs.len()) {
-    var t = srcs.asSlice()[i].asBytes()
-    var d = dsts.asSlice()[i].asBytes()
+    const t = srcs.asSlice()[i].asBytes()
+    const d = dsts.asSlice()[i].asBytes()
     i++
     if (force) {
       var st = fsx.emptyStat()
@@ -82,7 +82,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
           failed = true
           continue
         }
-        var r = fsx.unlink(d)
+        const r = fsx.unlink(d)
         if (r != 0) {
           diag.fileError(d, diag.reason(r))
           failed = true
@@ -90,7 +90,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         }
       }
     }
-    var r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
+    const r = sym ? fsx.symlink(t, d) : fsx.link(t, d)
     if (r != 0) {
       diag.fileError(sym || r == fsx.EEXIST ? d : t, diag.reason(r))
       failed = true

@@ -18,13 +18,13 @@ struct Tree {
 fn walk(al: AllocRef, t: &mut Tree, path: &[u8], prefix: &mut ByteBuf) {
   var names = Vec<ByteBuf>.new(al)
   _ = fsx.listDir(al, path, &mut names)
-  var ns = names.asSlice()
+  const ns = names.asSlice()
   var shown = Vec<ByteBuf>.new(al)
   var modes = Vec<u32>.new(al)
   var sub = ByteBuf.new(al)
   var i: usize = 0
   while (i < ns.len) {
-    var name = ns[i].asBytes()
+    const name = ns[i].asBytes()
     i = i + 1
     if (name.len > 0 && name[0] == '.' && !t.all) continue
     fsx.child(path, name, &mut sub)
@@ -36,13 +36,13 @@ fn walk(al: AllocRef, t: &mut Tree, path: &[u8], prefix: &mut ByteBuf) {
     _ = shown.push(b)
     _ = modes.push(st.mode)
   }
-  var ss = shown.asSlice()
-  var ms = modes.asSlice()
+  const ss = shown.asSlice()
+  const ms = modes.asSlice()
   var line = ByteBuf.new(al)
   i = 0
   while (i < ss.len) {
-    var name = ss[i].asBytes()
-    var last = i + 1 == ss.len
+    const name = ss[i].asBytes()
+    const last = i + 1 == ss.len
     fsx.child(path, name, &mut sub)
     line.clear()
     _ = line.pushBytes(prefix.asBytes())
@@ -56,7 +56,7 @@ fn walk(al: AllocRef, t: &mut Tree, path: &[u8], prefix: &mut ByteBuf) {
     stream.write(line.asBytes())
     if (fsx.isDir(ms[i])) {
       t.dirs = t.dirs + 1
-      var keep = prefix.len()
+      const keep = prefix.len()
       _ = prefix.pushStr(last ? "    " : "\xe2\x94\x82   ")
       walk(al, t, sub.asBytes(), prefix)
       prefix.truncate(keep)
@@ -83,15 +83,15 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var t: Tree = { .all = false, .dirsOnly = false, .dirs = 0, .files = 0 }
   while (true) {
-    var c = opts.next(&mut o, args, "ad")
+    const c = opts.next(&mut o, args, "ad")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'a') t.all = true
     if (c == 'd') t.dirsOnly = true
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var root: &[u8] = n > 0 ? args[o.index] : "."
+  const root: &[u8] = n > 0 ? args[o.index] : "."
   var st = fsx.emptyStat()
   if (fsx.lstat(root, &mut st) != 0 || !fsx.isDir(st.mode)) {
     stream.write(root)
@@ -101,7 +101,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   stream.write(root)
   stream.byte('\n')
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var prefix = ByteBuf.new(al)
   walk(al, &mut t, root, &mut prefix)
   summary(&t)

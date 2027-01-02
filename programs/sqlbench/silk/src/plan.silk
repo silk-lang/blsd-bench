@@ -123,15 +123,15 @@ pub fn resolveCol(a: AllocRef, sql: str, c: &ColRef, tabs: &[u32]) -> Result<usi
       if (tabs[i] == t) found = true
     }
     if (!found) return .Err(failAt(a, 1, "unknown_table at", @cast<u64>(c.qoff), "no such table"))
-    var ci = colIndex(sql, c.noff, c.nlen, t)
+    const ci = colIndex(sql, c.noff, c.nlen, t)
     if (ci == ncols(t)) return .Err(failAt(a, 1, "unknown_column at", @cast<u64>(c.noff), "no such column"))
     return .Ok(slotBase(t) + ci)
   }
   var hits: usize = 0
   var slot: usize = 0
   for (var i: usize = 0; i < tabs.len; i++) {
-    var t = tabs[i]
-    var ci = colIndex(sql, c.noff, c.nlen, t)
+    const t = tabs[i]
+    const ci = colIndex(sql, c.noff, c.nlen, t)
     if (ci != ncols(t)) {
       hits++
       slot = slotBase(t) + ci
@@ -163,13 +163,13 @@ pub fn accessFor(a: AllocRef, t: u32, preds: &[Pred], slots: &[usize], filt: &mu
   var lo = I64_MIN
   var hi = I64_MAX
   var narrowed = false
-  var idSlot = slotBase(t)
+  const idSlot = slotBase(t)
   for (var i: usize = 0; i < preds.len; i++) {
     if (slotTable(slots[i]) != t) continue
-    var p = preds[i]
+    const p = preds[i]
     if (failed(filt.push({ .col = slots[i] - idSlot, .op = p.op, .val = p.val }))) return .Err(oom(a))
     if (slots[i] != idSlot) continue
-    var k = p.val
+    const k = p.val
     if (p.op == .Eq) {
       if (k > lo) lo = k
       if (k < hi) hi = k
@@ -214,18 +214,18 @@ pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
   var ntabs: usize = 1
   tabsArr[0] = try tableOf(a, sql, s.tabOff, s.tabLen)
   if (s.hasJoin) {
-    var jt = try tableOf(a, sql, s.joinOff, s.joinLen)
+    const jt = try tableOf(a, sql, s.joinOff, s.joinLen)
     if (!(tabsArr[0] == 1 && jt == 0)) return .Err(semantic(a, s.joinOff))
     tabsArr[1] = jt
     ntabs = 2
-    var ok = (isCol(sql, &s.ja, "orders", "customer_id") && isCol(sql, &s.jb, "customers", "id")) ||
+    const ok = (isCol(sql, &s.ja, "orders", "customer_id") && isCol(sql, &s.jb, "customers", "id")) ||
       (isCol(sql, &s.jb, "orders", "customer_id") && isCol(sql, &s.ja, "customers", "id"))
     if (!ok) return .Err(semantic(a, s.ja.off))
   }
-  var tabs = tabsArr[0..ntabs]
+  const tabs = tabsArr[0..ntabs]
   // Column references in source order.
   var items = Vec<PItem>.new(a)
-  var its = s.items.asSlice()
+  const its = s.items.asSlice()
   var naggs: usize = 0
   for (var i: usize = 0; i < its.len; i++) {
     var slot: usize = 0
@@ -237,19 +237,19 @@ pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
     _ = try resolveCol(a, sql, &s.ja, tabs)
     _ = try resolveCol(a, sql, &s.jb, tabs)
   }
-  var preds = s.preds.asSlice()
+  const preds = s.preds.asSlice()
   var predSlots = Vec<usize>.new(a)
   for (var i: usize = 0; i < preds.len; i++) {
-    var sl = try resolveCol(a, sql, &preds[i].col, tabs)
+    const sl = try resolveCol(a, sql, &preds[i].col, tabs)
     if (failed(predSlots.push(sl))) return .Err(oom(a))
   }
   var groupSlots = Vec<usize>.new(a)
-  var grp = s.group.asSlice()
+  const grp = s.group.asSlice()
   for (var i: usize = 0; i < grp.len; i++) {
-    var sl = try resolveCol(a, sql, &grp[i], tabs)
+    const sl = try resolveCol(a, sql, &grp[i], tabs)
     if (failed(groupSlots.push(sl))) return .Err(oom(a))
   }
-  var ord = s.order.asSlice()
+  const ord = s.order.asSlice()
   var orderSlots = Vec<usize>.new(a)
   for (var i: usize = 0; i < ord.len; i++) {
     var sl: usize = 0
@@ -257,8 +257,8 @@ pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
     if (failed(orderSlots.push(sl))) return .Err(oom(a))
   }
   // Grouping.
-  var pits = items.asSlice()
-  var gs = groupSlots.asSlice()
+  const pits = items.asSlice()
+  const gs = groupSlots.asSlice()
   if (gs.len > 0) {
     for (var i: usize = 0; i < pits.len; i++) {
       if (pits[i].kind == .Col && !contains(gs, pits[i].slot)) return .Err(semantic(a, pits[i].off))
@@ -268,10 +268,10 @@ pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
       if (pits[i].kind == .Col) return .Err(semantic(a, pits[i].off))
     }
   }
-  var aggOnly = naggs > 0 && gs.len == 0
-  var aggregating = naggs > 0 || gs.len > 0
+  const aggOnly = naggs > 0 && gs.len == 0
+  const aggregating = naggs > 0 || gs.len > 0
   // Ordering.
-  var osl = orderSlots.asSlice()
+  const osl = orderSlots.asSlice()
   var keys = Vec<SKey>.new(a)
   for (var i: usize = 0; i < ord.len; i++) {
     if (aggOnly) return .Err(semantic(a, ord[i].off))
@@ -295,15 +295,15 @@ pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
   if (s.hasLimit && ord.len == 0) return .Err(semantic(a, s.limitOff))
 
   // Plan.
-  var driving = tabsArr[0]
+  const driving = tabsArr[0]
   var driveFilt = Vec<PPred>.new(a)
   var buildFilt = Vec<PPred>.new(a)
-  var ps = predSlots.asSlice()
-  var drive = try accessFor(a, driving, preds, ps, &mut driveFilt)
+  const ps = predSlots.asSlice()
+  const drive = try accessFor(a, driving, preds, ps, &mut driveFilt)
   var build: Access = { .kind = .Scan, .lo = I64_MIN, .hi = I64_MAX }
   if (s.hasJoin) build = try accessFor(a, 0, preds, ps, &mut buildFilt)
   var sortNeeded = ord.len > 0
-  var idSlot = slotBase(driving)
+  const idSlot = slotBase(driving)
   if (sortNeeded && !aggregating) {
     if (ord[0].kind == .Col && osl[0] == idSlot && !ord[0].desc) sortNeeded = false
   }
@@ -314,7 +314,7 @@ pub fn planSelect(a: AllocRef, sql: str, s: &Stmt) -> Result<Plan, Fail> {
       if (failed(explicitCols.push(osl[i]))) return .Err(oom(a))
     }
   }
-  var ec = explicitCols.asSlice()
+  const ec = explicitCols.asSlice()
   if (aggregating) {
     for (var i: usize = 0; i < gs.len; i++) {
       if (!contains(ec, gs[i])) {
@@ -361,7 +361,7 @@ pub fn explainText(b: &mut ByteBuf, p: &Plan) {
     _ = b.pushStr(p.driving == 0 ? "from customers " : "from orders ")
     accText(b, &p.drive, p.driveFilt.len())
   }
-  var its = p.items.asSlice()
+  const its = p.items.asSlice()
   if (p.aggregating) {
     var naggs: u64 = 0
     for (var i: usize = 0; i < its.len; i++) {

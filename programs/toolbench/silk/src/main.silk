@@ -17,7 +17,7 @@ fn notFound(name: str<'static>) -> i32 {
 }
 
 fn bytesLess(a: &[u8], b: &[u8]) -> i32 {
-  var n = a.len < b.len ? a.len : b.len
+  const n = a.len < b.len ? a.len : b.len
   var i: usize = 0
   while (i < n) {
     if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1
@@ -32,8 +32,8 @@ fn find(name: &[u8]) -> usize {
   var lo: usize = 0
   var hi: usize = registry.COUNT
   while (lo < hi) {
-    var mid = lo + (hi - lo) / 2
-    var c = bytesLess(name, registry.name(mid))
+    const mid = lo + (hi - lo) / 2
+    const c = bytesLess(name, registry.name(mid))
     if (c == 0) return mid
     if (c < 0) {
       hi = mid
@@ -46,34 +46,34 @@ fn find(name: &[u8]) -> usize {
 
 fn run(i: usize, args: &[str<'static>]) -> i32 {
   diag.setCommand(registry.name(i))
-  var status = registry.call(i, args)
+  const status = registry.call(i, args)
   stream.flush()
   return status
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   // Sound: argc and argv are the unchanged parameters of main.
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } {
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {
     .Ok(v) => v,
     .Err(_) => { return 2 },
   }
-  var av = args.asSlice()
-  var arg0: str<'static> = av.len > 0 ? av[0] : "toolb"
+  const av = args.asSlice()
+  const arg0: str<'static> = av.len > 0 ? av[0] : "toolb"
   var start: usize = 0
   var k: usize = 0
   while (k < arg0.len) {
     if (arg0[k] == '/') start = k + 1
     k = k + 1
   }
-  var prog = arg0[start..arg0.len]
+  const prog = arg0[start..arg0.len]
   if (prog != "toolb") {
-    var i = find(prog)
+    const i = find(prog)
     if (i == registry.COUNT) return notFound(prog)
     return run(i, av)
   }
   if (av.len < 2) return usage()
-  var cmd = av[1]
+  const cmd = av[1]
   if (cmd == "--list") {
     if (av.len != 2) return usage()
     var j: usize = 0
@@ -87,14 +87,14 @@ fn main(argc: i32, argv: **u8) -> i32 {
   }
   if (cmd == "--help") {
     if (av.len != 3) return usage()
-    var i = find(av[2])
+    const i = find(av[2])
     if (i == registry.COUNT) return notFound(av[2])
     stream.write(registry.help(i))
     stream.flush()
     return 0
   }
   if (cmd.len > 0 && cmd[0] == '-') return usage()
-  var i = find(cmd)
+  const i = find(cmd)
   if (i == registry.COUNT) return notFound(cmd)
   return run(i, av[1..av.len])
 }

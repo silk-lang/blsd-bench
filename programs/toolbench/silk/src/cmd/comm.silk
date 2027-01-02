@@ -21,36 +21,36 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var show: [3]bool = { true, true, true }
   while (true) {
-    var c = opts.next(&mut o, args, "123")
+    const c = opts.next(&mut o, args, "123")
     if (c == -1) break
     if (c == '?') return 2
     show[@cast<usize>(c - '1')] = false
   }
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n < 2) return diag.usageMsg("missing operand")
   if (n > 2) return diag.usage("extra operand: ", args[o.index + 2])
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var bufA = ByteBuf.new(al)
   var bufB = ByteBuf.new(al)
   if (!stream.readOrReport(args[o.index], &mut bufA)) return 2
   if (!stream.readOrReport(args[o.index + 1], &mut bufB)) return 2
-  var a = bufA.asBytes()
-  var b = bufB.asBytes()
+  const a = bufA.asBytes()
+  const b = bufB.asBytes()
   var ia = Vec<usize>.new(al)
   var ib = Vec<usize>.new(al)
   lines.index(a, &mut ia)
   lines.index(b, &mut ib)
-  var xa = ia.asSlice()
-  var xb = ib.asSlice()
-  var na = xa.len - 1
-  var nb = xb.len - 1
-  var sh = show[0..3]
+  const xa = ia.asSlice()
+  const xb = ib.asSlice()
+  const na = xa.len - 1
+  const nb = xb.len - 1
+  const sh = show[0..3]
   var i: usize = 0
   var j: usize = 0
   while (i < na && j < nb) {
-    var la = lines.chomp(a[xa[i]..xa[i + 1]])
-    var lb = lines.chomp(b[xb[j]..xb[j + 1]])
-    var c = lines.compare(la, lb)
+    const la = lines.chomp(a[xa[i]..xa[i + 1]])
+    const lb = lines.chomp(b[xb[j]..xb[j + 1]])
+    const c = lines.compare(la, lb)
     if (c < 0) {
       emit(sh, 0, la)
       i = i + 1

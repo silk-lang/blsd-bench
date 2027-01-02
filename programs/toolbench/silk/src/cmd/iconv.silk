@@ -39,7 +39,7 @@ fn encoding(name: &[u8]) -> i32 {
 fn decodeUtf8(d: &[u8], out: &mut Vec<u32>) -> bool {
   var i: usize = 0
   while (i < d.len) {
-    var b = d[i]
+    const b = d[i]
     if (b < 0x80) {
       _ = out.push(@cast<u32>(b))
       i++
@@ -68,7 +68,7 @@ fn decodeUtf8(d: &[u8], out: &mut Vec<u32>) -> bool {
     if (i + need >= d.len) return false
     var k: usize = 1
     while (k <= need) {
-      var c = d[i + k]
+      const c = d[i + k]
       if (k == 1) {
         if (c < lo || c > hi) return false
       } else if (c < 0x80 || c > 0xBF) {
@@ -99,7 +99,7 @@ fn decode(enc: i32, d: &[u8], out: &mut Vec<u32>) -> bool {
     return true
   }
   if (enc == UTF16LE || enc == UTF16BE) {
-    var be = enc == UTF16BE
+    const be = enc == UTF16BE
     if (d.len % 2 != 0) return false
     while (i < d.len) {
       var u = unit16(d, i, be)
@@ -107,7 +107,7 @@ fn decode(enc: i32, d: &[u8], out: &mut Vec<u32>) -> bool {
       if (u >= 0xDC00 && u <= 0xDFFF) return false
       if (u >= 0xD800 && u <= 0xDBFF) {
         if (i >= d.len) return false
-        var v = unit16(d, i, be)
+        const v = unit16(d, i, be)
         if (v < 0xDC00 || v > 0xDFFF) return false
         i = i + 2
         u = 0x10000 + ((u - 0xD800) << 10) + (v - 0xDC00)
@@ -116,7 +116,7 @@ fn decode(enc: i32, d: &[u8], out: &mut Vec<u32>) -> bool {
     }
     return true
   }
-  var be = enc == UTF32BE
+  const be = enc == UTF32BE
   if (d.len % 4 != 0) return false
   while (i < d.len) {
     var u: u32 = 0
@@ -145,7 +145,7 @@ fn put16(out: &mut ByteBuf, u: u32, be: bool) {
 fn encode(enc: i32, cps: &[u32], out: &mut ByteBuf) -> bool {
   var i: usize = 0
   while (i < cps.len) {
-    var u = cps[i]
+    const u = cps[i]
     i++
     if (enc == ASCII || enc == LATIN1) {
       if (u > (enc == ASCII ? 0x7F : 0xFF)) return false
@@ -167,9 +167,9 @@ fn encode(enc: i32, cps: &[u32], out: &mut ByteBuf) -> bool {
         _ = out.push(@cast<u8>(0x80 | (u & 0x3F)))
       }
     } else if (enc == UTF16LE || enc == UTF16BE) {
-      var be = enc == UTF16BE
+      const be = enc == UTF16BE
       if (u >= 0x10000) {
-        var v = u - 0x10000
+        const v = u - 0x10000
         put16(out, 0xD800 + (v >> 10), be)
         put16(out, 0xDC00 + (v & 0x3FF), be)
       } else {
@@ -178,7 +178,7 @@ fn encode(enc: i32, cps: &[u32], out: &mut ByteBuf) -> bool {
     } else {
       var k: u32 = 0
       while (k < 4) {
-        var sh: u32 = enc == UTF32BE ? (3 - k) * 8 : k * 8
+        const sh: u32 = enc == UTF32BE ? (3 - k) * 8 : k * 8
         _ = out.push(@cast<u8>((u >> sh) & 0xFF))
         k++
       }
@@ -194,7 +194,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var fArg: &'static [u8] = ""
   var tArg: &'static [u8] = ""
   while (true) {
-    var c = opts.next(&mut o, args, "f:t:")
+    const c = opts.next(&mut o, args, "f:t:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'f') {
@@ -207,14 +207,14 @@ pub fn main(args: &[str<'static>]) -> i32 {
     }
   }
   if (!haveF || !haveT) return diag.usageMsg("missing option")
-  var from = encoding(fArg)
+  const from = encoding(fArg)
   if (from == 0) return diag.usage("invalid argument: ", fArg)
-  var to = encoding(tArg)
+  const to = encoding(tArg)
   if (to == 0) return diag.usage("invalid argument: ", tArg)
-  var n = args.len - o.index
+  const n = args.len - o.index
   if (n > 1) return diag.usage("extra operand: ", args[o.index + 1])
-  var op: &[u8] = n > 0 ? args[o.index] : "-"
-  var a = heap.allocRef()
+  const op: &[u8] = n > 0 ? args[o.index] : "-"
+  const a = heap.allocRef()
   var data = ByteBuf.new(a)
   if (!stream.readOrReport(op, &mut data)) return 2
   var cps = Vec<u32>.new(a)

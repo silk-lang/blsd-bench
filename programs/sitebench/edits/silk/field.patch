@@ -9,7 +9,7 @@
    pub firstChild: usize,
    pub lastChild: usize,
    pub nextSibling: usize,
-@@ -68,7 +70,7 @@
+@@ -76,7 +78,7 @@
  fn newNode(kind: Kind) -> Node {
    return {
      .kind = kind, .level = 0, .ordered = false, .start = 0, .segFirst = 0, .segCount = 0,
@@ -18,7 +18,7 @@
      .firstChild = NONE, .lastChild = NONE, .nextSibling = NONE,
    }
  }
-@@ -213,6 +215,10 @@
+@@ -221,6 +223,10 @@
      if (lvl > 0) {
        var nd = newNode(.Heading)
        nd.level = @cast<u8>(lvl)

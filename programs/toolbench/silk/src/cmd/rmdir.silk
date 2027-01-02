@@ -8,7 +8,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var o = opts.init()
   var parents = false
   while (true) {
-    var c = opts.next(&mut o, args, "p")
+    const c = opts.next(&mut o, args, "p")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'p') parents = true
@@ -17,10 +17,10 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var failed = false
   var k = o.index
   while (k < args.len) {
-    var d: &[u8] = args[k]
+    const d: &[u8] = args[k]
     k++
     if (!parents) {
-      var r = fsx.rmdir(d)
+      const r = fsx.rmdir(d)
       if (r != 0) {
         diag.fileError(d, diag.reason(r))
         failed = true
@@ -31,7 +31,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
     while (e > 0 && d[e - 1] == '/') e--
     var path = e > 0 ? d[0..e] : d
     while (true) {
-      var r = fsx.rmdir(path)
+      const r = fsx.rmdir(path)
       if (r != 0) {
         diag.fileError(path, diag.reason(r))
         failed = true

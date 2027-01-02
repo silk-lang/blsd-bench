@@ -18,7 +18,7 @@ pub fn command() -> str<'static> {
 fn writeErr(data: &[u8]) {
   var off: usize = 0
   while (off < data.len) {
-    var w = unsafe { os_fs.write(2, @cast<*const void>(data.ptr + off), data.len - off) }
+    const w = unsafe { os_fs.write(2, @cast<*const void>(data.ptr + off), data.len - off) }
     if (w < 0) {
       if (unsafe { os_fs.errno() } == os_fs.EINTR) continue
       return
@@ -29,8 +29,8 @@ fn writeErr(data: &[u8]) {
 
 /// Writes PREFIX + a + b + c + d + LF with one write(2).
 fn emit(a: &[u8], b: &[u8], c: &[u8], d: &[u8]) {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  const sys = SystemAllocator.new()
+  const al = sys.syncAllocRef().asAllocRef()
   var line = ByteBuf.new(al)
   _ = line.reserve(PREFIX.len + a.len + b.len + c.len + d.len + 1)
   _ = line.pushStr(PREFIX)
@@ -71,8 +71,8 @@ pub fn usageMsg(msg: str) -> i32 {
 
 /// "toolb: CMD: OPERAND: REASON"
 pub fn fileError(operand: &[u8], why: str) {
-  var sys = SystemAllocator.new()
-  var al = sys.syncAllocRef().asAllocRef()
+  const sys = SystemAllocator.new()
+  const al = sys.syncAllocRef().asAllocRef()
   var tail = ByteBuf.new(al)
   _ = tail.pushBytes(operand)
   _ = tail.pushStr(": ")

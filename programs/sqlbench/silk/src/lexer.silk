@@ -81,14 +81,14 @@ pub fn lex(a: AllocRef, sql: str) -> Result<Vec<Token>, Fail> {
       }
       return .Ok(toks)
     }
-    var c = sql[i]
+    const c = sql[i]
     if (isAlpha(c)) {
       while (i < sql.len && (isAlpha(sql[i]) || isDigit(sql[i]))) i++
         t.kind = keyword(sql, t.off, i - t.off)
     } else if (isDigit(c)) {
       var over = false
       while (i < sql.len && isDigit(sql[i])) {
-        var dig = @cast<u64>(sql[i] - '0')
+        const dig = @cast<u64>(sql[i] - '0')
         if (t.mag > (LIMIT - dig) / 10) over = true
           if (!over) t.mag = t.mag * 10 + dig
           i++
@@ -97,7 +97,7 @@ pub fn lex(a: AllocRef, sql: str) -> Result<Vec<Token>, Fail> {
         t.kind = .Int
     } else {
       i++
-      var next: u8 = (i < sql.len) ? sql[i] : 0
+      const next: u8 = (i < sql.len) ? sql[i] : 0
       if (c == ',') {
         t.kind = .Comma
       } else if (c == '(') {

@@ -10,18 +10,18 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var rec = false
   var force = false
   while (true) {
-    var c = opts.next(&mut o, args, "rf")
+    const c = opts.next(&mut o, args, "rf")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'r') rec = true
     if (c == 'f') force = true
   }
   if (args.len == o.index && !force) return diag.usageMsg("missing operand")
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var failed = false
   var k = o.index
   while (k < args.len) {
-    var p: &[u8] = args[k]
+    const p: &[u8] = args[k]
     k++
     if (p.len > 0) {
       var allSlash = true
@@ -30,7 +30,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
         if (p[i] != '/') allSlash = false
         i++
       }
-      var lc = fsx.lastComponent(p)
+      const lc = fsx.lastComponent(p)
       if (allSlash || lc == "." || lc == "..") {
         diag.fileError(p, "refusing to remove")
         failed = true

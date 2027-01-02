@@ -25,7 +25,7 @@ pub fn errFile(a: AllocRef, lab: &Lab) -> str<'static> { return u.join(a, lab.wo
 
 /// `cmd` is the launcher with the environment and folder of the program.
 pub fn run(a: AllocRef, lab: &Lab, cmd: &mut Command, pinned: bool, seconds: str, program: str, args: &[str]) -> Cost {
-  var report = u.join(a, lab.work, "report")
+  const report = u.join(a, lab.work, "report")
   u.write(a, report, "")
   var head: [6]str = { pinned ? lab.cpu : "-1", seconds, report, outFile(a, lab), errFile(a, lab), program }
   cmd.args(head[..])
@@ -34,7 +34,7 @@ pub fn run(a: AllocRef, lab: &Lab, cmd: &mut Command, pinned: bool, seconds: str
     .Ok(s) => { if (!s.ok()) u.fail("the launcher failed for", program) },
     .Err(_) => { u.fail("cannot start", lab.launch) },
   }
-  var fields = u.words(a, u.read(a, report))
+  const fields = u.words(a, u.read(a, report))
   if (fields.len() < 4) u.fail("no report about", program)
   var v: [4]u64 = {}
   for (var i: usize = 0; i < 4; i++) v[i] = match text.parseU64(*fields.at(i)) { .Some(n) => n, .None => 0 }
@@ -43,6 +43,6 @@ pub fn run(a: AllocRef, lab: &Lab, cmd: &mut Command, pinned: bool, seconds: str
 
 /// The end of what the last command printed.
 pub fn message(a: AllocRef, lab: &Lab) -> str<'static> {
-  var s = u.cat2(a, u.read(a, outFile(a, lab)), u.read(a, errFile(a, lab)))
+  const s = u.cat2(a, u.read(a, outFile(a, lab)), u.read(a, errFile(a, lab)))
   return text.trimAscii(s.len > 600 ? s[s.len - 600..] : s)
 }

@@ -57,21 +57,21 @@ pub fn relativeUrl(out: &mut ByteBuf, from: &[u8], to: &[u8]) {
 /// Resolves every link of all[idx] against the published pages; returns
 /// the results without changing anything (see apply).
 pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<str, usize>) -> Result<Resolved, SiteError> {
-  var pg = &all[idx]
-  var rel = pg.rel.asBytes()
+  const pg = &all[idx]
+  const rel = pg.rel.asBytes()
   var res: Resolved = { .buf = ByteBuf.new(a), .items = Vec<One>.new(a), .count = 0 }
   var key = ByteBuf.new(a)
-  var ls = pg.links.asSlice()
+  const ls = pg.links.asSlice()
   // Directory part of rel: `content/a/b` for `content/a/b/x.md`.
   var baseEnd = rel.len
   while (baseEnd > 0 && rel[baseEnd - 1] != '/') baseEnd--
   baseEnd--
-  var none = span(0, 0)
+  const none = span(0, 0)
   for (var li: usize = 0; li < ls.len; li++) {
-    var lk = ls[li]
-    var off = @cast<usize>(lk.off)
-    var dest = pg.str(lk.dest)
-    var isXref = lk.xref
+    const lk = ls[li]
+    const off = @cast<usize>(lk.off)
+    const dest = pg.str(lk.dest)
+    const isXref = lk.xref
     if (!isXref) {
       if (contains3(dest, ':', '/', '/') || startsWith(dest, "mailto:")) {
         _ = res.items.push({ .href = none, .own = false, .label = none })
@@ -91,7 +91,7 @@ pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<
         break
       }
     }
-    var p = dest[0..hash]
+    const p = dest[0..hash]
     if (!endsWith(p, ".md")) {
       if (isXref) return .Err(siteError(a, BROKEN_LINK, rel, off))
       _ = res.items.push({ .href = none, .own = false, .label = none })
@@ -110,7 +110,7 @@ pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<
     while (s <= p.len) {
       var e = s
       while (e < p.len && p[e] != '/') e++
-      var sg = p[s..e]
+      const sg = p[s..e]
       if (sg.len == 0 || (sg.len == 1 && sg[0] == '.')) {
         // skipped
       } else if (sg.len == 2 && sg[0] == '.' && sg[1] == '.') {
@@ -118,7 +118,7 @@ pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<
           bad = true
           break
         }
-        var kb = key.asBytes()
+        const kb = key.asBytes()
         var cut = kb.len
         while (kb[cut - 1] != '/') cut--
         key.truncate(cut - 1)
@@ -132,21 +132,21 @@ pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<
     }
     var tgt = NONE
     if (!bad && segs > 0) {
-      var k: str = key.asBytes()
+      const k: str = key.asBytes()
       match published.get(&k) {
         .Some(v) => { tgt = *v },
         .None => {},
       }
     }
     if (tgt == NONE) return .Err(siteError(a, BROKEN_LINK, rel, off))
-    var tp = &all[tgt]
+    const tp = &all[tgt]
     if (hash < dest.len && !tp.hasAnchor(dest[hash + 1..dest.len])) {
       return .Err(siteError(a, BROKEN_ANCHOR, rel, off))
     }
-    var hs = res.buf.len()
+    const hs = res.buf.len()
     relativeUrl(&mut res.buf, pg.url.asBytes(), tp.url.asBytes())
     if (hash < dest.len) { _ = res.buf.pushBytes(dest[hash..dest.len]) }
-    var he = res.buf.len()
+    const he = res.buf.len()
     if (isXref) { _ = res.buf.pushBytes(tp.rel.asBytes()) }
     _ = res.items.push({ .href = span(hs, he), .own = true, .label = span(he, res.buf.len()) })
     res.count++
@@ -157,10 +157,10 @@ pub fn resolveFacts(a: AllocRef, all: &[Facts], idx: usize, published: &HashMap<
 /// Stores the resolved hrefs (and cross-reference targets) in the parsed
 /// page's links, which are in the same order as its facts' links.
 pub fn apply(p: &mut Page, res: &mut Resolved) {
-  var ls = p.doc.links.asMutSlice()
-  var its = res.items.asSlice()
+  const ls = p.doc.links.asMutSlice()
+  const its = res.items.asSlice()
   for (var i: usize = 0; i < its.len; i++) {
-    var x = its[i]
+    const x = its[i]
     if (x.own) {
       ls[i].href = x.href
       ls[i].hrefOwn = true

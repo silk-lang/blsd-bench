@@ -35,21 +35,21 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var longFmt = false
   var dirsAsFiles = false
   while (true) {
-    var c = opts.next(&mut o, args, "ald")
+    const c = opts.next(&mut o, args, "ald")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'a') all = true
     if (c == 'l') longFmt = true
     if (c == 'd') dirsAsFiles = true
   }
-  var al = heap.allocRef()
+  const al = heap.allocRef()
   var files = Vec<ByteBuf>.new(al)
   var dirs = Vec<ByteBuf>.new(al)
-  var nops = args.len - o.index
+  const nops = args.len - o.index
   var status: i32 = 0
   var k = o.index
   while (k < args.len || (nops == 0 && k == o.index)) {
-    var op: &[u8] = nops == 0 ? "." : args[k]
+    const op: &[u8] = nops == 0 ? "." : args[k]
     k = k + 1
     var st = fsx.emptyStat()
     if (!fsx.lstatOrReport(op, &mut st)) {
@@ -69,7 +69,7 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var line = ByteBuf.new(al)
   var path = ByteBuf.new(al)
   var printed = false
-  var fs = files.asSlice()
+  const fs = files.asSlice()
   var i: usize = 0
   while (i < fs.len) {
     var st = fsx.emptyStat()
@@ -78,11 +78,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
     printed = true
     i = i + 1
   }
-  var headers = nops > 1
-  var ds = dirs.asSlice()
+  const headers = nops > 1
+  const ds = dirs.asSlice()
   i = 0
   while (i < ds.len) {
-    var d = ds[i].asBytes()
+    const d = ds[i].asBytes()
     i = i + 1
     if (printed) stream.byte('\n')
     printed = true
@@ -91,16 +91,16 @@ pub fn main(args: &[str<'static>]) -> i32 {
       stream.write(":\n")
     }
     var names = Vec<ByteBuf>.new(al)
-    var err = fsx.listDir(al, d, &mut names)
+    const err = fsx.listDir(al, d, &mut names)
     if (err != 0) {
       diag.fileError(d, diag.reason(err))
       status = 2
       continue
     }
-    var ns = names.asSlice()
+    const ns = names.asSlice()
     var j: usize = 0
     while (j < ns.len) {
-      var name = ns[j].asBytes()
+      const name = ns[j].asBytes()
       j = j + 1
       if (name.len > 0 && name[0] == '.' && !all) continue
       fsx.child(d, name, &mut path)

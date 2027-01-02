@@ -1,6 +1,6 @@
 --- a/core.silk
 +++ b/core.silk
-@@ -104,7 +104,7 @@ fn irRun(gb: &mut GB, cycles: u32)
+@@ -104,7 +104,7 @@
  fn advanceTimaStateMachine(gb: &mut GB)
  fn increaseTima(gb: &mut GB)
  pub fn serialMasterEdge(gb: &mut GB)
@@ -9,7 +9,7 @@
  fn divSleep(gb: &mut GB, state: i32, cycles: u32) -> bool
  fn timersRun(gb: &mut GB, cycles: u8)
  pub fn advanceCycles(gb: &mut GB, cyclesIn: u8)
-@@ -2308,7 +2308,7 @@ fn readHighMemory(gb: &mut GB, addr: u16) -> u8 {
+@@ -2308,7 +2308,7 @@
          return gb.ioRegisters[addr & 0xFF]
        case GB_IO_TIMA:
          if (gb.timaReloadState == GB_TIMA_RELOADING) {
@@ -18,7 +18,7 @@
          }
          return gb.ioRegisters[GB_IO_TIMA]
        case GB_IO_DIV:
-@@ -2746,7 +2746,7 @@ fn writeHighMemory(gb: &mut GB, addr: u16, valueIn: u8) {
+@@ -2746,7 +2746,7 @@
  
        case GB_IO_DIV:
          gb.u.duringDivWrite = true
@@ -27,7 +27,7 @@
          gb.u.duringDivWrite = false
          // Reset the div state machine
          gb.divState = 0
-@@ -3220,7 +3220,8 @@ pub fn serialMasterEdge(gb: &mut GB) {
+@@ -3220,7 +3220,8 @@
    }
  }
  
@@ -35,27 +35,27 @@
 +/// With clockApu, the frame sequencer of the APU sees the edges too.
 +pub fn setInternalDivCounter(gb: &mut GB, value: u16, clockApu: bool) {
    // TIMA increases when a specific high-bit becomes a low-bit.
-   var triggers: u16 = gb.divCounter & ~value
+   const triggers: u16 = gb.divCounter & ~value
    if ((gb.ioRegisters[GB_IO_TAC] & 4) && (triggers & TAC_TRIGGER_BITS[gb.ioRegisters[GB_IO_TAC] & 3])) {
-@@ -3232,7 +3233,7 @@ pub fn setInternalDivCounter(gb: &mut GB, value: u16) {
+@@ -3232,7 +3233,7 @@
    }
  
    // TODO: Can switching to double speed mode trigger an event?
--  var apuBit: u16 = gb.cgbDoubleSpeed ? 0x2000 : 0x1000
-+  var apuBit: u16 = !clockApu ? 0 : gb.cgbDoubleSpeed ? 0x2000 : 0x1000
+-  const apuBit: u16 = gb.cgbDoubleSpeed ? 0x2000 : 0x1000
++  const apuBit: u16 = !clockApu ? 0 : gb.cgbDoubleSpeed ? 0x2000 : 0x1000
    if (triggers & apuBit) {
      apuDivEvent(gb)
    } else {
-@@ -3280,7 +3281,7 @@ fn timersRun(gb: &mut GB, cycles: u8) {
+@@ -3280,7 +3281,7 @@
    while (true) {
      advanceTimaStateMachine(gb)
-     var counter: u16 = gb.divCounter + 4
+     const counter: u16 = gb.divCounter + 4
 -    setInternalDivCounter(gb, counter)
 +    setInternalDivCounter(gb, counter, true)
      gb.apu.apuCycles += 1 << !gb.cgbDoubleSpeed
      gb.u.apuOutput.sampleCycles += (gb.u.apuOutput.sampleRate << !gb.cgbDoubleSpeed) << 1
      if (divSleep(gb, 2, 4)) return
-@@ -3371,7 +3372,12 @@ pub fn emulateTimerGlitch(gb: &mut GB, oldTac: u8, newTac: u8) {
+@@ -3371,7 +3372,12 @@
    // The bit used for overflow testing must have been 1
    if (gb.divCounter & oldClocks) {
      // And now either the timer must be disabled, or the new bit used for overflow testing be 0.
@@ -71,7 +71,7 @@
    }
 --- a/gb.silk
 +++ b/gb.silk
-@@ -158,7 +158,7 @@ pub fn reset(gb: &mut GB) {
+@@ -158,7 +158,7 @@
    gb.accessedOamRow = 0xFF
    gb.dmaCurrentDest = 0xA1
  
@@ -82,7 +82,7 @@
  
 --- a/main.silk
 +++ b/main.silk
-@@ -144,7 +144,7 @@ fn traceCb(gb: &mut GB, address: u16, opcode: u8) {
+@@ -144,7 +144,7 @@
  }
  
  fn usage() -> i32 {

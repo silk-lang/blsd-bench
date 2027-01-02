@@ -25,7 +25,7 @@ fn mulSmall(x: &mut Big, m: u64) {
   var carry: u64 = 0
   var i: usize = 0
   while (i < LIMBS) {
-    var t = x.d[i] * m + carry
+    const t = x.d[i] * m + carry
     x.d[i] = t & 0xFFFFFFFF
     carry = t >> 32
     i++
@@ -36,7 +36,7 @@ fn addSmall(x: &mut Big, v: u64) {
   var carry = v
   var i: usize = 0
   while (i < LIMBS && carry != 0) {
-    var t = x.d[i] + carry
+    const t = x.d[i] + carry
     x.d[i] = t & 0xFFFFFFFF
     carry = t >> 32
     i++
@@ -49,7 +49,7 @@ fn divCeil(x: &mut Big, m: u64) {
   var i = LIMBS
   while (i > 0) {
     i--
-    var cur = (rem << 32) | x.d[i]
+    const cur = (rem << 32) | x.d[i]
     x.d[i] = cur / m
     rem = cur % m
   }
@@ -120,7 +120,7 @@ fn parse(w: &[u8], fromUnit: i32, x: &mut Big, dec: &mut u64, neg: &mut bool) ->
     *neg = true
     i++
   }
-  var s = i
+  const s = i
   while (i < w.len && isDigit(w[i])) i++
   if (i - s < 1 || i - s > 18) return false
   var v: u64 = 0
@@ -133,7 +133,7 @@ fn parse(w: &[u8], fromUnit: i32, x: &mut Big, dec: &mut u64, neg: &mut bool) ->
   *dec = 0
   if (i < w.len && w[i] == '.') {
     i++
-    var fs = i
+    const fs = i
     while (i < w.len && isDigit(w[i])) i++
     if (i - fs < 1 || i - fs > 9) return false
     k = fs
@@ -144,14 +144,14 @@ fn parse(w: &[u8], fromUnit: i32, x: &mut Big, dec: &mut u64, neg: &mut bool) ->
     }
     *dec = @cast<u64>(i - fs)
   }
-  var ss = i
+  const ss = i
   while (i < w.len && ((w[i] >= 'A' && w[i] <= 'Z') || (w[i] >= 'a' && w[i] <= 'z'))) i++
   if (i != w.len) return false
   if (ss < i) {
     if (fromUnit == 0) return false
-    var p = suffixPower(fromUnit, w[ss..i])
+    const p = suffixPower(fromUnit, w[ss..i])
     if (p == 0) return false
-    var b = baseOf(fromUnit)
+    const b = baseOf(fromUnit)
     var k2: u64 = 0
     while (k2 < p) {
       mulSmall(x, b)
@@ -171,7 +171,7 @@ fn pushBig(out: &mut ByteBuf, x: &Big) {
     var i = LIMBS
     while (i > 0) {
       i--
-      var cur = (rem << 32) | y.d[i]
+      const cur = (rem << 32) | y.d[i]
       y.d[i] = cur / 10
       rem = cur % 10
     }
@@ -229,11 +229,11 @@ fn atLeast(x: &Big, dec: u64, base: u64, p: u64, mult: u64) -> bool {
 fn format(out: &mut ByteBuf, x: &Big, dec: u64, neg: bool, toUnit: i32) {
   if (neg && !isZero(x)) _ = out.push('-')
   if (toUnit == 0) {
-    var y = ceilBig(x, dec)
+    const y = ceilBig(x, dec)
     pushBig(out, &y)
     return
   }
-  var base = baseOf(toUnit)
+  const base = baseOf(toUnit)
   if (!atLeast(x, dec, base, 1, 1)) {
     numconv.pushRadix(out, ceilDiv(x, dec, 1, 0), 10, 0, false)
     return
@@ -243,7 +243,7 @@ fn format(out: &mut ByteBuf, x: &Big, dec: u64, neg: bool, toUnit: i32) {
   if (!atLeast(x, dec, base, p, 10)) {
     var y = *x
     mulSmall(&mut y, 10)
-    var t = ceilDiv(&y, dec, base, p)
+    const t = ceilDiv(&y, dec, base, p)
     if (t >= 100) {
       _ = out.pushStr("10")
     } else {
@@ -252,7 +252,7 @@ fn format(out: &mut ByteBuf, x: &Big, dec: u64, neg: bool, toUnit: i32) {
       numconv.pushRadix(out, t % 10, 10, 0, false)
     }
   } else {
-    var c = ceilDiv(x, dec, base, p)
+    const c = ceilDiv(x, dec, base, p)
     if (c >= base && p < 6) {
       p++
       _ = out.pushStr("1.0")
@@ -285,17 +285,17 @@ pub fn main(args: &[str<'static>]) -> i32 {
   var fArg: &'static [u8] = "none"
   var tArg: &'static [u8] = "none"
   while (true) {
-    var c = opts.next(&mut o, args, "f:t:")
+    const c = opts.next(&mut o, args, "f:t:")
     if (c == -1) break
     if (c == '?') return 2
     if (c == 'f') fArg = o.arg
     if (c == 't') tArg = o.arg
   }
-  var from = unitOf(fArg)
+  const from = unitOf(fArg)
   if (from < 0) return diag.usage("invalid argument: ", fArg)
-  var to = unitOf(tArg)
+  const to = unitOf(tArg)
   if (to < 0) return diag.usage("invalid argument: ", tArg)
-  var a = heap.allocRef()
+  const a = heap.allocRef()
   var line = ByteBuf.new(a)
   if (args.len > o.index) {
     var k = o.index
@@ -307,11 +307,11 @@ pub fn main(args: &[str<'static>]) -> i32 {
   }
   var data = ByteBuf.new(a)
   if (!stream.readOrReport("-", &mut data)) return 2
-  var d = data.asBytes()
+  const d = data.asBytes()
   var pos: usize = 0
   while (pos < d.len) {
-    var e = lines.endOf(d, pos)
-    var w = lines.chomp(d[pos..e])
+    const e = lines.endOf(d, pos)
+    const w = lines.chomp(d[pos..e])
     pos = e
     if (!one(w, from, to, &mut line)) return 2
   }

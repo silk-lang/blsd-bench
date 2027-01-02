@@ -4,9 +4,9 @@ import std.collections { ByteBuf }
 
 /// Appends the slug of the unescaped heading text to out.
 pub fn appendSlug(out: &mut ByteBuf, text: &[u8]) {
-  var start = out.len()
+  const start = out.len()
   for (var i: usize = 0; i < text.len; i++) {
-    var c = text[i]
+    const c = text[i]
     var ch: u8 = 0
     if (c >= 'A' && c <= 'Z') {
       ch = c + 32
@@ -21,12 +21,12 @@ pub fn appendSlug(out: &mut ByteBuf, text: &[u8]) {
     }
     // Collapse runs of '-' and drop leading '-' as we go.
     if (ch == '-') {
-      var n = out.len()
+      const n = out.len()
       if (n == start || out.asBytes()[n - 1] == '-') continue
     }
     _ = out.push(ch)
   }
-  var n = out.len()
+  const n = out.len()
   if (n > start && out.asBytes()[n - 1] == '-') out.truncate(n - 1)
   if (out.len() == start) { _ = out.pushStr("section") }
 }

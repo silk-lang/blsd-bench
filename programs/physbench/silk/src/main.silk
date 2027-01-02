@@ -1,0 +1,36 @@
+// physb SCENE: a rigid body and cloth simulation without a picture. It prints a digest of the final state.
+import std.collections { ByteBuf }
+import std.env
+import std.io
+import std.mem.system { SystemAllocator }
+import scenes { Digest, play }
+
+fn main(argc: i32, argv: **u8) -> i32 {
+  const sys = SystemAllocator.new()
+  const a = sys.syncAllocRef().asAllocRef()
+  // SAFETY: argc and argv are the parameters of main.
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {
+    .Ok(v) => v,
+    .Err(_) => {
+      io.eprintln("physb: error: cannot read arguments")
+      return 2
+    },
+  }
+  if (args.len() != 2) {
+    io.eprintln("usage: physb pyramid|heap|chains|cloth")
+    return 2
+  }
+  const name = *args.at(1)
+  var d = Digest.new()
+  if (!play(a, name, &mut d)) {
+    io.eprint("physb: error: cannot simulate ")
+    io.eprintln(name)
+    return 1
+  }
+  var line = ByteBuf.new(a)
+  _ = line.pushStr(name)
+  _ = line.push(' ')
+  _ = line.pushU64(d.hash)
+  io.println(line.asStr())
+  return 0
+}

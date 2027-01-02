@@ -7,18 +7,18 @@ import fail { EXIT_USAGE }
 import cli { run }
 
 fn main(argc: i32, argv: **u8) -> i32 {
-  var sys = SystemAllocator.new()
-  var a = sys.syncAllocRef().asAllocRef()
+  const sys = SystemAllocator.new()
+  const a = sys.syncAllocRef().asAllocRef()
   // SAFETY: argc and argv are the parameters of main.
-  var args = match unsafe { env.argsFromMain(a, argc, argv) } {
+  const args = match unsafe { env.argsFromMain(a, argc, argv) } {
     .Ok(v) => v,
     .Err(_) => {
       io.eprintln("rayb: error: usage: cannot read arguments")
       return EXIT_USAGE
     },
   }
-  var av = args.asSlice()
-  var rest = av.len > 0 ? av[1..av.len] : av
+  const av = args.asSlice()
+  const rest = av.len > 0 ? av[1..av.len] : av
   match run(a, rest) {
     .Ok(_) => { return 0 },
     .Err(f) => {

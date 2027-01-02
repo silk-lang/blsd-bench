@@ -35,7 +35,7 @@ pub fn isSpaceTab(c: u8) -> bool {
 pub fn splitLines(a: AllocRef, data: &[u8]) -> Vec<Span> {
   var lines = Vec<Span>.new(a)
   var pos: usize = 0
-  var n = data.len
+  const n = data.len
   while (pos < n) {
     var i = pos
     while (i < n && data[i] != '\n') i++
@@ -57,7 +57,7 @@ pub fn trim(data: &[u8], s: Span) -> Span {
 }
 
 pub fn isBlank(data: &[u8], s: Span) -> bool {
-  var t = trim(data, s)
+  const t = trim(data, s)
   return t.start == t.end
 }
 
@@ -105,7 +105,7 @@ pub fn startsWith(a: &[u8], lit: str) -> bool {
 
 pub fn endsWith(a: &[u8], lit: str) -> bool {
   if (a.len < lit.len) return false
-  var d = a.len - lit.len
+  const d = a.len - lit.len
   for (var i: usize = 0; i < lit.len; i++) {
     if (a[d + i] != lit[i]) return false
   }
@@ -116,7 +116,7 @@ pub fn endsWith(a: &[u8], lit: str) -> bool {
 pub fn isName(s: &[u8]) -> bool {
   if (s.len == 0) return false
   for (var i: usize = 0; i < s.len; i++) {
-    var c = s[i]
+    const c = s[i]
     if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false
   }
   return true
@@ -135,14 +135,14 @@ pub struct Entry {
 }
 
 pub fn parseEntry(data: &[u8], ln: Span) -> Entry {
-  var bad: Entry = { .ok = false, .key = span(0, 0), .value = span(0, 0) }
+  const bad: Entry = { .ok = false, .key = span(0, 0), .value = span(0, 0) }
   var k = ln.start
   while (k < ln.end && data[k] != ':') k++
   if (k >= ln.end || k == ln.start) return bad
   for (var i: usize = ln.start; i < k; i++) {
     if (!isKeyChar(data[i])) return bad
   }
-  var rest = k + 1
+  const rest = k + 1
   if (rest < ln.end && !isSpaceTab(data[rest])) return bad
   return { .ok = true, .key = span(ln.start, k), .value = trim(data, span(rest, ln.end)) }
 }
